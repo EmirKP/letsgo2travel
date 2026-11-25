@@ -2284,7 +2284,7 @@ export const RO_MESSAGES: Record<string, string> = {
   "Passport issuing country": "Țara emitentă a pașaportului",
   "Passport not selected; verify entry conditions before travelling.": "Nu este selectat un pașaport; verifică condițiile de intrare înainte de călătorie.",
   "Paste text copied from your ticket": "Lipește textul copiat din bilet",
-  "Paste ticket text or choose a photo/PDF on iPhone. Review the extracted details before continuing; you can also add a flight whose arrival is still ahead.": "Lipește textul biletului sau alege o fotografie/un PDF pe iPhone. Verifică detaliile extrase înainte de a continua; poți adăuga și un zbor care încă nu a sosit.",
+  "Paste ticket text or choose a photo/PDF in the Android or iPhone app. Review the extracted details before continuing; you can also add a flight whose arrival is still ahead.": "Lipește textul biletului sau alege o fotografie/un PDF în aplicația pentru Android sau iPhone. Verifică detaliile extrase înainte de a continua; poți adăuga și un zbor care încă nu a sosit.",
   "Pause": "Pauză",
   "Peak period": "Perioadă de vârf",
   "Pending": "În așteptare",

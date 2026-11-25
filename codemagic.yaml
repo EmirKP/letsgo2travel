@@ -241,7 +241,7 @@ workflows:
       node: latest
       java: 21
       vars:
-        VITE_TRAVEL_ASSISTANT_API_BASE_URL: https://testflight.letsgo2travel.com.tr
+        VITE_TRAVEL_ASSISTANT_API_BASE_URL: ""
     scripts:
       - name: Install and check release source
         script: |

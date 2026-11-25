@@ -362,7 +362,7 @@ export const SQ_PART1: Record<string, string> = {
   "Pack is over 7 days old. Download it again when connected.": "Paketa është më e vjetër se 7 ditë. Shkarkoje sërish kur të kesh lidhje.",
   "Passport type": "Lloji i pasaportës",
   "Password must be at least 8 characters.": "Fjalëkalimi duhet të ketë të paktën 8 karaktere.",
-  "Paste ticket text or choose a photo/PDF on iPhone. Review the extracted details before continuing; you can also add a flight whose arrival is still ahead.": "Ngjit tekstin e biletës ose zgjidh një foto/PDF në iPhone. Kontrollo të dhënat e nxjerra para se të vazhdosh; mund të shtosh edhe një fluturim që ende nuk ka mbërritur.",
+  "Paste ticket text or choose a photo/PDF in the Android or iPhone app. Review the extracted details before continuing; you can also add a flight whose arrival is still ahead.": "Ngjit tekstin e biletës ose zgjidh një foto/PDF në aplikacionin për Android ose iPhone. Kontrollo të dhënat e nxjerra para se të vazhdosh; mund të shtosh edhe një fluturim që ende nuk ka mbërritur.",
   "PAUSED": "PEZULLUAR",
   "Pending replies": "Përgjigje në pritje",
   "people": "persona",

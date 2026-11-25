@@ -7,7 +7,7 @@ export function ReleaseNotesSheet({ open, onClose }: { open: boolean; onClose: (
   const { copy } = useI18n();
   const changes = [
     ["sparkles", copy("Daha kolay bir başlangıç", "An easier start"), copy("Ana sayfada sıradaki adımın, Kaydedilenler'de düzenli kategoriler. Planlama seçimlerin sekmeler arasında dolaşırken korunur.", "Your next step on Home and clear categories in Saved. Your planning choices stay with you as you switch tabs.")],
-    ["plane", copy("Biletinden seyahatine", "From ticket to trip"), copy("Bilet metnini yapıştır veya iPhone'da fotoğraf/PDF seç. Bulunan bilgileri kontrol ederek devam et; varışı henüz gerçekleşmemiş uçuşunu da ekleyebilirsin.", "Paste ticket text or choose a photo/PDF on iPhone. Review the extracted details before continuing; you can also add a flight whose arrival is still ahead.")],
+    ["plane", copy("Biletinden seyahatine", "From ticket to trip"), copy("Bilet metnini yapıştır veya Android ya da iPhone uygulamasında fotoğraf/PDF seç. Bulunan bilgileri kontrol ederek devam et; varışı henüz gerçekleşmemiş uçuşunu da ekleyebilirsin.", "Paste ticket text or choose a photo/PDF in the Android or iPhone app. Review the extracted details before continuing; you can also add a flight whose arrival is still ahead.")],
     ["globe", copy("Adresin ve notların yanında", "Keep your address and notes handy"), copy("Kendi otel, adres ve rezervasyon notlarını kişisel seyahat kartına ekle. Bu cihazda internet olmadan da aç; yanlışlıkla sildiğin kartı geri al.", "Add your hotel, address and reservation notes to a personal travel card. Open it offline on this device and undo an accidental deletion.")],
   ] as const;
 
