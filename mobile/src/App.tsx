@@ -1217,7 +1217,6 @@ export default function App() {
     const resetRoute = destination === "route" && !hasCompletedOnboarding();
     const finish = () => {
       if (resetRoute) setRouteResetToken(value => value + 1);
-      markReleaseSeen(releaseId);
       setOnboardingOpen(false);
       // Account recovery retains precedence over the optional welcome destination.
       if (hasBudgetSignInResume() || auth.recoveryPending) { setAccountOpen(true); return; }
@@ -1238,7 +1237,10 @@ export default function App() {
       beginWelcomeGuide(destination || "home");
     };
     const persistence = completeOnboarding();
-    if (persistence) return persistence.then(finish);
+    if (persistence) {
+      return persistence.then(() => markReleaseSeen(releaseId)?.catch(() => {})).then(finish);
+    }
+    markReleaseSeen(releaseId);
     finish();
   };
 
@@ -1251,8 +1253,16 @@ export default function App() {
   };
 
   const closeRelease = () => {
-    markReleaseSeen(releaseId);
-    setReleaseOpen(false);
+    const close = () => setReleaseOpen(false);
+    const persistence = markReleaseSeen(releaseId);
+    if (persistence) {
+      void persistence.then(close, () => {
+        close();
+        showNotice(copy("Sürüm notu tercihi kaydedilemedi.", "Your release notes preference could not be saved.", "Preferenca e shënimeve të versionit nuk u ruajt."));
+      });
+    } else {
+      close();
+    }
   };
 
   useEffect(() => {

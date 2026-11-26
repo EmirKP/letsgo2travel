@@ -9,6 +9,7 @@ const legacyKeys = {
   locale: "l2t-language-v1",
   onboarding: "l2t.mobile.onboarding.v2",
   translations: "l2t:saved-translations:v1",
+  releaseSeen: "l2t.mobile.release-seen",
 };
 const plain = value => JSON.parse(JSON.stringify(value));
 function deferred() {
@@ -32,7 +33,7 @@ function fixture({ native = true, platform = "android", durable = new Map(), leg
     async load(input) {
       loads.push(plain(input));
       if (beforeLoad) await beforeLoad(input, loads.length);
-      // Native contract: migrate only absent keys, then return all three keys.
+      // Native contract: migrate only absent keys, then return all four keys.
       for (const key of Object.keys(legacyKeys)) {
         if (!durable.has(key) && Object.hasOwn(input.legacy, key)) durable.set(key, input.legacy[key]);
       }
@@ -44,7 +45,12 @@ function fixture({ native = true, platform = "android", durable = new Map(), leg
       durable.set(input.key, input.value);
     },
   };
-  const context = vm.createContext({ localStorage, Blob, Date, crypto: { randomUUID } });
+  const events = [];
+  const context = vm.createContext({
+    localStorage, Blob, Date, crypto: { randomUUID },
+    window: { localStorage, dispatchEvent: event => { events.push(event.type); }, setTimeout },
+    CustomEvent: class { constructor(type) { this.type = type; } },
+  });
   const cache = new Map();
   function load(name) {
     if (cache.has(name)) return cache.get(name).exports;
@@ -61,6 +67,11 @@ function fixture({ native = true, platform = "android", durable = new Map(), leg
         plugin: name => { pluginNames.push(name); return name === "AndroidDeviceStorage" ? bridge : undefined; },
       },
       "./offlineTranslation": { TRANSLATION_LANGUAGES: [["tr", "Türkçe"], ["en", "English"], ["sq", "Shqip"]] },
+      "./id": { createId: randomUUID },
+      "./accountCollections": {},
+      "./routeOutbox": {},
+      "./liveActivityGeneration": {},
+      "./guestData": {},
     };
     vm.runInContext(`(function(require,module,exports){${output}\n})`, context, { filename: file })(
       request => Object.hasOwn(imports, request) ? imports[request] : load(request.replace(/^\.\//, "")),
@@ -68,25 +79,25 @@ function fixture({ native = true, platform = "android", durable = new Map(), leg
     );
     return moduleRecord.exports;
   }
-  return { api: load("androidDeviceStorage"), load, web, durable, reads, mirrors, loads, writes, pluginNames, bridge };
+  return { api: load("androidDeviceStorage"), load, web, durable, reads, mirrors, loads, writes, pluginNames, bridge, events };
 }
 
-test("Android migrates only the three allowed legacy values and coalesces startup loading", async () => {
+test("Android migrates only the four allowed legacy values and coalesces startup loading", async () => {
   const started = deferred(), release = deferred();
   const f = fixture({
-    legacy: { [legacyKeys.locale]: "sq", [legacyKeys.onboarding]: "done", [legacyKeys.translations]: "[]", "unrelated:private": "never-send" },
+    legacy: { [legacyKeys.locale]: "sq", [legacyKeys.onboarding]: "done", [legacyKeys.translations]: "[]", [legacyKeys.releaseSeen]: "1.4.2-27", "unrelated:private": "never-send" },
     beforeLoad: async () => { started.resolve(); await release.promise; },
   });
   const first = f.api.initializeAndroidDeviceStorage();
   const second = f.api.initializeAndroidDeviceStorage();
   assert.equal(first, second);
   await started.promise;
-  assert.deepEqual(f.loads, [{ legacy: { locale: "sq", onboarding: "done", translations: "[]" } }]);
-  assert.deepEqual(f.reads, Object.values(legacyKeys));
+  assert.deepEqual(f.loads, [{ legacy: { locale: "sq", onboarding: "done", translations: "[]", releaseSeen: "1.4.2-27" } }]);
+  assert.deepEqual([...f.reads].sort(), Object.values(legacyKeys).sort());
   assert.throws(() => f.api.readAndroidDeviceValue("translations"), /unavailable/);
   release.resolve();
   await first;
-  for (const [key, value] of Object.entries({ locale: "sq", onboarding: "done", translations: "[]" })) {
+  for (const [key, value] of Object.entries({ locale: "sq", onboarding: "done", translations: "[]", releaseSeen: "1.4.2-27" })) {
     assert.equal(f.api.readAndroidDeviceValue(key), value);
     assert.equal(f.durable.get(key), value);
   }
@@ -98,17 +109,19 @@ test("Android migrates only the three allowed legacy values and coalesces startu
 });
 
 test("Native values override stale WebView data and survive a fresh JS context with empty WebView storage", async () => {
-  const durable = new Map([["locale", "en"], ["onboarding", "complete"], ["translations", "[]"]]);
-  const first = fixture({ durable, legacy: { [legacyKeys.locale]: "tr", [legacyKeys.onboarding]: "old", [legacyKeys.translations]: '[{"stale":true}]' } });
+  const durable = new Map([["locale", "en"], ["onboarding", "complete"], ["translations", "[]"], ["releaseSeen", "1.4.2-27"]]);
+  const first = fixture({ durable, legacy: { [legacyKeys.locale]: "tr", [legacyKeys.onboarding]: "old", [legacyKeys.translations]: '[{"stale":true}]', [legacyKeys.releaseSeen]: "1.4.1-26" } });
   await first.api.initializeAndroidDeviceStorage();
   assert.equal(first.api.readAndroidDeviceValue("locale"), "en");
   assert.equal(first.api.readAndroidDeviceValue("translations"), "[]", "an intentional empty native array must not revive deleted cards");
+  assert.equal(first.api.readAndroidDeviceValue("releaseSeen"), "1.4.2-27");
   const restarted = fixture({ durable });
   await restarted.api.initializeAndroidDeviceStorage();
   assert.deepEqual(restarted.loads, [{ legacy: {} }]);
   assert.equal(restarted.api.readAndroidDeviceValue("locale"), "en");
   assert.equal(restarted.api.readAndroidDeviceValue("onboarding"), "complete");
   assert.equal(restarted.api.readAndroidDeviceValue("translations"), "[]");
+  assert.equal(restarted.api.readAndroidDeviceValue("releaseSeen"), "1.4.2-27");
   assert.equal(restarted.web.size, 0);
 });
 
@@ -168,7 +181,7 @@ test("Failed native load remains unavailable and can be retried without restarti
 test("Missing/incomplete native snapshots are rejected and a later valid load recovers", async () => {
   const f = fixture();
   const load = f.bridge.load;
-  for (const result of [null, {}, { locale: "tr", onboarding: null, translations: 42 }]) {
+  for (const result of [null, {}, { locale: "tr", onboarding: null, translations: 42, releaseSeen: null }, { locale: "tr", onboarding: null, translations: "[]" }]) {
     f.bridge.load = async () => result;
     await assert.rejects(f.api.initializeAndroidDeviceStorage(), /unavailable/);
     assert.throws(() => f.api.readAndroidDeviceValue("translations"), /unavailable/);
@@ -301,5 +314,66 @@ test("Web/iOS async translation mutations retain their local storage behavior wi
     assert.equal(f.web.has(legacyKeys.translations), false);
     assert.equal(f.pluginNames.length, 0);
     assert.equal(f.durable.size, 0);
+  }
+});
+
+test("Legacy release acknowledgement suppresses only the same release after native migration and restart", async () => {
+  const f = fixture({ legacy: { [legacyKeys.releaseSeen]: "1.4.2-27" } });
+  await f.api.initializeAndroidDeviceStorage();
+  const storage = f.load("storage");
+  assert.equal(storage.hasSeenRelease("1.4.2-27"), true);
+  assert.equal(storage.hasSeenRelease("1.4.2-28"), false);
+  assert.equal(storage.hasSeenRelease("1.4.3-27"), false);
+  const restarted = fixture({ durable: f.durable });
+  await restarted.api.initializeAndroidDeviceStorage();
+  const restartedStorage = restarted.load("storage");
+  assert.equal(restartedStorage.hasSeenRelease("1.4.2-27"), true, "empty WebView storage must not replay acknowledged notes");
+  assert.equal(restartedStorage.hasSeenRelease("1.4.2-28"), false, "a different native build is still a new release");
+  assert.equal(restarted.web.size, 0);
+});
+
+test("Release acknowledgement waits for native commit before suppressing the new release", async () => {
+  const started = deferred(), release = deferred();
+  const f = fixture({ durable: new Map([["releaseSeen", "1.4.2-27"]]), beforeWrite: async () => { started.resolve(); await release.promise; } });
+  await f.api.initializeAndroidDeviceStorage();
+  const storage = f.load("storage");
+  let completed = false;
+  const marking = storage.markReleaseSeen("1.4.2-28").then(() => { completed = true; });
+  await started.promise;
+  assert.equal(completed, false);
+  assert.equal(storage.hasSeenRelease("1.4.2-28"), false);
+  assert.equal(f.api.readAndroidDeviceValue("releaseSeen"), "1.4.2-27");
+  release.resolve();
+  await marking;
+  assert.equal(storage.hasSeenRelease("1.4.2-28"), true);
+  assert.equal(storage.hasSeenRelease("1.4.2-27"), false);
+  assert.deepEqual(f.writes, [{ key: "releaseSeen", value: "1.4.2-28" }]);
+  assert.equal(f.web.get(legacyKeys.releaseSeen), "1.4.2-28");
+});
+
+test("Failed release acknowledgement retains the old marker and a later retry commits", async () => {
+  const f = fixture({ durable: new Map([["releaseSeen", "1.4.2-27"]]), beforeWrite: async (_, count) => { if (count === 1) throw new Error("release commit failed"); } });
+  await f.api.initializeAndroidDeviceStorage();
+  const storage = f.load("storage");
+  await assert.rejects(storage.markReleaseSeen("1.4.2-28"), /release commit failed/);
+  assert.equal(storage.hasSeenRelease("1.4.2-27"), true);
+  assert.equal(storage.hasSeenRelease("1.4.2-28"), false);
+  assert.equal(f.durable.get("releaseSeen"), "1.4.2-27");
+  assert.equal(f.mirrors.length, 0);
+  await storage.markReleaseSeen("1.4.2-28");
+  assert.equal(storage.hasSeenRelease("1.4.2-28"), true);
+  assert.equal(f.durable.get("releaseSeen"), "1.4.2-28");
+});
+
+test("Web/iOS release acknowledgement still uses local storage without the Android bridge", async () => {
+  for (const options of [{ native: false, platform: "web" }, { native: true, platform: "ios" }]) {
+    const f = fixture(options);
+    const storage = f.load("storage");
+    assert.equal(storage.hasSeenRelease("1.4.2-27"), false);
+    await storage.markReleaseSeen("1.4.2-27");
+    assert.equal(storage.hasSeenRelease("1.4.2-27"), true);
+    assert.equal(storage.hasSeenRelease("1.4.2-28"), false);
+    assert.equal(f.web.get(legacyKeys.releaseSeen), "1.4.2-27");
+    assert.equal(f.pluginNames.length, 0);
   }
 });

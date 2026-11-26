@@ -625,10 +625,15 @@ export function completeOnboarding() {
 }
 
 export function hasSeenRelease(version: string) {
-  try { return window.localStorage.getItem(RELEASE_KEY) === version; } catch { return false; }
+  try {
+    return (usesAndroidDeviceStorage()
+      ? readAndroidDeviceValue("releaseSeen")
+      : window.localStorage.getItem(RELEASE_KEY)) === version;
+  } catch { return false; }
 }
 
 export function markReleaseSeen(version: string) {
+  if (usesAndroidDeviceStorage()) return writeAndroidDeviceValue("releaseSeen", version).then(emitChange);
   try {
     window.localStorage.setItem(RELEASE_KEY, version);
     emitChange();

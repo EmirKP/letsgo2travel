@@ -57,7 +57,7 @@ const cityModules = pureModules();
 const cityCatalog = cityModules('mobile/src/data/cityDestinations.ts');
 const cityNavigation = cityModules('mobile/src/lib/cityNavigation.ts');
 
-function appHarness({ releaseSeen = true, initialView = 'route', locale = 'tr', nativeStatus = false, inAppNotifications = true, onboardingDone = true, runWelcomeEffects = false, runNavigationEffects = false, runOwnerEffects = false, pendingWelcome = null } = {}) {
+function appHarness({ releaseSeen = true, releasePersistence, initialView = 'route', locale = 'tr', nativeStatus = false, inAppNotifications = true, onboardingDone = true, runWelcomeEffects = false, runNavigationEffects = false, runOwnerEffects = false, pendingWelcome = null } = {}) {
   // Run the real App event handlers. Native services and effects are excluded;
   // React state/ref slots and JSX keys let this catch an accidental remount.
   const slots = []; let cursor = 0;
@@ -86,7 +86,8 @@ function appHarness({ releaseSeen = true, initialView = 'route', locale = 'tr', 
   const theme = { resolved: 'light', preference: 'system' };
   const savedByOwner = new Map();
   const storage = {
-    getMobilePreferences: () => ({ inAppNotifications }), getGuestDataSummary: () => ({ total: 0 }), hasCompletedOnboarding: () => onboardingDone, completeOnboarding: () => { onboardingDone = true; }, hasSeenRelease: () => releaseSeen, markReleaseSeen: id => calls.releaseSeen.push(id),
+    getMobilePreferences: () => ({ inAppNotifications }), getGuestDataSummary: () => ({ total: 0 }), hasCompletedOnboarding: () => onboardingDone, completeOnboarding: () => { onboardingDone = true; }, hasSeenRelease: () => releaseSeen,
+    markReleaseSeen: id => { calls.releaseSeen.push(id); return releasePersistence; },
     getSavedRoutePlans: owner => savedByOwner.get(owner || 'guest') || [],
     saveRoutePlan: (item, owner) => savedByOwner.set(owner || 'guest', [item, ...storage.getSavedRoutePlans(owner).filter(saved => saved.id !== item.id)]),
     deleteRoutePlan: (id, owner) => savedByOwner.set(owner || 'guest', storage.getSavedRoutePlans(owner).filter(saved => saved.id !== id)),
@@ -527,6 +528,23 @@ test('Closing local account and release overlays preserves the planner tree and 
   account.props.onClose(); view = render();
   assert.equal(nodes(view).some(node => node.type === 'LazyOverlay'), false);
   assert.equal(planner(view).key, draftKey);
+});
+
+test('Closing Android release notes waits for persistence and leaves the app usable on a storage failure', async () => {
+  const releaseSheet = view => nodes(view).find(node => node.type === 'LazyOverlay' && /ReleaseNotesSheet/.test(node.props.children.type));
+  for (const failed of [false, true]) {
+    let settle;
+    const releasePersistence = new Promise((resolve, reject) => { settle = failed ? () => reject(Error('storage')) : resolve; });
+    const { render, calls } = appHarness({ releaseSeen: false, releasePersistence });
+    releaseSheet(render()).props.onClose();
+    assert.equal(calls.releaseSeen.length, 1);
+    assert.ok(releaseSheet(render()));
+    settle();
+    await new Promise(setImmediate);
+    const view = render();
+    assert.equal(releaseSheet(view), undefined);
+    assert.equal(text(view).includes('Sürüm notu tercihi kaydedilemedi.'), failed);
+  }
 });
 
 test('Lazy overlay failure and loading offer the same close action without exposing raw errors', () => {

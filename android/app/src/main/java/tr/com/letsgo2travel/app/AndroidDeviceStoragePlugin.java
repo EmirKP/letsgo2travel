@@ -17,9 +17,10 @@ import org.json.JSONObject;
 /** A bounded, app-private store; never accepts arbitrary WebView storage keys. */
 @CapacitorPlugin(name = "AndroidDeviceStorage")
 public class AndroidDeviceStoragePlugin extends Plugin {
-    private static final String[] KEYS = { "locale", "onboarding", "translations" };
+    private static final String[] KEYS = { "locale", "onboarding", "translations", "releaseSeen" };
     private static final int MAX_TRANSLATION_BYTES = 500_000;
     private static final String TABLE = "device_values";
+    private static final int SCHEMA_VERSION = 2;
 
     private static boolean validValue(String key, Object value) {
         if (!(value instanceof String)) return false;
@@ -28,6 +29,7 @@ public class AndroidDeviceStoragePlugin extends Plugin {
             return "tr".equals(text) || "en".equals(text) || "sq".equals(text) || "ro".equals(text);
         }
         if ("onboarding".equals(key)) return "done".equals(text);
+        if ("releaseSeen".equals(key)) return text.length() <= 128 && text.matches("[A-Za-z0-9][A-Za-z0-9._+-]*");
         // Preserve bounded legacy bytes, including corrupt JSON, for the JS validator
         // and its explicit recovery flow. Native code does not repair user content.
         return "translations".equals(key)
@@ -46,7 +48,7 @@ public class AndroidDeviceStoragePlugin extends Plugin {
         JSObject result = new JSObject();
         for (String key : KEYS) result.put(key, JSONObject.NULL);
         try (Cursor cursor = db.query(TABLE, new String[] { "storage_key", "storage_value" },
-                "storage_key IN (?, ?, ?)", KEYS, null, null, null)) {
+                "storage_key IN (?, ?, ?, ?)", KEYS, null, null, null)) {
             while (cursor.moveToNext()) result.put(cursor.getString(0), cursor.getString(1));
         }
         return result;
@@ -118,7 +120,7 @@ public class AndroidDeviceStoragePlugin extends Plugin {
 
     private static final class DeviceDatabase extends SQLiteOpenHelper {
         DeviceDatabase(Context context) {
-            super(context, "letsgo2travel-device-storage-v1.db", null, 1);
+            super(context, "letsgo2travel-device-storage-v1.db", null, SCHEMA_VERSION);
         }
 
         @Override
@@ -129,14 +131,21 @@ public class AndroidDeviceStoragePlugin extends Plugin {
         @Override
         public void onCreate(SQLiteDatabase db) {
             db.execSQL("CREATE TABLE device_values ("
-                    + "storage_key TEXT PRIMARY KEY NOT NULL CHECK(storage_key IN ('locale','onboarding','translations')),"
+                    + "storage_key TEXT PRIMARY KEY NOT NULL CHECK(storage_key IN ('locale','onboarding','translations','releaseSeen')),"
                     + "storage_value TEXT NOT NULL CHECK(typeof(storage_value) = 'text'))");
         }
 
         @Override
         public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-            // Never drop or silently reinitialize existing user records.
-            throw new SQLiteException("Unsupported device storage schema");
+            if (oldVersion != 1 || newVersion != SCHEMA_VERSION) {
+                throw new SQLiteException("Unsupported device storage schema");
+            }
+            // SQLiteOpenHelper runs the upgrade in a transaction.
+            db.execSQL("ALTER TABLE device_values RENAME TO device_values_previous");
+            onCreate(db);
+            db.execSQL("INSERT INTO device_values (storage_key, storage_value)"
+                    + " SELECT storage_key, storage_value FROM device_values_previous");
+            db.execSQL("DROP TABLE device_values_previous");
         }
     }
 }

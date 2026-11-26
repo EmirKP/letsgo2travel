@@ -4,6 +4,7 @@ const legacyKeys = {
   locale: "l2t-language-v1",
   onboarding: "l2t.mobile.onboarding.v2",
   translations: "l2t:saved-translations:v1",
+  releaseSeen: "l2t.mobile.release-seen",
 } as const;
 
 type DeviceKey = keyof typeof legacyKeys;

@@ -1788,6 +1788,7 @@ export const RO_MESSAGES: Record<string, string> = {
   "Your profile photo": "Fotografia ta de profil",
   "Your profile photo is saved.": "Fotografia de profil a fost salvată.",
   "Your profile was updated.": "Profilul tău a fost actualizat.",
+  "Your release notes preference could not be saved.": "Preferința ta pentru notele de versiune nu a putut fi salvată.",
   "Your report was saved and added to the support team's review list.": "Sesizarea ta a fost salvată și adăugată în lista de verificare a echipei de asistență.",
   "Your request status could not be loaded. Check your connection and try again.": "Starea cererii nu a putut fi încărcată. Verifică conexiunea și reîncearcă.",
   "Your result includes duration, budget, entry information, why it fits and a direct way to build the route.": "Rezultatul include durata, bugetul, informațiile de intrare, motivele pentru care ți se potrivește și o cale directă de a crea traseul.",
