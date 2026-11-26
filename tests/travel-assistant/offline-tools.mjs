@@ -25,39 +25,43 @@ function storageModule(allowedLanguages = languages) {
   vm.runInNewContext(`(function(require,module,exports){${transpile('mobile/src/lib/savedTranslations.ts')}\n})`, {
     Blob, Date, crypto: { randomUUID },
     localStorage: { getItem: () => stored, setItem: (_, value) => { if (quota) throw Error('quota'); writes++; stored = value; }, removeItem: () => { if (quota) throw Error('quota'); writes++; stored = null; } },
-  })(() => ({ TRANSLATION_LANGUAGES: allowedLanguages }), result, result.exports);
+  })(name => {
+    if (name === './offlineTranslation') return { TRANSLATION_LANGUAGES: allowedLanguages };
+    if (name === './androidDeviceStorage') return { usesAndroidDeviceStorage: () => false };
+    throw Error(`Unexpected storage dependency ${name}`);
+  }, result, result.exports);
   return { api: result.exports, raw: () => stored, writes: () => writes, inject: value => { stored = value; }, quota: value => { quota = value; } };
 }
 const card = { source: 'tr', target: 'en', text: 'Su alabilir miyim?', translation: 'May I have some water?' };
 
-test('Saved translations persist only when explicitly saved, reuse duplicates, and delete exactly one card', () => {
+test('Saved translations persist only when explicitly saved, reuse duplicates, and delete exactly one card', async () => {
   const s = storageModule();
   assert.equal(s.api.readSavedTranslations().length, 0);
   assert.equal(s.writes(), 0);
-  const first = s.api.saveTranslation(card)[0];
+  const first = (await s.api.saveTranslation(card))[0];
   assert.equal(s.api.readSavedTranslations()[0].translation, card.translation);
-  assert.equal(s.api.saveTranslation(card).length, 1);
+  assert.equal((await s.api.saveTranslation(card)).length, 1);
   assert.equal(s.api.readSavedTranslations()[0].id, first.id);
-  s.api.saveTranslation({ ...card, text: 'Merhaba', translation: 'Hello' });
-  const next = s.api.deleteSavedTranslation(first.id);
+  await s.api.saveTranslation({ ...card, text: 'Merhaba', translation: 'Hello' });
+  const next = await s.api.deleteSavedTranslation(first.id);
   assert.equal(next.length, 1);
   assert.equal(next[0].translation, 'Hello');
 });
 
-test('Saved translation limits and quota failures preserve existing cards', () => {
+test('Saved translation limits and quota failures preserve existing cards', async () => {
   const s = storageModule();
-  for (let i = 0; i < s.api.MAX_SAVED_TRANSLATIONS; i++) s.api.saveTranslation({ ...card, text: `Text ${i}` });
+  for (let i = 0; i < s.api.MAX_SAVED_TRANSLATIONS; i++) await s.api.saveTranslation({ ...card, text: `Text ${i}` });
   const full = s.raw();
-  assert.throws(() => s.api.saveTranslation({ ...card, text: 'One too many' }), /full/);
+  await assert.rejects(s.api.saveTranslation({ ...card, text: 'One too many' }), /full/);
   assert.equal(s.raw(), full);
-  assert.equal(s.api.saveTranslation({ ...card, text: 'Text 1' }).length, 30);
+  assert.equal((await s.api.saveTranslation({ ...card, text: 'Text 1' })).length, 30);
   const beforeFailure = s.raw();
   s.quota(true);
-  assert.throws(() => s.api.deleteSavedTranslation(s.api.readSavedTranslations()[0].id), /quota/);
+  await assert.rejects(s.api.deleteSavedTranslation(s.api.readSavedTranslations()[0].id), /quota/);
   assert.equal(s.raw(), beforeFailure);
 });
 
-test('Malformed, oversized, duplicate and future saved cards cannot enter the card list', () => {
+test('Malformed, oversized, duplicate and future saved cards cannot enter the card list', async () => {
   const s = storageModule();
   const valid = { ...card, id: randomUUID(), savedAt: new Date().toISOString(), unexpected: 'not retained' };
   s.inject(JSON.stringify([valid, valid, { ...valid, id: randomUUID(), source: 'unknown' }, { ...valid, id: randomUUID(), savedAt: '2099-01-01' }, { ...valid, id: randomUUID(), translation: 'a'.repeat(12001) }]));
@@ -65,14 +69,14 @@ test('Malformed, oversized, duplicate and future saved cards cannot enter the ca
   assert.equal(s.api.readSavedTranslations()[0].unexpected, undefined);
   s.inject('{broken'); assert.equal(s.api.readSavedTranslations().length, 0);
   s.inject('a'.repeat(500001)); assert.equal(s.api.readSavedTranslations().length, 0);
-  for (const invalid of [{ ...card, source: 'xyz' }, { ...card, source: 'en' }, { ...card, text: ' ' }, { ...card, text: 'a'.repeat(2001) }, { ...card, translation: '' }]) assert.throws(() => s.api.saveTranslation(invalid), /invalid/);
+  for (const invalid of [{ ...card, source: 'xyz' }, { ...card, source: 'en' }, { ...card, text: ' ' }, { ...card, text: 'a'.repeat(2001) }, { ...card, translation: '' }]) await assert.rejects(s.api.saveTranslation(invalid), /invalid/);
 });
 
-test('Storage byte budget includes multibyte translation content', () => {
+test('Storage byte budget includes multibyte translation content', async () => {
   const s = storageModule();
   let count = 0;
   for (; count < 30; count++) {
-    try { s.api.saveTranslation({ ...card, text: `Text ${count}`, translation: '語'.repeat(12000) }); }
+    try { await s.api.saveTranslation({ ...card, text: `Text ${count}`, translation: '語'.repeat(12000) }); }
     catch (error) { assert.match(error.message, /full/); break; }
   }
   assert.ok(count > 0 && count < 30);
@@ -80,24 +84,24 @@ test('Storage byte budget includes multibyte translation content', () => {
   assert.equal(s.api.readSavedTranslations().length, count);
 });
 
-test('Unreadable translation data blocks mutations, retains readable cards, and requires explicit reset', () => {
+test('Unreadable translation data blocks mutations, retains readable cards, and requires explicit reset', async () => {
   const s = storageModule();
   const valid = { ...card, id: randomUUID(), savedAt: new Date().toISOString() };
   for (const raw of ['{broken', JSON.stringify([valid, { ...valid, id: 'invalid' }]), 'a'.repeat(500001)]) {
     s.inject(raw);
     assert.equal(s.api.readSavedTranslationState().error, 'corrupt');
-    assert.throws(() => s.api.saveTranslation(card), /corrupt/);
-    assert.throws(() => s.api.deleteSavedTranslation(valid.id), /corrupt/);
+    await assert.rejects(s.api.saveTranslation(card), /corrupt/);
+    await assert.rejects(s.api.deleteSavedTranslation(valid.id), /corrupt/);
     assert.equal(s.raw(), raw);
   }
   s.inject(JSON.stringify([valid, { ...valid, id: 'invalid' }]));
   assert.equal(s.api.readSavedTranslationState().items[0].text, card.text);
   s.quota(true);
-  assert.throws(() => s.api.resetSavedTranslations(), /quota/);
+  await assert.rejects(s.api.resetSavedTranslations(), /quota/);
   assert.ok(s.raw().includes(valid.id));
-  s.quota(false); s.api.resetSavedTranslations();
+  s.quota(false); await s.api.resetSavedTranslations();
   assert.equal(s.raw(), null);
-  assert.equal(s.api.saveTranslation(card).length, 1);
+  assert.equal((await s.api.saveTranslation(card)).length, 1);
 });
 
 function editorHarness() {
@@ -228,22 +232,22 @@ test('Romanian is reachable in shared language options while Albanian keeps its 
   }
 });
 
-test('Romanian translation cards round-trip through the existing validator without weakening corrupt-data guards', () => {
+test('Romanian translation cards round-trip through the existing validator without weakening corrupt-data guards', async () => {
   const { api } = realOfflineTranslation('ios');
   const s = storageModule(api.TRANSLATION_LANGUAGES);
   const roCard = { source: 'ro', target: 'en', text: 'Text fictiv', translation: 'Fictional text' };
-  const first = s.api.saveTranslation(roCard)[0];
+  const first = (await s.api.saveTranslation(roCard))[0];
   assert.equal(s.api.readSavedTranslationState().error, null);
   assert.equal(s.api.readSavedTranslations()[0].source, 'ro');
-  assert.equal(s.api.saveTranslation(roCard)[0].id, first.id);
+  assert.equal((await s.api.saveTranslation(roCard))[0].id, first.id);
   s.inject(JSON.stringify([first, { ...first, id: 'invalid', text: 'Broken card' }]));
   assert.equal(s.api.readSavedTranslationState().items[0].source, 'ro');
   assert.equal(s.api.readSavedTranslationState().error, 'corrupt');
   const before = s.raw(), writes = s.writes();
-  assert.throws(() => s.api.saveTranslation(roCard), /corrupt/);
-  assert.throws(() => s.api.deleteSavedTranslation(first.id), /corrupt/);
+  await assert.rejects(s.api.saveTranslation(roCard), /corrupt/);
+  await assert.rejects(s.api.deleteSavedTranslation(first.id), /corrupt/);
   assert.equal(s.raw(), before); assert.equal(s.writes(), writes);
-  assert.throws(() => storageModule(api.TRANSLATION_LANGUAGES).api.saveTranslation({ ...roCard, source: 'xyz' }), /invalid/);
+  await assert.rejects(storageModule(api.TRANSLATION_LANGUAGES).api.saveTranslation({ ...roCard, source: 'xyz' }), /invalid/);
 });
 
 test('Offline point search and category filtering update map points and clear hidden selections', () => {

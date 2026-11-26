@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { alpha2FromAlpha3 } from "../data/countryIso";
 import { DATE_LOCALES, hasLocaleMessages, isAppLocale, loadLocaleMessages, translateCopy, type AppLocale } from './locale';
 import { appRegionName } from './localeFormatting';
+import { readAndroidDeviceValue, usesAndroidDeviceStorage, writeAndroidDeviceValue } from './androidDeviceStorage';
 import './locale-loading.css';
 
 export type { AppLocale } from './locale';
@@ -11,7 +12,9 @@ const LOCALE_KEY = "l2t-language-v1";
 
 function initialLocale(): AppLocale {
   try {
-    const stored = window.localStorage.getItem(LOCALE_KEY);
+    const stored = usesAndroidDeviceStorage()
+      ? readAndroidDeviceValue('locale')
+      : window.localStorage.getItem(LOCALE_KEY);
     if (isAppLocale(stored)) return stored;
   } catch {
     // Kısıtlı depolamada cihaz diline düş.
@@ -44,10 +47,21 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     const generation = ++requestGeneration.current;
     setFailedLocale(null);
     // Persist the user's choice before loading, including a cold-start retry.
-    try {
-      if (persist) window.localStorage.setItem(LOCALE_KEY, next);
-    } catch {
-      // Dil bu oturumda yine değişir; yazma hatası ana akışı bozmaz.
+    if (persist && usesAndroidDeviceStorage()) {
+      setPendingLocale(next);
+      try {
+        await writeAndroidDeviceValue('locale', next);
+      } catch {
+        if (generation === requestGeneration.current) {
+          setPendingLocale(null);
+          setFailedLocale(next);
+        }
+        return false;
+      }
+      if (generation !== requestGeneration.current) return false;
+    } else if (persist) {
+      try { window.localStorage.setItem(LOCALE_KEY, next); }
+      catch { /* Use the chosen language for this session. */ }
     }
     if (!hasLocaleMessages(next)) {
       setPendingLocale(next);

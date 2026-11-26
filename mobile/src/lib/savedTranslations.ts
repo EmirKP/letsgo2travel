@@ -1,4 +1,5 @@
 import { TRANSLATION_LANGUAGES } from "./offlineTranslation";
+import { readAndroidDeviceValue, usesAndroidDeviceStorage, writeAndroidDeviceValue } from "./androidDeviceStorage";
 
 const KEY = "l2t:saved-translations:v1";
 export const MAX_SAVED_TRANSLATIONS = 30;
@@ -24,7 +25,7 @@ function validCard(value: unknown): value is TranslationCard {
 export type SavedTranslationState = { items: SavedTranslation[]; error: "corrupt" | "unavailable" | null };
 export function readSavedTranslationState(): SavedTranslationState {
   let raw: string | null;
-  try { raw = localStorage.getItem(KEY); }
+  try { raw = usesAndroidDeviceStorage() ? readAndroidDeviceValue("translations") : localStorage.getItem(KEY); }
   catch { return { items: [], error: "unavailable" }; }
   try {
     if (!raw) return { items: [], error: null };
@@ -55,28 +56,47 @@ function writableTranslations() {
   if (state.error) throw new Error(state.error);
   return state.items;
 }
+
+let pendingChange = Promise.resolve();
+function changeTranslations<T>(change: () => Promise<T>): Promise<T> {
+  const operation = pendingChange.then(change);
+  pendingChange = operation.then(() => {}, () => {});
+  return operation;
+}
+
+async function persistTranslations(raw: string) {
+  if (usesAndroidDeviceStorage()) await writeAndroidDeviceValue("translations", raw);
+  else localStorage.setItem(KEY, raw);
+}
+
 /** Invoke only after the user confirms removal of all translation cards. */
 export function resetSavedTranslations() {
-  localStorage.removeItem(KEY);
+  return changeTranslations(async () => {
+    if (usesAndroidDeviceStorage()) await persistTranslations("[]");
+    else localStorage.removeItem(KEY);
+  });
 }
 
-export function saveTranslation(card: TranslationCard): SavedTranslation[] {
-  if (!validCard(card)) throw new Error("invalid");
-  const clean = { source: card.source, target: card.target, text: card.text.trim(), translation: card.translation.trim() };
-  const existing = writableTranslations();
-  const duplicate = existing.find((p) => p.source === clean.source && p.target === clean.target && p.text === clean.text && p.translation === clean.translation);
-  const remaining = existing.filter((p) => p.id !== duplicate?.id);
-  if (remaining.length >= MAX_SAVED_TRANSLATIONS) throw new Error("full");
-  const next = [{ ...clean, id: duplicate?.id || crypto.randomUUID(), savedAt: new Date().toISOString() }, ...remaining];
-  const raw = JSON.stringify(next);
-  if (new Blob([raw]).size > MAX_BYTES) throw new Error("full");
-  // Writes are explicit and atomic. Storage failures preserve the previous cards.
-  localStorage.setItem(KEY, raw);
-  return next;
+export function saveTranslation(card: TranslationCard): Promise<SavedTranslation[]> {
+  return changeTranslations(async () => {
+    if (!validCard(card)) throw new Error("invalid");
+    const clean = { source: card.source, target: card.target, text: card.text.trim(), translation: card.translation.trim() };
+    const existing = writableTranslations();
+    const duplicate = existing.find((p) => p.source === clean.source && p.target === clean.target && p.text === clean.text && p.translation === clean.translation);
+    const remaining = existing.filter((p) => p.id !== duplicate?.id);
+    if (remaining.length >= MAX_SAVED_TRANSLATIONS) throw new Error("full");
+    const next = [{ ...clean, id: duplicate?.id || crypto.randomUUID(), savedAt: new Date().toISOString() }, ...remaining];
+    const raw = JSON.stringify(next);
+    if (new Blob([raw]).size > MAX_BYTES) throw new Error("full");
+    await persistTranslations(raw);
+    return next;
+  });
 }
 
-export function deleteSavedTranslation(id: string): SavedTranslation[] {
-  const next = writableTranslations().filter((card) => card.id !== id);
-  localStorage.setItem(KEY, JSON.stringify(next));
-  return next;
+export function deleteSavedTranslation(id: string): Promise<SavedTranslation[]> {
+  return changeTranslations(async () => {
+    const next = writableTranslations().filter((card) => card.id !== id);
+    await persistTranslations(JSON.stringify(next));
+    return next;
+  });
 }

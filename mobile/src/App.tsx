@@ -1214,28 +1214,32 @@ export default function App() {
   });
 
   const completeWelcome = (destination?: "explore" | "route" | "companion", options?: { guest: boolean }) => {
-    if (destination === "route" && !hasCompletedOnboarding()) setRouteResetToken(value => value + 1);
-    completeOnboarding();
-    markReleaseSeen(releaseId);
-    setOnboardingOpen(false);
-    // An explicit in-progress account/budget recovery keeps precedence over
-    // optional setup navigation, including the early guest shortcut.
-    if (hasBudgetSignInResume() || auth.recoveryPending) { setAccountOpen(true); return; }
-    if (!ownerId && options?.guest && !auth.loading) {
-      rememberWelcomeDestination(null);
-      setWelcomeDestination(null);
-      setAccountOpen(false);
+    const resetRoute = destination === "route" && !hasCompletedOnboarding();
+    const finish = () => {
+      if (resetRoute) setRouteResetToken(value => value + 1);
+      markReleaseSeen(releaseId);
+      setOnboardingOpen(false);
+      // Account recovery retains precedence over the optional welcome destination.
+      if (hasBudgetSignInResume() || auth.recoveryPending) { setAccountOpen(true); return; }
+      if (!ownerId && options?.guest && !auth.loading) {
+        rememberWelcomeDestination(null);
+        setWelcomeDestination(null);
+        setAccountOpen(false);
+        beginWelcomeGuide(destination || "home");
+        return;
+      }
+      if (!ownerId) {
+        const next = destination || "home";
+        rememberWelcomeDestination(next);
+        setWelcomeDestination(next);
+        setAccountOpen(true);
+        return;
+      }
       beginWelcomeGuide(destination || "home");
-      return;
-    }
-    if (!ownerId) {
-      const next = destination || "home";
-      rememberWelcomeDestination(next);
-      setWelcomeDestination(next);
-      setAccountOpen(true);
-      return;
-    }
-    beginWelcomeGuide(destination || "home");
+    };
+    const persistence = completeOnboarding();
+    if (persistence) return persistence.then(finish);
+    finish();
   };
 
   const reopenGuide = () => {

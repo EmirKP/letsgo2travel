@@ -1442,6 +1442,7 @@ export const RO_MESSAGES: Record<string, string> = {
   "Sending": "Se trimite",
   "Sets accommodation, food and transport spending.": "Stabilește cheltuielile pentru cazare, mâncare și transport.",
   "Settings": "Setări",
+  "Setup could not be saved. Try again.": "Configurarea nu a putut fi salvată. Încearcă din nou.",
   "Share a Post": "Distribuie o postare",
   "Share a travel experience or ask fellow travellers a question.": "Împărtășește o experiență de călătorie sau pune o întrebare altor călători.",
   "Share experiences, find inspiration,": "Împărtășește experiențe, găsește inspirație,",

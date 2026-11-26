@@ -4,6 +4,7 @@ import { TRANSLATION_LANGUAGES, translationLanguageOptions, prepareTranslation, 
 import type { TranslationStatus } from "../lib/offlineTranslation";
 import { isIOSNative } from "../lib/capacitor";
 import { copySupportText } from "../lib/native";
+import { initializeAndroidDeviceStorage } from "../lib/androidDeviceStorage";
 import { deleteSavedTranslation, MAX_SAVED_TRANSLATIONS, readSavedTranslationState, resetSavedTranslations, saveTranslation } from "../lib/savedTranslations";
 import type { TranslationCard } from "../lib/savedTranslations";
 import { Sheet } from "./Sheet";
@@ -27,9 +28,9 @@ export function TravelTranslation({ onPhrases }: { onPhrases: () => void }) {
   const editorRef = useRef<HTMLDivElement>(null);
   const languages = translationLanguageOptions();
 
-  function save(card: TranslationCard) {
+  async function save(card: TranslationCard) {
     try {
-      setStored({ items: saveTranslation(card), error: null });
+      setStored({ items: await saveTranslation(card), error: null });
       setNotice(copy("Çeviri bu cihaza kaydedildi.", "Translation saved on this device."));
     } catch (error) {
       setStored(readSavedTranslationState());
@@ -38,14 +39,29 @@ export function TravelTranslation({ onPhrases }: { onPhrases: () => void }) {
         : copy("Çeviri kaydedilemedi. Cihaz depolamasını kontrol et; önceki kayıtların korunuyor.", "Could not save. Check device storage; your previous cards are preserved."));
     }
   }
-  function remove(id: string) {
+  async function remove(id: string) {
     try {
-      setStored({ items: deleteSavedTranslation(id), error: null });
+      setStored({ items: await deleteSavedTranslation(id), error: null });
       setPendingDelete("");
       setNotice(copy("Kaydedilen çeviri silindi.", "Saved translation deleted."));
     } catch {
       setStored(readSavedTranslationState());
       setNotice(copy("Kayıt silinemedi. Tekrar dene.", "Could not delete the card. Try again."));
+    }
+  }
+  async function reload() {
+    await initializeAndroidDeviceStorage().catch(() => {});
+    setStored(readSavedTranslationState());
+  }
+  async function reset() {
+    try {
+      await resetSavedTranslations();
+      setStored(readSavedTranslationState());
+      setResetOpen(false);
+      setPendingDelete("");
+      setNotice(copy("Çeviri kayıtları sıfırlandı.", "Translation cards reset.", "Përkthimet e ruajtura u rivendosën."));
+    } catch {
+      setNotice(copy("Kayıtlar sıfırlanamadı. Cihaz depolamasını kontrol et.", "Cards could not be reset. Check device storage.", "Kartat nuk u rivendosën. Kontrollo ruajtjen e pajisjes."));
     }
   }
   function reuseCard(card: TranslationCard) {
@@ -86,7 +102,7 @@ export function TravelTranslation({ onPhrases }: { onPhrases: () => void }) {
         {stored.error && <div className="ta-warning" role="alert"><p>{stored.error === "corrupt"
           ? copy("Bazı çeviri kayıtları okunamıyor. Okunabilen kartlar aşağıda; mevcut kayıtların üzerine yazılmadı. Yeni kayıt için veriyi kontrol et veya onaylayarak sıfırla.", "Some translation cards cannot be read. Readable cards are below; existing data has not been overwritten. Check the data or confirm a reset before saving new cards.", "Disa përkthime të ruajtura nuk lexohen. Kartat e lexueshme janë më poshtë; të dhënat nuk u mbishkruan. Kontrolloji ose konfirmo rivendosjen përpara se të ruash karta të reja.")
           : copy("Cihaz depolamasına erişilemiyor. Tekrar deneyebilirsin; kayıtların değiştirilmedi.", "Device storage is unavailable. Try again; your saved data has not been changed.", "Ruajtja në pajisje nuk është e disponueshme. Provo sërish; të dhënat nuk u ndryshuan.")}</p>
-          <button type="button" className="secondary-wide" onClick={() => setStored(readSavedTranslationState())}>{copy("Kayıtları yeniden oku", "Reload saved cards", "Ringarko kartat e ruajtura")}</button>
+          <button type="button" className="secondary-wide" onClick={() => void reload()}>{copy("Kayıtları yeniden oku", "Reload saved cards", "Ringarko kartat e ruajtura")}</button>
           {stored.error === "corrupt" && <button type="button" className="secondary-wide" onClick={() => setResetOpen(true)}>{copy("Çeviri kayıtlarını sıfırla", "Reset translation cards", "Rivendos përkthimet e ruajtura")}</button>}
         </div>}
         <p className="ta-muted">{copy("Yalnız Kaydet dediğin çeviriler bu cihazda kalır. Hesabına aktarılmaz; uygulama verilerini temizlemek kayıtları siler.", "Only translations you choose to save stay on this device. They do not sync to your account; clearing app data removes them.")}</p>
@@ -117,7 +133,7 @@ export function TravelTranslation({ onPhrases }: { onPhrases: () => void }) {
       <Sheet open={resetOpen} title={copy("Çeviri kayıtlarını sıfırla", "Reset translation cards", "Rivendos përkthimet e ruajtura")} onClose={() => setResetOpen(false)}>
         <p>{copy("Okunabilenler dahil bu cihazdaki tüm kayıtlı çeviriler silinecek. Yazdığın taslak ve indirilmiş dil paketleri korunur.", "All saved translations on this device, including readable cards, will be deleted. Your draft and downloaded language packs are kept.", "Të gjitha përkthimet e ruajtura në këtë pajisje, përfshirë kartat e lexueshme, do të fshihen. Drafti dhe paketat e gjuhëve ruhen.")}</p>
         <button type="button" className="secondary-wide" onClick={() => setResetOpen(false)}>{copy("Vazgeç", "Cancel", "Anulo")}</button>
-        <button type="button" className="primary-wide" onClick={() => { try { resetSavedTranslations(); setStored(readSavedTranslationState()); setResetOpen(false); setPendingDelete(""); setNotice(copy("Çeviri kayıtları sıfırlandı.", "Translation cards reset.", "Përkthimet e ruajtura u rivendosën.")); } catch { setNotice(copy("Kayıtlar sıfırlanamadı. Cihaz depolamasını kontrol et.", "Cards could not be reset. Check device storage.", "Kartat nuk u rivendosën. Kontrollo ruajtjen e pajisjes.")); } }}>{copy("Evet, kayıtlı çevirileri sil", "Yes, delete saved translations", "Po, fshi përkthimet e ruajtura")}</button>
+        <button type="button" className="primary-wide" onClick={() => void reset()}>{copy("Evet, kayıtlı çevirileri sil", "Yes, delete saved translations", "Po, fshi përkthimet e ruajtura")}</button>
       </Sheet>
     </section>
   );

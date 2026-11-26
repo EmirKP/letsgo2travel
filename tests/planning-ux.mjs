@@ -1876,7 +1876,7 @@ function savedLibraryStorageFixture() {
   Object.assign(events, { localStorage: storage, setTimeout });
   const environment = { window: events, CustomEvent: StorageChange };
   const outbox = load('mobile/src/lib/routeOutbox.ts', {}, environment);
-  const api = load('mobile/src/lib/storage.ts', { './id': { createId: () => 'fresh-generation' }, './accountCollections': {}, './routeOutbox': outbox, './liveActivityGeneration': {}, './guestData': {} }, environment);
+  const api = load('mobile/src/lib/storage.ts', { './id': { createId: () => 'fresh-generation' }, './accountCollections': {}, './routeOutbox': outbox, './liveActivityGeneration': {}, './guestData': {}, './androidDeviceStorage': { usesAndroidDeviceStorage: () => false } }, environment);
   const key = (kind, owner) => `l2t.mobile.${kind === 'routes' ? 'saved-routes' : 'favorite-destinations'}.v1.${owner ? `user-${owner}` : 'guest'}`;
   return { data, reads, writes, refused, events, storage, outbox, api, key };
 }

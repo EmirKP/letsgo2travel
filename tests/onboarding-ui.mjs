@@ -150,9 +150,9 @@ test('Corrupt preferences and blocked storage cannot break setup or mutate defau
 
 test('Existing onboarding completion survives the redesign and fresh installations complete under the same key',()=>{
   const store=storage();
-  const api=load('mobile/src/lib/storage.ts',{'./id':{},'./accountCollections':{},'./routeOutbox':{},'./liveActivityGeneration':{},'./guestData':{}},{window:{localStorage:store}});
+  const api=load('mobile/src/lib/storage.ts',{'./id':{},'./accountCollections':{},'./routeOutbox':{},'./liveActivityGeneration':{},'./guestData':{},'./androidDeviceStorage':{usesAndroidDeviceStorage:()=>false}},{window:{localStorage:store}});
   assert.equal(api.hasCompletedOnboarding(),false);api.completeOnboarding();assert.equal(store.getItem('l2t.mobile.onboarding.v2'),'done');assert.equal(api.hasCompletedOnboarding(),true);
-  const legacy=load('mobile/src/lib/storage.ts',{'./id':{},'./accountCollections':{},'./routeOutbox':{},'./liveActivityGeneration':{},'./guestData':{}},{window:{localStorage:storage({'l2t.mobile.onboarding.v2':'done'})}});
+  const legacy=load('mobile/src/lib/storage.ts',{'./id':{},'./accountCollections':{},'./routeOutbox':{},'./liveActivityGeneration':{},'./guestData':{},'./androidDeviceStorage':{usesAndroidDeviceStorage:()=>false}},{window:{localStorage:storage({'l2t.mobile.onboarding.v2':'done'})}});
   assert.equal(legacy.hasCompletedOnboarding(),true);
 });
 

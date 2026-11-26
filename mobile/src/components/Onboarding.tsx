@@ -24,7 +24,7 @@ const interestDetails: Record<WelcomeInterest, { artwork: WelcomeArtworkKind; en
   "Macera": { artwork: "adventure", en: "Adventure", sq: "Aventurë" },
 };
 
-export function Onboarding({ onComplete, signedIn = false, guestAllowed = true }: { onComplete: (destination?: WelcomeIntent, options?: { guest: boolean }) => void; signedIn?: boolean; guestAllowed?: boolean }) {
+export function Onboarding({ onComplete, signedIn = false, guestAllowed = true }: { onComplete: (destination?: WelcomeIntent, options?: { guest: boolean }) => void | Promise<void>; signedIn?: boolean; guestAllowed?: boolean }) {
   const { locale, setLocale, pendingLocale, failedLocale, copy } = useI18n();
   const { preference, setPreference } = useTheme();
   const [step, setStep] = useState(0);
@@ -32,6 +32,7 @@ export function Onboarding({ onComplete, signedIn = false, guestAllowed = true }
   const [passport, setPassport] = useState(readPassportPreference);
   const [passportChanged, setPassportChanged] = useState(false);
   const [passportError, setPassportError] = useState(false);
+  const [completion, setCompletion] = useState<"idle" | "pending" | "failed">("idle");
   const passportOptions = useMemo(() => {
     const names = new Intl.DisplayNames([locale], { type: "region" });
     return Object.keys(PASSPORTS).map(code => ({ code, name: names.of(code) || code })).sort((a, b) => a.name.localeCompare(b.name, locale));
@@ -89,7 +90,14 @@ export function Onboarding({ onComplete, signedIn = false, guestAllowed = true }
     }
     finished.current = true;
     saveWelcomePreferences(preferences);
-    onComplete(destination, guest ? { guest: true } : undefined);
+    const result = onComplete(destination, guest ? { guest: true } : undefined);
+    if (result) {
+      setCompletion("pending");
+      void result.catch(() => {
+        finished.current = false;
+        setCompletion("failed");
+      });
+    }
   }
   function toggleInterest(interest: WelcomeInterest) {
     setPreferences(previous => ({ ...previous, interests: previous.interests.includes(interest)
@@ -128,10 +136,11 @@ export function Onboarding({ onComplete, signedIn = false, guestAllowed = true }
       </div>
     </section>
     <footer className="welcome-footer">
-      <div className="welcome-footer-inner"><div className="welcome-footer-main">{step > 0 && <button type="button" className="welcome-back" onClick={() => setStep(Math.max(0, step - 1))} aria-label={copy("Geri", "Back", "Prapa")}><Icon name="back" size={21}/></button>}<button type="button" className="welcome-next" disabled={Boolean(pendingLocale) || (last && passportChanged && !hasPassportPreference(passport))} onClick={() => last ? finish(intent) : setStep(Math.min(4, step + 1))}>{last ? finishLabel : copy("Devam et", "Continue", "Vazhdo")}<Icon name="chevron" size={20}/></button></div>
-        {step === 2 || last ? <button type="button" className="welcome-skip" onClick={() => last ? finish(intent, true) : setStep(3)}>{last ? copy('Pasaportu sonra seç', 'Choose passport later', 'Zgjidhe pasaportën më vonë') : copy("Bu adımı geç", "Skip this step", "Kalo këtë hap")}</button> : step === 3 ? <p className="welcome-footer-note">{copy("Seçim yapmak zorunlu değil. Sonradan değiştirebilirsin.", "Choosing interests is optional. You can change them later.", "Interesat janë sipas dëshirës. Mund t'i ndryshosh më vonë.")}</p> : <p className="welcome-footer-note">{step === 0 ? copy("Dilini daha sonra ekranın üstündeki bayrak düğmesinden değiştirebilirsin.", "You can change language later using the flag button at the top.", "Gjuhën mund ta ndryshosh më vonë nga butoni me flamur lart.") : copy("Seçtiğin görünüm hemen uygulanır.", "Your chosen appearance applies immediately.", "Pamja që zgjedh zbatohet menjëherë.")}</p>}
-        {!signedIn && !last && <button type="button" className="welcome-guest" disabled={Boolean(pendingLocale) || !guestAllowed} onClick={() => finish(intent, true, true)}>{copy('Misafir olarak keşfet', 'Explore as a guest', 'Eksploro si vizitor')}<Icon name="chevron" size={17}/></button>}
-
+      <div className="welcome-footer-inner" aria-busy={completion === "pending"}>
+        {completion === "failed" && <p role="alert">{copy("Kurulum kaydedilemedi. Tekrar dene.", "Setup could not be saved. Try again.", "Konfigurimi nuk u ruajt. Provo sërish.")}</p>}
+        <div className="welcome-footer-main">{step > 0 && <button type="button" className="welcome-back" disabled={completion === "pending"} onClick={() => setStep(Math.max(0, step - 1))} aria-label={copy("Geri", "Back", "Prapa")}><Icon name="back" size={21}/></button>}<button type="button" className="welcome-next" disabled={completion === "pending" || Boolean(pendingLocale) || (last && passportChanged && !hasPassportPreference(passport))} onClick={() => last ? finish(intent) : setStep(Math.min(4, step + 1))}>{last ? finishLabel : copy("Devam et", "Continue", "Vazhdo")}<Icon name="chevron" size={20}/></button></div>
+        {step === 2 || last ? <button type="button" className="welcome-skip" disabled={completion === "pending"} onClick={() => last ? finish(intent, true) : setStep(3)}>{last ? copy('Pasaportu sonra seç', 'Choose passport later', 'Zgjidhe pasaportën më vonë') : copy("Bu adımı geç", "Skip this step", "Kalo këtë hap")}</button> : step === 3 ? <p className="welcome-footer-note">{copy("Seçim yapmak zorunlu değil. Sonradan değiştirebilirsin.", "Choosing interests is optional. You can change them later.", "Interesat janë sipas dëshirës. Mund t'i ndryshosh më vonë.")}</p> : <p className="welcome-footer-note">{step === 0 ? copy("Dilini daha sonra ekranın üstündeki bayrak düğmesinden değiştirebilirsin.", "You can change language later using the flag button at the top.", "Gjuhën mund ta ndryshosh më vonë nga butoni me flamur lart.") : copy("Seçtiğin görünüm hemen uygulanır.", "Your chosen appearance applies immediately.", "Pamja që zgjedh zbatohet menjëherë.")}</p>}
+        {!signedIn && !last && <button type="button" className="welcome-guest" disabled={completion === "pending" || Boolean(pendingLocale) || !guestAllowed} onClick={() => finish(intent, true, true)}>{copy('Misafir olarak keşfet', 'Explore as a guest', 'Eksploro si vizitor')}<Icon name="chevron" size={17}/></button>}
       </div>
     </footer>
   </div>;

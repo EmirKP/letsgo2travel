@@ -1,4 +1,5 @@
 import { createId } from "./id";
+import { readAndroidDeviceValue, usesAndroidDeviceStorage, writeAndroidDeviceValue } from "./androidDeviceStorage";
 import { collectionKey, queueCollectionChange, readCollection, type CollectionDocument } from "./accountCollections";
 import { queueRouteSave, queueRouteDelete, readRouteOutbox, routesWithOutbox } from "./routeOutbox";
 import { nextSessionGenerationValue } from "./liveActivityGeneration";
@@ -611,10 +612,15 @@ export function saveMobilePreferences(preferences: MobilePreferences) {
 }
 
 export function hasCompletedOnboarding() {
-  try { return window.localStorage.getItem(ONBOARDING_KEY) === "done"; } catch { return false; }
+  try {
+    return (usesAndroidDeviceStorage()
+      ? readAndroidDeviceValue("onboarding")
+      : window.localStorage.getItem(ONBOARDING_KEY)) === "done";
+  } catch { return false; }
 }
 
 export function completeOnboarding() {
+  if (usesAndroidDeviceStorage()) return writeAndroidDeviceValue("onboarding", "done");
   try { window.localStorage.setItem(ONBOARDING_KEY, "done"); } catch { /* Onboarding yalnız bu oturumda kapanır. */ }
 }
 
