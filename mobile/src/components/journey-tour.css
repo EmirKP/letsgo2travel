@@ -112,6 +112,12 @@
 }
 
 .jt-stage .jt-panel.jt-expanded {max-height:66%;padding-top:10px}
+/* Keep the rounded outer sheet off the WebGL map's scrolling layer. On
+   narrow Chromium views, scrolling that whole layer can blank the map. */
+.jt-stage:not([data-tour=preview])>.oj-shell~.jt-panel {overflow:hidden}
+.jt-stage>.oj-shell~.jt-panel>.jt-inner {
+  flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain
+}
 .jt-inner,.jt-feature {grid-template-columns:minmax(0,1fr)}
 .jt-feature {display:grid;gap:10px;padding-bottom:10px}
 .jt-feature h3 {font-weight:800;font-size:23px;line-height:1.17;letter-spacing:-.04em;margin:0;color:var(--mj-ink)}

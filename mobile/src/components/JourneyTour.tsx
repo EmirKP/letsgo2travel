@@ -95,7 +95,12 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
   },[day,active]);
   useEffect(()=>{if(finished)recordJourneyStamp(journey,day,map.ownerId);},[finished,journey,day,map.ownerId]);
   useEffect(()=>{if(!gps.enabled)setTalk(false);},[gps.enabled]);
-  useEffect(()=>{if(bottom.current)bottom.current.scrollTop=0;},[day,active,sheet,landmark,pin,walk?.target,preview]);
+  useEffect(()=>{
+    if(!bottom.current)return;
+    bottom.current.scrollTop=0;
+    const content=bottom.current.querySelector('.jt-inner');
+    if(content)content.scrollTop=0;
+  },[day,active,sheet,landmark,pin,walk?.target,preview]);
   useEffect(()=>{
     const bar=scroll.current;
     const tab=bar?.querySelector<HTMLElement>('[aria-pressed=true]');
