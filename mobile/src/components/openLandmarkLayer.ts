@@ -40,21 +40,40 @@ function prepare(gl:GL){
     layout(location=1) in vec4 tint;
     uniform mat4 transform;
     out vec4 shade;
+    out vec3 local;
     void main(){
       gl_Position=transform*vec4(vertex,1.0);
       // Prioritize the miniature over co-located, tile-merged roof polygons.
       // Preserve relative depth inside it without clearing MapLibre's buffer.
       gl_Position.z=mix(-gl_Position.w,gl_Position.z,0.985);
       shade=tint;
+      local=vertex;
     }`);
   shader(gl.FRAGMENT_SHADER,`#version 300 es
-    precision mediump float;
+    precision highp float;
     in vec4 shade;
+    in vec3 local;
+    uniform vec2 lighting;
     out vec4 color;
-    void main(){color=shade;}`);
+    void main(){
+      vec3 rgb=shade.rgb;
+      // Keep the original facade geometry. Warm existing recessed windows
+      // and stone floodlights without lighting roofs or the underlying tiles.
+      if(lighting.x>0.5){
+        bool pane=rgb.b>1.48*rgb.r && rgb.b<0.44 && rgb.g>rgb.r;
+        vec3 warm=rgb*vec3(1.07,0.82,0.53)+vec3(0.12,0.068,0.024);
+        vec3 roof=rgb*vec3(0.57,0.68,0.87)+vec3(0.07,0.09,0.11);
+        rgb=pane?vec3(1.0,.81,.38):(rgb.r>=rgb.b?warm:roof);
+      }
+      // Only resolve fine masonry bands where they occupy real screen pixels.
+      if(lighting.y>0. && rgb.r>rgb.b && fwidth(local.z)<1.0){
+        rgb*=1.0-0.13*lighting.y*(1.0-smoothstep(0.,.14,abs(fract(local.z*.31)-.5)));
+      }
+      color=vec4(rgb,1.0);
+    }`);
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) {gl.deleteProgram(program);return;}
-  return {program,transform:gl.getUniformLocation(program,'transform')};
+  return {program,transform:gl.getUniformLocation(program,'transform'),lighting:gl.getUniformLocation(program,'lighting')};
 }
 
 function upload(gl:GL,entry:JourneyLandmark){
@@ -74,7 +93,7 @@ type Geometry=NonNullable<ReturnType<typeof upload>>;
 
 // Models read the same camera and depth buffer as the streets. No second WebGL
 // context, animation loop or network assets. Release the previous city's buffers.
-export function landmarkLayer(map:GLMap, models:()=>JourneyLandmark[]):CustomLayerInterface {
+export function landmarkLayer(map:GLMap, models:()=>JourneyLandmark[], night:()=>boolean=()=>false):CustomLayerInterface {
   const matrix=new Float32Array(16);
   let gpu:ReturnType<typeof prepare>;
   const cache=new Map<string,Geometry>();
@@ -111,6 +130,7 @@ export function landmarkLayer(map:GLMap, models:()=>JourneyLandmark[]):CustomLay
         for(let i=0;i<12;i++)matrix[i]=m[i]*scale*(i>=4&&i<8?-1:1);
         for(let i=0;i<4;i++)matrix[12+i]=m[12+i]+origin.x*m[i]+origin.y*m[4+i];
         gl.useProgram(gpu.program);gl.uniformMatrix4fv(gpu.transform,false,matrix);
+        gl.uniform2f(gpu.lighting,night()?1:0,Math.max(0,Math.min(1,(zoom-15.25)/1.75)));
         gl.bindVertexArray(vao);gl.drawArrays(gl.TRIANGLES,0,count);gl.bindVertexArray(null);
       }
     },

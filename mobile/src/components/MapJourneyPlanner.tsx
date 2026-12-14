@@ -449,12 +449,11 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     }catch{if(current(id))setError(mode==='nearby'?copy('Konum alınamadı veya mekân servisine ulaşılamadı. Haritayı taşıyıp Bu bölgede ara ile devam edebilirsin.','Location or places are unavailable. Move the map and use Search this area.','Vendndodhja ose vendet nuk janë të disponueshme. Lëviz hartën dhe kërko në këtë zonë.'):copy('Mekân servisine ulaşılamadı. Planın korundu; tekrar deneyebilirsin.','Places service unavailable. Your plan is safe; try again.','Shërbimi i vendeve nuk është i disponueshëm. Plani u ruajt; provo përsëri.'));}
     finally{if(current(id))setBusy(false);}
   }
-  async function save(asCopy=false,startingTour=false):Promise<boolean> {
-    if(!journey||saving.current)return false;saving.current=true;setSaveBusy(true);setError('');setSaveStatus('');setCloseError('');
-    const original=journey;
-    const snapshot=asCopy?{...journey,id:`journey-${createId()}`,createdAt:new Date().toISOString()}:journey;
+  async function save(asCopy=false,startingTour=false,original=journey):Promise<boolean> {
+    if(!original||saving.current)return false;saving.current=true;setSaveBusy(true);setError('');setSaveStatus('');setCloseError('');
+    const snapshot=asCopy?{...original,id:`journey-${createId()}`,createdAt:new Date().toISOString()}:original;
     try {
-      if(onUpdateTrip && initialJourney?.id===journey.id && !asCopy){
+      if(onUpdateTrip && initialJourney?.id===original.id && !asCopy){
         await onUpdateTrip(snapshot);
         if(!asCopy){baselineRef.current=snapshot;setBaseline(snapshot);}
         if(alive.current && savedCurrent.current===original){const message=copy('Seyahatin güncellendi.','Your trip was updated.','Udhëtimi u përditësua.');setSaveStatus(message);onNotice(message);}
@@ -592,11 +591,18 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   }
   if(showTour && activeDay){
     const stops=journeyDayStops(journey,activeDay);
+    function applyPlan(candidate:MapJourney){
+      if(!journey||saving.current||candidate.id!==journey.id||!validateMapJourney(candidate))return;
+      change(candidate);
+      savedCurrent.current=candidate;
+      void save(false,true,candidate);
+    }
     const schedule=schedules.get(activeDay)!.stops;
     const minutes=schedule.length ? Math.max(...schedule.map(s=>s.endMinutes))-Math.min(...schedule.map(s=>s.startMinutes)) : 0;
     return <div className="mj-workspace" ref={workspace}>
       <JourneyLiveGuide key={journey.id} journey={journey} day={activeDay} ownerId={ownerId} tripId={tripId} beforeStart={prepareGuideStart}
         tour={{view:JourneyTour,props:{
+          tripId,accessToken,onApply:applyPlan,onUndo:undo?()=>applyPlan(undo):undefined,walkingLegs:visibleRoutes[0]?.[1].legs,
           journey,day:activeDay,map:mapProps,autoPlay:presentation==='preview',suspended:confirmClose,
           loading:routeStatus==='loading'||routeStatus==='idle',unavailable:routeStatus==='unavailable'&&!visibleRoutes.length,
           restricted:useOpenMap&&stops.some(s=>s.place.id.startsWith('apple/')),meters:walkingMeters,minutes,source:walkingSource,saving:saveBusy,saved:!dirty,

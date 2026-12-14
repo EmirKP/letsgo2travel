@@ -43,10 +43,15 @@ export interface JourneyMapLabels {
 export interface JourneyMapTour {
   mode: 'preview' | 'ready' | 'active';
   tilt: boolean;
+  cinematic?: boolean;
   progress: number;
   completedIds: string[];
   nextId?: string;
   location?: { latitude: number; longitude: number };
+  /** Degrees clockwise from true north, only for an active GPS fix. */
+  heading?: number;
+  /** Ephemeral peers in a foreground sharing session. Never route stops. */
+  friends?: Array<{ id:string; name:string; latitude:number; longitude:number }>;
   focusKey: number;
 }
 
@@ -65,6 +70,7 @@ export interface JourneyMapProps {
   activeDay?: number | null;
   selectedPlaceId?: string | null;
   onSelectPlace: (point: JourneyMapPoint, kind: 'stop' | 'discovered') => void;
+  onSelectLandmark?: (id:string) => void;
   onViewportChange?: (viewport: JourneyMapViewport) => void;
   labels: JourneyMapLabels;
 }

@@ -110,3 +110,31 @@
   .jt-panel .jt-handle {min-height:16px}
   .jt-heading,.jt-place {margin:0}
 }
+
+.jt-stage .jt-panel.jt-expanded {max-height:66%;padding-top:10px}
+.jt-inner,.jt-feature {grid-template-columns:minmax(0,1fr)}
+.jt-feature {display:grid;gap:10px;padding-bottom:10px}
+.jt-feature h3 {font-weight:800;font-size:23px;line-height:1.17;letter-spacing:-.04em;margin:0;color:var(--mj-ink)}
+.jt-feature small {font-size:13px;color:var(--mj-muted);line-height:1.4}
+.jt-feature label {display:grid;gap:5px;font-size:14px;font-weight:660}
+.jt-feature input {background:var(--mj-soft);border:1px solid var(--mj-line);border-radius:13px;padding:12px;min-width:0;font:inherit;font-size:16px;color:var(--mj-ink)}
+.jt-feature .jt-choice,.jt-inner .jt-live,.jt-inner .jt-back {
+  display:flex;gap:10px;align-items:center;min-height:48px;font-weight:710;color:var(--mj-ink);
+  text-align:left;background:var(--mj-soft);padding:10px 14px;border:0;border-radius:15px
+}
+.jt-feature .jt-choice>:last-child:not(:first-child) {margin-left:auto;color:var(--mj-blue)}
+.jt-feature .jt-choice svg,.jt-feature .jt-choice span {color:var(--mj-blue);flex-shrink:0}
+.jt-inner .jt-back {color:var(--mj-blue);background:none;padding:6px 0;justify-self:start;font-size:14px;min-height:42px}
+.jt-inner .jt-live {background:var(--mj-tint);color:var(--mj-blue);min-height:40px;font-size:14px;justify-content:center;margin-bottom:6px}
+.jt-inner .jt-deviation {color:var(--jt-navy);background:#fff0bb}
+.jt-inner .jt-browse {display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:center;font-size:13px;color:var(--mj-muted);font-weight:650;border-top:1px solid var(--mj-line)}
+.jt-browse button {width:44px;height:40px;flex-shrink:0;display:grid;place-items:center;background:none;border:0;color:var(--mj-blue)}
+.jt-monument .jt-place img {width:min(32%,120px);aspect-ratio:1;object-fit:cover;border-radius:16px}
+.jt-monument .jt-place {margin-bottom:0}
+.jt-monument p {color:var(--mj-ink);font-size:16px;line-height:1.5}
+.jt-credit {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:5px}
+.jt-credit button {border:0;background:none;font-size:12px;color:var(--mj-muted);text-decoration:underline;padding:5px}
+@media (orientation:landscape) and (max-height:540px) {
+  .jt-inner {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .jt-stage .jt-panel.jt-expanded {max-height:75%}
+}

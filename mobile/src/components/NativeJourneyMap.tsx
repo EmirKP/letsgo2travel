@@ -162,6 +162,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     let previousRoutes: JourneyMapProps['routes'], routeKey = '', sentRouteKey = '', lastProgress = -1;
     let previousDay: number | null = null, routes: NonNullable<JourneyMapProps['routes']> = [];
     let sentArea: { center: Coordinate; locale: string } | undefined;
+    let renderedLandmarks = new Set<string>();
     let viewedCenter: Coordinate | undefined, anchorKey = '';
     const listeners: Listener[] = [];
     const observed = new Set<Element>();
@@ -247,12 +248,20 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         const progress = tour?.mode === 'preview' && Number.isFinite(tour.progress) ? Math.min(1, Math.max(0, tour.progress)) : 1;
         const location = tour?.mode === 'active' && coordinate(tour.location) && Math.abs(tour.location.latitude) <= 85.051129
           ? { latitude: tour.location.latitude, longitude: tour.location.longitude } : undefined;
+        const heading = location && numeric(tour?.heading) && tour.heading >= 0 && tour.heading < 360 ? tour.heading : undefined;
+        const friends = tour?.mode === 'active' && tour.friends?.length
+          ? tour.friends.slice(0,24).filter(peer => coordinate(peer) && Math.abs(peer.latitude) <= 85.051129
+            && typeof peer.id === 'string' && !!peer.id.trim() && peer.id.length <= 128 && typeof peer.name === 'string' && !!peer.name.trim())
+            .map(({id, name, latitude, longitude}) => ({id, name: Array.from(name.trim()).slice(0,32).join(''), latitude, longitude}))
+          : undefined;
         const payload = {
           ...identity,
           center: latest.center, stops: stops.map(stop => annotated(stop, latest.labels.stop(stop.order, stop.day, stop.name || journeyMapCategory(stop.category, language.current).label))),
           discoveredPlaces: (tour ? [] : latest.discoveredPlaces ?? []).map(point => annotated(point, latest.labels.place(point.name || journeyMapCategory(point.category, language.current).label))),
           activeDay: latest.activeDay ?? null,
-          tour: tour ? { mode: tour.mode, tilt: tour.tilt, completedIds: tour.completedIds, nextId: tour.nextId, focusKey: tour.focusKey, location } : undefined,
+          tour: tour ? { mode: tour.mode, tilt: tour.tilt, completedIds: tour.completedIds, nextId: tour.nextId, focusKey: tour.focusKey, location,
+            heading, friends, cinematic: tour.mode === 'preview' && tour.cinematic && tour.tilt ? true : undefined,
+            landmarkSelection: latest.onSelectLandmark ? true : undefined } : undefined,
           theme, searchEnabled: !tour && latest.searchEnabled !== false, showSearchArea: false,
           labels: { map: latest.labels.map, zoomIn: latest.labels.zoomIn, zoomOut: latest.labels.zoomOut,
             searchArea: latest.searchAreaLabel || latest.labels.map, cluster },
@@ -282,8 +291,11 @@ export function NativeJourneyMap(props: JourneyMapProps) {
           supportsSelection = !!bridge.updateSelection && capabilities?.editorSelection === true;
         }
         nativeShown = true;
-        if (!tour) sentArea = undefined;
-        else if (refreshArea) sentArea = { center: area, locale };
+        if (!tour) { sentArea = undefined; renderedLandmarks.clear(); }
+        else if (scenery) {
+          sentArea = { center: area, locale };
+          renderedLandmarks = new Set(scenery.landmarks.filter(place => place.model).map(place => place.id));
+        }
         if (!active()) { await hide(); return; }
         lastState = key;
         lastLayout = layoutKey;
@@ -312,6 +324,10 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     const registrations = [
       addPluginListener('AppleJourneyMap', 'placeSelected', event(value => {
         const latest = current.current;
+        if (value.kind === 'landmark' && latest.tour && typeof value.id === 'string' && renderedLandmarks.has(value.id)) {
+          latest.onSelectLandmark?.(value.id);
+          return;
+        }
         if (typeof value.id !== 'string' || !['stop', 'discovered'].includes(String(value.kind))) return;
         const points = value.kind === 'stop' ? latest.stops.filter(point => latest.activeDay == null || point.day === latest.activeDay) : latest.discoveredPlaces ?? [];
         const point = points.find(point => point.id === value.id);

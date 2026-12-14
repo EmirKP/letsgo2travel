@@ -1,0 +1,155 @@
+import type { Coordinates } from '../../../lib/travel-assistant/types';
+import { distanceKm } from '../../../lib/travel-assistant/places';
+import {
+  addJourneyStop, formatJourneyTime, journeyDayStops, journeyStopNoteLocale, moveJourneyStop, removeJourneyStop,
+  MAX_JOURNEY_STOPS, scheduleJourneyDay, updateJourneyStop, type JourneyPlace, type JourneyStop, type MapJourney,
+} from './mapJourney';
+import type { DiscoveryGroup } from './mapJourneyClient';
+
+export type ChangeKind = 'rain' | 'break' | 'swap' | 'sunset';
+export type DayContext = { journey: MapJourney; day: number; completedIds: string[]; nextId?: string };
+
+export function remainingDay({ journey, day, completedIds, nextId }: DayContext) {
+  const stops = journeyDayStops(journey, day);
+  const remaining = stops.filter(stop => !completedIds.includes(stop.place.id));
+  const next = remaining.find(stop => stop.place.id === nextId) ?? remaining[0];
+  const flexible = remaining.filter(stop => !stop.fixedTime && stop.priority !== 'high');
+  return { stops, remaining, next, flexible };
+}
+
+const outdoor = new Set(['park', 'garden', 'viewpoint', 'beach', 'hiking', 'statue', 'monument', 'square', 'stadium']);
+export const rainTarget = (stop: JourneyStop) => outdoor.has(stop.place.category);
+export function discoveryGroup(kind: ChangeKind, target?: JourneyStop): DiscoveryGroup {
+  if (kind === 'break') return 'food';
+  if (kind === 'sunset') return 'nature';
+  const group = target?.place.group;
+  if (kind === 'swap' && (group === 'food' || group === 'shopping' || group === 'nature')) return group;
+  return 'culture';
+}
+
+const allowed: Record<Exclude<ChangeKind,'swap'>, string[]> = {
+  rain: ['museum', 'cafe', 'restaurant'],
+  break: ['cafe', 'restaurant'],
+  sunset: ['viewpoint', 'beach', 'park', 'garden'],
+};
+
+// Rank by straight-line distance. Never represent that distance as a walking route.
+export function rankedAlternatives(kind: ChangeKind, places: JourneyPlace[], center: Coordinates, journey: MapJourney) {
+  const ids = new Set(journey.stops.map(stop => stop.place.id));
+  const names = new Set(journey.stops.map(stop => stop.place.name.trim().toLowerCase()));
+  return places.flatMap(place => {
+    if (!place.name.trim() || ids.has(place.id) || names.has(place.name.trim().toLowerCase())) return [];
+    const rank = kind === 'swap' ? 0 : allowed[kind].indexOf(place.category);
+    const km = distanceKm(center, place);
+    if (rank < 0 || !Number.isFinite(km) || km > (kind === 'break' ? 1.5 : 3)) return [];
+    const score = km + rank * (kind === 'sunset' ? 0.85 : 0.2);
+    return [{ place, km, score }];
+  }).sort((a, b) => a.score - b.score);
+}
+
+/** Use the route's destination clock, including transitions and the international date line. */
+export function localMinute(timeZone: string, instant: number) {
+  if (!timeZone || !Number.isFinite(instant)) return null;
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(instant);
+    const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+    return { date: [values.year, values.month, values.day].join('-'), minute: Number(values.hour) * 60 + Number(values.minute) };
+  } catch { return null; }
+}
+
+// NOAA fractional-year approximation at sea level. https://gml.noaa.gov/grad/solcalc/solareqns.PDF
+export function sunsetMinute(date: string, { latitude, longitude }: Coordinates, timeZone: string) {
+  const midnight = Date.parse(date + 'T00:00:00Z');
+  if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== date) return null;
+  const year = new Date(midnight).getUTCFullYear();
+  const first = Date.UTC(year, 0, 1);
+  const g = 2 * Math.PI * (midnight - first) / (Date.UTC(year + 1, 0, 1) - first);
+  const { cos, sin, tan, acos } = Math;
+  const eq = 229.18 * (0.000075 + 0.001868 * cos(g) - 0.032077 * sin(g) - 0.014615 * cos(2*g) - 0.040849 * sin(2*g));
+  const declination = 0.006918 - 0.399912 * cos(g) + 0.070257 * sin(g) - 0.006758 * cos(2*g)
+    + 0.000907 * sin(2*g) - 0.002697 * cos(3*g) + 0.00148 * sin(3*g);
+  const radians = Math.PI / 180;
+  const lat = latitude * radians;
+  const cosine = cos(90.833 * radians) / (cos(lat) * cos(declination)) - tan(lat) * tan(declination);
+  if (!Number.isFinite(cosine) || Math.abs(cosine) > 1) return null;
+  const utc = 720 - 4 * (longitude - acos(cosine) / radians) - eq;
+  for (const shift of [0, -1, 1]) {
+    const local = localMinute(timeZone, midnight + Math.round(utc + shift * 1440) * 60_000);
+    if (local?.date === date) return local.minute;
+  }
+  return null;
+}
+
+export function sunsetSlot(context: DayContext, timeZone: string, now = Date.now()) {
+  const local = localMinute(timeZone, now);
+  if (!local) return;
+  const { journey, day } = context;
+  const date = journey.startDate
+    ? new Date(Date.parse(journey.startDate) + (day - 1) * 86400_000).toISOString().slice(0,10)
+    : local.date;
+  const sunset = sunsetMinute(date, journey.center, timeZone);
+  if (sunset === null || sunset < 20 || sunset > 1430) return;
+  const start = sunset - 20;
+  if (date < local.date || (date === local.date && local.minute >= start)) return;
+  return { date, start, sunset };
+}
+
+/** Keep every stop and any protected time. Only shorten the unvisited, flexible visits. */
+export function shorterVisits(context: DayContext, requested: number) {
+  const flexible = remainingDay(context).flexible;
+  const capacity = (stop: JourneyStop) => Math.max(0, stop.durationMinutes - 10);
+  const total = flexible.reduce((n, stop) => n + capacity(stop), 0);
+  if (!total || !Number.isSafeInteger(requested) || requested <= 0) return;
+  const saving = Math.min(total, requested);
+  let remaining = saving;
+  let available = total;
+  let preview = context.journey;
+  const changes: {name: string; before: number; after: number}[] = [];
+  for (const stop of flexible) {
+    if (!remaining) break;
+    const freed = Math.round(remaining * capacity(stop) / available);
+    available -= capacity(stop);
+    if (!freed) continue;
+    const after = stop.durationMinutes - freed;
+    preview = updateJourneyStop(preview, stop.id, { durationMinutes: after });
+    changes.push({ name: stop.place.name, before: stop.durationMinutes, after });
+    remaining -= freed;
+  }
+  return { preview, saving, total, changes };
+}
+
+export function adaptPlace(context: DayContext, kind: ChangeKind, place: JourneyPlace, targetId?: string, sunsetStart?: number) {
+  const { journey, day, completedIds } = context;
+  const { flexible, next, stops } = remainingDay(context);
+  if (journey.stops.some(s => s.place.id === place.id)) return;
+  const before = scheduleJourneyDay(journey, day);
+  const replace = kind === 'swap' || kind === 'rain';
+  const target = replace ? flexible.find(s => s.place.id === targetId) : undefined;
+  if (replace && (!target || (kind === 'rain' && !rainTarget(target)))) return;
+  if (kind !== 'swap' && !allowed[kind].includes(place.category)) return;
+  let order = target?.order ?? next?.order ?? stops.length;
+  let fixedTime: string | null = null;
+  if (kind === 'sunset') {
+    if (sunsetStart === undefined || !Number.isInteger(sunsetStart) || sunsetStart < 0 || sunsetStart > 1410) return;
+    fixedTime = formatJourneyTime(sunsetStart);
+    const later = before.stops.findIndex(timing => timing.startMinutes >= sunsetStart);
+    order = later < 0 ? stops.length : later;
+    if (stops.slice(order).some(stop => completedIds.includes(stop.place.id))) return;
+  }
+  // Give the new place its own progress identity. Carry manual notes, not AI prose about the old venue.
+  const base = target ? removeJourneyStop(journey, target.id) : journey;
+  if (base.stops.length >= MAX_JOURNEY_STOPS) return;
+  const added = addJourneyStop(base, place, day, {
+    fixedTime, durationMinutes: target?.durationMinutes ?? (kind === 'break' ? 20 : 30),
+    sourceUrl: place.sourceUrl, note: target && !journeyStopNoteLocale(journey, target) ? target.note : '',
+  });
+  const created = added.stops.find(s => s.place.id === place.id)!;
+  const preview = order === created.order ? added : moveJourneyStop(added, created.id, day, order);
+  const after = scheduleJourneyDay(preview, day);
+  if (after.stops.some(item => item.issues.some(issue =>
+    (issue === 'closed' || issue === 'reservation-conflict') &&
+    !before.stops.find(s => s.stopId === item.stopId)?.issues.includes(issue)))) return;
+  return { preview, target, order, fixedTime, duration: created.durationMinutes };
+}

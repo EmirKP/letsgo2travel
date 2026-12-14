@@ -31,15 +31,17 @@ function tileLandmarks(map:GLMap,source:string,locale:string,known:JourneyLandma
   return items;
 }
 
-// Passive labels share the stop markers' projected coordinate system. Reserve
+// Labels share the stop markers' projected coordinate system. Reserve
 // the area occupied by every number first, including stops yet to be revealed.
 export function attachLandmarks(map:GLMap,locale:string,tilt:boolean,getStops:()=>JourneyMapStop[],
-  getInsets:()=>JourneyMapProps['contentInsets'],buttons:ReadonlyMap<string,HTMLButtonElement>){
+  getInsets:()=>JourneyMapProps['contentInsets'],buttons:ReadonlyMap<string,HTMLButtonElement>,
+  onSelect?: (id:string)=>void,night:()=>boolean=()=>false){
   const overlay=document.createElement('div');
   overlay.className='oj-sights';
-  overlay.setAttribute('aria-hidden','true');
+  if(!onSelect)overlay.setAttribute('aria-hidden','true');
   map.getCanvasContainer().appendChild(overlay);
   const labels=new Map<string,HTMLSpanElement>();
+  const targets=new Map<string,HTMLButtonElement>();
   const source=map.getStyle().layers.find(l=>'source-layer' in l && l['source-layer']==='building');
   const vector=source && 'source' in source ? source.source : '';
   let anchor=map.getCenter().wrap();
@@ -47,7 +49,7 @@ export function attachLandmarks(map:GLMap,locale:string,tilt:boolean,getStops:()
   let catalog=lookup(), extras:JourneyLandmark[]=[];
   let models=catalog.filter(p=>p.model);
   const custom=tilt && (map.getProjection()?.type ?? 'mercator')==='mercator';
-  if(custom)map.addLayer(landmarkLayer(map,()=>models),'l2t-journey-edge');
+  if(custom)map.addLayer(landmarkLayer(map,()=>models,night),'l2t-journey-edge');
   function place(){
     const zoom=map.getZoom(), canvas=map.getCanvas();
     const width=canvas.clientWidth,height=canvas.clientHeight;
@@ -59,6 +61,24 @@ export function attachLandmarks(map:GLMap,locale:string,tilt:boolean,getStops:()
       return {x,y,w:24,h:24};
     });
     const shown=new Set<string>();
+    const tappable=new Set<string>();
+    function target(item:JourneyLandmark,x:number,y:number,w:number,h:number) {
+      if(!onSelect || !item.model || x<4 || y<top || x>width-4 || y>bottom)return;
+      tappable.add(item.id);
+      let button=targets.get(item.id);
+      if(!button){
+        button=document.createElement('button');
+        button.type='button';
+        button.className='oj-model-touch';
+        button.setAttribute('aria-label',item.name);
+        button.onclick=event=>{event.stopPropagation();onSelect?.(item.id);};
+        targets.set(item.id,button);
+        overlay.append(button);
+      }
+      button.style.width=Math.round(Math.max(44,w))+'px';
+      button.style.height=Math.round(Math.max(44,h))+'px';
+      button.style.transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px) translate(-50%,-50%)';
+    }
     const raised=custom && map.getPitch()>=1 && zoom>=modelZoom;
     const bounds=map.getBounds();
     const position=(point:JourneyLandmark)=>{
@@ -69,7 +89,10 @@ export function attachLandmarks(map:GLMap,locale:string,tilt:boolean,getStops:()
     const occupied:Rect[]=[];
     if(raised)for(const item of models){
       const p=position(item);
-      if(p)occupied.push({x:p.x,y:p.y-modelRadius*.5,w:modelRadius,h:modelRadius*1.16});
+      if(p){
+        occupied.push({x:p.x,y:p.y-modelRadius*.5,w:modelRadius,h:modelRadius*1.16});
+        target(item,p.x,p.y-modelRadius*.45,modelRadius*1.4,modelRadius*1.8);
+      }
     }
     // Let the number sit beside the miniature with a short leader ending on
     // the original waypoint. The map and hit-target remain independently usable.
@@ -116,17 +139,25 @@ export function attachLandmarks(map:GLMap,locale:string,tilt:boolean,getStops:()
       if(!rect)continue;
       occupied.push(rect);
       shown.add(item.id);
+      if(!raised)target(item,rect.x,rect.y,w*2,h*2);
       let label=labels.get(item.id);
       if(!label){
         label=document.createElement('span');
         label.className=major?'oj-iconic':'';
         label.textContent=item.name;
+        label.setAttribute('aria-hidden','true');
+        if(major && onSelect){
+          label.style.pointerEvents='auto';
+          label.style.cursor='pointer';
+          label.onclick=event=>{event.stopPropagation();onSelect(item.id);};
+        }
         labels.set(item.id,label);
         overlay.append(label);
       }
       label.style.transform='translate('+Math.round(rect.x)+'px,'+Math.round(rect.y)+'px) translate(-50%,-50%)';
     }
     for(const [id,label] of labels)if(!shown.has(id)){label.remove();labels.delete(id);}
+    for(const [id,button] of targets)if(!tappable.has(id)){button.remove();targets.delete(id);}
   }
   function moved(){
     const next=map.getCenter().wrap();

@@ -25,6 +25,11 @@ function localized(entry:Entry,locale:string):JourneyLandmark {
   return {id,latitude,longitude,rank,name,...(modelIds.has(id)?{model:id}:{})};
 }
 
+export function landmarkById(id:string,locale:string):JourneyLandmark|undefined {
+  const match=entries.find(entry=>entry.id===id);
+  return match && localized(match,locale);
+}
+
 // Only visual context. Never treat a monument as a selected stop, routing waypoint,
 // nearby search result, or user preference. Query when a city changes, not per frame.
 export function nearbyLandmarks(center:Coordinate,locale:string):JourneyLandmark[] {

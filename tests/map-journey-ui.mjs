@@ -111,6 +111,11 @@ function fixture(options = {}) {
     '../lib/journeyMapRequest': {usesOpenJourneyMap:()=>!!options.android},
     '../lib/journeyProgress':{resumeJourneyDay:()=>1},
     './JourneyTour':load('mobile/src/components/JourneyTour.tsx',{
+      './JourneyAdapt':{__esModule:true,default:'JourneyAdapt'},'./JourneyRecap':{__esModule:true,default:'JourneyRecap'},
+      './JourneyCompany':{JourneyCompany:'JourneyCompany'},'./JourneyLandmarkCard':{JourneyLandmarkCard:'JourneyLandmarkCard'},
+      './journeyLandmarks':{landmarkById:()=>undefined},'../lib/journeyStamps':{recordJourneyStamp(){}},
+      '../lib/useJourneyParty':{useJourneyParty:()=>({})},
+      '../lib/useTourSignals':{useTourSignals:()=>({}),useTourVoice:()=>({cancel(){},speak(){}})},
       react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'fragment'},
       './Icon':{Icon:'Icon'},'./JourneyMap':{JourneyMap:'JourneyMap'},'./JourneyPlacePhoto':{JourneyPlacePhoto:'JourneyPlacePhoto'},
       '../lib/native':{openExternal:async()=>true},'../lib/mapJourney':model,'../../../lib/travel-assistant/places':placeData,'../lib/capacitor':{isNativePlatform:()=>!!options.android},

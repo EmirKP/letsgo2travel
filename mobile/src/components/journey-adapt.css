@@ -1,0 +1,42 @@
+.jt-panel .jt-adapt {
+  min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:10px;
+  color:var(--mj-ink); padding-bottom:8px; overflow-wrap:anywhere;
+}
+.jt-adapt button,.jt-adapt select {
+  display:flex; align-items:center; justify-content:center; gap:8px; margin:0; min-width:0; min-height:44px;
+  padding:8px 12px; font-size:14px; line-height:1.32; color:var(--mj-ink); font-weight:680;
+  background:var(--mj-soft); border:1px solid var(--mj-line); border-radius:14px;
+}
+.jt-adapt .ja-title { display:flex; align-items:center; gap:9px }
+.ja-title h3 { margin:0; padding:0; font-size:20px; font-weight:780; line-height:1.22; letter-spacing:-.03em }
+.ja-title button { width:44px; flex:none; color:var(--mj-blue); border-radius:50%; background:none; border:none }
+.jt-adapt :is(p,small,.ja-target) { margin:0; font-size:13px; line-height:1.42; color:var(--mj-muted) }
+.jt-adapt small { font-size:12px }
+.jt-adapt .ja-now { display:flex; gap:7px; align-items:center; margin-top:-6px; color:var(--mj-blue); font-weight:680 }
+.jt-adapt :is(svg,b) { flex:none }
+.jt-adapt .ja-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+.ja-grid button { min-height:54px; justify-content:flex-start; text-align:left; padding:10px }
+.ja-grid button:last-child { grid-column:1/-1 }
+.ja-grid button small { margin-left:auto; color:var(--mj-blue) }
+.ja-grid button svg,.jt-adapt .ja-retry { color:var(--mj-blue) }
+.jt-adapt button.ja-best,.ja-chips button[aria-pressed="true"] {background:var(--jt-blue,#0962ed);border-color:transparent;color:white}
+.ja-grid .ja-best svg {color:white}
+.jt-adapt .ja-target { display:grid; gap:4px; font-weight:620 }
+.jt-adapt select { font-size:16px; max-width:100%; width:100%; text-overflow:ellipsis; padding-right:25px; display:block }
+.jt-adapt .ja-place {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:5px 9px;
+  border-radius:16px; padding:14px; background:var(--mj-tint)
+}
+.ja-place strong { display:block; font-weight:770; font-size:18px; line-height:1.24; margin-bottom:5px }
+.ja-place small { grid-column:1/-1 }
+.ja-place button { padding:8px; font-size:12px; color:var(--mj-blue); background:var(--mj-bg); border-color:transparent }
+.jt-adapt .ja-apply { color:var(--jt-navy,#0b2146); background:var(--jt-sun,#ffda17); min-height:50px; font-size:16px; border:0 }
+.ja-chips { display:flex; gap:6px; flex-wrap:wrap }
+.ja-chips button { flex:1; padding:6px; white-space:nowrap; font-size:13px }
+.ja-short { list-style:none; margin:0; padding:0 }
+.ja-short li { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 0; border-top:1px solid var(--mj-line); font-size:14px }
+.ja-short b { color:var(--mj-blue); font-size:13px }
+@media (max-width:360px) {
+  .jt-adapt .ja-grid button { padding-inline:8px; gap:6px; font-size:13px }
+  .jt-adapt .ja-grid svg { width:17px }
+}

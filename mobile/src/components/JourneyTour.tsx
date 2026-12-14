@@ -11,9 +11,19 @@ import type { TourGuide } from './JourneyLiveGuide';
 import { Icon } from './Icon';
 import { JourneyMap } from './JourneyMap';
 import { JourneyPlacePhoto } from './JourneyPlacePhoto';
+import JourneyAdapt from './JourneyAdapt';
+import JourneyRecap from './JourneyRecap';
+import { JourneyCompany } from './JourneyCompany';
+import { JourneyLandmarkCard } from './JourneyLandmarkCard';
+import { landmarkById } from './journeyLandmarks';
+import { useJourneyParty } from '../lib/useJourneyParty';
+import { useTourSignals,useTourVoice } from '../lib/useTourSignals';
+import { recordJourneyStamp } from '../lib/journeyStamps';
 import './journey-tour.css';
 
 type Props={
+  tripId?:string;accessToken?:string;onApply:(value:MapJourney)=>void;onUndo?:()=>void;
+  walkingLegs?:Array<{distanceMeters:number;durationSeconds:number}>;
   journey:MapJourney; day:number; guide:TourGuide; map:JourneyMapProps;
   autoPlay:boolean; suspended:boolean; loading:boolean; unavailable:boolean; restricted:boolean;
   meters:number; minutes:number; source:string; saving:boolean; saved:boolean; message:string;
@@ -28,7 +38,7 @@ function Arrow() {
   </svg>;
 }
 
-export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,unavailable,restricted,meters,minutes,source,saving,saved,message,withPhoto,onExit,onEdit,onSave,onDay,onRetry}:Props) {
+export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,unavailable,restricted,meters,minutes,source,saving,saved,message,withPhoto,onExit,onEdit,onSave,onDay,onRetry,accessToken,tripId,onApply,onUndo,walkingLegs}:Props) {
   const {locale,copy}=useI18n();
   const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
   const fmt=(n:number)=>n.toLocaleString(DATE_LOCALES[locale],{maximumFractionDigits:1});
@@ -46,7 +56,7 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
   const playback=useTourPlayback(autoPlay && stops.length>1 && !restricted,hasPath,suspended,active||unavailable||restricted);
   const preview=playback.running && !active && !unavailable && !restricted;
   const [tilt, setTilt]=useState(true);
-  const gps=useTourLocation(active && !restricted && !suspended,playback.visible,scope);
+  const gps=useTourLocation(active && !restricted && !suspended,playback.visible,scope,guide.progress?.startedAt);
   const leg=useWalkToStop(scope+':'+(next?.id??''),active?next?.place:undefined,gps.location,locale);
   const walk=leg.walk;
   const attribution=walk?.route.attribution||source;
@@ -54,15 +64,38 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
   const [pin,setPin]=useState<string>();
   const selected=stops.find(s=>s.place.id===pin);
   const place=next&&withPhoto(next.place);
-  const [shareFailure,setShareFailure]=useState(false);
+  const [sheet,setSheet]=useState<'guide'|'adapt'|'party'|'recap'>();
+  const [landmark,setLandmark]=useState<string>();
+  const site=landmark?landmarkById(landmark,locale):undefined;
+  const [talk,setTalk]=useState(false);
+  const [changed,setChanged]=useState(false);
+  const [swipeHint,setSwipeHint]=useState(true);
+  const gesture=useRef<{x:number;y:number}|null>(null);
+  const bottom=useRef<HTMLElement>(null);
+  const voice=useTourVoice(locale,!suspended&&playback.visible);
+  const party=useJourneyParty(scope,active&&!!gps.enabled&&!suspended&&playback.visible,gps.accuracy!=null&&gps.accuracy<=80?gps.location:undefined);
+  const signals=useTourSignals({scope:scope+':'+guide.progress?.startedAt,day,target:next,center:journey.center,routes:paths,
+    location:gps.location,accuracy:gps.accuracy,locale,announce:talk&&!site&&!sheet,enabled:active&&!suspended&&playback.visible,
+    speak:voice.speak,speaking:voice.speaking});
+  const outside=signals.offRoute&&!!gps.location&&!restricted;
+  const previous=next&&stops[next.order-1];
+  const previousLeg=previous&&completedIds.includes(previous.place.id)?walkingLegs?.[next!.order-1]:undefined;
+  const routeBack=t('Rotaya dön','Back to route','Kthehu te rruga','Înapoi la traseu');
+  const adaptLabel=t('Rotayı uyarla','Adjust route','Përshtat rrugën','Adaptează traseul');
+  const partyLabel=t('Birlikte yürü','Walk together','Ecni bashkë','La pas împreună');
+  const closeSheet=()=>{setSheet(undefined);setLandmark(undefined);voice.cancel();};
+  const openPin=(id?:string)=>{closeSheet();setPin(id);leg.clear();};
   const scroll=useRef<HTMLDivElement>(null);
   const drag=useRef<number|null>(null);
   const busy=saving||guide.preparing;
   const days=Array.from({length:journey.dayCount},(_,i)=>i+1);
   const visibleDay=dayLabel(day);
   useEffect(()=>{
-    setPin(undefined);setShareFailure(false);
+    setPin(undefined);setSheet(undefined);setLandmark(undefined);setTalk(false);setChanged(false);
   },[day,active]);
+  useEffect(()=>{if(finished)recordJourneyStamp(journey,day,map.ownerId);},[finished,journey,day,map.ownerId]);
+  useEffect(()=>{if(!gps.enabled)setTalk(false);},[gps.enabled]);
+  useEffect(()=>{if(bottom.current)bottom.current.scrollTop=0;},[day,active,sheet,landmark,pin,walk?.target,preview]);
   useEffect(()=>{
     const bar=scroll.current;
     const tab=bar?.querySelector<HTMLElement>('[aria-pressed=true]');
@@ -80,18 +113,32 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
   const doneLabel=t('Günü tamamladın','Day complete','Dita u mbyll','Zi încheiată');
   const returnLabel=t('Rotaya dön','Back to route','Kthehu te rruga','Înapoi la traseu');
   const canPlay=isNativePlatform()&&!playback.reduced&&hasPath&&!!playback.mapReady;
-  async function share(){
-    setShareFailure(false);
-    try{await navigator.share({title:journey.city,text:[journey.city+' · '+visibleDay,stats,...stops.map(s=>s.place.name)].join('\n')});}
-    catch(e){if(!(e instanceof Error && e.name==='AbortError'))setShareFailure(true);}
+  const currentStop=detail??next??stops[0];
+  const browse=(step:number)=>{
+    if(stops.length<2||!currentStop)return;
+    const to=stops[(stops.indexOf(currentStop)+step+stops.length)%stops.length];
+    setSwipeHint(false);openPin(active&&next?.id===to.id?undefined:to.place.id);
+  };
+  const canBrowse=!!currentStop&&stops.length>1&&!walk&&!sheet&&!site&&!preview&&!finished;
+  const openTools=()=>{setPin(undefined);leg.clear();setSheet('guide');};
+  const goToNext=()=>{setPin(undefined);leg.clear();};
+  const inPanel=!!sheet||!!site;
+  const voiceLabel=t('Sesli rehber','Audio guide','Udhërrëfyes zanor','Ghid audio');
+  function toggleSpeech(){
+    if(talk){setTalk(false);voice.cancel();return;}
+    if(!gps.enabled)gps.toggle();
+    setTalk(true);setSheet(undefined);
+    void voice.speak(t('Sesli rehber açık. Yaklaştığında durakları anlatacağım.','Audio guide on. I’ll introduce places as you approach.','Udhërrëfyesi u aktivizua. Do të flas kur të afrohesh.','Ghid activ. Îți voi prezenta locurile pe măsură ce te apropii.'));
   }
   return <div className="mj-map-stage jt-stage" data-tour={mode} inert={suspended||undefined}>
     <JourneyMap {...map} onMapReady={playback.setMapReady} routes={paths}
       labels={{...map.labels,tilesUnavailable:t('Harita açılamadı. Geziye programından devam edebilirsin.','Map unavailable. You can continue using your itinerary.','Harta nuk u hap. Vazhdo me programin tënd.','Harta nu s-a deschis. Poți continua din program.')}}
+      onSelectLandmark={id=>{if(preview)playback.skip();openPin();setLandmark(id);}}
       tour={{mode,tilt:tilt&&!playback.reduced,progress:preview?playback.progress:1,completedIds,
+        cinematic:preview&&!playback.reduced&&!suspended&&!playback.paused,heading:gps.heading,friends:party.points,
         nextId:active?next?.place.id:undefined,location:gps.location,focusKey:gps.focusKey}}
       selectedPlaceId={selected?.place.id??null}
-      onSelectPlace={point=>{if(preview)playback.skip();setPin(point.id);leg.clear();}}/>
+      onSelectPlace={point=>{if(preview)playback.skip();openPin(point.id);}}/>
     <header className="mj-topbar jt-top">
       {onExit&&<button className="jt-icon" data-autofocus aria-label={t('Haritayı kapat','Close map','Mbyll hartën','Închide harta')} disabled={busy} onClick={onExit}><Icon name="back" size={22}/></button>}
       {!preview&&<div className="jt-city" title={journey.city}>{title}</div>}
@@ -105,11 +152,11 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
         {days.map(d=><option key={d} value={d}>{dayLabel(d)} / {days.length}</option>)}
       </select></label>}
     </div>}
-    {!preview&&<div className="jt-tools">
+    {!preview&&!inPanel&&<div className="jt-tools">
       {active&&gps.location&&<button className="mj-tour-control" aria-label={t('Konumuma dön','Recenter','Në vendndodhjen time','Recentrează')} onClick={gps.recenter}><Icon name="compass" size={20}/></button>}
       {isNativePlatform()&&!playback.reduced&&playback.mapReady&&<button className="mj-tour-control" aria-pressed={tilt} aria-label={t('3D harita','3D map','Harta 3D','Hartă 3D')} onClick={()=>setTilt(v=>!v)}>{tilt?'2D':'3D'}</button>}
     </div>}
-    <section className="mj-panel jt-panel" aria-label={preview?t('Rota önizlemesi','Route preview','Pamja e rrugës','Previzualizare traseu'):title}>
+    <section ref={bottom} className={'mj-panel jt-panel'+(inPanel?' jt-expanded':'')} aria-label={preview?t('Rota önizlemesi','Route preview','Pamja e rrugës','Previzualizare traseu'):title}>
       {preview?<div className="jt-player">
         <button disabled={playback.waiting} aria-label={playback.paused?t('Devam et','Resume','Vazhdo','Continuă'):t('Duraklat','Pause','Ndalo','Pauză')} onClick={playback.pause}>
           {playback.waiting?<Icon name="route"/>:<span className={playback.paused?'jt-play':'jt-pause'}/>}
@@ -117,11 +164,46 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
         <div><strong>{journey.city}</strong><span>{playback.waiting?t('Harita hazırlanıyor…','Preparing map…','Po përgatitet harta…','Se pregătește harta…'):t('Rota önizlemesi','Route preview','Pamja e rrugës','Previzualizare traseu')}</span></div>
         <progress aria-label={visibleDay} max={1} value={playback.progress}/>
       </div>:<>
-        <button className="jt-handle" disabled={busy} aria-label={t('Programı aç','Open itinerary','Hap programin','Deschide programul')} onClick={()=>onEdit()}
+        {!inPanel&&<button className="jt-handle" disabled={busy} aria-label={t('Programı aç','Open itinerary','Hap programin','Deschide programul')} onClick={()=>onEdit()}
           onPointerDown={e=>{drag.current=e.clientY;e.currentTarget.setPointerCapture(e.pointerId);}}
           onPointerCancel={()=>{drag.current=null;}}
-          onPointerUp={e=>{if(drag.current!==null&&drag.current-e.clientY>28)onEdit();drag.current=null;}}><span/></button>
-        <div className="jt-inner">
+          onPointerUp={e=>{if(drag.current!==null&&drag.current-e.clientY>28)onEdit();drag.current=null;}}><span/></button>}
+        <div className="jt-inner"
+          onTouchStart={e=>{
+            const touch=e.touches[0];
+            gesture.current=canBrowse&&e.touches.length===1&&!(e.target as Element).closest('button,input,select,summary,details')
+              ?{x:touch.clientX,y:touch.clientY}:null;
+          }}
+          onTouchCancel={()=>{gesture.current=null;}}
+          onTouchEnd={e=>{
+            const start=gesture.current,end=e.changedTouches[0];gesture.current=null;
+            if(!canBrowse||!start||!end)return;
+            const dx=end.clientX-start.x;
+            if(Math.abs(dx)>46&&Math.abs(dx)>1.8*Math.abs(end.clientY-start.y))browse(dx>0?-1:1);
+          }}>
+        {party.active&&sheet!=='party'&&<button className="jt-live" onClick={()=>{closeSheet();setSheet('party');}}>
+          <Icon name="users" size={16}/>{party.status==='connected'?t('Konum paylaşılıyor','Sharing location','Po ndan vendndodhjen','Partajezi locația')+' · '+(party.points?.length||0)
+            :party.status==='joining'?t('Bağlanıyor…','Connecting…','Po lidhet…','Conectare…'):t('Bağlantıyı kontrol et','Check connection','Kontrollo lidhjen','Verifică conexiunea')}<Icon name="chevron" size={14}/>
+        </button>}
+        {site?<JourneyLandmarkCard key={site.id} site={site} voice={voice} onClose={closeSheet}/>:
+        sheet==='recap'?<JourneyRecap journey={journey} ownerId={map.ownerId} day={day} meters={meters} walkedMeters={gps.walkedMeters||0}
+          completedIds={completedIds} tripId={tripId} accessToken={accessToken} onClose={closeSheet}/>:
+        sheet==='party'?<JourneyCompany party={party} enabled={!!gps.enabled} located={!!gps.location&&gps.accuracy!=null&&gps.accuracy<=80} toggle={gps.toggle} onClose={closeSheet}/>:
+        sheet==='adapt'?<JourneyAdapt key={scope} journey={journey} day={day} completedIds={completedIds} nextId={next?.place.id}
+          location={gps.location} onApply={value=>{if(!busy){goToNext();onApply(value);setChanged(true);closeSheet();}}} onClose={closeSheet}/>:
+        sheet==='guide'?<div className="jt-feature">
+          <button className="jt-back" onClick={closeSheet}><Icon name="back" size={16}/>{routeBack}</button>
+          <button className="jt-choice" onClick={()=>setSheet('adapt')}><Icon name="sparkles"/>{adaptLabel}<Icon name="chevron" size={16}/></button>
+          {!restricted&&<><button className="jt-choice" aria-pressed={talk} onClick={toggleSpeech}><Icon name="book"/>{voiceLabel}<span>{talk?t('Açık','On','Aktiv','Activ'):t('Aç','Enable','Aktivizo','Activează')}</span></button>
+          <small>{t('Uygulama açıkken konumuna göre yakındaki simgeleri ve durakları anlatır.','Uses location to narrate nearby sights and stops while the app is open.','Tregon për vendet afër duke përdorur vendndodhjen kur aplikacioni është i hapur.','Prezintă obiectivele din apropiere folosind locația cât timp aplicația e deschisă.')}</small>
+          <button className="jt-choice" onClick={()=>setSheet('party')}><Icon name="users"/>{partyLabel}<Icon name="chevron" size={16}/></button></>}
+          <button className="jt-choice" onClick={()=>onEdit()}><Icon name="calendar"/>{editLabel}<Icon name="chevron" size={16}/></button>
+        </div>:<>
+        {outside&&!detail&&<button className="jt-live jt-deviation" disabled={leg.status==='loading'} onClick={()=>void leg.open(leg.status==='failed')}>
+          <Icon name="route" size={16}/>{t('Rota dışındasın · Yeni yol bul','Off route · Reroute','Jashtë rruge · Gjej rrugë','În afara traseului · Recalculează')}</button>}
+        {changed&&onUndo&&<button className="jt-live" disabled={busy} onClick={()=>{onUndo();setChanged(false);}}>
+          <Icon name="back" size={16}/>{t('Rota değişikliğini geri al','Undo route change','Zhbëj ndryshimin','Anulează modificarea')}</button>}
+        {talk&&<button className="jt-live" aria-pressed="true" onClick={toggleSpeech}><Icon name="book" size={16}/>{signals.story?.name||voiceLabel} · {t('Kapat','Turn off','Fike','Oprește')}</button>}
         {guide.failed?<><p role="alert">{t('İlerlemen okunamadı. Kayıtlarına dokunulmadı.','Could not read progress. Your records are intact.','Progresi nuk u lexua. Të dhënat u ruajtën.','Progresul nu a putut fi citit. Datele sunt intacte.')}</p><button className="jt-primary" onClick={guide.retry}>{retry}</button></>:
         detail?<><div className="jt-place"><JourneyPlacePhoto place={withPhoto(detail.place)} compact/><div><small>{visibleDay} · {detail.order+1}/{stops.length}</small><strong>{detail.place.name}</strong><span>{detail.durationMinutes} {min}</span></div></div>
           <div className="jt-row"><button onClick={()=>setPin(undefined)}>{returnLabel}</button><button onClick={()=>onEdit(detail.place.id)}>{t('Durak ayrıntısı','Stop details','Detajet e ndalesës','Detaliile opririi')}</button></div></>:
@@ -131,19 +213,21 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
           <div className="jt-row"><button onClick={leg.clear}>{returnLabel}</button><button onClick={()=>void leg.open(true)}>{t('Haritalar’da aç','Open in Maps','Hap te Hartat','Deschide în Hărți')}</button></div>
         </>:active&&next&&place?<><div className="jt-place" aria-live="polite">
           {place.imageUrl?<JourneyPlacePhoto place={place} compact/>:<span className="jt-number" aria-hidden="true">{next.order+1}</span>}
-          <div><small>{t('Sıradaki durak','Next stop','Ndalesa tjetër','Următoarea oprire')}</small>
+          <div><small>{signals.near?t('Durağa yaklaştın','Approaching stop','Je afër ndalesës','Te apropii de oprire'):t('Sıradaki durak','Next stop','Ndalesa tjetër','Următoarea oprire')}</small>
             <strong>{place.name}</strong><span>{distance!==undefined
-              ? (distance<1?Math.round(distance*1000)+' m':fmt(distance)+' km')+' · '+t('kuş uçuşu','straight line','në vijë të drejtë','în linie dreaptă')
+              ? (distance<1?Math.round(distance*1000)+' m':fmt(distance)+' km')+' · '+t('kuş uçuşu','straight line','në vijë të drejtë','în linie dreaptă')+
+                (distance>=.055?' · ≈ '+Math.ceil(distance*60/4.5)+' '+min:'')
+              :previousLeg?fmt(previousLeg.distanceMeters/1000)+' km · '+Math.ceil(previousLeg.durationSeconds/60)+' '+t('dk yürüyüş','min walk','min ecje','min pe jos')
               :next.durationMinutes+' '+min+' · '+t('ziyaret','visit','vizitë','vizită')}</span></div>
           {!restricted&&isNativePlatform()&&<button className="jt-gps" aria-pressed={gps.enabled} onClick={gps.toggle} aria-label={gps.enabled?t('Konumu kapat','Stop location','Ndalo vendndodhjen','Oprește localizarea'):t('Konumumu göster','Show my location','Shfaq vendndodhjen','Arată locația mea')}><Icon name="compass"/></button>}
         </div>
         {gps.failed&&<p role="status">{t('Konum alınamadı. Geziye devam edebilirsin.','Location unavailable. You can continue.','Vendndodhja mungon. Mund të vazhdosh.','Poziție indisponibilă. Poți continua.')}</p>}
-        {gps.enabled&&!gps.location&&<p role="status">{t('Konum aranıyor…','Locating…','Po kërkohet vendndodhja…','Se caută poziția…')}</p>}
+        {gps.enabled&&!gps.location&&!gps.failed&&<p role="status">{t('Konum aranıyor…','Locating…','Po kërkohet vendndodhja…','Se caută poziția…')}</p>}
         <button className="jt-primary" key={next.id} onClick={guide.complete}><Icon name="check"/>{t('Durağı tamamla','Complete stop','Përfundo ndalesën','Bifează oprirea')}</button>
         <div className="jt-row">
           {!restricted&&<button disabled={leg.status==='loading'} onClick={()=>void leg.open(leg.status==='failed')}><Icon name="route" size={17}/>{leg.status==='loading'?'…':leg.status==='failed'?t('Haritalar’da aç','Open in Maps','Hap te Hartat','Deschide în Hărți'):t('Yol tarifi','Directions','Udhëzime','Indicații')}</button>}
           {stops.length-completed>1&&<button onClick={guide.later}>{t('Sonraya bırak','Visit later','Lëre për më vonë','Amână')}</button>}
-          <button onClick={()=>onEdit()}>{t('Program','Itinerary','Programi','Program')}</button>
+          <button onClick={openTools}><Icon name="sparkles" size={16}/>{t('Rehber','Guide','Guidë','Ghid')}</button>
         </div></>:<>
           <div className="jt-heading"><div>
             <strong role="status">{finished?doneLabel:guide.progress?.startedAt?t('Kaldığın yerden','Pick up where you left off','Vazhdo ku e le','Continuă de unde ai rămas'):
@@ -162,11 +246,18 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
             </button>}
           <div className="jt-row">
             {!!stops.length&&<button disabled={busy} data-guide="journey-edit" onClick={()=>onEdit()}>{editLabel}</button>}
-            {finished&&typeof navigator.share==='function'&&<button onClick={()=>void share()}><Icon name="share" size={16}/>{t('Özeti paylaş','Share recap','Ndaj përmbledhjen','Distribuie rezumatul')}</button>}
+            {finished?<button onClick={()=>setSheet('recap')}><Icon name="trophy" size={16}/>{t('Gezi özeti','Trip recap','Përmbledhja','Rezumat')}</button>:
+              !!stops.length&&!restricted&&<button disabled={busy} onClick={()=>setSheet('adapt')}><Icon name="sparkles" size={16}/>{adaptLabel}</button>}
           </div>
         </>}
+        {canBrowse&&<div className="jt-browse">
+          <button onClick={()=>browse(-1)} aria-label={t('Önceki durağı göster','View previous stop','Shiko ndalesën e mëparshme','Vezi oprirea anterioară')}><Icon name="back" size={15}/></button>
+          <span>{!detail&&!active?currentStop?.place.name:swipeHint?t('Duraklara kaydır','Swipe for stops','Rrëshqit për ndalesat','Glisează între opriri'):(currentStop?.order??0)+1+' / '+stops.length}</span>
+          <button onClick={()=>browse(1)} aria-label={t('Sonraki durağı göster','View next stop','Shiko ndalesën tjetër','Vezi oprirea următoare')}><Icon name="chevron" size={15}/></button>
+        </div>}
+        </>}
         {leg.status==='failed'&&<p role="alert">{t('Yol tarifi açılamadı.','Directions unavailable.','Udhëzimet mungojnë.','Indicațiile nu sunt disponibile.')}</p>}
-        {shareFailure&&<p role="alert">{t('Özet paylaşılamadı.','Could not share.','Ndarja dështoi.','Partajarea a eșuat.')}</p>}
+        {voice.failed&&<p role="alert">{t('Bu dilde ses açılamadı.','Voice unavailable for this language.','Zëri nuk ofrohet në këtë gjuhë.','Voce indisponibilă pentru această limbă.')}</p>}
         {(message||guide.error)&&<p role="alert">{message||guide.error}</p>}
         {attribution&&<small className="jt-source">{attribution}{attribution.includes('FOSSGIS')&&!playback.mapReady&&<> · <button type="button" onClick={()=>void openExternal('https://www.openstreetmap.org/fixthemap')}>{t('Haritayı düzelt','Fix the map','Korrigjo hartën','Corectează harta')}</button></>}</small>}
         </div>

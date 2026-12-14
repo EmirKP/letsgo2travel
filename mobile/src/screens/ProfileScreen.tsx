@@ -40,6 +40,7 @@ import { useI18n } from "../lib/i18n";
 import type { SocialPlace } from "../lib/social";
 import "./reference-community-profile.css";
 import "./profile-passport-polish.css";
+import { JourneyStampCollection } from '../components/JourneyStampCollection';
 import "./profile-feature-artwork.css";
 import "./profile-community.css";
 
@@ -413,6 +414,7 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
       </div>
     </section>
 
+    <JourneyStampCollection ownerId={ownerId}/>
     <section className="profile-section" aria-labelledby="profile-community-heading">
       <div className="section-heading"><div><h2 id="profile-community-heading">{copy("Toplulukta sen", "You in the community")}</h2></div></div>
       <div className="profile-action-list">

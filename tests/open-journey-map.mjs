@@ -43,6 +43,23 @@ test('Android map filters duplicate, off-day and provider-incompatible points wh
   assert.equal(geo.openMapPins({stops,discoveredPlaces,tour:{mode:'ready'}}).places.length,0);
 });
 
+test('Walking camera seeks along actual bends, clamps progress and refuses missing or disconnected geometry',()=>{
+  const route={day:1,coordinates:[[0,0],[0,.002],[0,.002],[.002,.002]]};
+  const track=geo.walkingTrack(geo.visiblePaths([route]));
+  assert.ok(track.length>440 && track.length<450);
+  assert.deepEqual(track.point(-1),[0,0]);
+  assert.deepEqual(track.point(2),[.002,.002]);
+  const [x,y]=track.point(.5);
+  assert.ok(Math.abs(x-.002)<1e-9 && Math.abs(y)<1e-9);
+  assert.deepEqual(track.point(0),[0,0]);
+  assert.equal(geo.walkingTrack([]),undefined);
+  assert.equal(geo.walkingTrack(geo.visiblePaths([route,route])),undefined);
+  assert.equal(geo.walkingTrack([{coordinates:[[1,1],[1,1]]}]),undefined);
+  assert.equal(geo.walkingTrack([{coordinates:[[1,1],[2,2]]}]),undefined);
+  const dateline=geo.walkingTrack(geo.visiblePaths([{day:1,coordinates:[[0,179.999],[0,-179.999]]}]));
+  assert.equal(dateline.point(.5)[0],180);
+});
+
 test('Pin timing follows the length of the provider line and no path is fabricated for missing geometry',()=>{
   const stops=[stop('a',1,0),stop('b',2,1),stop('c',3,4)];
   const paths=geo.visiblePaths([route(1,[[0,0],[0,1],[0,4]]),route(2,[[0,0],[0,5]]),route(1,[[0,2],[200,3]])],1);
@@ -133,6 +150,25 @@ test('A single GPU upload is reused until removal, with no drawing in 2D or outs
   assert.equal(draws,2);
   scene.onRemove(null,gl);
   assert.equal(releases,3);
+});
+
+test('Lighting and zoom detail update on the existing mesh program without reuploading the same scene',()=>{
+  let night=false,zoom=14,uploads=0;
+  const levels=[];
+  assert.equal(landmarks.landmarkById('unknown-id','tr'),undefined);
+  const item=landmarks.landmarkById('topkapi','tr');
+  assert.match(item.name,/Topkapı/);
+  const models=[item];
+  const scene=scenery.landmarkLayer({getZoom:()=>zoom,getPitch:()=>43,getBounds:()=>({contains:()=>true})},()=>models,()=>night);
+  const gl=new Proxy({createProgram:()=>({}),createShader:()=>({}),createBuffer:()=>({}),createVertexArray:()=>({}),
+    getProgramParameter:()=>true,isProgram:()=>true,bufferData:()=>uploads++,
+    uniform2f:(_,light,detail)=>levels.push([light,detail]),
+  },{get:(target,key)=>target[key]??(()=>{})});
+  const draw=()=>scene.render(gl,{defaultProjectionData:{mainMatrix:new Float64Array(16)}});
+  draw();night=true;draw();zoom=17;draw();
+  assert.deepEqual(levels,[[0,0],[1,0],[1,1]]);
+  assert.equal(uploads,1);
+  scene.onRemove(null,gl);
 });
 
 test('Every bespoke landmark resolves to one bounded, opaque, portable mesh in all four languages',()=>{

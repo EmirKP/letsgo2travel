@@ -48,6 +48,37 @@ export function visiblePaths(routes: JourneyMapRoute[] | undefined, activeDay?: 
     });
 }
 
+// Match the provider line's Mercator progress. Store the lengths once and
+// seek in logarithmic time, even when a preview is replayed or interrupted.
+export function walkingTrack(paths: ReturnType<typeof visiblePaths>) {
+  // The Android renderer reveals a single continuous route at a time.
+  // Never connect the ends of disconnected provider fragments.
+  if (paths.length !== 1) return;
+  const points=paths[0].coordinates;
+  const ends=new Float64Array(points.length);
+  let total=0;
+  for(let i=1;i<points.length;i++){
+    const [x,y]=points[i], [a,b]=points[i-1];
+    total+=Math.hypot(x-a,mercatorY(y)-mercatorY(b));
+    ends[i]=total;
+  }
+  if(!total || !Number.isFinite(total))return;
+  const length=total*111320*Math.cos(points[0][1]*Math.PI/180);
+  if(length<15 || length>35000)return;
+  return {length, point(fraction:number):MapCoordinate{
+    const target=Math.max(0,Math.min(1,fraction))*total;
+    let lo=1,hi=points.length-1;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      if(ends[mid]<target)lo=mid+1;
+      else hi=mid;
+    }
+    const t=(target-ends[lo-1])/(ends[lo]-ends[lo-1] || 1);
+    const [a,b]=points[lo-1],[x,y]=points[lo];
+    return [a+(x-a)*t,b+(y-b)*t];
+  }};
+}
+
 export function stopProgress(stops: JourneyMapStop[], path?: MapCoordinate[]) {
   // No confirmed walking geometry: only reveal pins, never invent connecting lines.
   const fallback = stops.map((_, index) => index / Math.max(1, stops.length - 1));

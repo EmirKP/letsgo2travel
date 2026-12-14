@@ -9,7 +9,7 @@ import { applyOpenMapAppearance, openMapAppearanceStyle } from '../lib/openMapAp
 import { journeyMapCategory } from './journeyMapCategory';
 import { safeJourneyPhotoUrl } from '../../../lib/travel-assistant/places';
 import type { JourneyMapPoint, JourneyMapProps, JourneyMapStop } from './journeyMapTypes';
-import { cameraPadding, dayColor, lngLat, openMapPins, pathBounds, stopProgress, usablePoint, visiblePaths } from './openJourneyGeometry';
+import { cameraPadding, dayColor, lngLat, openMapPins, pathBounds, stopProgress, usablePoint, visiblePaths, walkingTrack } from './openJourneyGeometry';
 import { addJourneyLayers, revealRoute, setBuildings, updateRoute } from './openJourneyLayers';
 import { nearTower, towerZoom } from './openJourneyEiffel';
 import { attachLandmarks } from './openLandmarkLabels';
@@ -90,7 +90,15 @@ export function OpenJourneyMap(props: JourneyMapProps) {
   const reveals = useMemo(() => stopProgress(stops, paths.length === 1 ? paths[0].coordinates : undefined), [stops,paths]);
   const selected = [...stops, ...places].find(p => p.id === selectedPlaceId);
   const next = stops.find(p => p.id === tour?.nextId);
-  const intro = tilt && tour?.mode === 'preview' && progress < .16 && stops.length > 0;
+  const preview = tour?.mode==='preview';
+  const interactive=!!props.onSelectLandmark;
+  const track = useMemo(()=>walkingTrack(paths),[paths]);
+  const cinematicTrack = preview && tilt && tour.cinematic !== undefined && !!track;
+  const following = cinematicTrack && tour.cinematic;
+  const intro = tilt && preview && !cinematicTrack && progress < .16 && stops.length > 0;
+  const interrupted=useRef(false);
+  const night=useRef(false);
+  useLayoutEffect(()=>{night.current=theme.resolved==='dark';},[theme.resolved]);
 
   useEffect(() => {
     const container = host.current;
@@ -185,19 +193,44 @@ export function OpenJourneyMap(props: JourneyMapProps) {
 
   useEffect(() => {
     if (!map) return;
-    if (!editing) return attachLandmarks(map,locale,tilt,()=>visibleStops.current,()=>current.current.contentInsets,elements.current);
-  },[map,locale,editing,tilt]);
+    if (!editing) return attachLandmarks(map,locale,tilt,()=>visibleStops.current,()=>current.current.contentInsets,elements.current,
+      interactive ? id=>current.current.onSelectLandmark?.(id) : undefined,()=>night.current);
+  },[map,locale,editing,tilt,interactive]);
 
   useEffect(() => { if (map) updateRoute(map,paths); },[map,paths]);
   useEffect(() => { if (map) revealRoute(map,paths,progress); },[map,paths,progress]);
 
+  useEffect(()=>{
+    interrupted.current=false;
+    if(!map || !preview)return;
+    const target=map.getContainer();
+    const stop=()=>{if(!interrupted.current){interrupted.current=true;map.stop();}};
+    const events=['pointerdown','wheel','keydown'];
+    events.forEach(type=>target.addEventListener(type,stop,true));
+    return ()=>events.forEach(type=>target.removeEventListener(type,stop,true));
+  },[map,preview,activeDay]);
+
+  useEffect(()=>{
+    if(!map || !host.current || !track || !cinematicTrack || interrupted.current || selected)return;
+    if(!following){map.stop();return;}
+    const {clientWidth,clientHeight}=host.current;
+    const padding=cameraPadding(contentInsets,clientWidth,clientHeight,false);
+    const width=Math.max(160,clientWidth-padding.left-padding.right);
+    const center=track.point(progress);
+    const metersAcross=Math.min(4200,Math.max(380,track.length*.36));
+    const zoom=Math.max(12.3,Math.min(16.5,Math.log2(Math.cos(center[1]*Math.PI/180)*78271.52*width/metersAcross)));
+    // One easing identifier prevents a fresh moveend/idle/tile scan per frame.
+    map.easeTo({center,zoom,padding,pitch:45,bearing:0,duration:120,easeId:'tour-preview',easing:t=>t});
+  },[map,cinematicTrack,following,track,progress,selected?.id,contentInsets,revision]);
+
   // Long polling, a new photo, GPS fixes or a frame tick must not undo a manual pan.
-  const cameraKey = JSON.stringify([bounds, activeDay, tour?.mode, tour?.focusKey, tilt, reduce, intro,
+  const cameraKey = JSON.stringify([bounds, activeDay, tour?.mode, tour?.focusKey, tilt, reduce, intro, cinematicTrack,
     contentInsets, revision, selected?.id, selected?.longitude, selected?.latitude, next?.id]);
   const centerKey = JSON.stringify([props.center.latitude, props.center.longitude]);
   const previous = useRef<{camera:string;center:string} | null>(null);
   useEffect(() => {
     if (!map || !host.current) return;
+    if (cinematicTrack && !selected) { previous.current=null; return; }
     const width = host.current.clientWidth, height = host.current.clientHeight;
     if (!width || !height) return;
     const padding = cameraPadding(contentInsets,width,height,editing);
@@ -260,14 +293,63 @@ export function OpenJourneyMap(props: JourneyMapProps) {
   },[map,markerKey,selectedPlaceId,progress,reveals,tour?.nextId,tour?.completedIds]);
 
   const location = tour?.mode === 'active' ? tour.location : undefined;
+  const position = useRef<{marker:Marker;arrow:HTMLSpanElement;angle:number} | null>(null);
+  const showLocation=usablePoint(location);
   useEffect(() => {
-    if (!map || !usablePoint(location)) return;
+    if (!map || !showLocation) return;
     const dot = document.createElement('div');
     dot.className = 'oj-location'; dot.setAttribute('role','img');
     dot.setAttribute('aria-label',copy('Konumun','Your location','Vendndodhja jote'));
+    const arrow=document.createElement('span');
+    arrow.hidden=true;
+    dot.append(arrow);
     const marker = new Marker({element:dot}).setLngLat(lngLat(location)).addTo(map);
-    return () => { marker.remove(); };
-  },[map,location?.latitude,location?.longitude]);
+    position.current={marker,arrow,angle:0};
+    return () => { position.current=null;marker.remove(); };
+  },[map,showLocation,locale]);
+  useEffect(()=>{
+    const fix=position.current;
+    if(!map || !fix || !usablePoint(location))return;
+    fix.marker.setLngLat(lngLat(location));
+    const heading=tour?.heading;
+    if(typeof heading!=='number'||!Number.isFinite(heading)||heading<0||heading>=360){fix.arrow.hidden=true;return;}
+    const orient=()=>{
+      fix.angle+=((heading-map.getBearing()-fix.angle)%360+540)%360-180;
+      fix.arrow.style.transform='rotate('+fix.angle+'deg)';
+    };
+    orient();
+    map.on('rotate',orient);
+    fix.arrow.hidden=false;
+    return ()=>{map.off('rotate',orient);};
+  },[map,location?.latitude,location?.longitude,tour?.heading,locale]);
+
+  const peers=useRef(new Map<string,Marker>());
+  useEffect(()=>{
+    const markers=peers.current;
+    return ()=>{for(const marker of markers.values())marker.remove();markers.clear();};
+  },[map,props.ownerId]);
+  const friends=tour?.mode==='active'?tour.friends:undefined;
+  useEffect(()=>{
+    if(!map)return;
+    const live=new Set<string>();
+    for(const peer of friends?.slice(0,24)??[]){
+      if(!usablePoint(peer)||Math.abs(peer.latitude)>85.051129||typeof peer.id!=='string'||!peer.id.trim()
+        ||peer.id.length>128||typeof peer.name!=='string'||!peer.name.trim()||live.has(peer.id))continue;
+      live.add(peer.id);
+      const label=Array.from(peer.name.trim()).slice(0,32).join('');
+      let marker=peers.current.get(peer.id);
+      if(!marker){
+        const tag=document.createElement('div');
+        tag.className='oj-friend';tag.setAttribute('role','img');
+        marker=new Marker({element:tag,anchor:'bottom',offset:[0,-6]}).setLngLat(lngLat(peer)).addTo(map);
+        peers.current.set(peer.id,marker);
+      }
+      marker.setLngLat(lngLat(peer));
+      marker.getElement().textContent=label;
+      marker.getElement().setAttribute('aria-label',label);
+    }
+    for(const [id,marker] of peers.current)if(!live.has(id)){marker.remove();peers.current.delete(id);}
+  },[map,friends,props.ownerId]);
 
   return <div className={'journey-map-shell oj-shell' + (editing ? ' oj-editor' : '')} style={{
     '--oj-left':(contentInsets?.left ?? 12)+'px', '--oj-bottom':(contentInsets?.bottom ?? 12)+'px',

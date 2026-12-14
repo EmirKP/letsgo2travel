@@ -26,8 +26,12 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     private var zoomInButton: UIButton?
     private var zoomOutButton: UIButton?
     private var annotations: [JourneyMapAnnotation] = []
-    // Passive scenery never becomes itinerary stops, clusters or navigation targets.
+    // Opening a model never turns it into a stop, cluster or navigation target.
     private var landmarks: [JourneyLandmark] = []
+    private let mapTouch = JourneyMapTouch()
+    private let flight = JourneyFlight()
+    private var previewInterrupted = false
+    private var peers: [String: MKPointAnnotation] = [:]
     private var landmarkLayoutPending = false
     private var overlayDays: [ObjectIdentifier: Int] = [:]
     private var routeSpans: [ObjectIdentifier: ClosedRange<CGFloat>] = [:]
@@ -49,6 +53,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             guard let self = self else { return }
             self.observers.append(NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 self?.surface?.isHidden = true
+                self?.flight.pause()
             })
             self.observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 self?.layoutSurface()
@@ -63,6 +68,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     /// MainViewController calls this when a native sheet covers the WebView.
     func setControllerSuspended(_ value: Bool) {
         suspended = value
+        if value { flight.pause() }
         layoutSurface()
     }
 
@@ -178,8 +184,8 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         }
     }
 
-    /// A progress-only message can never replace map content or trigger a
-    /// camera change. Ignore stale frames from another day, view or account.
+    /// Frames can advance only a verified route already held by this session.
+    /// Ignore stale frames from another day, view or account.
     @objc func preview(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             let values = call.jsObjectRepresentation
@@ -222,6 +228,15 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         wrapper.backgroundColor = .systemBackground
         let nativeMap = MKMapView(frame: .zero)
         nativeMap.delegate = self
+        mapTouch.touch = { [weak self] in
+            guard let self = self, self.state?.tour?.mode == "preview" else { return }
+            self.previewInterrupted = true
+            self.flight.pause()
+        }
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tappedScenery(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = mapTouch
+        nativeMap.addGestureRecognizer(tap)
         nativeMap.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         nativeMap.mapType = .mutedStandard
         nativeMap.showsUserLocation = false
@@ -292,6 +307,11 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         }
         layoutSurface()
         progress = UIAccessibility.isReduceMotionEnabled ? 1 : next.progress
+        if previous?.tour?.mode != next.tour?.mode || previous?.activeDay != next.activeDay {
+            previewInterrupted = false
+            flight.pause()
+        }
+        if next.tour?.cinematic != true { flight.pause() }
 
         if next.landmarks != nil || (next.tour == nil && !landmarks.isEmpty) {
             map.removeAnnotations(landmarks)
@@ -324,6 +344,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         }
         let routesChanged = previous?.routesKey != next.routesKey
         if routesChanged || tourChanged || (next.tour != nil && pointsChanged) {
+            flight.reset()
             map.removeOverlays(map.overlays)
             overlayDays.removeAll()
             routeSpans.removeAll()
@@ -348,6 +369,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             reveal(progress)
         }
         updateLocation(next.tour?.location)
+        updatePeers(next.tour?.friends ?? [])
 
         let centerChanged = previous?.center.latitude != next.center.latitude || previous?.center.longitude != next.center.longitude
         let stopsChanged = previous?.fitKey != next.fitKey
@@ -414,6 +436,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         guard let map = map, let state = state, !map.bounds.isEmpty else { return }
         let motion = !UIAccessibility.isReduceMotionEnabled
         let tilt = tour.tilt && motion
+        if tour.mode == "preview" && (previewInterrupted || (tilt && tour.cinematic && flight.available)) { return }
         let stops = annotations.filter { $0.point.kind == "stop" }
         let next = stops.first { $0.point.id == tour.nextId }
         if tour.mode == "active", let location = tour.location,
@@ -477,6 +500,36 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             map.removeAnnotation(marker)
             locationMarker = nil
         }
+        orientLocation()
+    }
+
+    private func orientLocation() {
+        guard let map = map, let marker = locationMarker,
+              let dot = map.view(for: marker) as? JourneyLocationView else { return }
+        dot.orient(state?.tour?.heading, camera: map.camera.heading)
+    }
+
+    private func updatePeers(_ friends: [JourneyFriend]) {
+        guard let map = map else { return }
+        let live = Set(friends.map { $0.id })
+        for id in Array(peers.keys) where !live.contains(id) {
+            if let marker = peers.removeValue(forKey: id) { map.removeAnnotation(marker) }
+        }
+        for friend in friends {
+            if let marker = peers[friend.id] {
+                marker.coordinate = friend.location
+                if marker.title != friend.name {
+                    marker.title = friend.name
+                    (map.view(for: marker) as? JourneyPeerView)?.setName(friend.name)
+                }
+            } else {
+                let marker = MKPointAnnotation()
+                marker.coordinate = friend.location
+                marker.title = friend.name
+                peers[friend.id] = marker
+                map.addAnnotation(marker)
+            }
+        }
     }
 
     // Compute arrival times once per route. Individual Apple walking legs are
@@ -490,7 +543,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             let points = line.points()
             for index in 0..<line.pointCount {
                 if index > 0 { length += points[index].distance(to: points[index - 1]) }
-                if lines.count == 1 && stops.count > 2 { samples.append((points[index], length)) }
+                samples.append((points[index], length))
             }
             ends.append(length)
         }
@@ -502,6 +555,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             }
             return
         }
+        flight.prepare(samples)
         for (index, line) in lines.enumerated() {
             routeSpans[ObjectIdentifier(line)] = CGFloat(ends[index] / length)...CGFloat(ends[index + 1] / length)
         }
@@ -511,7 +565,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             if index == 0 { fraction = 0 }
             else if index == stops.count - 1 { fraction = 1 }
             else if stops.count == ends.count { fraction = ends[index] / length }
-            else if !samples.isEmpty {
+            else if lines.count == 1 && !samples.isEmpty {
                 let target = MKMapPoint(stop.coordinate)
                 var best = Double.infinity
                 for candidate in previous..<samples.count {
@@ -532,6 +586,10 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     private func reveal(_ value: CGFloat) {
         guard let map = map else { return }
         progress = UIAccessibility.isReduceMotionEnabled ? 1 : value
+        if state?.tour?.cinematic == true && !previewInterrupted && !suspended
+            && !UIAccessibility.isReduceMotionEnabled && surface?.isHidden == false {
+            flight.follow(map, fraction: min(1, Double(progress) / 0.94))
+        }
         for case let line as MKPolyline in map.overlays {
             guard let renderer = map.renderer(for: line) as? MKPolylineRenderer else { continue }
             let end = strokeEnd(line)
@@ -578,6 +636,8 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     }
 
     private func removeSurface() {
+        flight.reset()
+        peers.removeAll()
         photos?.cancelAll()
         photos = nil
         map?.delegate = nil
@@ -644,6 +704,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     @objc private func zoomOutTapped() { zoom(by: 2) }
     private func zoom(by factor: Double) {
         guard let map = map else { return }
+        mapTouch.touch?()
         var region = map.region
         region.span.latitudeDelta = min(170, max(0.0005, region.span.latitudeDelta * factor))
         region.span.longitudeDelta = min(360, max(0.0005, region.span.longitudeDelta * factor))
@@ -658,7 +719,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     }
 
     public func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
-        if mapView === map { requestLandmarkLayout() }
+        if mapView === map { orientLocation(); requestLandmarkLayout() }
     }
 
     public func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
@@ -704,7 +765,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         guard let map = map, let tour = state?.tour, !map.bounds.isEmpty, map.visibleMapRect.width > 0 else { return }
         let zoom = log2(MKMapRect.world.width * Double(map.bounds.width) / (map.visibleMapRect.width * 256))
         let tilted = tour.tilt && !UIAccessibility.isReduceMotionEnabled
-        let side = CGFloat(min(112, max(36, 42 * pow(2, (zoom - 13) / 3))))
+        let side = CGFloat(min(166, max(36, 42 * pow(2, (zoom - 13) / 3))))
         let visible = map.bounds.inset(by: UIEdgeInsets(top: 8, left: 0, bottom: 28, right: 0))
         let pins = annotations.map { marker -> CGRect in
             // Reserve even the next pins that have not appeared during reveal yet.
@@ -712,6 +773,10 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             return CGRect(x: center.x - 23, y: center.y - 23, width: 46, height: 46)
         }
         var reserved = pins + (surface?.controlBounds ?? [])
+        for marker in peers.values {
+            let point = map.convert(marker.coordinate, toPointTo: map)
+            reserved.append(CGRect(x: point.x - 43, y: point.y - 33, width: 86, height: 34))
+        }
         if let location = tour.location {
             let fix = map.convert(location, toPointTo: map)
             reserved.append(CGRect(x: fix.x - 14, y: fix.y - 14, width: 28, height: 28))
@@ -731,7 +796,8 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
                 frame = box
                 reserved.append(box)
                 modelCount += 1
-                view.showModel(mesh, frame: box.offsetBy(dx: -anchor.x, dy: -anchor.y), camera: map.camera)
+                view.showModel(mesh, frame: box.offsetBy(dx: -anchor.x, dy: -anchor.y), camera: map.camera,
+                               night: state?.dark == true, detailed: zoom > 16.25)
             }
             if frame == nil { view.hideModel() }
             names.append((view, anchor, frame))
@@ -753,8 +819,26 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         }
     }
 
+    private func activateScenery(_ item: JourneyLandmark) -> Bool {
+        guard let state = state, state.tour?.landmarkSelection == true, item.mesh != nil,
+              surface?.isHidden == false, landmarks.contains(where: { $0 === item }) else { return false }
+        notifyListeners("placeSelected", data: ["sessionId": state.sessionId, "id": item.id, "kind": "landmark"])
+        return true
+    }
+
+    @objc private func tappedScenery(_ tap: UITapGestureRecognizer) {
+        guard let map = map, tap.view === map, state?.tour?.landmarkSelection == true else { return }
+        let point = tap.location(in: map)
+        for item in landmarks where item.mesh != nil {
+            guard let view = map.view(for: item) as? JourneyLandmarkView,
+                  view.containsScene(view.convert(point, from: map)) else { continue }
+            if activateScenery(item) { return }
+        }
+    }
+
     private func reportViewport() {
         guard let map = map, let state = state, !state.layout.dragging, surface?.isHidden == false else { return }
+        if state.tour?.cinematic == true && flight.available && !previewInterrupted && progress < 1 { return }
         let rect = map.visibleMapRect
         let northWest = MKMapPoint(x: rect.minX, y: rect.minY).coordinate
         let southEast = MKMapPoint(x: rect.maxX, y: rect.maxY).coordinate
@@ -779,22 +863,25 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     public func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
         guard mapView === map else { return nil }
         if let landmark = annotation as? JourneyLandmark {
-            return JourneyLandmarkView(landmark)
+            let view = JourneyLandmarkView(landmark)
+            if landmark.mesh != nil && state?.tour?.landmarkSelection == true {
+                view.accessibilityTraits = .button
+                view.activate = { [weak self, weak landmark] in
+                    guard let item = landmark else { return false }
+                    return self?.activateScenery(item) ?? false
+                }
+            }
+            return view
         }
         if let marker = locationMarker, annotation === marker {
-            let dot = MKAnnotationView(annotation: marker, reuseIdentifier: nil)
-            dot.bounds = CGRect(x: 0, y: 0, width: 19, height: 19)
-            dot.backgroundColor = .systemBlue
-            dot.layer.cornerRadius = 9.5
-            dot.layer.borderWidth = 3
-            dot.layer.borderColor = UIColor.white.cgColor
-            dot.layer.shadowColor = UIColor.systemBlue.cgColor
-            dot.layer.shadowRadius = 8
-            dot.layer.shadowOpacity = 0.7
-            dot.layer.shadowOffset = .zero
-            dot.displayPriority = .required
-            dot.isEnabled = false
+            let dot = JourneyLocationView(annotation: marker, reuseIdentifier: nil)
+            dot.orient(state?.tour?.heading, camera: mapView.camera.heading)
             return dot
+        }
+        if let peer = annotation as? MKPointAnnotation, peers.values.contains(where: { $0 === peer }) {
+            let view = JourneyPeerView(annotation: peer, reuseIdentifier: nil)
+            view.setName(peer.title ?? "")
+            return view
         }
         if let cluster = annotation as? MKClusterAnnotation {
             let view = mapView.dequeueReusableAnnotationView(withIdentifier: MKMapViewDefaultClusterAnnotationViewReuseIdentifier, for: cluster) as! MKMarkerAnnotationView
@@ -879,10 +966,11 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
 
 /// Optional, bounded, session-local geometry. Bad scenery never invalidates a route.
 private final class JourneyLandmark: NSObject, MKAnnotation {
-    let name: String, rank: Int, mesh: Data?
+    let id: String, name: String, rank: Int, mesh: Data?
     @objc dynamic var coordinate: CLLocationCoordinate2D
 
-    init(name: String, rank: Int, coordinate: CLLocationCoordinate2D, mesh: Data?) {
+    init(id: String, name: String, rank: Int, coordinate: CLLocationCoordinate2D, mesh: Data?) {
+        self.id = id
         self.name = name
         self.rank = rank
         self.coordinate = coordinate
@@ -914,7 +1002,7 @@ private final class JourneyLandmark: NSObject, MKAnnotation {
                     mesh = decoded
                 }
             }
-            result.append(JourneyLandmark(name: name, rank: rank, coordinate: coordinate, mesh: mesh))
+            result.append(JourneyLandmark(id: id, name: name, rank: rank, coordinate: coordinate, mesh: mesh))
         }
         return result.sorted {
             if ($0.mesh != nil) != ($1.mesh != nil) { return $0.mesh != nil }
@@ -933,6 +1021,11 @@ private final class JourneyLandmarkView: MKAnnotationView {
     private var imageAngle: LandmarkAngle?
     private var requestedAngle: LandmarkAngle?
     private var renderingImage = false
+    var activate: (() -> Bool)?
+    override func accessibilityActivate() -> Bool { activate?() ?? false }
+    func containsScene(_ point: CGPoint) -> Bool {
+        (!graphic.isHidden && graphic.frame.contains(point)) || (!name.isHidden && name.frame.contains(point))
+    }
 
     init(_ landmark: JourneyLandmark) {
         super.init(annotation: landmark, reuseIdentifier: nil)
@@ -966,7 +1059,7 @@ private final class JourneyLandmarkView: MKAnnotationView {
     }
     required init?(coder: NSCoder) { return nil }
 
-    func hideScenery() { hideName(); hideModel() }
+    func hideScenery() { hideModel(); hideName() }
     func hideName() { name.isHidden = true; isAccessibilityElement = !graphic.isHidden }
     func hideModel() { graphic.isHidden = true; requestedAngle = nil }
     func showName(frame: CGRect) {
@@ -974,10 +1067,10 @@ private final class JourneyLandmarkView: MKAnnotationView {
         name.isHidden = false
         isAccessibilityElement = true
     }
-    func showModel(_ mesh: Data, frame: CGRect, camera: MKMapCamera) {
+    func showModel(_ mesh: Data, frame: CGRect, camera: MKMapCamera, night: Bool, detailed: Bool) {
         graphic.frame = frame.offsetBy(dx: 1, dy: 1)
         graphic.isHidden = false
-        requestedAngle = LandmarkAngle(camera)
+        requestedAngle = LandmarkAngle(camera, night: night, detailed: detailed)
         renderIfNeeded(mesh)
     }
     private func renderIfNeeded(_ mesh: Data) {
@@ -1002,8 +1095,11 @@ private final class JourneyLandmarkView: MKAnnotationView {
 /// sides. No extra map renderer, render loop or GPU surface per annotation.
 private struct LandmarkAngle: Equatable {
     let heading: Float, pitch: Float
+    let night: Bool, detailed: Bool
 
-    init(_ camera: MKMapCamera) {
+    init(_ camera: MKMapCamera, night: Bool, detailed: Bool) {
+        self.night = night
+        self.detailed = detailed
         // Avoid rebuilding identical images for sub-pixel camera changes.
         heading = Float((camera.heading / 3).rounded() * 3) * .pi / 180
         pitch = Float((camera.pitch / 3).rounded() * 3) * .pi / 180
@@ -1031,7 +1127,7 @@ private struct LandmarkAngle: Equatable {
         }
         let extent = max(right - left, bottom - top)
         guard extent > 0.001, extent.isFinite else { return nil }
-        let size = 256
+        let size = detailed ? 448 : 256
         let scale = Float(size - 4) / extent
         for i in points.indices {
             points[i].x = (points[i].x - (left + right) / 2) * scale + Float(size) / 2
@@ -1048,7 +1144,7 @@ private struct LandmarkAngle: Equatable {
             let x0 = max(0, Int(min(a.x, b.x, c.x))), x1 = min(size - 1, Int(max(a.x, b.x, c.x)))
             let y0 = max(0, Int(min(a.y, b.y, c.y))), y1 = min(size - 1, Int(max(a.y, b.y, c.y)))
             guard x0 <= x1, y0 <= y1 else { continue }
-            let color = words[i * 4 + 3] | 0xff000000
+            let color = illuminate(words[i * 4 + 3]) | 0xff000000
             for y in y0...y1 {
                 let dy = Float(y) + 0.5 - a.y
                 for x in x0...x1 {
@@ -1071,6 +1167,19 @@ private struct LandmarkAngle: Equatable {
         return CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size * 4,
                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format,
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    // Match the MapLibre material palette. Tilted surfaces retain the model's
+    // precomputed shading while existing window recesses glow amber.
+    private func illuminate(_ color: UInt32) -> UInt32 {
+        guard night else { return color }
+        let r = Float(color & 255), g = Float((color >> 8) & 255), b = Float((color >> 16) & 255)
+        if b > 1.48 * r && b < 112 && g > r { return 0x61cfff }
+        let warm = r >= b
+        let red = UInt32(min(255, warm ? r * 1.07 + 31 : r * 0.57 + 18))
+        let green = UInt32(min(255, warm ? g * 0.82 + 17 : g * 0.68 + 23))
+        let blue = UInt32(min(255, warm ? b * 0.53 + 6 : b * 0.87 + 28))
+        return red | (green << 8) | (blue << 16)
     }
 }
 
@@ -1193,6 +1302,158 @@ private final class JourneyPhotoAnnotationView: MKAnnotationView {
         isHidden = false
         boundURL = nil; photo.image = nil; symbol.isHidden = false; number.isHidden = true
         categoryBadge.isHidden = true; placeLabel.isHidden = true; placeLabel.text = nil
+    }
+}
+
+// Observe touches without claiming MapKit's pan, tap or accessibility gestures.
+private final class JourneyMapTouch: NSObject, UIGestureRecognizerDelegate {
+    var touch: (() -> Void)?
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        self.touch?()
+        return true
+    }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+}
+
+// Reuse measured MapKit legs. Only interpolate while a preview target is
+// pending, so pausing playback, touching the map or hiding it stops frame work.
+private final class JourneyFlight: NSObject {
+    private var samples: [(point: MKMapPoint, distance: Double)] = []
+    private weak var map: MKMapView?
+    private var link: CADisplayLink?
+    private var target = 0.0
+    private var shown: Double?
+    var available: Bool { !samples.isEmpty }
+
+    func prepare(_ points: [(point: MKMapPoint, distance: Double)]) {
+        reset()
+        guard let length = points.last?.distance, (15...35000).contains(length),
+              (2...20000).contains(points.count) else { return }
+        for i in 1..<points.count where points[i].distance == points[i - 1].distance {
+            if points[i].point.distance(to: points[i - 1].point) > 100 { return }
+        }
+        samples = points
+    }
+    func reset() {
+        pause()
+        map = nil
+        samples.removeAll()
+        shown = nil
+    }
+    func pause() {
+        link?.invalidate()
+        link = nil
+    }
+    func follow(_ map: MKMapView, fraction: Double) {
+        guard available else { return }
+        self.map = map
+        target = fraction
+        guard let current = shown, fraction >= current else {
+            pause()
+            draw(map, fraction)
+            return
+        }
+        guard fraction != current, link == nil else { return }
+        let frames = CADisplayLink(target: self, selector: #selector(step(_:)))
+        frames.preferredFramesPerSecond = 30
+        frames.add(to: .main, forMode: .common)
+        link = frames
+    }
+    @objc private func step(_ frame: CADisplayLink) {
+        guard let map = map, map.window != nil, let current = shown,
+              !UIAccessibility.isReduceMotionEnabled else { pause(); return }
+        let remaining = target - current
+        let finished = abs(remaining) < 0.00015
+        draw(map, finished ? target : current + remaining * 0.38)
+        if finished { pause() }
+    }
+    private func draw(_ map: MKMapView, _ fraction: Double) {
+        guard let length = samples.last?.distance else { return }
+        shown = fraction
+        let meters = fraction * length
+        var low = 0, high = samples.count - 1
+        while high - low > 1 {
+            let mid = (high + low) / 2
+            if samples[mid].distance < meters { low = mid } else { high = mid }
+        }
+        let a = samples[low], b = samples[high]
+        let t = (meters - a.distance) / max(0.001, b.distance - a.distance)
+        let from = a.point.coordinate, to = b.point.coordinate
+        let lng = from.longitude + normalizedLongitude(to.longitude - from.longitude) * t
+        let center = CLLocationCoordinate2D(latitude: from.latitude + (to.latitude - from.latitude) * t,
+                                            longitude: normalizedLongitude(lng))
+        let distance = max(480, min(5200, length * 0.48))
+        map.setCamera(MKMapCamera(lookingAtCenter: center, fromDistance: distance,
+                                  pitch: 44, heading: 0), animated: false)
+    }
+}
+
+private final class JourneyPeerView: MKAnnotationView {
+    private let label = UILabel()
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        isEnabled = false
+        isAccessibilityElement = true
+        displayPriority = .defaultHigh
+        centerOffset = CGPoint(x: 0, y: -14)
+        backgroundColor = .systemIndigo
+        layer.cornerRadius = 13
+        layer.borderColor = UIColor.white.cgColor
+        layer.borderWidth = 2
+        label.font = .boldSystemFont(ofSize: 12)
+        label.textColor = .white
+        label.textAlignment = .center
+        addSubview(label)
+    }
+    required init?(coder: NSCoder) { return nil }
+    func setName(_ text: String) {
+        accessibilityLabel = text
+        label.text = text
+        bounds = CGRect(x: 0, y: 0, width: min(104, max(32, label.intrinsicContentSize.width + 16)), height: 26)
+        label.frame = bounds.insetBy(dx: 8, dy: 0)
+    }
+}
+
+private final class JourneyLocationView: MKAnnotationView {
+    private let arrow = CAShapeLayer()
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        bounds = CGRect(x: 0, y: 0, width: 46, height: 46)
+        displayPriority = .required
+        isEnabled = false
+        layer.shadowColor = UIColor.systemBlue.cgColor
+        layer.shadowRadius = 6
+        layer.shadowOpacity = 0.6
+        layer.shadowOffset = .zero
+        let tip = UIBezierPath()
+        tip.move(to: CGPoint(x: 23, y: 1))
+        tip.addLine(to: CGPoint(x: 32, y: 16))
+        tip.addLine(to: CGPoint(x: 14, y: 16))
+        tip.close()
+        arrow.frame = bounds
+        arrow.path = tip.cgPath
+        arrow.lineJoin = .round
+        arrow.lineWidth = 2
+        arrow.fillColor = UIColor.systemBlue.cgColor
+        arrow.strokeColor = UIColor.white.cgColor
+        layer.addSublayer(arrow)
+        let dot = UIView(frame: bounds.insetBy(dx: 13, dy: 13))
+        dot.backgroundColor = .systemBlue
+        dot.layer.cornerRadius = 10
+        dot.layer.borderWidth = 3
+        dot.layer.borderColor = UIColor.white.cgColor
+        addSubview(dot)
+    }
+    required init?(coder: NSCoder) { return nil }
+    func orient(_ heading: Double?, camera: Double) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        arrow.isHidden = heading == nil
+        if let heading = heading {
+            arrow.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(heading - camera) * .pi / 180))
+        }
+        CATransaction.commit()
     }
 }
 
@@ -1368,8 +1629,20 @@ private struct JourneyMapRoute {
     }
     var key: String { "\(id)|\(day)|" + coordinates.map { "\($0.latitude),\($0.longitude)" }.joined(separator: ";") }
 }
+private struct JourneyFriend {
+    let id: String, name: String, location: CLLocationCoordinate2D
+    init?(_ row: [String: Any]) {
+        guard let id = mapText(row["id"], limit: 128), let name = mapText(row["name"], limit: 32),
+              let point = mapCoordinate(row) else { return nil }
+        self.id = id
+        self.name = name
+        self.location = point
+    }
+}
 private struct JourneyTour {
     let mode: String, tilt: Bool, completedIds: Set<String>, nextId: String?
+    let cinematic: Bool, landmarkSelection: Bool
+    let heading: Double?, friends: [JourneyFriend]
     let location: CLLocationCoordinate2D?
     let focusKey: Int
 
@@ -1381,6 +1654,8 @@ private struct JourneyTour {
               let focus = mapInteger(object["focusKey"], minimum: 0, maximum: 9007199254740991) else { return nil }
         self.mode = mode
         self.tilt = tilt.boolValue
+        cinematic = mode == "preview" && tilt.boolValue && object["cinematic"] as? Bool == true
+        landmarkSelection = object["landmarkSelection"] as? Bool == true
         self.completedIds = Set(ids)
         self.focusKey = focus
         if let id = object["nextId"], !(id is NSNull) {
@@ -1391,6 +1666,12 @@ private struct JourneyTour {
             guard mode == "active", let parsed = mapCoordinate(fix as? [String: Any]) else { return nil }
             location = parsed
         } else { location = nil }
+        if location != nil, let value = mapNumber(object["heading"]), value >= 0, value < 360 {
+            heading = value
+        } else { heading = nil }
+        if mode == "active", let rows = object["friends"] as? [[String: Any]], rows.count <= 24 {
+            friends = rows.compactMap { JourneyFriend($0) }
+        } else { friends = [] }
     }
 }
 

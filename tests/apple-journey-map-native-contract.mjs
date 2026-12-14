@@ -203,6 +203,29 @@ test('Tour scenery uses native cultural POIs plus bounded passive geometry, inde
   assert.doesNotMatch(view, /notifyListeners|URLSession|CADisplayLink/);
 });
 
+test('MapKit flight follows retained provider samples and yields to motion preferences, gestures and suspension', () => {
+  const presenter=native.split('private func reveal(')[1].split('private func layoutSurface')[0];
+  assert.match(presenter,/cinematic == true && !previewInterrupted && !suspended/);
+  assert.match(presenter,/!UIAccessibility.isReduceMotionEnabled[\s\S]+flight.follow\(map/);
+  assert.match(native,/previewInterrupted = true\s+self.flight.pause\(\)/);
+  assert.match(native,/flight.prepare\(samples\)/);
+  const camera=native.split('private final class JourneyFlight:')[1].split('private final class JourneyPeerView:')[0];
+  assert.match(camera,/link\?\.invalidate\(\)/);
+  assert.match(camera,/while high - low > 1/);
+  assert.doesNotMatch(camera,/notifyListeners|MKDirections|addOverlay|addAnnotation/);
+});
+
+test('MapKit landmark selection is session-scoped and friends and GPS headings are transient',()=>{
+  assert.match(native,/state.tour\?\.landmarkSelection == true, item.mesh != nil/);
+  assert.match(native,/\["sessionId": state.sessionId, "id": item.id, "kind": "landmark"\]/);
+  assert.match(native,/updatePeers\(next.tour\?\.friends \?\? \[\]\)/);
+  assert.match(native,/mode == "active", let rows = object\["friends"\].+rows.count <= 24/);
+  assert.match(native,/arrow.isHidden = heading == nil/);
+  assert.match(native,/CGFloat\(heading - camera\)/);
+  assert.match(native,/let size = detailed \? 448 : 256/);
+  assert.match(native,/guard night else \{ return color \}/);
+});
+
 test('Native lifecycle hides the map behind system screens and tears down delegates/content on navigation', () => {
   assert.match(controller, /viewWillDisappear[\s\S]*journeyMap\.setControllerSuspended\(true\)/);
   assert.match(controller, /viewDidAppear[\s\S]*journeyMap\.setControllerSuspended\(false\)/);

@@ -46,6 +46,7 @@ function profileHarness({remote,local=[],verificationRows=[],verificationFailure
  const react=Object.fromEntries(['useState','useRef','useMemo','useCallback','useEffect'].map(name=>[name,(...args)=>h.react[name](...args)]));
  let props={user:{id:'a',email:'a@example.invalid',user_metadata:{full_name:'User A'}},ownerId:'a',accessToken:'token-a',isAdmin:false,onOpenAccount(){},onNavigate(){},onOpenRelease(){},onOpenOnboarding(){},onNotice:v=>notices.push(v)};
  const source=load('mobile/src/screens/ProfileScreen.tsx',{
+  '../components/JourneyStampCollection':{JourneyStampCollection:'JourneyStampCollection'},
   react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'fragment'},
   '../components/TravelToolArtwork':{TravelToolArtwork:'TravelToolArtwork'},
   '../components/NotificationPreferences':{NotificationPreferences:'NotificationPreferences'},

@@ -258,6 +258,34 @@ test('Tour preview reveals cached native geometry with scoped, coalesced frames 
   app.unmount(); await h.flush(); assert.equal(h.state, null);
 });
 
+test('Model taps require the visible session and actual mesh, live friends and heading end with active mode',async()=>{
+  const h=fixture({scenery:()=>({landmarks:[{id:'topkapi',model:'topkapi'},{id:'label'}],landmarkModels:{topkapi:'packed'}})});
+  const selected=[];
+  const position={latitude:41.0116,longitude:28.9834};
+  const friend={id:'member-1',name:'Deniz',...position};
+  const tour={mode:'preview',tilt:true,progress:0,completedIds:[],focusKey:0,cinematic:true,
+    location:position,heading:358,friends:[{...friend,privateField:'filtered'}, {...friend,latitude:200}]};
+  const app=h.mount({tour,onSelectLandmark:id=>selected.push(id)});
+  await h.flush();
+  assert.equal(h.state.tour.cinematic,true);
+  assert.equal(h.state.tour.landmarkSelection,true);
+  assert.equal(h.state.tour.friends,undefined);
+  assert.equal(h.state.tour.heading,undefined);
+  const tap=(id,sessionId=h.state.sessionId)=>h.emit('placeSelected',{sessionId,id,kind:'landmark'});
+  tap('topkapi','stale');tap('remote');tap('label');tap('topkapi');
+  assert.deepEqual(selected,['topkapi']);
+  app.render({tour:{...tour,mode:'active'}});await h.flush();
+  assert.deepEqual(h.state.tour.friends,[friend]);
+  assert.equal(h.state.tour.heading,358);
+  assert.equal(h.state.tour.cinematic,undefined);
+  app.render({tour:{...tour,mode:'active',friends:[],heading:360}});await h.flush();
+  assert.equal(h.state.tour.friends,undefined);
+  assert.equal(h.state.tour.heading,undefined);
+  app.render({tour:undefined});await h.flush();tap('topkapi');
+  assert.deepEqual(selected,['topkapi']);
+  app.unmount();await h.flush();
+});
+
 test('Tour sends nearby scenery once per area and locale without promoting landmarks to stops', async () => {
   const origins = [];
   const options = {

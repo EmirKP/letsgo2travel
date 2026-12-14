@@ -29,3 +29,9 @@ SELECT ?site ?coord ?label WHERE {
 ```
 
 Wikidata WKT points list longitude before latitude. Write one JSON object per line. Run `node scripts/landmarks/check.mjs` at the repository root to check each coordinate, source ID, country code, label, and the key Istanbul anchors. The check is fully offline.
+
+## Guided walks
+
+The featured models use `mobile/src/data/journeyGuides.json` for Wikidata IDs, article titles, suggested visit durations and Commons images. The 25, 45 and 90 minute stays are editorial estimates. Each record includes the Commons file page, creator, licence and licence link. Opening a model requests a 500 px thumbnail from Wikimedia without a referrer. The bundled guide text remains usable if the thumbnail fails. Original short descriptions and their sources are in `mobile/src/lib/landmarkStories.ts`.
+
+The optional walking group uses a separate one-hour invitation. It carries a random 128-bit secret. The relay sees a hashed topic and AES-GCM encrypted messages. Members with the code can read the selected alias and the latest position rounded to four decimal places. The app sends updates only during foreground sharing and drops markers after 22 seconds without a fresh update. No group or GPS trail is saved to the trip. Closing the tour or hiding the app stops transmission. An invitation remains valid until its expiry even if the creator stops transmitting.

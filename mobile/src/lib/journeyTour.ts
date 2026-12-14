@@ -5,6 +5,7 @@ import { getMapDirections, type MapDirections } from './travelMapClient';
 import { isNativePlatform } from './capacitor';
 import { usesOpenJourneyMap } from './journeyMapRequest';
 import { openExternal } from './native';
+import { movement } from './tourNavigation';
 
 function reduceMotion() { return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false; }
 
@@ -40,8 +41,8 @@ export function useTourPlayback(autoPlay:boolean, hasPath:boolean, suspended:boo
     const tick=(now:number)=>{
       if(now-last>=48){
         elapsed.current+=Math.min(150,now-last);last=now;
-        setProgress(Math.min(1,elapsed.current/5400));
-        if(elapsed.current>=5800){setPlaying(false);return;}
+        setProgress(Math.min(1,elapsed.current/10000));
+        if(elapsed.current>=10400){setPlaying(false);return;}
       }
       raf=requestAnimationFrame(tick);
     };
@@ -55,9 +56,11 @@ export function useTourPlayback(autoPlay:boolean, hasPath:boolean, suspended:boo
 
 // Only the foreground guide watches position, after a deliberate tap. Never write
 // GPS fixes to journey storage, crash reports, analytics or the lock screen.
-export function useTourLocation(active:boolean,visible:boolean,scope:string) {
+export function useTourLocation(active:boolean,visible:boolean,scope:string,session?:string|null) {
   const [tracking,setTracking]=useState('');
-  const [fix,setFix]=useState<{scope:string;point:Coordinates}>();
+  const [fix,setFix]=useState<{scope:string;point:Coordinates;heading?:number;accuracy:number;at:number}>();
+  const [distance,setDistance]=useState({scope:'',meters:0});
+  const measurement=scope+':'+(session||'');
   const [failed,setFailed]=useState(false);
   const [focusKey,setFocusKey]=useState(0);
   const enabled=active && visible && tracking===scope;
@@ -67,20 +70,42 @@ export function useTourLocation(active:boolean,visible:boolean,scope:string) {
       setFix(undefined);setTracking('');if(!active)setFailed(false);
       return;
     }
-    let disposed=false, first=true, watch:number|undefined;
+    let disposed=false, first=true, watch:number|undefined,stale:number|undefined;
+    let last:Parameters<typeof movement>[0],bearing:number|undefined,latest=0;
     const fail=()=>{if(!disposed){setFix(undefined);setFailed(true);setTracking('');}};
+    const lost=(error:GeolocationPositionError)=>{
+      // A watch can deliver POSITION_UNAVAILABLE between good fixes. Keep the
+      // watch alive, but never extend the lifetime of the last real position.
+      if(disposed)return;
+      if(error.code===1){fail();return;}
+      if(!latest||Date.now()-latest>=30000)setFailed(true);
+    };
     try {
-      watch=navigator.geolocation.watchPosition(({coords})=>{
+      watch=navigator.geolocation.watchPosition(({coords,timestamp})=>{
         if(disposed)return;
         const {latitude,longitude}=coords;
         if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180){fail();return;}
-        setFix({scope,point:{latitude,longitude}});
+        const at=timestamp||Date.now(),accuracy=coords.accuracy;
+        if(!Number.isFinite(accuracy)||accuracy<0||Date.now()-at>20000||at>Date.now()+5000||at<=latest)return;
+        latest=at;setFailed(false);
+        const sample={latitude,longitude,at,accuracy};
+        const delta=movement(last,sample);
+        if(delta!=='still')last=sample;
+        if(delta&&delta!=='still'){
+          bearing=delta.heading;
+          setDistance(prev=>({scope:measurement,meters:(prev.scope===measurement?prev.meters:0)+delta.meters}));
+        }
+        if(coords.heading!=null && coords.heading>=0 && coords.heading<360 && (coords.speed??1)>.2)bearing=coords.heading;
+        setFix({scope,point:{latitude,longitude},heading:bearing,accuracy,at});
+        window.clearTimeout(stale);
+        stale=window.setTimeout(()=>{if(!disposed){last=undefined;bearing=undefined;setFix(undefined);setFailed(true);}},Math.max(0,30000-(Date.now()-at)));
         if(first){first=false;setFocusKey(k=>k+1);}
-      },fail,{enableHighAccuracy:true,timeout:16000,maximumAge:10000});
+      },lost,{enableHighAccuracy:true,timeout:16000,maximumAge:10000});
     } catch { fail(); }
-    return ()=>{disposed=true;if(watch!==undefined)navigator.geolocation.clearWatch(watch);};
-  },[enabled,scope]);
-  return {enabled,location,focusKey,failed,
+    return ()=>{disposed=true;window.clearTimeout(stale);if(watch!==undefined)navigator.geolocation.clearWatch(watch);};
+  },[enabled,scope,measurement]);
+  return {enabled,location,focusKey,failed,heading:location?fix?.heading:undefined,accuracy:location?fix?.accuracy:undefined,
+    walkedMeters:distance.scope===measurement?Math.round(distance.meters):0,
     toggle:()=>{setFailed(false);setTracking(enabled?'':scope);},
     recenter:()=>setFocusKey(k=>k+1)};
 }

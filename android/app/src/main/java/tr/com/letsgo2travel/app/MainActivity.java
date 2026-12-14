@@ -28,6 +28,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(TicketImportPlugin.class);
         registerPlugin(KeyboardStatePlugin.class);
         registerPlugin(AppSettingsPlugin.class);
+        registerPlugin(JourneyMoviePlugin.class);
         registerPlugin(AndroidDeviceStoragePlugin.class);
         super.onCreate(savedInstanceState);
 

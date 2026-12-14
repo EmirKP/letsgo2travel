@@ -1,0 +1,304 @@
+// Original offline guide text. Each comment links to the factual source for that stop.
+export const landmarkStories: Record<string, Record<'tr' | 'en' | 'sq' | 'ro', string>> = {
+  // https://www.toureiffel.paris/en/the-monument/history
+  eiffel: {
+    tr: "Eyfel Kulesi, 1889 Paris Dünya Fuarı için inşa edildi. Demir kafesin içinden gökyüzünü görebilirsin.",
+    en: "The tower rose for the 1889 Paris World’s Fair. Look for patches of sky between the iron beams.",
+    sq: "Kulla u ngrit për Ekspozitën Botërore të Parisit më 1889. Shiko si duket qielli mes trarëve të hekurt.",
+    ro: "Turnul a fost ridicat pentru Expoziția Universală de la Paris din 1889. Privește cerul printre grinzile de fier.",
+  },
+  // https://whc.unesco.org/en/list/252/
+  tajmahal: {
+    tr: "Şah Cihan, bu beyaz mermer türbeyi eşi Mümtaz Mahal’in anısına yaptırdı.",
+    en: "Shah Jahan commissioned this white marble mausoleum in memory of his wife, Mumtaz Mahal.",
+    sq: "Shah Xhahani e porositi këtë mauzole prej mermeri të bardhë në kujtim të së shoqes, Mumtaz Mahal.",
+    ro: "Șahul Jahan a comandat acest mausoleu din marmură albă în memoria soției sale, Mumtaz Mahal.",
+  },
+  // https://www.nps.gov/teachers/classrooms/preserving-a-symbol.htm
+  statueofliberty: {
+    tr: "Özgürlük Heykeli ilk yıllarında bakır rengindeydi. Bugünkü yeşil tonu, bakır yüzeyinde zamanla oluşan tabakadan geliyor.",
+    en: "The statue once had the colour of a copper coin. Its green patina formed gradually on the copper surface.",
+    sq: "Statuja dikur kishte ngjyrën e një monedhe bakri. Shtresa e gjelbër u formua me kohë në sipërfaqen e saj.",
+    ro: "Statuia avea cândva culoarea unei monede de cupru. Patina verde s-a format în timp pe suprafața metalului.",
+  },
+  // https://smarthistory.org/hagia-sophia-istanbul/
+  ayasofya: {
+    tr: "İmparator Justinianus döneminde yapılan Ayasofya’nın kubbesine bak. Eteğindeki pencerelerden süzülen ışık, kubbeyi havada asılı gibi gösteriyor.",
+    en: "Look up at the dome built under Emperor Justinian. Light through the windows around its base makes it appear to float.",
+    sq: "Vështro kupolën e ndërtuar në kohën e perandorit Justinian. Drita që hyn nga dritaret në bazë e bën të duket sikur qëndron pezull.",
+    ro: "Privește cupola ridicată în vremea împăratului Iustinian. Lumina de la ferestrele de la bază o face să pară suspendată în aer.",
+  },
+  // https://colosseo.it/en/area/the-colosseum/
+  colosseum: {
+    tr: "Romalılar buraya Flavius Amfitiyatrosu diyordu. Kolezyum adının, bir zamanlar yakınında duran dev heykelden geldiği düşünülüyor.",
+    en: "Romans knew this arena as the Flavian Amphitheatre. The name Colosseum likely comes from a giant statue that once stood nearby.",
+    sq: "Romakët e njihnin si Amfiteatri Flavian. Emri Kolose me gjasë vjen nga një statujë gjigante që dikur qëndronte pranë tij.",
+    ro: "Romanii îl numeau Amfiteatrul Flavian. Numele Colosseum vine probabil de la o statuie uriașă care se afla în apropiere.",
+  },
+  // https://www.burjkhalifa.ae/the-tower/architecture-design/
+  burjkhalifa: {
+    tr: "Burç Halife’nin üç kanadı yükseldikçe daralıyor. Mimarlar bu biçimi tasarlarken bir çiçekten esinlendi.",
+    en: "Follow the tower’s three wings as they narrow towards the top. A flower inspired the architects’ design.",
+    sq: "Ndiq me sy tre krahët e kullës që ngushtohen drejt majës. Arkitektët u frymëzuan nga forma e një luleje.",
+    ro: "Urmărește cele trei aripi ale turnului cum se îngustează spre vârf. Arhitecții s-au inspirat din forma unei flori.",
+  },
+  // https://www.ysma.gr/wp-content/uploads/2018/07/ParthenonSculpture_ENG.pdf#page=8
+  acropolis: {
+    tr: "Mermer sütunların ardında bir zamanlar altın ve fildişinden yapılmış bir Athena heykeli vardı.",
+    en: "Behind these marble columns once stood a statue of Athena made of gold and ivory.",
+    sq: "Pas këtyre kolonave prej mermeri dikur qëndronte një statujë e Athinës prej ari dhe fildishi.",
+    ro: "În spatele acestor coloane de marmură se afla cândva o statuie a Atenei din aur și fildeș.",
+  },
+  // https://egymonuments.gov.eg/monuments/the-great-pyramid/
+  giza: {
+    tr: "Keops’un piramidi bir zamanlar ince işlenmiş kireç taşıyla kaplıydı. Dış kaplamanın taşları Tura’dan teknelerle getirildi.",
+    en: "Fine limestone once covered the Great Pyramid of Khufu. Boats brought the facing stones from Tura.",
+    sq: "Piramida e Keopsit dikur kishte një veshje prej guri gëlqeror të punuar imët. Gurët e veshjes erdhën me varka nga Tura.",
+    ro: "Piramida lui Keops era cândva acoperită cu blocuri de calcar fin prelucrate. Acestea au fost aduse cu bărci din Tura.",
+  },
+  // https://www.visittuscany.com/en/attractions/piazza-dei-miracoli/
+  pisa: {
+    tr: "Pisa Katedrali’nin çan kulesi daha inşaat sırasında eğilmeye başladı. Altındaki zemin bir tarafta daha fazla çökmüştü.",
+    en: "Pisa Cathedral’s bell tower began to lean during construction. The ground beneath one side had settled more than the other.",
+    sq: "Kambanorja e katedrales së Pizës nisi të anonte që gjatë ndërtimit. Toka nën të ishte ulur më shumë në njërën anë.",
+    ro: "Clopotnița catedralei din Pisa a început să se încline încă din timpul construcției. Terenul se tasase mai mult pe o parte.",
+  },
+  // https://sagradafamilia.org/documents/20142/1693659/SF_Booklet_09_20260227_digital_AF.pdf/96d648e4-1172-58bd-fa7b-886ebb516b36#page=5
+  sagradafamilia: {
+    tr: "Gaudí, bazilikanın içinde bir orman hissi yaratmak istedi. Taş sütunların tavana yaklaştıkça nasıl dallandığına bak.",
+    en: "Gaudí imagined a forest inside the basilica. Follow the stone columns as they branch towards the ceiling.",
+    sq: "Gaudí përfytyroi një pyll brenda bazilikës. Shiko si degëzohen kolonat prej guri drejt tavanit.",
+    ro: "Gaudí și-a imaginat o pădure în interiorul bazilicii. Urmărește cum se ramifică spre tavan coloanele de piatră.",
+  },
+  // https://www.sydneyoperahouse.com/our-story/the-spherical-solution
+  sydneyopera: {
+    tr: "Çatıdaki kabuklar farklı büyüklüklerde görünüyor. Mimar Jørn Utzon hepsinin biçimini aynı kürenin parçalarından türetti.",
+    en: "The roof shells look different in size. Architect Jørn Utzon shaped them all from sections of a single sphere.",
+    sq: "Guaskat e çatisë duken me madhësi të ndryshme. Arkitekti Jørn Utzon i projektoi të gjitha si pjesë të së njëjtës sferë.",
+    ro: "Învelișurile acoperișului par de mărimi diferite. Arhitectul Jørn Utzon le-a conceput pe toate ca porțiuni din aceeași sferă.",
+  },
+  // https://parquesnaturais.visitbrasil.com/en/parques/tijuca
+  christredeemer: {
+    tr: "Kurtarıcı İsa heykeli, Tijuca Ormanı’nın içindeki Corcovado Dağı’ndan Rio de Janeiro’ya kollarını açıyor.",
+    en: "High on Mount Corcovado in Tijuca Forest, Christ the Redeemer stretches his arms over Rio de Janeiro.",
+    sq: "Në majë të malit Corcovado, në pyllin e Tijucës, Krishti Shpëtimtar hap krahët mbi Rio de Zhaneiro.",
+    ro: "Pe muntele Corcovado, în pădurea Tijuca, statuia lui Hristos Mântuitorul își întinde brațele deasupra orașului Rio de Janeiro.",
+  },
+  // https://www.petronastwintowers.com.my/the-towers/design-structure/
+  petronas: {
+    tr: "İkiz kuleler arasındaki köprüye yakından bak. İki katlı bu geçit, kuleleri 41. ve 42. katlarda birbirine bağlıyor.",
+    en: "Look closely at the bridge between the twin towers. Its two decks connect the buildings on floors 41 and 42.",
+    sq: "Shiko me kujdes urën mes kullave binjake. Dy nivelet e saj i lidhin kullat në katet 41 dhe 42.",
+    ro: "Privește atent podul dintre turnurile gemene. Cele două niveluri ale sale unesc clădirile la etajele 41 și 42.",
+  },
+  // https://goturkiye.com/istanbul/blue-mosque
+  sultanahmet: {
+    tr: "Sultanahmet’i dışarıdan altı minaresiyle tanıyabilirsin. İçerideki mavi İznik çinileri ona Mavi Cami adını kazandırdı.",
+    en: "Six minarets mark the skyline outside. Inside, blue İznik tiles give the Blue Mosque its nickname.",
+    sq: "Gjashtë minaret dallohen që nga larg. Pllakat blu të Iznikut në brendësi i dhanë emrin Xhamia Blu.",
+    ro: "Din exterior o recunoști după cele șase minarete. Plăcile albastre de İznik din interior i-au dat numele de Moscheea Albastră.",
+  },
+  // https://www.parliament.uk/about/living-heritage/building/palace/
+  bigben: {
+    tr: "Big Ben adı ilk olarak Elizabeth Kulesi’nin içindeki büyük çana verildi. Londra’da saat başı duyulan ses bu çandan geliyor.",
+    en: "Big Ben was first the nickname of the great bell in Elizabeth Tower. Listen for its deep note on the hour.",
+    sq: "Big Ben ishte fillimisht nofka e kambanës së madhe në Kullën Elizabeth. Çdo orë dëgjohet tingulli i saj i thellë.",
+    ro: "Big Ben a fost la început porecla clopotului mare din Turnul Elizabeth. La fiecare oră îi poți auzi sunetul grav.",
+  },
+  // https://about.visitberlin.de/sites/default/files/2022-02/Berlin%20Tourismus%202022.pdf#page=9
+  brandenburg: {
+    tr: "Kapının tepesindeki dört ata bak. Bu atların çektiği iki tekerlekli arabaya Quadriga deniyor.",
+    en: "Look up at the four horses above the gate. The chariot they pull is called a quadriga.",
+    sq: "Shiko katër kuajt mbi portë. Karroca që ata tërheqin quhet kuadrigë.",
+    ro: "Privește cei patru cai de deasupra porții. Carul pe care îl trag se numește cvadrigă.",
+  },
+  // https://www.cntower.ca/history
+  cntower: {
+    tr: "Toronto’da yükselen binalar yayın sinyallerini engelliyordu. CN Kulesi’nin yüksek anteni bu sorunu çözmek için tasarlandı.",
+    en: "Toronto’s growing skyline was blocking broadcast signals. The CN Tower lifted the antenna above the rooftops to solve the problem.",
+    sq: "Ndërtesat e larta të Torontos pengonin sinjalet e transmetimit. Kulla CN e ngriti antenën mbi çati për të zgjidhur këtë problem.",
+    ro: "Clădirile tot mai înalte din Toronto blocau semnalele de transmisie. Turnul CN a ridicat antena deasupra acoperișurilor pentru a rezolva problema.",
+  },
+  // https://www.millisaraylar.gov.tr/Lokasyon/2/Topkapi-Sarayi
+  topkapi: {
+    tr: "Topkapı Sarayı birbirine açılan dört avlu etrafında kurulmuş. Bâbüsselâm’dan geçtiğinde ikinci avluya girersin.",
+    en: "Topkapı Palace unfolds around four linked courtyards. Step through the Gate of Salutation to enter the second.",
+    sq: "Pallati Topkapı shtrihet rreth katër oborreve të lidhura mes tyre. Porta e Përshëndetjes të çon në oborrin e dytë.",
+    ro: "Palatul Topkapı se întinde în jurul a patru curți legate între ele. Poarta Salutului te conduce în a doua curte.",
+  },
+  // https://english.beijing.gov.cn/specials/strollthroughbeijing/ajourneyalongthecentralaxis/202611/t20261109_4938467.html
+  q125445: {
+    tr: "Ming ve Qing hanedanlarının imparatorları, bereketli bir hasat için dua etmeye buraya gelirdi.",
+    en: "Emperors of the Ming and Qing dynasties came here to pray for a plentiful harvest.",
+    sq: "Perandorët e dinastive Ming dhe Qing vinin këtu për t’u lutur për të korra të mbara.",
+    ro: "Împărații din dinastiile Ming și Qing veneau aici să se roage pentru o recoltă bogată.",
+  },
+  // https://www.tokyo-skytree.jp/enjoy/experience-tokyo-skytree/
+  skytree: {
+    tr: "Kulenin 634 metrelik yüksekliğinde bir kelime oyunu saklı. Japoncada 6, 3 ve 4 eski bölge adı Musashi’yi çağrıştıracak şekilde okunabiliyor.",
+    en: "The tower’s height of 634 metres hides a Japanese wordplay. Read aloud as mu, sa, shi, the digits recall the old province of Musashi.",
+    sq: "Lartësia prej 634 metrash fsheh një lojë fjalësh. Në japonisht shifrat mund të lexohen mu, sa, shi, si emri i provincës së dikurshme Musashi.",
+    ro: "Înălțimea de 634 de metri ascunde un joc de cuvinte. În japoneză, cifrele se pot citi mu, sa, shi, evocând vechea provincie Musashi.",
+  },
+  // https://www.nps.gov/wamo/faqs.htm
+  q178114: {
+    tr: "Anıtın mermerinde tonun değiştiği çizgiyi bulabilir misin? İnşaata yıllar sonra yeniden başlandığında farklı bir ocaktan taş getirildi.",
+    en: "Can you spot the change in the marble’s colour? When work resumed after a long pause, the builders used stone from a different quarry.",
+    sq: "A e dallon ku ndryshon ngjyra e mermerit? Kur puna rifilloi pas një ndërprerjeje të gjatë, ndërtuesit morën gurë nga një gurore tjetër.",
+    ro: "Observi unde se schimbă nuanța marmurei? Când au reluat lucrările după o pauză lungă, constructorii au adus piatră din altă carieră.",
+  },
+  // https://goturkiye.com/tr/turkiyede-saglik-turizmi/turk-doktorlar-buluslar-ve-basari-hikayeleri/tarihi-katkilar/suleymaniye-darussifasi-ve-tip-medresesi
+  suleymaniye: {
+    tr: "Mimar Sinan’ın Süleymaniye Külliyesi’nde caminin yanı sıra bir hastane ve bir tıp medresesi de vardı.",
+    en: "The Süleymaniye complex designed by Sinan included a hospital and a medical school alongside the mosque.",
+    sq: "Krahas xhamisë, kompleksi Süleymaniye i projektuar nga arkitekti Sinan përfshinte një spital dhe një shkollë mjekësie.",
+    ro: "Pe lângă moschee, complexul Süleymaniye proiectat de arhitectul Sinan cuprindea un spital și o școală de medicină.",
+  },
+  // https://www.gotokyo.org/en/story/walks-and-tours/tokyo-tower/index.html
+  tokyotower: {
+    tr: "Tokyo’nun gökdelenleri arasında turuncu kafes yapıyı ara. Tokyo Kulesi’nin ucu yerden 333 metre yükseğe ulaşıyor.",
+    en: "Look for the orange lattice among Tokyo’s skyscrapers. The tip of Tokyo Tower rises 333 metres above the ground.",
+    sq: "Kërko strukturën portokalli mes rrokaqiejve të Tokios. Maja e kullës ngrihet 333 metra mbi tokë.",
+    ro: "Caută structura metalică portocalie printre zgârie-norii din Tokyo. Vârful turnului ajunge la 333 de metri deasupra solului.",
+  },
+  // https://whc.unesco.org/en/list/1366/
+  q184534: {
+    tr: "Edirne’nin siluetinde Selimiye’yi dört ince minaresinden tanıyabilirsin. Mimar Sinan bu minareleri tek bir büyük kubbenin çevresine yerleştirdi.",
+    en: "Four slender minarets mark Selimiye on the Edirne skyline. Architect Sinan arranged them around a single great dome.",
+    sq: "Katër minare të holla dallojnë xhaminë Selimiye në horizontin e Edrenesë. Arkitekti Sinan i vendosi rreth një kupole të madhe.",
+    ro: "Patru minarete zvelte conturează moscheea Selimiye pe cerul orașului Edirne. Arhitectul Sinan le-a așezat în jurul unei singure cupole mari.",
+  },
+  // https://muze.gen.tr/muze-detay/galatakulesi
+  galata: {
+    tr: "Bugün İstanbul’u seyrettiğin bu kuleden bir zamanlar şehrin sokaklarında yangın çıkıp çıkmadığı gözlenirdi.",
+    en: "Today the tower offers a panorama of Istanbul. For years, watchmen scanned that same view for the first signs of fire.",
+    sq: "Sot kulla ofron një pamje panoramike të Stambollit. Dikur rojtarët vrojtonin të njëjtën pamje për të dalluar shenjat e para të zjarrit.",
+    ro: "Astăzi turnul oferă o panoramă a Istanbulului. Cândva, străjerii scrutau aceeași priveliște pentru a zări primele semne ale unui incendiu.",
+  },
+  // https://www.visitlisboa.com/en/places/torre-de-belem/
+  q215003: {
+    tr: "Belém Kulesi, Lizbon’u denizden gelecek saldırılara karşı koruyan savunma hattının bir parçasıydı.",
+    en: "Belém Tower once formed part of a line of defences protecting Lisbon from attacks by sea.",
+    sq: "Kulla e Belémit dikur ishte pjesë e vijës mbrojtëse që ruante Lisbonën nga sulmet prej detit.",
+    ro: "Turnul Belém făcea parte din linia de apărare care proteja Lisabona de atacurile venite dinspre mare.",
+  },
+  // https://www.smithsonianmag.com/smithsonian-institution/how-the-city-of-mud-stays-standing-meet-the-masons-of-djenne-mali-224225/
+  q683632: {
+    tr: "Djenné’de her yıl halk bir araya gelerek caminin toprak duvarlarına taze bir kat çamur sıva çekiyor.",
+    en: "Each year the people of Djenné come together to spread fresh mud plaster over the mosque’s earthen walls.",
+    sq: "Çdo vit banorët e Djennésë mblidhen për të veshur muret prej dheu të xhamisë me një shtresë të re balte.",
+    ro: "În fiecare an, locuitorii din Djenné se adună ca să acopere zidurile de pământ ale moscheii cu un strat proaspăt de lut.",
+  },
+  // https://www.fmh2.ma/fr/mosquee/defi-technique-et-savoir-faire-artisanal/defi-technique/caracteristiques-dimensionnelles
+  q41346: {
+    tr: "II. Hasan Camii’nin çatısının 3.400 metrekarelik bir bölümü açılabiliyor. Böylece ibadet salonundan gökyüzü görünüyor.",
+    en: "A section of the roof measuring 3,400 square metres can slide open, revealing the sky above the prayer hall.",
+    sq: "Një pjesë e çatisë prej 3 400 metrash katrorë mund të hapet, duke zbuluar qiellin mbi sallën e lutjeve.",
+    ro: "O porțiune de 3.400 de metri pătrați din acoperiș se poate deschide, lăsând să se vadă cerul deasupra sălii de rugăciune.",
+  },
+  // https://u.aa.com.tr/tr/kultur/saltanattan-cumhuriyete-gecisin-sessiz-tanigi-dolmabahce-sarayi-166-yasinda/2608335
+  dolmabahce: {
+    tr: "Muayede Salonu’nun dev kristal avizesini Sultan Abdülmecid 1852’de İngiltere’ye sipariş etti. Avizenin İstanbul’a ulaşması bir buçuk yıl sürdü.",
+    en: "In 1852 Sultan Abdülmecid ordered the ceremonial hall’s huge crystal chandelier from England. It reached Istanbul a year and a half later.",
+    sq: "Në vitin 1852 sulltan Abdylmexhidi porositi në Angli llambadarin e madh prej kristali të sallës së ceremonive. Ai mbërriti në Stamboll një vit e gjysmë më vonë.",
+    ro: "În 1852, sultanul Abdülmecid a comandat în Anglia imensul candelabru de cristal al sălii de ceremonii. A ajuns la Istanbul după un an și jumătate.",
+  },
+  // https://www.shwedagonpagoda.com/architecture.php
+  q464535: {
+    tr: "Altın kaplamalı pagodanın en tepesinde 76 karatlık tek bir elmas var. Yerden bakınca bu ayrıntıyı seçmek güç.",
+    en: "A single 76-carat diamond crowns the gilded pagoda. It sits so high that it’s hard to make out from the ground.",
+    sq: "Në majë të faltorës së praruar qëndron një diamant 76 karatësh. Nga toka është e vështirë ta dallosh.",
+    ro: "Un singur diamant de 76 de carate încununează pagoda aurită. De jos, cu greu poți distinge acest detaliu.",
+  },
+  // https://atomium.be/the_atomium_in_figures?lang=en
+  atomium: {
+    tr: "Atomium’un dokuz küresi, bir demir kristalinin içindeki atomların dizilişini dev ölçekte gösteriyor.",
+    en: "The Atomium’s nine spheres show the arrangement of atoms in an iron crystal on a gigantic scale.",
+    sq: "Nëntë sferat e Atomiumit tregojnë në përmasa gjigante si renditen atomet në një kristal hekuri.",
+    ro: "Cele nouă sfere ale Atomiumului arată la scară uriașă cum sunt așezați atomii într-un cristal de fier.",
+  },
+  // https://www.anitkabir.tsk.tr/02_insaasi/anit_blok_hakkinda.html
+  q615404: {
+    tr: "Aslanlı Yol’un iki yanında on ikişer aslan heykeli var. Heykellerin biçiminde Hitit sanatının izlerini görebilirsin.",
+    en: "Twelve stone lions line each side of the path to the ceremonial square. Their shapes draw on Hittite art.",
+    sq: "Në secilën anë të rrugës drejt sheshit të ceremonive ka dymbëdhjetë luanë prej guri. Format e tyre janë frymëzuar nga arti hitit.",
+    ro: "De fiecare parte a aleii spre piața de ceremonii se află câte doisprezece lei de piatră. Formele lor sunt inspirate din arta hitită.",
+  },
+  // https://english.shanghai.gov.cn/en-ScenicSpots/20231205/19a5f5184eca45728fd57a4d4c8efc61.html
+  q223207: {
+    tr: "Kulenin alt küresinde açık bir seyir koridoru var. Buradan Huangpu Nehri’nin karşı kıyısındaki Bund binalarını görebilirsin.",
+    en: "An open-air walkway circles the lower sphere. Across the Huangpu River you can see the buildings of the Bund.",
+    sq: "Sfera e poshtme ka një shëtitore në ajër të hapur. Prej saj mund të shohësh ndërtesat e Bundit në bregun tjetër të lumit Huangpu.",
+    ro: "Sfera inferioară are o galerie în aer liber. De aici poți vedea clădirile de pe promenada Bund, pe celălalt mal al râului Huangpu.",
+  },
+  // https://www.spaceneedle.com/about/
+  spaceneedle: {
+    tr: "Uçan daireyi andıran seyir katına bak. Space Needle, 1962’de Seattle’da düzenlenen Dünya Fuarı için yapıldı.",
+    en: "Look for the flying saucer shape of the observation deck. The Space Needle was built for Seattle’s 1962 World’s Fair.",
+    sq: "Vëre formën e platformës së vrojtimit që i ngjan një disku fluturues. Kulla u ndërtua për Ekspozitën Botërore të vitit 1962 në Siatëll.",
+    ro: "Observă forma de farfurie zburătoare a platformei panoramice. Turnul a fost construit pentru Expoziția Universală din Seattle din 1962.",
+  },
+  // https://kizkulesi.gov.tr/tarihce
+  kizkulesi: {
+    tr: "Üsküdar açıklarındaki bu küçük adada, Kız Kulesi’nin feneri geceleri Boğaz’dan geçen gemilere yol gösterirdi.",
+    en: "On this tiny island off Üsküdar, the tower’s beacon once guided ships through the Bosphorus at night.",
+    sq: "Në këtë ishull të vogël përballë Yskydarit, drita e kullës dikur u tregonte rrugën anijeve që kalonin natën në Bosfor.",
+    ro: "Pe această insuliță din largul cartierului Üsküdar, lumina farului ghida cândva navele care traversau Bosforul noaptea.",
+  },
+  // https://musee.louvre.fr/en/explore/visitor-trails/the-louvre-s-masterpieces/a-transparent-controversy
+  louvre: {
+    tr: "Piramitten karşıya bakınca sarayın cephesini görebilirsin. Mimar I. M. Pei bunun için olabildiğince saydam bir cam seçti.",
+    en: "Look through the pyramid to the palace beyond. Architect I. M. Pei chose exceptionally clear glass to keep the old façades in view.",
+    sq: "Shiko përmes piramidës drejt pallatit. Arkitekti I. M. Pei zgjodhi xham shumë të tejdukshëm që fasadat e vjetra të mbeteshin të dukshme.",
+    ro: "Privește palatul prin piramidă. Arhitectul I. M. Pei a ales o sticlă foarte transparentă pentru ca fațadele vechi să rămână vizibile.",
+  },
+  // https://www.marinabaysands.com/guides/exceptional-experiences/marina-bay-sands-architecture.html
+  q548679: {
+    tr: "Singapur’da üç otel kulesinin tepelerini birleştiren uzun platformun adı SkyPark. Yukarıdan bakınca tek bir çatı gibi uzanıyor.",
+    en: "Follow the long platform across the tops of three hotel towers in Singapore. This shared rooftop is called the SkyPark.",
+    sq: "Ndiq me sy platformën e gjatë që bashkon majat e tri kullave të hotelit në Singapor. Kjo çati e përbashkët quhet SkyPark.",
+    ro: "Urmărește platforma lungă ce unește vârfurile celor trei turnuri ale hotelului din Singapore. Acest acoperiș comun se numește SkyPark.",
+  },
+  // https://inah.gob.mx/boletines/la-zona-arqueologica-de-chichen-itza-implementara-el-operativo-equinoccio-de-otono-2026
+  chichenitza: {
+    tr: "Ekinoks günleri civarında güneş, piramidin kuzey merdiveninin kenarında bir gölge oyunu yaratır. Basamaklardan bir yılan iniyor gibi görünür.",
+    en: "Around the equinoxes, light and shadow play across the side of the north stairway. A serpent seems to slide down the pyramid.",
+    sq: "Pranë ekuinokseve, drita dhe hija luajnë në anë të shkallëve veriore. Duket sikur një gjarpër rrëshqet poshtë piramidës.",
+    ro: "În preajma echinocțiilor, lumina și umbra se joacă pe marginea scării de nord. Pare că un șarpe coboară pe piramidă.",
+  },
+  // https://www.indonesia.travel/us/en/destination/java/jakarta/dki-jakarta---national-monument
+  q145151: {
+    tr: "Cakarta’daki anıtın tepesinde parlayan aleve bak. Bronzdan yapılan bu heykel altın varakla kaplı.",
+    en: "Look for the gleaming flame above Jakarta’s National Monument. The bronze sculpture is covered in gold leaf.",
+    sq: "Vështro flakën që shkëlqen mbi Monumentin Kombëtar të Xhakartës. Skulptura prej bronzi është veshur me fletë ari.",
+    ro: "Privește flacăra strălucitoare din vârful Monumentului Național din Jakarta. Sculptura din bronz este acoperită cu foiță de aur.",
+  },
+  // https://ankara.ktb.gov.tr/TR-396152/atakule.html
+  q753230: {
+    tr: "Atakule’nin tepesine yakın yuvarlak bölümde dönen bir restoran var. Masandan kalkmadan Ankara’yı her yönden görebilirsin.",
+    en: "A revolving restaurant sits near the top of Atakule. As it turns, you can see Ankara in every direction without leaving your seat.",
+    sq: "Pranë majës së Atakulesë ka një restorant rrotullues. Teksa rrotullohet, mund ta shohësh Ankaranë nga çdo anë pa u ngritur nga tryeza.",
+    ro: "Aproape de vârful turnului Atakule se află un restaurant rotativ. Poți vedea Ankara în toate direcțiile fără să te ridici de la masă.",
+  },
+  // https://turismo.buenosaires.gob.ar/es/turismo-noticias/el-obelisco-cumple-90-a%C3%B1os-y-buenos-aires-lo-festeja-con-una-noche-%C3%BAnica
+  q831389: {
+    tr: "Bu dikilitaş, Buenos Aires’in ilk kuruluşunun 400. yılını kutlamak için 1936’da açıldı.",
+    en: "The obelisk was unveiled in 1936 to mark 400 years since the first founding of Buenos Aires.",
+    sq: "Obelisku u përurua më 1936 për të shënuar 400 vjet nga themelimi i parë i Buenos Airesit.",
+    ro: "Obeliscul a fost inaugurat în 1936 pentru a marca 400 de ani de la prima întemeiere a orașului Buenos Aires.",
+  },
+  // https://izmir.ktb.gov.tr/TR-77373/saat-kulesi.html
+  q3696052: {
+    tr: "Konak Meydanı’ndaki saat kulesi, II. Abdülhamid’in tahta çıkışının 25. yılı anısına 1901’de yapıldı.",
+    en: "The clock tower in Konak Square was built in 1901 to mark 25 years since Sultan Abdülhamid II took the throne.",
+    sq: "Kulla e sahatit në sheshin Konak u ndërtua më 1901 për të shënuar 25 vjet nga ardhja në fron e sulltan Abdylhamitit II.",
+    ro: "Turnul cu ceas din Piața Konak a fost ridicat în 1901, la 25 de ani de la urcarea pe tron a sultanului Abdülhamid al II-lea.",
+  },
+  // https://www.guatemala.com/aprende/historia/geografia/piramide-gran-jaguar-tikal-peten
+  q2185890: {
+    tr: "Büyük Jaguar Tapınağı olarak da bilinen bu piramidin içinde arkeologlar bir Maya hükümdarının mezarını ve ona sunulan armağanları buldu.",
+    en: "Inside this pyramid, also known as the Temple of the Great Jaguar, archaeologists found a Maya ruler’s tomb and offerings buried with him.",
+    sq: "Brenda kësaj piramide, të quajtur edhe Tempulli i Jaguarit të Madh, arkeologët gjetën varrin e një sundimtari maja dhe dhuratat e varrosura me të.",
+    ro: "În această piramidă, numită și Templul Marelui Jaguar, arheologii au descoperit mormântul unui conducător mayaș și ofrandele îngropate alături de el.",
+  },
+};
