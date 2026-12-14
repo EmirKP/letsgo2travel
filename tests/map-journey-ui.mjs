@@ -43,10 +43,12 @@ const model = load('mobile/src/lib/mapJourney.ts', {
   '../../../lib/travel-assistant/places': placeData, './id': { createId: () => `fixture-${++nextId}` },
 });
 const client = load('mobile/src/lib/mapJourneyClient.ts', {
+  './journeyMapRequest': { usesOpenJourneyMap: () => false },
   './api': { requestJson() { throw Error('Unexpected real request in UI fixture'); } },
   './travelAreas': areas, './searchText': searchText, '../../../lib/travel-assistant/places': placeData,
 });
 const planClient = load('mobile/src/lib/journeyPlanClient.ts', {
+  './journeyMapRequest': { usesOpenJourneyMap: () => false },
   './api': { requestJson() { throw Error('Unexpected real plan request in UI fixture'); } },
   '../../../lib/travel-assistant/places': placeData, './mapJourney': model,
 });
@@ -106,7 +108,18 @@ function fixture(options = {}) {
     '../lib/localeFormatting':{formatAppDate:(date,locale,options)=>new Intl.DateTimeFormat(locale,options).format(date)},
     './Icon': { Icon: 'Icon' }, './JourneyMap': { JourneyMap: 'JourneyMap' }, './JourneySetupSurvey': survey,
     './RouteTranslation': { RouteTranslation: ({text}) => text },
-    './JourneyLiveGuide': {JourneyLiveGuide:'JourneyLiveGuide'},
+    '../lib/journeyMapRequest': {usesOpenJourneyMap:()=>!!options.android},
+    '../lib/journeyProgress':{resumeJourneyDay:()=>1},
+    './JourneyTour':load('mobile/src/components/JourneyTour.tsx',{
+      react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'fragment'},
+      './Icon':{Icon:'Icon'},'./JourneyMap':{JourneyMap:'JourneyMap'},'./JourneyPlacePhoto':{JourneyPlacePhoto:'JourneyPlacePhoto'},
+      '../lib/native':{openExternal:async()=>true},'../lib/mapJourney':model,'../../../lib/travel-assistant/places':placeData,'../lib/capacitor':{isNativePlatform:()=>!!options.android},
+      '../lib/i18n':{useI18n:()=>({locale,copy:(tr,en,sq)=>locale==='tr'?tr:locale==='sq'?sq:en})},
+      '../lib/journeyTour':{useTourPlayback:()=>({running:false,visible:true}),useTourLocation:()=>({}),useWalkToStop:()=>({})},
+    },{navigator:{}}),
+    './JourneyLiveGuide': {JourneyLiveGuide:props=>jsx('JourneyLiveGuide',{...props,children:props.tour&&jsx(props.tour.view,{...props.tour.props,guide:{
+      progress:{completedStopIds:[]},active:false,preparing:false,start:props.beforeStart,
+    }})})},
     './JourneyPlacePhoto': {JourneyPlacePhoto:'JourneyPlacePhoto'},
     '../lib/journeyPhotoClient': {journeyPhotoKey:place=>JSON.stringify([place.id,place.name,place.latitude,place.longitude,place.sourceUrl]),loadJourneyPhotos:(...args)=>{calls.photos.push(args);return options.photos?options.photos(...args):Promise.resolve(new Map());}},
     '../lib/journeyPlanClient': { ...planClient, hasPendingJourneyPlan:()=>!!options.recovery,hasJourneyPlanRecovery:async (...args)=>typeof options.recovery==='function'?options.recovery(...args):!!options.recovery,
@@ -287,6 +300,9 @@ test('Opening the planner asks for a destination without requesting GPS or provi
     const [request,token]=app.calls.generation[0];
     assert.deepEqual(clone(request),{destination:clone(client.knownJourneyArea('Tokyo')),dayCount:2,startDate:'2027-04-15',firstDayStartTime:'14:30',party:'family',budget:'economical',pace:'relaxed',walking:'light',interests:['culture','food','nature'],notes:'Quiet mornings and a sunset view.',locale:'en'});
     assert.equal(token,'fixture-token');assert.equal(app.map.center.latitude,35.68);assert.equal(app.map.stops.length,4);
+    assert.equal(app.map.tour.mode,'ready');assert.ok(button(app.tree,'Start route'));
+    assert.doesNotMatch(text(app.tree),/Search this area|PLANNED FOR YOU/);
+    app.click('Edit itinerary');
     assert.match(text(app.tree),/Explore Tokyo: day 1|Nearby places with time for a break/);
     assert.equal(app.calls.saved.length,0,'Generation is a draft until Save is explicitly chosen');
     app.click('Save');await tick();app.render();
@@ -296,6 +312,27 @@ test('Opening the planner asks for a destination without requesting GPS or provi
   }finally{app.dispose();}
 });
 
+test('Android tour fetches only the selected walking day, reuses it and starts without generating a second plan',async()=>{
+  const app=fixture({android:true,route:async stops=>route(stops),generate:async request=>({...generated(request),attribution:'© OpenStreetMap contributors'})});
+  try {
+    app.click('Tokyo');app.submit();app.input('How many days?','3');app.submit();app.submit();
+    app.click('Create my AI itinerary');await tick();app.render();await tick();app.render();
+    assert.equal(app.map.tour.mode,'ready');assert.equal(app.map.activeDay,1);
+    assert.equal(app.calls.saved.length,0);assert.equal(app.calls.route.length,1);
+    assert.deepEqual(clone(app.calls.route[0][0].map(p=>p.name)),['Tokyo place 1','Tokyo place 2']);
+    app.click('Day 2');await tick();app.render();
+    assert.equal(app.map.activeDay,2);assert.equal(app.calls.route.length,2);
+    assert.deepEqual(clone(app.calls.route[1][0].map(p=>p.name)),['Tokyo place 3','Tokyo place 4']);
+    app.click('Day 1');await tick();app.render();
+    assert.equal(app.calls.route.length,2);assert.equal(app.calls.gps,0);assert.equal(app.calls.saved.length,0);
+    app.click('Start route');await tick();app.render();
+    assert.equal(app.calls.saved.length,1);assert.equal(app.calls.saved[0][0].stops.length,6);
+    assert.equal(app.calls.generation.length,1);assert.equal(app.calls.discovery.length,0);
+    await find(app.tree,'JourneyLiveGuide').props.beforeStart();app.render();
+    assert.equal(app.calls.saved.length,1,'A verified local copy is not rewritten on resume');
+    assert.equal(app.calls.synced.length,1);
+  }finally{app.dispose();}
+});
 test('Guest AI creation opens real sign-in and the next account receives the exact survey once without an automatic paid request',async()=>{
   const app=fixture({ownerId:null,token:'',strict:true});
   try{
@@ -348,7 +385,7 @@ test('Map allowance follows three successful distinct plans from 3 to 2 to 1 to 
         fail=false;
       }
       app.submit();await tick();app.render();assert.ok(app.map);assert.equal(used,attempt);
-      app.click('Change my preferences');await tick();app.render();
+      app.click('Edit itinerary');app.click('Change my preferences');await tick();app.render();
       assert.equal(header(),attempt===3?'Today’s AI itinerary allowance is used (0 remaining)':`${3-attempt} ${attempt===2?'route':'routes'} available today`);
     }
     app.submit();app.submit();app.submit();
@@ -403,7 +440,7 @@ test('Immutable submitted answers survive later edits and reload; restoring them
   const app=fixture(settings);
   try{
     await tick();app.render();app.click('Tokyo');app.submit();app.submit();app.submit();app.input('Anything else you would like?','Original wishes','textarea');app.submit();await tick();app.render();
-    used=true;app.click('Change my preferences');await tick();app.render();app.submit();app.submit();app.submit();app.input('Anything else you would like?','Edited after success','textarea');
+    used=true;app.click('Edit itinerary');app.click('Change my preferences');await tick();app.render();app.submit();app.submit();app.submit();app.input('Anything else you would like?','Edited after success','textarea');
     app.click('Restore previous choices');assert.equal(field(app.tree,'Anything else you would like?','textarea').props.value,'Original wishes');
     app.input('Anything else you would like?','Another unsent edit','textarea');
   }finally{app.dispose();}
@@ -467,7 +504,7 @@ test('A failed AI replacement preserves the existing plan and survey choices; ex
     assert.equal(app.calls.generation.length,2);
     assert.deepEqual(clone(app.calls.generation[1][0]),clone(app.calls.generation[0][0]));
     assert.equal(app.map.center.latitude,48.86);assert.equal(app.map.stops.length,4);
-    app.click('Change my preferences');
+    app.click('Edit itinerary');app.click('Change my preferences');
     assert.equal(field(app.tree,'Destination').props.value,'Paris');
     app.submit();assert.equal(field(app.tree,'How many days?').props.value,'2');app.submit();
     assert.equal(find(app.tree,'input',p=>p.name==='jsv-party'&&p.value==='friends').props.checked,true);
@@ -885,6 +922,9 @@ test('Generating a different city clears old discovery pins and opens only its g
     assert.equal(app.map.discoveredPlaces.length, 1);
     app.click('My itinerary'); app.click('Create or open another plan');
     app.click('Paris');app.submit();app.submit();app.submit();app.submit();await tick();app.render();
+    assert.equal(app.map.tour.mode,'ready');
+    assert.equal(app.map.discoveredPlaces,undefined);
+    app.click('Edit itinerary');
     assert.equal(app.map.discoveredPlaces.length, 0);
     assert.doesNotMatch(text(app.tree), /Old Rome shop/);
     assert.ok(app.map.stops.every(stop=>stop.name.startsWith('Paris place')));
@@ -907,6 +947,7 @@ test('An immediate area search uses a newly generated or opened Kyoto center bef
       }
       assert.equal(app.map.center.latitude,kyoto.latitude);
       assert.equal(app.map.center.longitude,kyoto.longitude);
+      if(mode==='generated')app.click('Edit itinerary');
       app.click('Search this area');await tick();app.render();
       assert.equal(app.calls.discovery.length,1);
       assert.equal(app.calls.discovery[0][0].latitude,kyoto.latitude,`${mode} plan must replace the previous city's search latitude`);

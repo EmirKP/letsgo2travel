@@ -1,4 +1,5 @@
 import { translateAppCopy } from '../locale-copy';
+import { requestOsrmRoute, ROUTING_ROOT, TravelMapServiceError } from '../travel-assistant/osrm';
 import { unstable_cache } from 'next/cache';
 import { coarseLocation, coordinates, distanceKm, nearbyQueryBoxes, normalizePlaces, safeWebsite, CATEGORY_LABELS, NEEDS } from '../travel-assistant/places';
 import { queryOverpass } from '../travel-assistant/overpass';
@@ -12,9 +13,7 @@ export type TravelMapRouteMode = 'walking' | 'driving';
 export type TravelMapRouteInput = { origin: Coordinates; destination: Coordinates; mode: TravelMapRouteMode; locale?: 'tr' | 'en' | 'sq' | 'ro' };
 export type TravelMapRoute = { mode: TravelMapRouteMode; distanceMeters: number; durationSeconds: number; coordinates: [number, number][]; steps: { instruction: string; distanceMeters: number; durationSeconds: number; name: string; type: string; modifier: string }[]; sourceUrl: string; attribution: string; fetchedAt: string };
 
-export class TravelMapServiceError extends Error {
-  constructor(readonly code: string, readonly status = 503, readonly retryAfter = 30) { super(code); }
-}
+export { TravelMapServiceError };
 const clean = (value: unknown, maximum = 180) => typeof value === 'string' ? value.replace(/<[^>]*>/g, ' ').replace(/[<>\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, maximum) : '';
 export const validTravelMapCategory = (value: unknown): value is TravelMapCategory => value === 'all' || typeof value === 'string' && Object.hasOwn(CATEGORY_LABELS, value);
 export const validTravelMapQuery = (value: unknown): value is string => typeof value === 'string' && value.length <= 80 && !/[\u0000-\u001f\u007f]/.test(value);
@@ -115,27 +114,8 @@ export async function getTravelMapPlaces(center: Coordinates, category: TravelMa
   pendingPlaces.set(key, operation); return operation;
 }
 
-const ROUTING_ROOT = 'https://routing.openstreetmap.de';
-const ROUTING_AGENT = 'LetsGo2Travel/1.4 (+https://www.letsgo2travel.com.tr)';
-let routingTurn: Promise<void> = Promise.resolve();
-let routingLastStart = 0;
-let routingCooldown = 0;
-let routingQueued = 0;
 const routePending = new Map<string, Promise<TravelMapRoute>>();
 const routeCache = new Map<string, { expires: number; route: TravelMapRoute }>();
-async function routingBudget() {
-  if (routingQueued >= 8) throw new TravelMapServiceError('busy', 503, 10);
-  routingQueued++;
-  const turn = routingTurn.then(async () => {
-    if (routingCooldown > Date.now()) throw new TravelMapServiceError('busy', 503, Math.max(1, Math.ceil((routingCooldown - Date.now()) / 1000)));
-    const pause = Math.max(0, 1000 - (Date.now() - routingLastStart));
-    if (pause) await new Promise(resolve => setTimeout(resolve, pause));
-    if (routingCooldown > Date.now()) throw new TravelMapServiceError('busy', 503, Math.max(1, Math.ceil((routingCooldown - Date.now()) / 1000)));
-    routingLastStart = Date.now();
-  });
-  routingTurn = turn.catch(() => {});
-  try { await turn; } finally { routingQueued--; }
-}
 export function parseTravelMapRouteInput(value: unknown): TravelMapRouteInput | null {
   if (!value || typeof value !== 'object') return null;
   const input = value as Record<string, unknown>, origin = coordinates(input.origin), destination = coordinates(input.destination);
@@ -150,26 +130,6 @@ function routeInstruction(type: string, modifier: string, name: string, locale: 
       : type === 'turn' || type === 'fork' || type === 'end of road' ? direction ? copy(`${direction} dön`, `Turn ${direction}`, `Kthehu ${direction}`) : copy('Yolu takip et', 'Follow the road', 'Ndiq rrugën')
         : type === 'merge' ? copy('Yola katıl', 'Merge onto the road', 'Bashkohu me rrugën') : copy('Devam et', 'Continue', 'Vazhdo');
   return name ? `${action} · ${name}` : action;
-}
-async function boundedProviderJson(response: Response) {
-  if (!response.ok && response.status !== 400) {
-    let retryAfter = 30;
-    if (response.status === 429) {
-      const header = response.headers.get('retry-after') || '';
-      const retry = /^\d+$/.test(header) ? Number(header) : (Date.parse(header) - Date.now()) / 1000;
-      retryAfter = Number.isFinite(retry) && retry > 0 ? Math.min(86400, Math.ceil(retry)) : 60;
-      routingCooldown = Date.now() + retryAfter * 1000;
-    } else if (response.status >= 400 && response.status < 500) routingCooldown = Date.now() + 60000;
-    await response.body?.cancel().catch(() => {});
-    throw new TravelMapServiceError(response.status === 429 ? 'busy' : 'route-unavailable', 503, retryAfter);
-  }
-  if (!response.body) throw new TravelMapServiceError('invalid-provider-response');
-  const reader = response.body.getReader(), decoder = new TextDecoder(); let body = '', length = 0;
-  try {
-    while (true) { const part = await reader.read(); if (part.done) break; length += part.value.byteLength; if (length > 4000000) { await reader.cancel().catch(() => {}); throw new TravelMapServiceError('route-too-large'); } body += decoder.decode(part.value, { stream: true }); }
-    body += decoder.decode();
-  } finally { reader.releaseLock(); }
-  try { return JSON.parse(body) as unknown; } catch { throw new TravelMapServiceError('invalid-provider-response'); }
 }
 const routeNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 export function normalizeTravelMapRoute(value: unknown, input: TravelMapRouteInput): TravelMapRoute {
@@ -202,12 +162,8 @@ export async function getTravelMapDirections(input: TravelMapRouteInput): Promis
   const existing = routePending.get(key); if (existing) return existing;
   if (routePending.size >= 8) throw new TravelMapServiceError('busy', 503, 10);
   const operation = (async () => {
-    await routingBudget();
-    const path = input.mode === 'walking' ? 'routed-foot' : 'routed-car';
-    const response = await fetch(`${ROUTING_ROOT}/${path}/route/v1/driving/${pair}?overview=full&geometries=geojson&steps=true&alternatives=false`, {
-      headers: { 'User-Agent': ROUTING_AGENT, Accept: 'application/json' }, signal: AbortSignal.timeout(12000), redirect: 'error', cache: 'no-store',
-    });
-    const route = normalizeTravelMapRoute(await boundedProviderJson(response), input);
+    const raw = await requestOsrmRoute([input.origin, input.destination], input.mode, true);
+    const route = normalizeTravelMapRoute(raw, input);
     routeCache.delete(key); routeCache.set(key, { expires: Date.now() + 60000, route });
     if (routeCache.size > 64) routeCache.delete(routeCache.keys().next().value!);
     return route;

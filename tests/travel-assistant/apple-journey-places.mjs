@@ -30,6 +30,7 @@ function harness(search) {
   return { apple, calls, server, setIdentity: value => { identity = value; }, advance: ms => { now += ms; } };
 }
 const client = () => load('mobile/src/lib/mapJourneyClient.ts', { './api': { requestJson: async () => {} }, './travelAreas': { TRAVEL_CENTRES: [] },
+  './journeyMapRequest': { usesOpenJourneyMap: () => false },
   './searchText': { normalizeSearchText: value => value.toLowerCase() }, '../../../lib/travel-assistant/places': places });
 
 test('Worldwide city search submits explicit locale and city filters, preserves provider coordinates and deduplicates absent-ID address results', async () => {

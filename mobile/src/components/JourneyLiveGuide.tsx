@@ -1,15 +1,22 @@
+import type { ComponentProps } from "react";
+import type { JourneyTour } from "./JourneyTour";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { journeyDayStops, formatJourneyTime, scheduleJourneyDay, type MapJourney } from "../lib/mapJourney";
-import { completeJourneyStop, endJourneyProgress, journeyProgressIsActive, persistReconciledJourneyProgress, readJourneyProgress, startJourneyProgress, subscribeJourneyProgress, type JourneyProgress } from "../lib/journeyProgress";
+import { deferJourneyStop, nextJourneyStopId, completeJourneyStop, endJourneyProgress, journeyProgressIsActive, persistReconciledJourneyProgress, readJourneyProgress, startJourneyProgress, subscribeJourneyProgress, type JourneyProgress } from "../lib/journeyProgress";
 import { journeyLiveActivityAvailability, syncJourneyLiveActivity, syncJourneyLiveActivityOwner, type JourneyActivityResult } from "../lib/journeyLiveActivity";
 import { onAccountResume } from "../lib/accountResume";
 import { useI18n } from "../lib/i18n";
 import { Icon } from "./Icon";
 import "./journey-live-guide.css";
 
-export type JourneyLiveGuideProps={journey:MapJourney;day:number;ownerId?:string|null;tripId?:string;onOpenPlan?:()=>void;beforeStart?:()=>Promise<boolean>};
+export type TourGuide = {
+  active: boolean; preparing: boolean; failed: boolean;
+  progress: JourneyProgress | null; error: string; nextId?: string;
+  start: () => Promise<void>; pause: () => void; later: () => void; complete: () => void; retry: () => void;
+};
+export type JourneyLiveGuideProps={journey:MapJourney;day:number;ownerId?:string|null;tripId?:string;onOpenPlan?:()=>void;tour?:{view:typeof JourneyTour;props:Omit<ComponentProps<typeof JourneyTour>,'guide'>};beforeStart?:()=>Promise<boolean>};
 
-export function JourneyLiveGuide({journey,day,ownerId,tripId,onOpenPlan,beforeStart}:JourneyLiveGuideProps) {
+export function JourneyLiveGuide({journey,day,ownerId,tripId,onOpenPlan,beforeStart,tour}:JourneyLiveGuideProps) {
   const {copy,locale}=useI18n();
   const identity=`${ownerId||"guest"}:${journey.id}:${day}`;
   const live=useRef(identity);
@@ -27,7 +34,8 @@ export function JourneyLiveGuide({journey,day,ownerId,tripId,onOpenPlan,beforeSt
   const active=progress?journeyProgressIsActive(progress):false;
   const stops=journeyDayStops(journey,day);
   const completed=new Set(progress?.completedStopIds||[]);
-  const next=stops.find(stop=>!completed.has(stop.id));
+  const nextId=progress ? nextJourneyStopId(progress) : undefined;
+  const next=stops.find(stop=>stop.id===nextId);
   const schedule=scheduleJourneyDay(journey,day).stops.find(stop=>stop.stopId===next?.id);
   const progressSignature=progress?JSON.stringify(progress):"";
 
@@ -70,6 +78,13 @@ export function JourneyLiveGuide({journey,day,ownerId,tripId,onOpenPlan,beforeSt
     }catch{if(live.current===identity)setError(copy('Plan kaydedilemedi. Gezi rehberi başlamadı.','The plan could not be saved. The itinerary guide did not start.','Plani nuk u ruajt. Udhëzuesi nuk nisi.'));}
     finally{starting.current=false;if(live.current===identity)setPreparing(false);}
   };
+  if(tour)return <tour.view {...tour.props} guide={{
+    active,preparing,failed,progress,error,nextId,start,
+    retry:()=>change(()=>readJourneyProgress(ownerId,journey,day)),
+    pause:()=>change(()=>endJourneyProgress(ownerId,journey,day)),
+    later:()=>{if(next)change(()=>deferJourneyStop(ownerId,journey,day,next.id));},
+    complete:()=>{if(next)change(()=>completeJourneyStop(ownerId,journey,day,next.id,true));},
+  }}/>;
   if(!stops.length)return null;
   return <section className="journey-live-guide" aria-label={copy("Canlı gezi rehberi","Live itinerary guide","Udhëzuesi i udhëtimit")}>
     <header><Icon name="route" size={22}/><div><h3>{copy("Gezi rehberin","Your itinerary guide","Udhëzuesi yt")}</h3><p>{copy(`${day}. gün · ${completed.size}/${stops.length} durak tamamlandı`,`Day ${day} · ${completed.size}/${stops.length} stops completed`,`Dita ${day} · ${completed.size}/${stops.length} ndalesa të përfunduara`)}</p></div></header>

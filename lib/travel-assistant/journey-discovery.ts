@@ -1,4 +1,5 @@
 import { unstable_cache } from 'next/cache';
+import type { JourneyMapSource } from './http';
 import { coarseLocation, coordinates, distanceKm, nearbyQueryBoxes, normalizePlaces, safeWebsite } from './places';
 import { queryOverpass } from './overpass';
 import { createMapResultCache } from './result-cache';
@@ -90,9 +91,9 @@ const cachedDiscovery = unstable_cache(async (latitude: number, longitude: numbe
     fetchedAt, limited: raw.elements.length >= 250, attribution: '© OpenStreetMap contributors' };
 }, ['journey-discovery-v5'], { revalidate: 3600 });
 
-export async function discoverJourneyPlaces(center: Coordinates, group: JourneyDiscoveryGroup): Promise<JourneyDiscoveryResult> {
+export async function discoverJourneyPlaces(center: Coordinates, group: JourneyDiscoveryGroup, source: JourneyMapSource = 'default'): Promise<JourneyDiscoveryResult> {
   if (!coordinates(center) || !DISCOVERY_GROUPS.includes(group)) throw new Error('Invalid discovery');
-  if (hasAppleJourneyPlaces()) return discoverAppleJourneyPlaces(center, group);
+  if (source === 'default' && hasAppleJourneyPlaces()) return discoverAppleJourneyPlaces(center, group);
   const c = coarseLocation(center), key = `${c.latitude}:${c.longitude}:${group}`;
   const fresh = snapshots.read(key, true); if (fresh) return fresh;
   const existing = pending.get(key); if (existing) return existing;

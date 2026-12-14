@@ -65,14 +65,13 @@ function fixture(options = {}) {
   const overrides = {
     './authenticated-user': { requireAuthenticatedUser: async () => ({ ok: true, user: { id: 'verified-account' }, supabase: db }) },
     './travel-assistant/journey-plan': provider, '@/lib/travel-assistant/journey-plan': provider,
-    '@/lib/travel-assistant/http': { boundedJson: request => request.json() },
     '@/lib/supabaseAdmin': { getSupabaseAdmin: () => db },
     '@/lib/travel-assistant/journey-plan-groq': { groqJourneyModel: () => ({}), generateBoundedGroqJourneyJson: async () => { assert.fail('Cached legacy route must not call the provider'); } },
     '@google/genai': { GoogleGenAI: class { constructor() { assert.fail('Quota compatibility must not call paid AI'); } } },
     'next/server': { NextResponse: Response },
   };
   const context = vm.createContext({
-    Error, Date, URL, Request, Response, Headers, AbortSignal, AbortController, setTimeout, clearTimeout,
+    Error, Date, URL, Request, Response, Headers, AbortSignal, AbortController, setTimeout, clearTimeout, Buffer,
     console: { warn() {}, error() {} }, process: { env: { SUPABASE_SERVICE_ROLE_KEY: 'compat-test-only', AI_PLAN_ENABLED: 'true', JOURNEY_AI_PROVIDER: 'groq', GROQ_API_KEY: 'not-a-real-key' } },
   });
   const cache = new Map();

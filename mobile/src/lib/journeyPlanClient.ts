@@ -1,4 +1,5 @@
 import { requestJson } from './api';
+import { usesOpenJourneyMap } from './journeyMapRequest';
 import { coordinates, distanceKm } from '../../../lib/travel-assistant/places';
 import type { JourneyPlanRequest, JourneyPlanResult } from '../../../lib/travel-assistant/journey-plan-types';
 import { addJourneyStop, createMapJourney, validateJourneyPlace, validateJourneyPlanning, validateMapJourney, type MapJourney } from './mapJourney';
@@ -41,19 +42,19 @@ export function hasPendingJourneyPlan(ownerId:string|null|undefined) {
   const prefix=`${operationStorageKey(ownerId)}:`;
   return Boolean(savedOperation(ownerId)) || [...operations].some(([key,value])=>key.startsWith(prefix)&&usableOperation(value));
 }
-async function operationFingerprint(input: JourneyPlanRequest) {
+async function operationFingerprint(input: JourneyPlanRequest, open: boolean) {
   // Persist only an opaque operation ID and digest, never tokens or travel notes.
   const canonical = JSON.stringify([input.destination.name,input.destination.latitude,input.destination.longitude,input.destination.sourceUrl ?? null,
     input.dayCount,input.startDate ?? null,input.firstDayStartTime ?? null,input.locale,input.party,input.budget,input.pace,input.walking,input.interests,input.notes,input.placeCategoryVersion ?? null]);
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(open ? `openMap:${canonical}` : canonical));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,'0')).join('');
 }
 export async function hasJourneyPlanRecovery(input:JourneyPlanRequest,ownerId:string) {
-  const fingerprint=await operationFingerprint({...input,placeCategoryVersion:2});
+  const fingerprint=await operationFingerprint({...input,placeCategoryVersion:2},usesOpenJourneyMap());
   return usableOperation(operations.get(`${operationStorageKey(ownerId)}:${fingerprint}`),fingerprint) || usableOperation(savedOperation(ownerId),fingerprint);
 }
-async function recoveryOperation(input: JourneyPlanRequest, ownerId: string) {
-  const fingerprint=await operationFingerprint(input);
+async function recoveryOperation(input: JourneyPlanRequest, ownerId: string, open: boolean) {
+  const fingerprint=await operationFingerprint(input,open);
   const storageKey=operationStorageKey(ownerId), key=`${storageKey}:${fingerprint}`;
   let operation = operations.get(key);
   if (!usableOperation(operation,fingerprint)) { const saved=savedOperation(ownerId);if(usableOperation(saved,fingerprint))operation=saved; }
@@ -109,18 +110,23 @@ export function validateJourneyPlanResponse(raw:unknown, request:JourneyPlanRequ
 export async function generateJourneyPlan(input:JourneyPlanRequest, accessToken:string, signal:AbortSignal, ownerId:string|null=null):Promise<JourneyPlanResult> {
   if(!ownerId || !accessToken)throw Object.assign(Error('plan_sign_in'),{code:'plan_sign_in'});
   const request:JourneyPlanRequest={...input,placeCategoryVersion:2};
-  const operation=await recoveryOperation(request,ownerId);
+  const open=usesOpenJourneyMap();
+  const operation=await recoveryOperation(request,ownerId,open);
   const deadline=Date.now()+55_000;
   for (;;) {
     signal.throwIfAborted();
     try {
       const raw=await requestJson<unknown>('/api/travel-assistant/journey-plan?quotaVersion=2',{
-        method:'POST',body:request,headers:{...(accessToken?{Authorization:`Bearer ${accessToken}`}:{ }), 'Idempotency-Key':operation.id},
+        method:'POST',body:open?{openMap:request}:request,headers:{...(accessToken?{Authorization:`Bearer ${accessToken}`}:{ }), 'Idempotency-Key':operation.id},
         signal,timeoutMs:Math.max(1,deadline-Date.now()),
       });
       // Keep the receipt after success: reloading an unsaved result must recover
       // the same itinerary even after today's allowance has been consumed.
-      return validateJourneyPlanResponse(raw,request);
+      const result=validateJourneyPlanResponse(raw,request);
+      if(open && (result.attribution!=='© OpenStreetMap contributors' || result.days.some(day=>day.stops.some(stop=>stop.place.id.startsWith('apple/'))))) {
+        throw new Error('invalid-map-source');
+      }
+      return result;
     } catch(error) {
       const code=record(error).code;
       if(code==='plan_expired'||code==='plan_conflict')operation.clear();

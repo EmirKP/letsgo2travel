@@ -40,7 +40,19 @@ export interface JourneyMapLabels {
   cluster: (count: number) => string;
 }
 
+export interface JourneyMapTour {
+  mode: 'preview' | 'ready' | 'active';
+  tilt: boolean;
+  progress: number;
+  completedIds: string[];
+  nextId?: string;
+  location?: { latitude: number; longitude: number };
+  focusKey: number;
+}
+
 export interface JourneyMapProps {
+  tour?: JourneyMapTour;
+  onMapReady?: (ready: boolean) => void;
   ownerId?: string | null;
   onSearchArea?: () => void;
   searchAreaLabel?: string;

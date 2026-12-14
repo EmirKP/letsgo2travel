@@ -27,6 +27,7 @@ const sources = [
   'lib/travel-assistant/journey-photo-contract.ts',
   'lib/travel-assistant/journey-venue-photos.ts',
   'lib/travel-assistant/journey-routing.ts',
+  'lib/travel-assistant/osrm.ts',
   'lib/travel-assistant/journey-apple-routing.ts',
   'lib/travel-assistant/journey-apple-places.ts',
   'lib/maps/apple-maps-server.ts',

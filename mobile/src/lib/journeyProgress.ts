@@ -4,6 +4,8 @@ export const JOURNEY_GUIDE_TTL_MS = 8 * 60 * 60 * 1000;
 export type JourneyProgress = {
   version: 1; ownerId: string; journeyId: string; day: number;
   stopIds: string[]; completedStopIds: string[];
+  /** Incomplete stops moved to the end of today’s queue, without rewriting the saved plan. */
+  deferredStopIds?: string[];
   startedAt: string | null; expiresAt: string | null; endedAt: string | null; updatedAt: string;
 };
 const eventName = "l2t:journey-progress";
@@ -18,8 +20,9 @@ export function validJourneyProgress(value: unknown, ownerId?: string | null): v
   if (p.version !== 1 || p.ownerId !== owner(ownerId) || !identifier(p.journeyId) || !Number.isInteger(p.day) || p.day < 1 || p.day > 14
     || !Array.isArray(p.stopIds) || p.stopIds.length > 120 || p.stopIds.some(id => !identifier(id)) || new Set(p.stopIds).size !== p.stopIds.length
     || !Array.isArray(p.completedStopIds) || p.completedStopIds.some(id => !p.stopIds.includes(id)) || new Set(p.completedStopIds).size !== p.completedStopIds.length
+    || (p.deferredStopIds !== undefined && (!Array.isArray(p.deferredStopIds) || p.deferredStopIds.some(id => !p.stopIds.includes(id) || p.completedStopIds.includes(id)) || new Set(p.deferredStopIds).size !== p.deferredStopIds.length))
     || !iso(p.updatedAt) || !(p.endedAt === null || iso(p.endedAt))) return false;
-  if (p.startedAt === null || p.expiresAt === null) return p.startedAt === null && p.expiresAt === null && p.endedAt === null && !p.completedStopIds.length;
+  if (p.startedAt === null || p.expiresAt === null) return p.startedAt === null && p.expiresAt === null && p.endedAt === null && !p.completedStopIds.length && !p.deferredStopIds?.length;
   return iso(p.startedAt) && iso(p.expiresAt) && Date.parse(p.expiresAt) - Date.parse(p.startedAt) === JOURNEY_GUIDE_TTL_MS
     && (p.endedAt === null || Date.parse(p.endedAt) >= Date.parse(p.startedAt));
 }
@@ -32,7 +35,7 @@ function readAll(ownerId?: string | null): JourneyProgress[] {
     || data.entries.some((item: unknown) => !validJourneyProgress(item, ownerId))
     || new Set(data.entries.map((item:JourneyProgress)=>`${item.journeyId}:${item.day}`)).size!==data.entries.length) throw new Error("invalid-progress-storage");
   return data.entries.map((item: JourneyProgress) => ({ version: 1, ownerId: item.ownerId, journeyId: item.journeyId, day: item.day,
-    stopIds: [...item.stopIds], completedStopIds: [...item.completedStopIds], startedAt: item.startedAt, expiresAt: item.expiresAt, endedAt: item.endedAt, updatedAt: item.updatedAt }));
+    stopIds: [...item.stopIds], completedStopIds: [...item.completedStopIds], ...(item.deferredStopIds?.length ? {deferredStopIds:[...item.deferredStopIds]} : {}), startedAt: item.startedAt, expiresAt: item.expiresAt, endedAt: item.endedAt, updatedAt: item.updatedAt }));
 }
 function writeAll(ownerId: string | null | undefined, entries: JourneyProgress[]) {
   localStorage.setItem(key(ownerId), JSON.stringify({ version: 1, ownerId: owner(ownerId), entries: entries.slice(0,30) }));
@@ -47,8 +50,9 @@ export function journeyProgressIsActive(progress: JourneyProgress, now = Date.no
 }
 export function reconcileJourneyProgress(progress: JourneyProgress, stopIds: readonly string[], now = Date.now()): JourneyProgress {
   const completedStopIds = progress.completedStopIds.filter(id=>stopIds.includes(id));
+  const deferredStopIds = progress.deferredStopIds?.filter(id=>stopIds.includes(id) && !completedStopIds.includes(id));
   const expired = progress.expiresAt !== null && now >= Date.parse(progress.expiresAt);
-  return { ...progress, stopIds: [...stopIds], completedStopIds,
+  return { ...progress, stopIds: [...stopIds], completedStopIds, ...(deferredStopIds ? {deferredStopIds} : {}),
     endedAt: progress.endedAt || (expired ? progress.expiresAt : progress.startedAt && completedStopIds.length === stopIds.length ? new Date(now).toISOString() : null) };
 }
 export function readJourneyProgress(ownerId: string | null | undefined, journey: MapJourney, day: number, now = Date.now()): JourneyProgress {
@@ -74,6 +78,29 @@ export function completeJourneyStop(ownerId: string | null | undefined, journey:
   const next=reconcileJourneyProgress({...previous,completedStopIds:previous.stopIds.filter(id=>selected.has(id)),updatedAt:new Date(now).toISOString()},previous.stopIds,now);
   return storeProgress(ownerId,next);
 }
+export function nextJourneyStopId(progress: JourneyProgress) {
+  const waiting = progress.deferredStopIds ?? [];
+  const remaining = progress.stopIds.filter(id=>!progress.completedStopIds.includes(id));
+  return remaining.find(id=>!waiting.includes(id)) ?? waiting.find(id=>remaining.includes(id));
+}
+export function deferJourneyStop(ownerId: string | null | undefined, journey: MapJourney, day: number, stopId: string, now=Date.now()) {
+  const previous = readJourneyProgress(ownerId,journey,day,now);
+  if (!journeyProgressIsActive(previous,now) || nextJourneyStopId(previous)!==stopId
+    || previous.stopIds.length - previous.completedStopIds.length < 2) throw new Error("invalid-deferred-stop");
+  const deferredStopIds = [...(previous.deferredStopIds ?? []).filter(id=>id!==stopId),stopId];
+  return storeProgress(ownerId,{...previous,deferredStopIds,updatedAt:new Date(now).toISOString()});
+}
+
+/** A deep link's explicit day takes precedence over this hint. */
+export function resumeJourneyDay(ownerId: string | null | undefined, journey: MapJourney) {
+  try {
+    const entries=readAll(ownerId).filter(p=>p.journeyId===journey.id && p.day<=journey.dayCount && p.startedAt);
+    const open = entries.find(p=>journeyProgressIsActive(p)) ?? entries.find(p=>p.completedStopIds.length < p.stopIds.length);
+    if(open && journeyDayStops(journey,open.day).length) return open.day;
+  } catch { /* The guide itself reports unreadable storage without replacing it. */ }
+  return 1;
+}
+
 export function endJourneyProgress(ownerId: string | null | undefined, journey: MapJourney, day: number, now=Date.now()) {
   const previous=readJourneyProgress(ownerId,journey,day,now);
   if (!previous.startedAt) return previous;

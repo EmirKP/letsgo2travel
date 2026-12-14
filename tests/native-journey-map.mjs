@@ -37,7 +37,7 @@ function fixture(options = {}) {
   let guideVisible = false;
   const sheet = {querySelectorAll: selector => selector === ':scope > .app-guide-card' && guideVisible ? [guide] : []};
   const workspace = { querySelector: selector => selector === '.mj-close-confirm' ? confirmation : selector === '.mj-panel' ? panel : null,
-    querySelectorAll: selector => selector.includes('.mj-topbar > *') ? [exit, title, save, days, search] : [topbar, days, search] };
+    querySelectorAll: selector => selector.includes('.mj-topbar > *') ? [exit, title, save, days, search, ...(options.control && selector.includes('.mj-tour-control') ? [options.control] : [])] : [topbar, days, search] };
   const canvas = { ...element(rect(0, 0, 400, 800)), closest: selector => selector === '.sheet[role="dialog"]' ? sheet : workspace };
   const document = { ...events(), visibilityState: 'visible', documentElement: { clientWidth: 400 } };
   const window = { ...events(), innerWidth: 400, visualViewport: { ...events(), offsetLeft: 0, offsetTop: 0, width: 400 }, getComputedStyle: element => ({ borderTopLeftRadius: '20px',...element.style }),
@@ -51,7 +51,14 @@ function fixture(options = {}) {
   };
   react.useLayoutEffect = react.useEffect;
   const bridge = {
-    async show(payload) { calls.push({ method: 'show', payload: clone(payload) }); if (options.show) await options.show(payload); if (retired.has(payload.sessionId) || payload.generation < highestGeneration) throw Error('Map session ended'); highestGeneration = payload.generation; nativeState = clone(payload); return { applied: true }; },
+    async preview(payload) {
+      calls.push({ method: 'preview', payload: clone(payload) });
+      if (options.preview) await options.preview(payload);
+      for (const key of ['sessionId', 'ownerId', 'generation', 'revision']) assert.equal(payload[key], nativeState[key]);
+      nativeState.progress = payload.progress;
+      return { applied: true };
+    },
+    async show(payload) { calls.push({ method: 'show', payload: clone(payload) }); if (options.show) await options.show(payload); if (retired.has(payload.sessionId) || payload.generation < highestGeneration) throw Error('Map session ended'); highestGeneration = payload.generation; nativeState = clone(payload); return { applied: true, waitForTiles: options.waitForTiles }; },
     async update(payload) { calls.push({ method: 'update', payload: clone(payload) }); if (options.update) await options.update(payload); assert.equal(nativeState?.sessionId, payload.sessionId, 'Update must belong to the actual native session'); nativeState = clone(payload); return { applied: true }; },
     async hide(payload) { calls.push({ method: 'hide', payload: clone(payload) }); if (options.hide) await options.hide(payload); retired.add(payload.sessionId); if (nativeState?.sessionId === payload.sessionId && nativeState.ownerId === payload.ownerId) nativeState = null; return { applied: true }; },
   };
@@ -106,6 +113,86 @@ test('Native frame stops above the mobile panel, leaves HTML holes and sends act
   assert.ok(h.observers[0].elements.has(h.panel));
   h.panel.box.top = 280; h.observers[0].callback(); await h.flush();
   assert.equal(h.state.frame.height, 280); assert.equal(h.calls.at(-1).method, 'update');
+});
+
+test('Tour preview reveals cached native geometry with scoped, coalesced frames and respects pause and skip', async () => {
+  const gate = deferred(), ready = [];
+  const control = { getBoundingClientRect: () => ({ left: 335, top: 220, width: 46, height: 46 }) };
+  const h = fixture({ control, preview: () => gate.promise });
+  const tour = { mode: 'preview', tilt: true, progress: 0, completedIds: [], focusKey: 0 };
+  const routes = [{ id: '1:0', day: 1, coordinates: [[41.9, 12.5], [41.901, 12.506], [41.91, 12.51]] }];
+  const app = h.mount({ tour, routes, onMapReady: value => ready.push(value), discoveredPlaces: [stops[0]] });
+  await h.flush();
+  assert.deepEqual(ready, [true]);
+  assert.equal(h.state.progress, 0);
+  assert.deepEqual(h.state.routes, routes);
+  assert.equal(h.state.searchEnabled, false);
+  assert.deepEqual(h.state.discoveredPlaces, []);
+  assert.ok(h.state.occlusions.some(rect => rect.x === 335 && rect.width === 46));
+  assert.equal(h.state.contentInsets.bottom, 24);
+  for (const progress of [0.1, 0.2, 0.3]) {
+    app.render({ tour: { ...tour, progress } }); await h.flush();
+  }
+  gate.resolve(); await h.flush();
+  assert.deepEqual(h.calls.map(call => call.method), ['show', 'preview', 'preview']);
+  assert.deepEqual(Object.keys(h.calls[1].payload).sort(), ['generation','ownerId','progress','revision','sessionId']);
+  assert.equal(h.state.progress, 0.3);
+  app.render({ tour: { ...tour, progress: 0.3 } }); await h.flush();
+  assert.equal(h.calls.length, 3, 'Paused frames produce no bridge traffic');
+  app.render({ tour: { ...tour, mode: 'ready' } }); await h.flush();
+  assert.equal(h.state.progress, 1);
+  assert.equal(h.state.tour.mode, 'ready');
+  assert.deepEqual(ready, [true]);
+  app.unmount(); await h.flush(); assert.equal(h.state, null);
+});
+
+test('Native tour waits for the matching rendered session and masks only visible controls', async () => {
+  const ready = [];
+  const control = { style: { borderTopLeftRadius: '50%' }, getBoundingClientRect: () => ({ left: 310, top: 240, width: 44, height: 44 }) };
+  const h = fixture({ control, waitForTiles: true });
+  const app = h.mount({ onMapReady: value => ready.push(value) }); await h.flush();
+  h.emit('mapReady', { sessionId: 'old' }); assert.deepEqual(ready, []);
+  h.emit('mapReady', { sessionId: h.state.sessionId }); assert.deepEqual(ready, [true]);
+  assert.ok(h.state.occlusions.some(rect => rect.x === 310 && rect.radius === 22));
+  control.style.visibility = 'hidden'; app.render(); await h.flush();
+  assert.ok(!h.state.occlusions.some(rect => rect.x === 310));
+  app.unmount(); await h.flush();
+});
+
+test('Tour isolates current day, ignoring background leg and photo arrivals without dropping editor data', async () => {
+  const h = fixture();
+  const tour = { mode: 'preview', tilt: true, progress: 0.25, completedIds: [], focusKey: 0 };
+  const first = { id:'1:0', day:1, coordinates:[[41.9,12.5],[41.91,12.51]] };
+  const second = { ...first, id:'2:0', day:2 };
+  const app = h.mount({ tour, activeDay:1, routes:[first] }); await h.flush();
+  const imageUrl = 'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Place.jpg/320px-Place.jpg';
+  app.render({ routes:[first,second], stops:[{ ...stops[0], imageUrl }, stops[1]] }); await h.flush();
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.state.stops.length, 1);
+  assert.deepEqual(h.state.routes, [first]);
+  app.render({ activeDay:2 }); await h.flush();
+  assert.deepEqual(h.state.routes, [second]); assert.equal(h.state.stops[0].day, 2);
+  app.render({ tour:undefined }); await h.flush();
+  assert.deepEqual(h.state.routes, [first,second]); assert.equal(h.state.stops[0].imageUrl, imageUrl);
+  app.unmount(); await h.flush();
+});
+
+test('Tour limits user location to valid foreground fixes in active mode, updates pins and clears when editing', async () => {
+  const ready = [], h = fixture();
+  const tour = { mode: 'active', tilt: false, progress: 1, completedIds: ['node/1'], nextId: 'node/2', focusKey: 2 };
+  const location = { latitude: 41.9, longitude: 12.51 };
+  const app = h.mount({ tour: { ...tour, location: { ...location, accuracy: 45 } }, onMapReady: value => ready.push(value) });
+  await h.flush(); assert.deepEqual(h.state.tour, {
+    mode:'active', tilt:false, completedIds: ['node/1'], nextId:'node/2', focusKey:2, location
+  });
+  app.render({ tour: { ...tour, location: { latitude: 100, longitude: 0 } } }); await h.flush();
+  assert.equal(h.state.tour.location, undefined);
+  app.render({ tour: { ...tour, mode: 'ready', location } }); await h.flush();
+  assert.equal(h.state.tour.location, undefined);
+  app.render({ tour: undefined }); await h.flush();
+  assert.equal(h.state.tour, undefined); assert.equal(h.state.searchEnabled, true);
+  h.emit('mapError', { sessionId: h.state.sessionId }); await h.flush();
+  assert.deepEqual(ready, [true, false]); assert.equal(h.state, null);
 });
 
 test('Native payload carries canonical category symbols and accessible labels while retaining real stop order and source fields', async () => {

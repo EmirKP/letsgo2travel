@@ -30,6 +30,10 @@ import { useActiveTripContext } from '../lib/activeTripContext';
 import type { JourneyArea } from '../lib/mapJourneyClient';
 import type { NoticeAction } from '../lib/notices';
 import { JourneyLiveGuide } from './JourneyLiveGuide';
+import { JourneyTour } from './JourneyTour';
+import { usesOpenJourneyMap } from '../lib/journeyMapRequest';
+import { resumeJourneyDay } from '../lib/journeyProgress';
+import type { JourneyMapProps } from './journeyMapTypes';
 
 type Props = { ownerId?: string | null; accessToken: string; initialCity?: string; initialArea?: JourneyArea; cityRequestId?:number; cityNames?:readonly string[]; initialJourney?: MapJourney; initialDay?:number; initialDayRequestId?:number; tripId?:string; onNotice:(message:string,action?:NoticeAction)=>void; onOpenSaved?:(id?:string)=>void; onClose?:()=>void; onOpenAccount?:()=>void; onUpdateTrip?:(journey:MapJourney)=>Promise<void> };
 const groups: DiscoveryGroup[] = ['culture','food','shopping','nature','essentials'];
@@ -99,7 +103,10 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const [notice,setNotice] = useState('');
-  const [activeDay,setActiveDay] = useState<number|null>(()=>Number.isInteger(initialDay)&&initialDay!>=1&&initialDay!<=(journey?.dayCount||0)?initialDay!:1);
+  const [activeDay,setActiveDay] = useState<number|null>(()=>Number.isInteger(initialDay)&&initialDay!>=1&&initialDay!<=(journey?.dayCount||0)?initialDay!:journey?.planning?resumeJourneyDay(ownerId,journey):1);
+  const [presentation,setPresentation]=useState<'preview'|'ready'|'editor'>('ready');
+  const useOpenMap = usesOpenJourneyMap();
+  const showTour=!!journey?.planning && presentation!=='editor' && !!activeDay;
   const [tab,setTab] = useState<'plan'|'discover'>('plan');
   const [category,setCategory] = useState<DiscoveryGroup>('shopping');
   const [kind,setKind] = useState('');
@@ -111,7 +118,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   const [panelHeight,setPanelHeight] = useState(16);
   useEffect(()=>{
     if(!Number.isInteger(initialDay)||initialDay!<1||initialDay!>(initialJourney?.dayCount||0))return;
-    setActiveDay(initialDay!);setTab('plan');setPanelHeight(49);setSelectedId(null);
+    setActiveDay(initialDay!);setPresentation('ready');setTab('plan');setPanelHeight(49);setSelectedId(null);
   },[initialDay,initialDayRequestId,initialJourney?.id]);
   const [mapInsets,setMapInsets] = useState({top:130,right:12,bottom:120,left:12});
   const [routes,setRoutes] = useState<Record<number,DayRoute>>({});
@@ -148,17 +155,23 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
       const panel=root.querySelector('.mj-panel')?.getBoundingClientRect();
       if(panel)root.style?.setProperty('--mj-panel-size',`${panel.height}px`);
       const widePanel=Boolean(panel&&panel.width>box.width*.7);
-      const next={top:Math.max(12,Math.round((tabs?.bottom??box.top)-box.top+12)),right:12,
+      const next={top:Math.max(12,Math.round((tabs?.bottom??toolbar?.bottom??box.top)-box.top+12)),right:12,
         bottom:widePanel&&panel?Math.max(12,Math.round(box.bottom-panel.top+12)):24,
         left:panel&&!widePanel?Math.max(12,Math.round(panel.right-box.left+12)):12};
       setMapInsets(previous=>Object.keys(next).every(key=>previous[key as keyof typeof next]===next[key as keyof typeof next])?previous:next);
     };
     measure();
     const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null;
-    observer?.observe(root);root.querySelectorAll('.mj-topbar,.mj-day-tabs,.mj-panel').forEach(element=>observer?.observe(element));
+    const observe=()=>{root.querySelectorAll('.mj-topbar,.mj-day-tabs,.mj-panel').forEach(element=>observer?.observe(element));measure();};
+    observer?.observe(root);observe();
+    const controls=typeof MutationObserver==='function'&&showTour?new MutationObserver(observe):undefined;
+    // Only the panel, toolbar and day bar affect the visible rectangle. Pin
+    // changes inside the map must not force layout on every animation frame.
+    const stage=root.querySelector('.jt-stage');
+    if(stage)controls?.observe(stage,{childList:true});
     window.addEventListener('resize',measure);
-    return()=>{observer?.disconnect();window.removeEventListener('resize',measure);};
-  },[step,panelHeight]);
+    return()=>{controls?.disconnect();observer?.disconnect();window.removeEventListener('resize',measure);};
+  },[step,panelHeight,showTour]);
 
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;operation.current++;request.current?.abort();};},[]);
   useEffect(()=>{
@@ -221,6 +234,9 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   const routeKey = journey ? JSON.stringify(daysArray.map(day=>journeyDayStops(journey,day).map(stop=>[stop.id,stop.place.latitude,stop.place.longitude]))) : '';
   const routeSnapshot = useRef(journey);
   const routePriority = useRef(activeDay);
+  // The open walking provider receives just one user-selected day. The
+  // overview may reuse cached paths but must never fan out a multi-day plan.
+  const requestedOpenDay = useOpenMap ? activeDay : undefined;
   useEffect(()=>{routeSnapshot.current=journey;},[journey]);
   useEffect(()=>{routePriority.current=activeDay;},[activeDay]);
   useEffect(()=>{
@@ -230,12 +246,13 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     const pending:{day:number;stops:JourneyStop[];key:string}[]=[];
     for(let day=1;day<=current.dayCount;day++) {
       const stops=journeyDayStops(current,day);if(stops.length<2)continue;
+      if(useOpenMap && stops.some(s=>s.place.id.startsWith('apple/'))){failed=true;continue;}
       if(stops.length>20){failed=true;continue;}
       const key=JSON.stringify(stops.map(s=>[s.place.latitude,s.place.longitude]));
       const cached=routeCache.current.get(key);
       const age=cached?Date.now()-Date.parse(cached.fetchedAt):Infinity;
       if(cached&&age>=0&&age<15*60_000)result[day]={...cached,stopSignature:stopSignature(stops)};
-      else pending.push({day,stops,key});
+      else if(!useOpenMap || day===requestedOpenDay)pending.push({day,stops,key});
     }
     // Restore every unchanged day before starting requests, including cached days
     // behind a slow day. Switching tabs only reprioritizes the remaining queue.
@@ -245,7 +262,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
         const priority=pending.findIndex(item=>item.day===routePriority.current);
         const {day,stops,key}=pending.splice(priority<0?0:priority,1)[0];
         try {
-          const route=await loadWalkingRoute(stops.map(s=>s.place),controller.signal);
+          const route = await loadWalkingRoute(stops.map(s=>s.place),controller.signal);
           if(!active)return;
           if(route.profile!=='foot-walking'||route.legs.length!==stops.length-1)throw new Error('invalid');
           if(routeCache.current.size>=30)routeCache.current.delete(routeCache.current.keys().next().value!);
@@ -258,17 +275,19 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
       if(active)setRouteStatus(failed?'unavailable':'ready');
     });
     return()=>{active=false;controller.abort();};
-  },[routeKey,routeRetry,step]);
+  },[routeKey,routeRetry,step,requestedOpenDay]);
   const legs:JourneyLeg[]=useMemo(()=>journey?Object.entries(routes).flatMap(([day,route])=>{
     const stops=journeyDayStops(journey,Number(day));
     if(route.stopSignature!==stopSignature(stops))return [];
     return route.legs.flatMap((leg,index)=>stops[index+1]?[{fromId:stops[index].id,toId:stops[index+1].id,mode:'walking' as const,durationMinutes:leg.durationSeconds/60,sourceUrl:route.sourceUrl,fetchedAt:route.fetchedAt}]:[]);
   }):[],[journey,routes]);
-  const matchingRoutes=Object.entries(routes).filter(([day,route])=>journey&&route.stopSignature===stopSignature(journeyDayStops(journey,Number(day))));
-  const mapRoutes:JourneyMapRoute[]=matchingRoutes.flatMap(([day,route])=>{
+  const matchingRoutes = useMemo(()=>Object.entries(routes).filter(([day,route])=>journey
+    && (!useOpenMap || route.sourceUrl!=='https://maps.apple.com/')
+    && route.stopSignature===stopSignature(journeyDayStops(journey,Number(day)))),[routes,journey,useOpenMap]);
+  const mapRoutes:JourneyMapRoute[]=useMemo(()=>matchingRoutes.flatMap(([day,route])=>{
     const paths=route.geometry.type==='MultiLineString'?route.geometry.coordinates:[route.geometry.coordinates];
     return paths.map((path,index)=>({id:`${day}:${index}`,day:Number(day),coordinates:path.map(([lon,lat]):[number,number]=>[lat,lon])}));
-  });
+  }),[matchingRoutes]);
   const visibleRoutes=matchingRoutes.filter(([day])=>activeDay===null||Number(day)===activeDay);
   const visibleDays=activeDay?[activeDay]:daysArray;
   const eligibleDays=journey?visibleDays.filter(day=>journeyDayStops(journey,day).length>=2):[];
@@ -279,8 +298,9 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
 
   function openJourney(next:MapJourney,saved=false) {
     operation.current++;request.current?.abort();setBusy(false);
+    setRoutes({});setRouteStatus('idle');
     viewport.current=next.center;
-    setJourney(next);setUndo(null);setStep('map');setMapCenter(next.center);setActiveDay(1);
+    setJourney(next);setUndo(null);setStep('map');setMapCenter(next.center);setActiveDay(saved&&next.planning?resumeJourneyDay(ownerId,next):1);setPresentation(saved?'ready':'preview');
     setSelectedId(null);setFound([]);setSearchMeta('');setKind('');setTab('plan');
     setNotice('');setError('');setSaveStatus('');setPanelHeight(16);
     if(saved){baselineRef.current=next;setBaseline(next);}
@@ -321,11 +341,10 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
       rememberJourneyRecoveryScope(ownerId,surveyScope,surveyDraft(values),requestLocale);
       clearJourneySignInClaim(ownerId);
       const result=await generateJourneyPlan(input,accessToken,controller.signal,ownerId);
-      if(!alive.current||generation.current!==id)return;
+      if (!alive.current||generation.current!==id)return;
       let prepared=journeyFromAiPlan(result);
       if(onUpdateTrip && initialJourney && surveyScope===initialJourney.id) prepared={...prepared,id:initialJourney.id,createdAt:initialJourney.createdAt};
-      openJourney(prepared);setPanelHeight(49);
-      setNotice(copy('Rotan hazır. Günleri incele, istediğin durakları değiştir ve planını kaydet.','Your itinerary is ready. Review each day, edit any stop, then save your plan.','Itinerari është gati. Shiko ditët, ndrysho ndalesat dhe ruaje planin.'));
+      openJourney(prepared);
     } catch(failure) {
       if(!alive.current||generation.current!==id)return;
       const code=failure&&typeof failure==='object'&&'code' in failure?String(failure.code):'';
@@ -365,7 +384,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     }catch{if(current(id))setError(mode==='nearby'?copy('Konum alınamadı veya mekân servisine ulaşılamadı. Haritayı taşıyıp Bu bölgede ara ile devam edebilirsin.','Location or places are unavailable. Move the map and use Search this area.','Vendndodhja ose vendet nuk janë të disponueshme. Lëviz hartën dhe kërko në këtë zonë.'):copy('Mekân servisine ulaşılamadı. Planın korundu; tekrar deneyebilirsin.','Places service unavailable. Your plan is safe; try again.','Shërbimi i vendeve nuk është i disponueshëm. Plani u ruajt; provo përsëri.'));}
     finally{if(current(id))setBusy(false);}
   }
-  async function save(asCopy=false):Promise<boolean> {
+  async function save(asCopy=false,startingTour=false):Promise<boolean> {
     if(!journey||saving.current)return false;saving.current=true;setSaveBusy(true);setError('');setSaveStatus('');setCloseError('');
     const original=journey;
     const snapshot=asCopy?{...journey,id:`journey-${createId()}`,createdAt:new Date().toISOString()}:journey;
@@ -380,8 +399,11 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
       if(!asCopy){baselineRef.current=result.journey;setBaseline(result.journey);}
       if(!asCopy&&result.journey.id!==snapshot.id){setJourney(result.journey);savedCurrent.current=result.journey;setUndo(previous=>previous?{...previous,id:result.journey.id}:null);}
       let message=ownerId?copy('Cihazda kayıtlı; hesaba eşitleme bekliyor.','Saved on this device; waiting to sync.','Ruajtur në pajisje; në pritje të sinkronizimit.'):copy('Kaydedildi. Planlar → Rotalar bölümünden yeniden açabilirsin.','Saved. Reopen under Plans → Routes.','U ruajt. Hape sërish te Planet → Itineraret.');
-      if(ownerId&&accessToken){try{await syncSavedRoutes(ownerId,accessToken,()=>alive.current);message=copy('Plan hesabına kaydedildi.','Plan saved to your account.','Plani u ruajt në llogarinë tënde.');}catch{/* The durable existing outbox retries. */}}
-      if(alive.current&&(savedCurrent.current===original||savedCurrent.current===result.journey)){setSaveStatus(message);onNotice(message,onOpenSaved ? {label:copy('Planlar’da aç','Open in Plans','Hap te Planet'),onClick:()=>onOpenSaved(result.journey.id)} : undefined);}
+      if(ownerId&&accessToken&&startingTour){
+        // The verified local snapshot and existing outbox are sufficient to walk offline.
+        void syncSavedRoutes(ownerId,accessToken,()=>alive.current).catch(()=>{});
+      }else if(ownerId&&accessToken){try{await syncSavedRoutes(ownerId,accessToken,()=>alive.current);message=copy('Plan hesabına kaydedildi.','Plan saved to your account.','Plani u ruajt në llogarinë tënde.');}catch{/* The durable existing outbox retries. */}}
+      if(!startingTour&&alive.current&&(savedCurrent.current===original||savedCurrent.current===result.journey)){setSaveStatus(message);onNotice(message,onOpenSaved ? {label:copy('Planlar’da aç','Open in Plans','Hap te Planet'),onClick:()=>onOpenSaved(result.journey.id)} : undefined);}
       return true;
     }catch(failure){if(alive.current){const message=onUpdateTrip&&!asCopy&&failure instanceof Error?failure.message:copy('Plan kaydedilemedi. Mevcut planın açık; cihaz depolamasını kontrol et ve tekrar dene.','Plan could not save. It remains open; check device storage and retry.','Plani nuk u ruajt. Mbetet i hapur; kontrollo hapësirën dhe provo përsëri.');setError(message);setCloseError(message);}return false;}
     finally{saving.current=false;if(alive.current)setSaveBusy(false);}
@@ -389,13 +411,18 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   const prepareGuideStart=async()=>{
     if(!journey)return false;
     const original=journey;
-    const saved=await save();
+    const isStored=()=>{
+      const durable=readMapJourneys(ownerId);
+      return !durable.error&&durable.items.some(item=>item.id===original.id&&guideSnapshot(item)===guideSnapshot(original));
+    };
+    // Resuming an unchanged plan should not enqueue a second sync operation.
+    if(showTour&&!dirty&&((onUpdateTrip&&initialJourney?.id===original.id)||isStored()))return true;
+    const saved=await save(false,showTour);
     if(!saved||!alive.current)return false;
     if(savedCurrent.current?.id!==original.id){setNotice(copy('Plan yeni kayıt olarak kaydedildi. Geziyi başlatmak için yeniden dokun.','The plan was saved as a new item. Tap Start again for this saved plan.','Plani u ruajt si regjistrim i ri. Prek Nis përsëri për këtë plan.'));return false;}
     if(savedCurrent.current!==original)return false;
-    if(onUpdateTrip)return true;
-    const durable=readMapJourneys(ownerId);
-    return !durable.error&&durable.items.some(item=>item.id===original.id&&guideSnapshot(item)===guideSnapshot(original));
+    if(onUpdateTrip && initialJourney?.id===original.id)return true;
+    return isStored();
   };
   const selectPlace=(id:string,day?:number)=>{setSelectedId(id);if(day)setActiveDay(day);setPanelHeight(58);requestAnimationFrame(()=>selectedCard.current?.scrollIntoView({block:'nearest'}));};
   const issueLabel=(issue:ScheduleIssue)=>({
@@ -450,10 +477,41 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   </div>;
 
   if(!journey)return null;
+  const restrict=(place:JourneyPlace)=>useOpenMap && place.id.startsWith('apple/');
+  const mapProps:JourneyMapProps={
+    ownerId,contentInsets:mapInsets,center:mapCenter,activeDay,routes:mapRoutes,selectedPlaceId:selectedId,
+    stops:journey.stops.filter(stop=>!restrict(stop.place)).map(stop=>({...withPhoto(stop.place),day:stop.day,order:stop.order+1})),
+    onViewportChange:value=>{viewport.current=value.center;},
+    onSelectPlace:point=>selectPlace(point.id,journey.stops.find(stop=>stop.place.id===point.id)?.day),
+    labels:{map:copy('Program ve çevredeki mekânlar haritası','Itinerary and nearby places map','Harta e programit dhe vendeve përreth'),zoomIn:copy('Yakınlaş','Zoom in','Zmadho'),zoomOut:copy('Uzaklaş','Zoom out','Zvogëlo'),tilesUnavailable:copy('Harita yüklenemedi. Aşağıdaki listeyi kullanabilirsin.','Map unavailable. Use the list below.','Harta nuk u ngarkua. Përdor listën më poshtë.'),retryTiles:copy('Haritayı tekrar yükle','Retry map','Provo hartën sërish'),stop:(order,day,name)=>`${dayName(day)}, ${order}: ${name}`,place:name=>name,cluster:count=>copy(`${count} mekânı göster`,`Show ${count} places`,`Shfaq ${count} vende`)},
+  };
+  function returnToTour(){
+    request.current?.abort();operation.current++;setBusy(false);setError('');setNotice('');
+    setSelectedId(null);setTab('plan');setActiveDay(activeDay??1);setPresentation('ready');
+  }
+  if(showTour && activeDay){
+    const stops=journeyDayStops(journey,activeDay);
+    const schedule=scheduleJourneyDay(journey,activeDay,legs).stops;
+    const minutes=schedule.length ? Math.max(...schedule.map(s=>s.endMinutes))-Math.min(...schedule.map(s=>s.startMinutes)) : 0;
+    return <div className="mj-workspace" ref={workspace}>
+      <JourneyLiveGuide key={journey.id} journey={journey} day={activeDay} ownerId={ownerId} tripId={tripId} beforeStart={prepareGuideStart}
+        tour={{view:JourneyTour,props:{
+          journey,day:activeDay,map:mapProps,autoPlay:presentation==='preview',suspended:confirmClose,
+          loading:routeStatus==='loading'||routeStatus==='idle',unavailable:routeStatus==='unavailable'&&!visibleRoutes.length,
+          restricted:stops.some(s=>restrict(s.place)),meters:walkingMeters,minutes,source:walkingSource,saving:saveBusy,saved:!dirty,
+          message:error||notice,withPhoto,onExit:onClose?()=>guard(onClose):undefined,onSave:()=>void save(),onRetry:()=>setRouteRetry(v=>v+1),
+          onDay:day=>{setActiveDay(day);setPresentation('ready');setSelectedId(null);},
+          onEdit:placeId=>{setPresentation('editor');setTab('plan');setPanelHeight(58);if(placeId)selectPlace(placeId,activeDay);},
+        }}}/>
+      {closePrompt}
+    </div>;
+  }
+  const mapBack=journey.planning ? returnToTour : onClose ? ()=>guard(onClose):undefined;
   return <div className="mj-workspace" ref={workspace} style={{'--mj-panel-height':panelHeight<=20?'88px':`${panelHeight}%`} as CSSProperties}>
-    <div className="mj-topbar" inert={confirmClose || undefined}>{onClose&&<button className="mj-exit" data-autofocus aria-label={copy('Haritayı kapat','Close map','Mbyll hartën')} onClick={()=>guard(onClose)}><Icon name="back" size={21}/></button>}<div className="mj-title"><small>{journey.dayCount} {copy('gün','days','ditë')} · {journey.stops.length} {copy('durak','stops','ndalesa')}</small><strong title={journey.city}>{journey.city}</strong>{dirty&&<span className="mj-unsaved">{copy('Kaydedilmemiş değişiklikler','Unsaved changes','Ndryshime të paruajtura')}</span>}</div><button className="mj-undo" disabled={!undo} title={copy('Son değişikliği geri al','Undo last change','Zhbëj ndryshimin e fundit')} aria-label={copy('Son değişikliği geri al','Undo last change','Zhbëj ndryshimin e fundit')} onClick={()=>{if(undo){setJourney(undo);setUndo(null);setSaveStatus('');setSelectedId(null);}}}><Icon name="back" size={18}/></button><button data-guide="journey-save" className="mj-save" disabled={saveBusy} onClick={()=>void save()}>{saveBusy?copy('Kaydediliyor…','Saving…','Duke ruajtur…'):onUpdateTrip&&initialJourney?.id===journey.id?copy('Bu seyahati güncelle','Update this trip','Përditëso këtë udhëtim'):copy('Kaydet','Save','Ruaj')}</button></div>
+    <div className="mj-topbar" inert={confirmClose || undefined}>{(journey.planning||onClose)&&<button className="mj-exit" data-autofocus aria-label={journey.planning?(locale==='ro'?'Înapoi la traseu':copy('Rotaya dön','Back to route','Kthehu te rruga')):copy('Haritayı kapat','Close map','Mbyll hartën')} onClick={mapBack}><Icon name="back" size={21}/></button>}<div className="mj-title"><small>{journey.dayCount} {copy('gün','days','ditë')} · {journey.stops.length} {copy('durak','stops','ndalesa')}</small><strong title={journey.city}>{journey.city}</strong>{dirty&&<span className="mj-unsaved">{copy('Kaydedilmemiş değişiklikler','Unsaved changes','Ndryshime të paruajtura')}</span>}</div><button className="mj-undo" disabled={!undo} title={copy('Son değişikliği geri al','Undo last change','Zhbëj ndryshimin e fundit')} aria-label={copy('Son değişikliği geri al','Undo last change','Zhbëj ndryshimin e fundit')} onClick={()=>{if(undo){setJourney(undo);setUndo(null);setSaveStatus('');setSelectedId(null);}}}><Icon name="back" size={18}/></button><button data-guide="journey-save" className="mj-save" disabled={saveBusy} onClick={()=>void save()}>{saveBusy?copy('Kaydediliyor…','Saving…','Duke ruajtur…'):onUpdateTrip&&initialJourney?.id===journey.id?copy('Bu seyahati güncelle','Update this trip','Përditëso këtë udhëtim'):copy('Kaydet','Save','Ruaj')}</button></div>
     <div className="mj-day-tabs" inert={confirmClose || undefined} data-guide="journey-days" aria-label={copy('Plan günleri','Plan days','Ditët e planit')}><div className="mj-day-scroll"><button aria-pressed={activeDay===null} onClick={()=>{setActiveDay(null);setSelectedId(null);}}>{copy('Genel','Overview','Përmbledhje')}</button>{daysArray.map(day=><button key={day} aria-pressed={activeDay===day} onClick={()=>{setActiveDay(day);setSelectedId(null);}}><i style={{background:dayColors[(day-1)%dayColors.length]}}/>{dayName(day)}</button>)}</div><label className="mj-day-picker"><span>{copy('Gün seç','Choose day','Zgjidh ditën')}</span><select aria-label={copy('Gün seç','Choose day','Zgjidh ditën')} value={activeDay??'all'} onChange={event=>{setActiveDay(event.target.value==='all'?null:Number(event.target.value));setSelectedId(null);}}><option value="all">{copy('Tüm günler','All days','Të gjitha ditët')}</option>{daysArray.map(day=><option key={day} value={day}>{dayName(day)} / {journey.dayCount}</option>)}</select></label></div>
-    <div className="mj-map-stage" inert={confirmClose || undefined}><JourneyMap ownerId={ownerId} contentInsets={mapInsets} onSearchArea={()=>void discover('area')} searchEnabled={!busy} searchAreaLabel={copy('Bu bölgede ara','Search this area','Kërko në këtë zonë')} center={mapCenter} stops={journey.stops.map(stop=>({...withPhoto(stop.place),id:stop.place.id,day:stop.day,order:stop.order+1}))} discoveredPlaces={displayed} routes={mapRoutes} activeDay={activeDay} selectedPlaceId={selectedId} onViewportChange={value=>{viewport.current=value.center;}} onSelectPlace={point=>selectPlace(point.id,journey.stops.find(stop=>stop.place.id===point.id)?.day)} labels={{map:copy('Program ve çevredeki mekânlar haritası','Itinerary and nearby places map','Harta e programit dhe vendeve përreth'),zoomIn:copy('Yakınlaş','Zoom in','Zmadho'),zoomOut:copy('Uzaklaş','Zoom out','Zvogëlo'),tilesUnavailable:copy('Harita yüklenemedi. Aşağıdaki listeyi kullanabilirsin.','Map unavailable. Use the list below.','Harta nuk u ngarkua. Përdor listën më poshtë.'),retryTiles:copy('Haritayı tekrar yükle','Retry map','Provo hartën sërish'),stop:(order,day,name)=>`${dayName(day)}, ${order}: ${name}`,place:name=>name,cluster:count=>copy(`${count} mekânı göster`,`Show ${count} places`,`Shfaq ${count} vende`)}}/>
+    <div className="mj-map-stage" inert={confirmClose || undefined}><JourneyMap {...mapProps} onSearchArea={()=>void discover('area')} searchEnabled={!busy}
+      searchAreaLabel={copy('Bu bölgede ara','Search this area','Kërko në këtë zonë')} discoveredPlaces={displayed}/>
       <button className="mj-area-search" disabled={busy} onClick={()=>void discover('area')}>{busy?copy('Aranıyor…','Searching…','Duke kërkuar…'):copy('Bu bölgede ara','Search this area','Kërko në këtë zonë')}</button>
       <section className={`mj-panel ${panelHeight<=20?'is-collapsed':''}`} style={{height:panelHeight<=20?'88px':`${panelHeight}%`}} aria-label={copy('Günlük program paneli','Daily itinerary panel','Paneli i programit ditor')}>
         <div className="mj-drag" onPointerDown={e=>{drag.current={y:e.clientY,height:panelHeight,boxHeight:workspace.current?.clientHeight||600};e.currentTarget.setPointerCapture(e.pointerId);}} onPointerMove={e=>{if(drag.current)setPanelHeight(Math.max(16,Math.min(86,drag.current.height+(drag.current.y-e.clientY)/drag.current.boxHeight*100)));}} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}><span/><button onPointerDown={event=>event.stopPropagation()} aria-expanded={panelHeight>20} aria-label={copy('Program panelini büyüt veya küçült','Expand or collapse itinerary panel','Zgjero ose zvogëlo panelin')} onClick={()=>setPanelHeight(value=>value>20?16:62)}><Icon name="chevron" size={16}/></button></div>
@@ -470,6 +528,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
             {searchMeta&&<p className="mj-meta">{searchMeta}</p>}{!busy&&!found.length&&<p className="mj-empty">{copy('Mağazalar, kafeler ve daha fazlası. Bir kategori seç veya haritayı taşıyıp bu bölgede ara.','Shops, cafés and more. Choose a category or move the map and search this area.','Dyqane, kafene dhe më shumë. Zgjidh kategori ose lëviz hartën dhe kërko.')}</p>}
             {displayed.map(place=><button className={`mj-place-row ${selectedId===place.id?'selected':''}`} key={place.id} onClick={()=>selectPlace(place.id)}><span className="mj-discovery-dot">{groupIcons[category]}</span><span><strong>{place.name||label(place)}</strong><small>{label(place)}{journey.stops.some(s=>s.place.id===place.id)?` · ${copy('Planında','In your plan','Në planin tënd')}`:''}</small></span><Icon name="chevron" size={16}/></button>)}
           </>:<>
+            {journey.planning&&<button className="jt-open" onClick={returnToTour}><Icon name="route" size={18}/>{locale==='ro'?'Înapoi la traseu':copy('Rotaya dön','Back to route','Kthehu te rruga')}</button>}
             {journey.planning&&<section className="mj-ai-summary" aria-label={copy('Sana özel plan','Your personal itinerary','Itinerari yt personal')}>
               <span>{copy('SANA ÖZEL ROTA','PLANNED FOR YOU','PLANIFIKUAR PËR TY')}</span>
               <strong>{activeDay&&!journey.planning.edited?<RouteTranslation text={journey.planning.days.find(day=>day.day===activeDay)?.theme||''} sourceLocale={journey.planning?.locale} accessToken={accessToken}/>:copy('Seyahatinin fikri','The idea behind your trip','Ideja e udhëtimit tënd')}</strong>
@@ -478,12 +537,12 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
               {journey.planning.limitations.length>0&&<details><summary>{copy('Gitmeden önce','Before you go','Para nisjes')}</summary>{journey.planning.limitations.map((item,index)=><p key={index}><RouteTranslation text={item} sourceLocale={journey.planning?.locale} accessToken={accessToken}/></p>)}</details>}
               <button onClick={()=>{setSurveyScope(journey.id);setSurveyValues({area:{...journey.center,name:journey.city},dayCount:journey.dayCount,startDate:journey.startDate,firstDayStartTime:journey.firstDayStartTime,...journey.planning!.preferences});setStep('setup');setGenerationError('');}}>{copy('Tercihlerimi değiştir','Change my preferences','Ndrysho preferencat')}</button>
             </section>}
-            {activeDay&&<JourneyLiveGuide key={`${journey.id}:${activeDay}`} journey={journey} day={activeDay} ownerId={ownerId} tripId={tripId} beforeStart={prepareGuideStart}/>}
+            {activeDay&&!journey.planning&&<JourneyLiveGuide key={`${journey.id}:${activeDay}`} journey={journey} day={activeDay} ownerId={ownerId} tripId={tripId} beforeStart={prepareGuideStart}/>}
             <div className="mj-plan-actions"><strong>{activeDay?dayName(activeDay):copy('Tüm günler','All days','Të gjitha ditët')}</strong><button onClick={()=>{safeChange(()=>optimizeJourney(journey,activeDay||undefined,legs));setNotice(copy('Yakınlık ve mevcut yol sürelerine göre düzenlendi. Sabit saatler ve öncelikler korundu.','Arranged using proximity and available travel times. Fixed times and priorities are preserved.','U rregullua sipas afërsisë dhe kohëve të disponueshme. Orët fikse dhe përparësitë ruhen.'));}}>{copy('Rotayı iyileştir','Improve route','Përmirëso itinerarin')}</button></div>
-            {visibleRoutes.length>0&&<div className="mj-walking-summary" role="status"><strong>{walkingDistance} km · {Math.ceil(walkingSeconds/60)} {copy('dk yürüme','min walk','min ecje')}</strong><small>{visibleRoutes.length<eligibleDays.length?copy('Hesaplanan günler · ','Calculated days · ','Ditët e llogaritura · '):''}{walkingSource}</small></div>}
+            {visibleRoutes.length>0&&<div className="mj-walking-summary" role="status"><strong>{walkingDistance} km · {Math.ceil(walkingSeconds/60)} {copy('dk yürüme','min walk','min ecje')}</strong><small>{visibleRoutes.length<eligibleDays.length?copy('Hesaplanan günler · ','Calculated days · ','Ditët e llogaritura · '):''}{walkingSource} {walkingSource.includes('FOSSGIS')&&<button type="button" className="mj-text-button" onClick={()=>void openExternal('https://www.openstreetmap.org/fixthemap')}>{locale==='ro'?'Corectează harta':copy('Haritayı düzelt','Fix the map','Korrigjo hartën')}</button>}</small></div>}
             <p className="mj-route-status" role="status">{!eligibleDays.length?copy('Yürüyüş rotasını görmek için aynı güne en az iki mekân ekle.','Add at least two places to the same day to see a walking route.','Shto të paktën dy vende në të njëjtën ditë për të parë rrugën në këmbë.'):routeStatus==='loading'?copy('Yürüme yolları kontrol ediliyor…','Checking walking routes…','Duke kontrolluar rrugët në këmbë…'):routeStatus==='unavailable'&&visibleRoutes.length<eligibleDays.length?copy('Bazı yürüme güzergâhları hesaplanamadı. Eksik yollar ve süreleri gösterilmiyor; ilgili program saatleri yaklaşık.','Some walking routes are unavailable. Missing paths and travel times are omitted; affected itinerary times are provisional.','Disa rrugë në këmbë nuk u llogaritën. Rrugët dhe kohët që mungojnë nuk shfaqen; oraret përkatëse janë të përafërta.'):copy('Yürüme süresine ziyaretler ve molalar dahil değil.','Walking time excludes visits and breaks.','Koha e ecjes nuk përfshin vizitat dhe pushimet.')}</p>
             {routeStatus==='unavailable'&&visibleRoutes.length<eligibleDays.length&&<button className="mj-text-button" onClick={()=>setRouteRetry(value=>value+1)}>{copy('Yolu tekrar hesapla','Retry walking route','Provo rrugën sërish')}</button>}
-            {(activeDay?[activeDay]:daysArray).map(day=>{const stops=journeyDayStops(journey,day);const schedule=scheduleJourneyDay(journey,day,legs);return <div key={day} className="mj-day-list">{activeDay===null&&<h4 style={{color:dayColors[(day-1)%dayColors.length]}}>{dayName(day)}</h4>}{!stops.length&&<p className="mj-empty">{copy('Bu gün boş. Keşfettiğin bir mekânı ekle.','This day is empty. Add a place you discover.','Kjo ditë është bosh. Shto një vend të zbuluar.')}</p>}{stops.map((stop,index)=>{const timing=schedule.stops.find(s=>s.stopId===stop.id);return <article key={stop.id} className={`mj-stop ${selectedId===stop.place.id?'selected':''}`}><JourneyPlacePhoto place={withPhoto(stop.place)} compact/><button className="mj-stop-main" data-guide="journey-edit" onClick={()=>selectPlace(stop.place.id,day)}><span className="mj-stop-number" style={{background:dayColors[(day-1)%dayColors.length]}}>{index+1}</span><span><small>{timing?`${timing.timing==='provisional'?'≈ ':''}${formatJourneyTime(timing.startMinutes)}`:''} · {stop.durationMinutes} {copy('dk','min','min')}{stop.fixedTime?` · ${copy('Sabit saat','Fixed time','Orë fikse')}`:''}</small><strong>{stop.place.name||label(stop.place)}</strong><small>{label(stop.place)}</small>{stop.note&&<small className="mj-stop-reason"><RouteTranslation text={stop.note} sourceLocale={journeyStopNoteLocale(journey, stop)} accessToken={accessToken}/></small>}</span><Icon name="chevron" size={16}/></button>{timing&&timing.travelMinutes!==null&&index>0&&<p className="mj-travel-time">↗ {Math.ceil(timing.travelMinutes)} {copy('dk yürüme','min walk','min ecje')} · {routes[day]?.sourceUrl==='https://maps.apple.com/'?'Apple Maps':'OpenRouteService'}</p>}{timing?.issues.filter(issue=>issue!=='hours-unknown'&&issue!=='travel-unknown').map(issue=><p className="mj-warning" key={issue}>{issueLabel(issue)}</p>)}<div className="mj-stop-actions"><button aria-label={`${stop.place.name}: ${copy('Yukarı taşı','Move up','Lëviz lart')}`} disabled={index===0} onClick={()=>safeChange(()=>reorderJourneyStop(journey,stop.id,-1))}>↑</button><button aria-label={`${stop.place.name}: ${copy('Aşağı taşı','Move down','Lëviz poshtë')}`} disabled={index===stops.length-1} onClick={()=>safeChange(()=>reorderJourneyStop(journey,stop.id,1))}>↓</button><button data-guide="journey-edit" onClick={()=>selectPlace(stop.place.id,day)}>{copy('Düzenle / başka güne taşı','Edit / move to another day','Ndrysho / lëviz në ditë tjetër')}</button></div>{schedule.breaks.filter(rest=>rest.afterStopId===stop.id).map((rest,i)=><p key={i} className="mj-break">☕ {rest.durationMinutes} {copy('dk','min','min')} · {rest.kind==='meal'?copy('Yemek molası','Meal break','Pushim për ushqim'):copy('Dinlenme','Rest','Pushim')}</p>)}</article>;})}</div>;})}
+            {(activeDay?[activeDay]:daysArray).map(day=>{const stops=journeyDayStops(journey,day);const schedule=scheduleJourneyDay(journey,day,legs);return <div key={day} className="mj-day-list">{activeDay===null&&<h4 style={{color:dayColors[(day-1)%dayColors.length]}}>{dayName(day)}</h4>}{!stops.length&&<p className="mj-empty">{copy('Bu gün boş. Keşfettiğin bir mekânı ekle.','This day is empty. Add a place you discover.','Kjo ditë është bosh. Shto një vend të zbuluar.')}</p>}{stops.map((stop,index)=>{const timing=schedule.stops.find(s=>s.stopId===stop.id);return <article key={stop.id} className={`mj-stop ${selectedId===stop.place.id?'selected':''}`}><JourneyPlacePhoto place={withPhoto(stop.place)} compact/><button className="mj-stop-main" data-guide="journey-edit" onClick={()=>selectPlace(stop.place.id,day)}><span className="mj-stop-number" style={{background:dayColors[(day-1)%dayColors.length]}}>{index+1}</span><span><small>{timing?`${timing.timing==='provisional'?'≈ ':''}${formatJourneyTime(timing.startMinutes)}`:''} · {stop.durationMinutes} {copy('dk','min','min')}{stop.fixedTime?` · ${copy('Sabit saat','Fixed time','Orë fikse')}`:''}</small><strong>{stop.place.name||label(stop.place)}</strong><small>{label(stop.place)}</small>{stop.note&&<small className="mj-stop-reason"><RouteTranslation text={stop.note} sourceLocale={journeyStopNoteLocale(journey, stop)} accessToken={accessToken}/></small>}</span><Icon name="chevron" size={16}/></button>{timing&&timing.travelMinutes!==null&&index>0&&<p className="mj-travel-time">↗ {Math.ceil(timing.travelMinutes)} {copy('dk yürüme','min walk','min ecje')} · {routes[day]?.sourceUrl==='https://maps.apple.com/'?'Apple Maps':routes[day]?.sourceUrl==='https://routing.openstreetmap.de/'?'OSRM · FOSSGIS':'OpenRouteService'}</p>}{timing?.issues.filter(issue=>issue!=='hours-unknown'&&issue!=='travel-unknown').map(issue=><p className="mj-warning" key={issue}>{issueLabel(issue)}</p>)}<div className="mj-stop-actions"><button aria-label={`${stop.place.name}: ${copy('Yukarı taşı','Move up','Lëviz lart')}`} disabled={index===0} onClick={()=>safeChange(()=>reorderJourneyStop(journey,stop.id,-1))}>↑</button><button aria-label={`${stop.place.name}: ${copy('Aşağı taşı','Move down','Lëviz poshtë')}`} disabled={index===stops.length-1} onClick={()=>safeChange(()=>reorderJourneyStop(journey,stop.id,1))}>↓</button><button data-guide="journey-edit" onClick={()=>selectPlace(stop.place.id,day)}>{copy('Düzenle / başka güne taşı','Edit / move to another day','Ndrysho / lëviz në ditë tjetër')}</button></div>{schedule.breaks.filter(rest=>rest.afterStopId===stop.id).map((rest,i)=><p key={i} className="mj-break">☕ {rest.durationMinutes} {copy('dk','min','min')} · {rest.kind==='meal'?copy('Yemek molası','Meal break','Pushim për ushqim'):copy('Dinlenme','Rest','Pushim')}</p>)}</article>;})}</div>;})}
             <button className="mj-add-stop" onClick={()=>void discover('route')}>＋ {copy('Yeni mekân ekle','Add a place','Shto një vend')}</button>{onUpdateTrip&&initialJourney?.id===journey.id&&<button className="mj-text-button" disabled={saveBusy} onClick={()=>void save(true)}>{copy('Planlarıma kopya kaydet','Save a copy to my plans','Ruaj një kopje te planet')}</button>}<button className="mj-text-button" onClick={()=>{setStep('setup');setSurveyScope('new');setSurveyValues(undefined);setGenerationError('');setSavedJourneys(readMapJourneys(ownerId));}}>{copy('Başka bir plan oluştur veya aç','Create or open another plan','Krijo ose hap një plan tjetër')}</button>
           </>}
         </div>

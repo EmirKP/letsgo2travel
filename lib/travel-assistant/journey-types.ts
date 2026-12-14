@@ -11,7 +11,7 @@ export type JourneyDiscoveryResult = {
 };
 export type JourneyWalkingResult = {
   profile: 'foot-walking';
-  // Apple returns independent adjacent-stop paths; keep snapping gaps separate.
+  // Apple and OSRM keep the true boundaries of each adjacent-stop path.
   geometry: { type: 'LineString'; coordinates: [number, number][] }
     | { type: 'MultiLineString'; coordinates: [number, number][][] };
   distanceMeters: number; durationSeconds: number;

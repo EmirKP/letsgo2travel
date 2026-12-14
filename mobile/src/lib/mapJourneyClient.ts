@@ -1,4 +1,5 @@
 import { requestJson } from './api';
+import { findJourneyCentre, usesOpenJourneyMap } from './journeyMapRequest';
 import { TRAVEL_CENTRES } from './travelAreas';
 import { normalizeSearchText } from './searchText';
 import type { Coordinates, Place } from '../../../lib/travel-assistant/types';
@@ -127,13 +128,15 @@ export function validateWalkingResponse(raw: unknown, stops: Coordinates[]): Wal
   const value = record(raw), geometry = record(value.geometry);
   const apple = value.sourceUrl === 'https://maps.apple.com/' && value.attribution === 'Apple Maps';
   const ors = value.sourceUrl === 'https://openrouteservice.org/' && value.attribution === 'openrouteservice.org | © OpenStreetMap contributors';
+  const osrm = value.sourceUrl === 'https://routing.openstreetmap.de/' && value.attribution === '© OpenStreetMap contributors · FOSSGIS e.V.';
+  const segmented = apple || osrm;
   if (!Array.isArray(stops) || stops.length < 2 || stops.length > 20 || stops.some(stop => !coordinates(stop)) || value.profile !== 'foot-walking'
-    || (!apple && !ors) || geometry.type !== (apple ? 'MultiLineString' : 'LineString')
+    || (!segmented && !ors) || geometry.type !== (segmented ? 'MultiLineString' : 'LineString')
     || !recent(value.fetchedAt, 16 * 60_000) || !Array.isArray(geometry.coordinates)
     || !Array.isArray(value.legs) || value.legs.length !== stops.length - 1) throw new Error('invalid-route');
   const positive = (n: unknown, max: number): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= max;
-  const rawPaths: unknown[] = apple ? geometry.coordinates : [geometry.coordinates];
-  if (rawPaths.length !== (apple ? stops.length - 1 : 1)) throw new Error('invalid-route');
+  const rawPaths: unknown[] = segmented ? geometry.coordinates : [geometry.coordinates];
+  if (rawPaths.length !== (segmented ? stops.length - 1 : 1)) throw new Error('invalid-route');
   let vertexCount = 0;
   const paths = rawPaths.map((path: unknown): [number, number][] => {
     if (!Array.isArray(path) || path.length < 2 || (vertexCount += path.length) > 20_000) throw new Error('invalid-route');
@@ -143,10 +146,14 @@ export function validateWalkingResponse(raw: unknown, stops: Coordinates[]): Wal
     });
   });
   const near = (point: [number, number], stop: Coordinates) => distanceKm(stop, { latitude: point[1], longitude: point[0] }) <= 0.12;
-  if (apple) {
+  if (segmented) {
     // Adjacent legs may snap to different entrances. Never connect their endpoints.
     paths.forEach((path, index) => {
       if (!near(path[0], stops[index]) || !near(path.at(-1)!, stops[index + 1])) throw new Error('route-mismatch');
+      if (osrm && index > 0) {
+        const previous = paths[index - 1].at(-1)!;
+        if (previous[0] !== path[0][0] || previous[1] !== path[0][1]) throw new Error('route-mismatch');
+      }
     });
   } else {
     const points = paths[0];
@@ -172,10 +179,10 @@ export function validateWalkingResponse(raw: unknown, stops: Coordinates[]): Wal
     let geometryDistance = 0;
     for (let index = 1; index < points.length; index++) geometryDistance += distanceKm(
       { latitude: points[index - 1][1], longitude: points[index - 1][0] }, { latitude: points[index][1], longitude: points[index][0] }) * 1000;
-    const expectedDistance = apple ? legs[pathIndex].distanceMeters : distance;
-    if (Math.abs(geometryDistance - expectedDistance) > Math.max(250, expectedDistance * 0.15)) throw new Error('invalid-route');
+    const expectedDistance = segmented ? legs[pathIndex].distanceMeters : distance;
+    if ((osrm && geometryDistance <= 0) || Math.abs(geometryDistance - expectedDistance) > Math.max(osrm ? 25 : 250, expectedDistance * 0.15)) throw new Error('invalid-route');
   });
-  return { profile: 'foot-walking', geometry: apple ? { type: 'MultiLineString', coordinates: paths } : { type: 'LineString', coordinates: paths[0] },
+  return { profile: 'foot-walking', geometry: segmented ? { type: 'MultiLineString', coordinates: paths } : { type: 'LineString', coordinates: paths[0] },
     distanceMeters: distance, durationSeconds: duration, legs, fetchedAt: value.fetchedAt as string,
     sourceUrl: value.sourceUrl as string, attribution: value.attribution as string };
 }
@@ -199,20 +206,31 @@ export function validateJourneySearch(raw: unknown): JourneyArea[] {
   });
 }
 
+async function requestMapData(path: string, payload: object, signal: AbortSignal | undefined, timeoutMs: number) {
+  const open = usesOpenJourneyMap();
+  const result = await requestJson<unknown>(path, { method: 'POST', body: open ? { openMap: payload } : payload, signal, timeoutMs });
+  // Per-endpoint validators below also verify source URLs, IDs and geometry.
+  if (open && record(result).attribution === 'Apple Maps') throw new Error('invalid-map-source');
+  return result;
+}
+
 export async function searchJourneyArea(query: string, signal?: AbortSignal, locale: 'tr' | 'en' | 'sq' | 'ro' = 'tr'): Promise<JourneyArea[]> {
-  const known = knownJourneyArea(query);
+  const known = knownJourneyArea(query) || (usesOpenJourneyMap() ? findJourneyCentre(query, locale) : null);
   if (known) return [known];
-  const result = await requestJson<unknown>('/api/travel-assistant/journey-search', {method:'POST',body:{query:query.trim(),locale},signal,timeoutMs:15000});
+  const result = await requestMapData('/api/travel-assistant/journey-search', { query: query.trim(), locale }, signal, 15000);
   return validateJourneySearch(result);
 }
 
 export async function discoverJourneyPlaces(center:Coordinates, category:DiscoveryGroup, signal?:AbortSignal) {
-  if (!coordinates(center) || !validGroup(category)) throw new Error('invalid-area');
-  const result = await requestJson<unknown>('/api/travel-assistant/discover', {method:'POST',body:{...center,category,placeCategoryVersion:3},signal,timeoutMs:32000});
+  const point = coordinates(center);
+  if (!point || !validGroup(category)) throw new Error('invalid-area');
+  const result = await requestMapData('/api/travel-assistant/discover', { ...point, category, placeCategoryVersion: 3 }, signal, 32000);
   return validateDiscoveryResponse(result, center, category);
 }
 export async function loadWalkingRoute(stops:Coordinates[], signal?:AbortSignal) {
   if (stops.length < 2 || stops.length > 20 || stops.some(stop => !coordinates(stop))) throw new Error('invalid-stops');
-  const result = await requestJson<unknown>('/api/travel-assistant/journey-route', {method:'POST',body:{stops},signal,timeoutMs:18000});
+  // Callers pass complete Place objects. Sending photos and descriptions can
+  // overflow the route endpoint's 4096-byte budget even with just four stops.
+  const result = await requestMapData('/api/travel-assistant/journey-route', { stops: stops.map(coordinates) }, signal, 18000);
   return validateWalkingResponse(result, stops);
 }

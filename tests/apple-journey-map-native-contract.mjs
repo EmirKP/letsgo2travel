@@ -100,7 +100,7 @@ test('Native photo circles only load bounded verified Commons rasters and preser
 });
 
 test('Selection updates only affected native views and explicitly clears a removed selection', () => {
-  const selection = native.split('} else if previous?.selectedPlaceId != next.selectedPlaceId {')[1].split('if previous?.routesKey')[0];
+  const selection = native.split('} else if previous?.selectedPlaceId != next.selectedPlaceId {')[1].split('let routesChanged = previous?.routesKey')[0];
   assert.ok(selection);
   assert.match(selection, /annotation\.point\.id == previous\?\.selectedPlaceId \|\| annotation\.point\.id == next\.selectedPlaceId/);
   assert.match(selection, /configure\(view, for: annotation\)/);
@@ -117,6 +117,25 @@ test('Native category glyphs use a fixed symbol allowlist, preserve photo badges
   assert.match(native, /placeLabel\.numberOfLines = 2/);
   assert.match(native, /number\.font = \.systemFont\(ofSize: hasPhoto \? 11 : 20/);
   assert.match(native, /categorySymbol\).*categoryLabel/);
+});
+
+test('Tour draws only existing polylines, with bounded session-specific progress and reduced motion handling', () => {
+  assert.match(native, /mapViewDidFinishRenderingMap[\s\S]*fullyRendered, !rendered[\s\S]*notifyListeners\("mapReady"/);
+  assert.match(native, /CAPPluginMethod\(name: "preview", returnType: CAPPluginReturnPromise\)/);
+  const frame = native.split('@objc func preview(')[1].split('@objc func hide(')[0];
+  for (const token of ['current.sessionId','current.ownerId','current.generation','current.revision','(0...1).contains(value)','current.tour?.mode == "preview"']) {
+    assert.ok(frame.includes(token), token);
+  }
+  assert.match(frame, /self\.reveal\(CGFloat\(value\)\)/);
+  assert.doesNotMatch(frame, /apply\(|setCamera|addOverlay|removeOverlays/);
+  const reveal = native.split('private func reveal(')[1].split('private func layoutSurface')[0];
+  assert.match(reveal, /UIAccessibility\.isReduceMotionEnabled \? 1 : value/);
+  assert.match(reveal, /renderer\.strokeEnd = end/);
+  assert.match(reveal, /isHidden = progress < \(arrivals/);
+  assert.match(native, /MKStandardMapConfiguration\(elevationStyle: tilted \? \.realistic : \.flat\)/);
+  assert.match(native, /map\.isPitchEnabled = tilted/);
+  assert.match(native, /guard mode == "active", let parsed = mapCoordinate/);
+  assert.match(native, /completed \? \.systemGreen/);
 });
 
 test('Native lifecycle hides the map behind system screens and tears down delegates/content on navigation', () => {

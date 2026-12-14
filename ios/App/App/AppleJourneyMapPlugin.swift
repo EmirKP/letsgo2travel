@@ -13,6 +13,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "show", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "preview", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise)
     ]
 
@@ -24,11 +25,16 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     private var zoomOutButton: UIButton?
     private var annotations: [JourneyMapAnnotation] = []
     private var overlayDays: [ObjectIdentifier: Int] = [:]
+    private var routeSpans: [ObjectIdentifier: ClosedRange<CGFloat>] = [:]
+    private var arrivals: [String: CGFloat] = [:]
+    private var progress: CGFloat = 1
+    private var locationMarker: MKPointAnnotation?
     private var observers: [NSObjectProtocol] = []
     private var suspended = false
     private var applyingState = false
     private var lastViewport = ""
     private var lastMapError = false
+    private var rendered = false
     private var highestGeneration = -1
     private var retiredSessions: [String] = []
     private var photos: JourneyMapPhotoLoader?
@@ -91,7 +97,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             }
             self.highestGeneration = next.generation
             self.apply(next)
-            call.resolve(["applied": true])
+            call.resolve(["applied": true, "waitForTiles": true])
         }
     }
 
@@ -111,6 +117,24 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
                 return
             }
             self.apply(next)
+            call.resolve(["applied": true])
+        }
+    }
+
+    /// A progress-only message can never replace map content or trigger a
+    /// camera change. Ignore stale frames from another day, view or account.
+    @objc func preview(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let values = call.jsObjectRepresentation
+            guard let current = self.state, current.tour?.mode == "preview",
+                  call.getString("sessionId") == current.sessionId, call.getString("ownerId") == current.ownerId,
+                  mapNumber(values["generation"]) == Double(current.generation),
+                  mapNumber(values["revision"]) == Double(current.revision),
+                  let value = mapNumber(values["progress"]), (0...1).contains(value) else {
+                call.resolve(["applied": false])
+                return
+            }
+            self.reveal(CGFloat(value))
             call.resolve(["applied": true])
         }
     }
@@ -205,10 +229,16 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         searchButton?.isHidden = !next.showSearchArea
         zoomInButton?.accessibilityLabel = next.labels["zoomIn"]
         zoomOutButton?.accessibilityLabel = next.labels["zoomOut"]
+        let tourChanged = (previous?.tour != nil) != (next.tour != nil)
+        if tourChanged || previous?.tour?.tilt != next.tour?.tilt {
+            configureMap(map, tour: next.tour)
+        }
         layoutSurface()
+        progress = UIAccessibility.isReduceMotionEnabled ? 1 : next.progress
 
         // Frame, label and theme updates preserve the camera and MapKit selection.
-        if previous?.pointsKey != next.pointsKey {
+        let pointsChanged = previous?.pointsKey != next.pointsKey
+        if pointsChanged || tourChanged {
             map.removeAnnotations(annotations)
             annotations = next.visiblePoints.map { JourneyMapAnnotation($0) }
             map.addAnnotations(annotations)
@@ -224,21 +254,50 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
                 }
             }
         }
-        if previous?.routesKey != next.routesKey {
+        let routesChanged = previous?.routesKey != next.routesKey
+        if routesChanged || tourChanged || (next.tour != nil && pointsChanged) {
             map.removeOverlays(map.overlays)
             overlayDays.removeAll()
+            routeSpans.removeAll()
+            arrivals.removeAll()
+            var lines: [MKPolyline] = []
             for route in next.visibleRoutes {
                 // These are complete provider paths. Never synthesize stop-to-stop lines.
                 var coordinates = route.coordinates
                 let line = MKPolyline(coordinates: &coordinates, count: coordinates.count)
                 overlayDays[ObjectIdentifier(line)] = route.day
-                map.addOverlay(line, level: .aboveRoads)
+                lines.append(line)
             }
+            if next.tour != nil { prepareReveal(lines) }
+            for line in lines { map.addOverlay(line, level: .aboveRoads) }
         }
+        if let tour = next.tour {
+            if tour.nextId != previous?.tour?.nextId || tour.completedIds != previous?.tour?.completedIds {
+                for annotation in annotations {
+                    if let view = map.view(for: annotation) as? JourneyPhotoAnnotationView { configure(view, for: annotation) }
+                }
+            }
+            reveal(progress)
+        }
+        updateLocation(next.tour?.location)
 
         let centerChanged = previous?.center.latitude != next.center.latitude || previous?.center.longitude != next.center.longitude
         let stopsChanged = previous?.fitKey != next.fitKey
-        if previous != nil && centerChanged && !stopsChanged {
+        if let tour = next.tour {
+            let old = previous?.tour
+            let controlsChanged = previous?.frame.height != next.frame.height || previous?.frame.width != next.frame.width
+                || previous?.insets.top != next.insets.top || previous?.insets.bottom != next.insets.bottom
+            let focus = old?.focusKey != tour.focusKey
+            let firstFix = old?.location == nil && tour.location != nil
+            if stopsChanged || controlsChanged || old?.mode != tour.mode || old?.tilt != tour.tilt
+                || focus || firstFix || old?.nextId != tour.nextId || routesChanged {
+                frameTour(tour, recenter: focus, animate: !controlsChanged || tour.mode == "preview")
+            }
+        } else if tourChanged {
+            map.isPitchEnabled = false
+            map.setCamera(MKMapCamera(lookingAtCenter: map.centerCoordinate, fromDistance: max(50, map.camera.centerCoordinateDistance), pitch: 0, heading: 0), animated: false)
+            fit(annotations.filter { $0.point.kind == "stop" }.map { $0.coordinate })
+        } else if previous != nil && centerChanged && !stopsChanged {
             setCenter(next.center, span: 0.04)
         } else if previous == nil || stopsChanged {
             let stops = annotations.filter { $0.point.kind == "stop" }
@@ -253,6 +312,146 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         }
         applyingState = false
         reportViewport()
+    }
+
+    private func configureMap(_ map: MKMapView, tour: JourneyTour?) {
+        let tilted = tour?.tilt == true && !UIAccessibility.isReduceMotionEnabled
+        if #available(iOS 16.0, *) {
+            // Let MapKit render its own buildings and landmarks where available.
+            // Plain streets remain usable in cities without detailed models.
+            let configuration = tour == nil
+                ? MKStandardMapConfiguration(emphasisStyle: .muted)
+                : MKStandardMapConfiguration(elevationStyle: tilted ? .realistic : .flat)
+            configuration.pointOfInterestFilter = .excludingAll
+            map.preferredConfiguration = configuration
+        } else {
+            map.mapType = tour == nil ? .mutedStandard : .standard
+            map.showsBuildings = tilted
+        }
+        map.showsScale = tour == nil
+        map.isPitchEnabled = tilted
+    }
+
+    private func frameTour(_ tour: JourneyTour, recenter: Bool, animate: Bool) {
+        guard let map = map, let state = state, !map.bounds.isEmpty else { return }
+        let motion = !UIAccessibility.isReduceMotionEnabled
+        let tilt = tour.tilt && motion
+        let stops = annotations.filter { $0.point.kind == "stop" }
+        let next = stops.first { $0.point.id == tour.nextId }
+        if tour.mode == "active", let location = tour.location,
+           recenter || (next.map { MKMapPoint(location).distance(to: MKMapPoint($0.coordinate)) } ?? 0) < 100 {
+            let camera = MKMapCamera(lookingAtCenter: location, fromDistance: 460, pitch: tilt ? 47 : 0, heading: 0)
+            map.setCamera(camera, animated: animate && motion)
+            return
+        }
+
+        // Use a flat, north-up projection to compute a padded fit, including
+        // bends in provider geometry. Never zoom out to a distant user's city.
+        var points = stops.map { $0.coordinate }
+        if tour.mode == "active", let target = next?.coordinate {
+            points = [target]
+            if let fix = tour.location, MKMapPoint(fix).distance(to: MKMapPoint(target)) < 4_000 { points.append(fix) }
+        } else {
+            points.append(contentsOf: state.visibleRoutes.flatMap { $0.coordinates })
+        }
+        let previousCamera = map.camera
+        if previousCamera.pitch != 0 || previousCamera.heading != 0 {
+            map.setCamera(MKMapCamera(lookingAtCenter: previousCamera.centerCoordinate,
+                                      fromDistance: max(50, previousCamera.centerCoordinateDistance),
+                                      pitch: 0, heading: 0), animated: false)
+        }
+        if points.count > 1 { fit(points) }
+        else { setCenter(points.first ?? state.center, span: 0.007) }
+        let pitch: CGFloat = !tilt ? 0 : (tour.mode == "ready" ? 26 : 40)
+        let distance = max(200, map.camera.centerCoordinateDistance) * (tilt ? 1.14 : 1.0)
+        let center = map.centerCoordinate
+        if tour.mode == "preview" && animate && motion {
+            map.setCamera(MKMapCamera(lookingAtCenter: center, fromDistance: distance * 1.22, pitch: 0, heading: 0), animated: false)
+        }
+        map.setCamera(MKMapCamera(lookingAtCenter: center, fromDistance: distance, pitch: pitch, heading: 0),
+                      animated: animate && motion)
+    }
+
+    private func updateLocation(_ location: CLLocationCoordinate2D?) {
+        guard let map = map else { return }
+        if let location = location {
+            if let marker = locationMarker { marker.coordinate = location }
+            else {
+                let marker = MKPointAnnotation()
+                marker.coordinate = location
+                locationMarker = marker
+                map.addAnnotation(marker)
+            }
+        } else if let marker = locationMarker {
+            map.removeAnnotation(marker)
+            locationMarker = nil
+        }
+    }
+
+    // Compute arrival times once per route. Individual Apple walking legs are
+    // kept distinct. A continuous provider path is matched in stop order.
+    private func prepareReveal(_ lines: [MKPolyline]) {
+        let stops = annotations.filter { $0.point.kind == "stop" }.sorted { $0.point.order < $1.point.order }
+        var samples: [(point: MKMapPoint, distance: Double)] = []
+        var ends = [0.0]
+        var length = 0.0
+        for line in lines {
+            let points = line.points()
+            for index in 0..<line.pointCount {
+                if index > 0 { length += points[index].distance(to: points[index - 1]) }
+                if lines.count == 1 && stops.count > 2 { samples.append((points[index], length)) }
+            }
+            ends.append(length)
+        }
+        guard length > 0 else {
+            // Pending or unavailable routing must not invent a straight line.
+            // The normal preview waits at zero until a real path is available.
+            for (index, stop) in stops.enumerated() {
+                arrivals[stop.point.id] = CGFloat(index) / CGFloat(max(1, stops.count - 1))
+            }
+            return
+        }
+        for (index, line) in lines.enumerated() {
+            routeSpans[ObjectIdentifier(line)] = CGFloat(ends[index] / length)...CGFloat(ends[index + 1] / length)
+        }
+        var previous = 0
+        for (index, stop) in stops.enumerated() {
+            let fraction: Double
+            if index == 0 { fraction = 0 }
+            else if index == stops.count - 1 { fraction = 1 }
+            else if stops.count == ends.count { fraction = ends[index] / length }
+            else if !samples.isEmpty {
+                let target = MKMapPoint(stop.coordinate)
+                var best = Double.infinity
+                for candidate in previous..<samples.count {
+                    let distance = samples[candidate].point.distance(to: target)
+                    if distance < best { best = distance; previous = candidate }
+                }
+                fraction = samples[previous].distance / length
+            } else { fraction = Double(index) / Double(stops.count - 1) }
+            arrivals[stop.point.id] = CGFloat(fraction) * 0.94
+        }
+    }
+
+    private func strokeEnd(_ line: MKPolyline) -> CGFloat {
+        guard let span = routeSpans[ObjectIdentifier(line)], span.upperBound > span.lowerBound else { return 1 }
+        return min(1, max(0, (progress / 0.94 - span.lowerBound) / (span.upperBound - span.lowerBound)))
+    }
+
+    private func reveal(_ value: CGFloat) {
+        guard let map = map else { return }
+        progress = UIAccessibility.isReduceMotionEnabled ? 1 : value
+        for case let line as MKPolyline in map.overlays {
+            guard let renderer = map.renderer(for: line) as? MKPolylineRenderer else { continue }
+            let end = strokeEnd(line)
+            if renderer.strokeEnd != end {
+                renderer.strokeEnd = end
+                renderer.setNeedsDisplay()
+            }
+        }
+        for annotation in annotations {
+            map.view(for: annotation)?.isHidden = progress < (arrivals[annotation.point.id] ?? 0)
+        }
     }
 
     private func layoutSurface() {
@@ -284,7 +483,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         // Keep the built-in Apple Maps attribution and legal controls unobstructed.
         zoomInButton?.frame = CGRect(x: width - 56, y: max(64, height - 148), width: 44, height: 44)
         zoomOutButton?.frame = CGRect(x: width - 56, y: max(112, height - 100), width: 44, height: 44)
-        let enoughRoom = height >= 205
+        let enoughRoom = height >= 205 && state.tour == nil
         zoomInButton?.isHidden = !enoughRoom
         zoomOutButton?.isHidden = !enoughRoom
     }
@@ -303,7 +502,12 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         zoomOutButton = nil
         annotations = []
         overlayDays.removeAll()
+        routeSpans.removeAll()
+        arrivals.removeAll()
+        locationMarker = nil
+        progress = 1
         state = nil
+        rendered = false
         lastViewport = ""
         lastMapError = false
     }
@@ -378,6 +582,21 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
 
     public func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
         guard mapView === map else { return nil }
+        if let marker = locationMarker, annotation === marker {
+            let dot = MKAnnotationView(annotation: marker, reuseIdentifier: nil)
+            dot.bounds = CGRect(x: 0, y: 0, width: 19, height: 19)
+            dot.backgroundColor = .systemBlue
+            dot.layer.cornerRadius = 9.5
+            dot.layer.borderWidth = 3
+            dot.layer.borderColor = UIColor.white.cgColor
+            dot.layer.shadowColor = UIColor.systemBlue.cgColor
+            dot.layer.shadowRadius = 8
+            dot.layer.shadowOpacity = 0.7
+            dot.layer.shadowOffset = .zero
+            dot.displayPriority = .required
+            dot.isEnabled = false
+            return dot
+        }
         if let cluster = annotation as? MKClusterAnnotation {
             let view = mapView.dequeueReusableAnnotationView(withIdentifier: MKMapViewDefaultClusterAnnotationViewReuseIdentifier, for: cluster) as! MKMarkerAnnotationView
             view.markerTintColor = .systemBlue
@@ -391,13 +610,18 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         guard let point = annotation as? JourneyMapAnnotation else { return nil }
         let view = mapView.dequeueReusableAnnotationView(withIdentifier: "journey-place", for: point) as! JourneyPhotoAnnotationView
         configure(view, for: point)
-        if let url = point.point.imageUrl { photos?.request(url) }
+        if state?.tour == nil, let url = point.point.imageUrl { photos?.request(url) }
         return view
     }
 
     private func configure(_ view: JourneyPhotoAnnotationView, for point: JourneyMapAnnotation) {
         let selected = point.point.id == state?.selectedPlaceId
-        view.configure(point.point, selected: selected, image: photos?.image(for: point.point.imageUrl))
+        if let tour = state?.tour {
+            view.configureTour(point.point, next: selected || point.point.id == tour.nextId, completed: tour.completedIds.contains(point.point.id))
+        } else {
+            view.configure(point.point, selected: selected, image: photos?.image(for: point.point.imageUrl))
+        }
+        view.isHidden = progress < (arrivals[point.point.id] ?? 0)
         view.clusteringIdentifier = point.point.kind == "stop" || selected ? nil : "journey-discovery"
         view.displayPriority = point.point.kind == "stop" || selected ? .required : .defaultHigh
         view.canShowCallout = false
@@ -420,7 +644,8 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         guard let line = overlay as? MKPolyline, let day = overlayDays[ObjectIdentifier(line)] else { return MKOverlayRenderer(overlay: overlay) }
         let renderer = MKPolylineRenderer(polyline: line)
         renderer.strokeColor = dayColor(day)
-        renderer.lineWidth = 5
+        renderer.lineWidth = state?.tour == nil ? 5 : 6
+        renderer.strokeEnd = strokeEnd(line)
         renderer.lineCap = .round
         renderer.lineJoin = .round
         return renderer
@@ -436,6 +661,12 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
 
     public func mapViewDidFinishLoadingMap(_ mapView: MKMapView) {
         if mapView === map { lastMapError = false }
+    }
+
+    public func mapViewDidFinishRenderingMap(_ mapView: MKMapView, fullyRendered: Bool) {
+        guard mapView === map, fullyRendered, !rendered, let state = state else { return }
+        rendered = true
+        notifyListeners("mapReady", data: ["sessionId": state.sessionId])
     }
 }
 
@@ -495,6 +726,7 @@ private final class JourneyPhotoAnnotationView: MKAnnotationView {
         layer.shadowPath = UIBezierPath(ovalIn: photo.frame).cgPath
     }
     func configure(_ point: JourneyMapPoint, selected: Bool, image: UIImage?) {
+        photo.isHidden = false
         boundURL = point.imageUrl?.absoluteString
         isStop = point.kind == "stop"
         photo.image = image
@@ -513,7 +745,27 @@ private final class JourneyPhotoAnnotationView: MKAnnotationView {
         placeLabel.isHidden = !selected
         layer.shadowPath = UIBezierPath(roundedRect: photo.frame, cornerRadius: photo.layer.cornerRadius).cgPath
     }
+    func configureTour(_ point: JourneyMapPoint, next: Bool, completed: Bool) {
+        // Reuse the hit area but keep the route visible behind compact pins.
+        boundURL = nil
+        photo.isHidden = true
+        photo.image = nil
+        symbol.isHidden = true
+        placeLabel.isHidden = true
+        categoryBadge.isHidden = true
+        number.isHidden = false
+        number.text = completed ? "✓" : String(point.order)
+        number.backgroundColor = completed ? .systemGreen : dayColor(point.day)
+        let size: CGFloat = next ? 42 : 34
+        number.frame = CGRect(x: bounds.midX - size / 2, y: bounds.midY - size / 2, width: size, height: size)
+        number.font = .systemFont(ofSize: next ? 20 : 16, weight: .bold)
+        number.layer.cornerRadius = size / 2
+        number.layer.borderWidth = next ? 4 : 2.5
+        number.layer.borderColor = (next ? UIColor.systemYellow : UIColor.white).cgColor
+        layer.shadowPath = UIBezierPath(ovalIn: number.frame).cgPath
+    }
     private func arrangeNumber(hasPhoto: Bool) {
+        number.layer.borderColor = UIColor.white.cgColor
         number.frame = hasPhoto ? CGRect(x: 33, y: 36, width: 22, height: 22) : CGRect(x: 9, y: 9, width: 38, height: 38)
         number.font = .systemFont(ofSize: hasPhoto ? 11 : 20, weight: .bold)
         number.layer.cornerRadius = hasPhoto ? 11 : 19
@@ -529,6 +781,7 @@ private final class JourneyPhotoAnnotationView: MKAnnotationView {
     }
     override func prepareForReuse() {
         super.prepareForReuse()
+        isHidden = false
         boundURL = nil; photo.image = nil; symbol.isHidden = false; number.isHidden = true
         categoryBadge.isHidden = true; placeLabel.isHidden = true; placeLabel.text = nil
     }
@@ -686,12 +939,39 @@ private struct JourneyMapRoute {
     }
     var key: String { "\(id)|\(day)|" + coordinates.map { "\($0.latitude),\($0.longitude)" }.joined(separator: ";") }
 }
+private struct JourneyTour {
+    let mode: String, tilt: Bool, completedIds: Set<String>, nextId: String?
+    let location: CLLocationCoordinate2D?
+    let focusKey: Int
+
+    init?(_ object: [String: Any]) {
+        guard let mode = object["mode"] as? String, ["preview", "ready", "active"].contains(mode),
+              let tilt = object["tilt"] as? NSNumber, CFGetTypeID(tilt) == CFBooleanGetTypeID(),
+              let ids = object["completedIds"] as? [String], ids.count <= 120,
+              ids.allSatisfy({ mapText($0, limit: 200) != nil }),
+              let focus = mapInteger(object["focusKey"], minimum: 0, maximum: 9007199254740991) else { return nil }
+        self.mode = mode
+        self.tilt = tilt.boolValue
+        self.completedIds = Set(ids)
+        self.focusKey = focus
+        if let id = object["nextId"], !(id is NSNull) {
+            guard let parsed = mapText(id, limit: 200) else { return nil }
+            nextId = parsed
+        } else { nextId = nil }
+        if let fix = object["location"], !(fix is NSNull) {
+            guard mode == "active", let parsed = mapCoordinate(fix as? [String: Any]) else { return nil }
+            location = parsed
+        } else { location = nil }
+    }
+}
+
 private struct JourneyMapState {
     let sessionId: String, ownerId: String, revision: Int, generation: Int
     let frame: JourneyMapFrame, center: CLLocationCoordinate2D
     let stops: [JourneyMapPoint], discovered: [JourneyMapPoint], routes: [JourneyMapRoute]
     let activeDay: Int?, selectedPlaceId: String?, dark: Bool, labels: [String: String], searchEnabled: Bool, showSearchArea: Bool
     let occlusions: [JourneyMapOcclusion], insets: JourneyMapInsets
+    let tour: JourneyTour?, progress: CGFloat
     init?(_ object: [String: Any]) {
         guard let session = mapText(object["sessionId"], limit: 200), let owner = mapText(object["ownerId"], limit: 200),
               let revision = mapInteger(object["revision"], minimum: 0, maximum: 9007199254740991),
@@ -729,10 +1009,16 @@ private struct JourneyMapState {
             guard let id = mapText(value, limit: 200) else { return nil }
             selected = id
         }
+        if let value = object["tour"], !(value is NSNull) {
+            guard let fields = value as? [String: Any], let parsed = JourneyTour(fields),
+                  let fraction = mapNumber(object["progress"]), (0...1).contains(fraction) else { return nil }
+            tour = parsed
+            progress = parsed.mode == "preview" ? CGFloat(fraction) : 1
+        } else { tour = nil; progress = 1 }
         sessionId = session; ownerId = owner; self.revision = revision; self.generation = generation; self.frame = frame; self.center = center
         self.stops = stops; self.discovered = discovered; self.routes = routes; activeDay = day; selectedPlaceId = selected
         dark = theme == "dark"; self.labels = labels; searchEnabled = object["searchEnabled"] as? Bool ?? true
-        showSearchArea = object["showSearchArea"] as? Bool ?? true; occlusions = holes; self.insets = insets
+        showSearchArea = tour == nil && (object["showSearchArea"] as? Bool ?? true); occlusions = holes; self.insets = insets
     }
     var visiblePoints: [JourneyMapPoint] {
         let stopIds = Set(stops.map { $0.id })

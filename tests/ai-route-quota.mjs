@@ -281,11 +281,10 @@ function apiFixture(options={}) {
     '@/lib/travel-assistant/journey-plan':provider,'./travel-assistant/journey-plan':provider,
     './authenticated-user':{requireAuthenticatedUser:async ()=>options.auth===false?{ok:false,response:Response.json({}, {status:401})}:{ok:true,user:{id:options.owner??'verified-owner'},supabase:db}},
     '@/lib/supabaseAdmin':{getSupabaseAdmin:()=>db},
-    '@/lib/travel-assistant/http':{boundedJson:r=>r.json()},
     '@/lib/travel-assistant/journey-plan-groq':{groqJourneyModel:()=>({}),generateBoundedGroqJourneyJson:async args=>{generations++;await args.reserveProviderAttempt(6000,args.signal);if(options.failLegacy)throw Error('provider down');return JSON.stringify(options.legacyResult);}},
     '@google/genai':{GoogleGenAI:class{constructor(){assert.fail('Groq request must not instantiate Gemini');}}},
   };
-  const cache=new Map();const context=vm.createContext({Error,Date,URL,Request,Response,Headers,AbortSignal,AbortController,console:{warn() {},error() {}},setTimeout,clearTimeout,process:{env:{SUPABASE_SERVICE_ROLE_KEY:'fixture-only',AI_PLAN_ENABLED:'true',JOURNEY_AI_PROVIDER:'groq',GROQ_API_KEY:'fixture'}}});
+  const cache=new Map();const context=vm.createContext({Error,Date,URL,Request,Response,Headers,AbortSignal,AbortController,Buffer,console:{warn() {},error() {}},setTimeout,clearTimeout,process:{env:{SUPABASE_SERVICE_ROLE_KEY:'fixture-only',AI_PLAN_ENABLED:'true',JOURNEY_AI_PROVIDER:'groq',GROQ_API_KEY:'fixture'}}});
   function load(filename){let full=path.resolve(filename);if(!existsSync(full))full+='.ts';if(cache.has(full))return cache.get(full).exports;const output={exports:{}};cache.set(full,output);if(full.endsWith('.json')){output.exports=JSON.parse(readFileSync(full,'utf8'));return output.exports;}const source=ts.transpileModule(readFileSync(full,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;vm.runInContext(`(function(require,module,exports){${source}\n})`,context)(name=>Object.hasOwn(overrides,name)?overrides[name]:name.startsWith('@/')?load(name.slice(2)):name.startsWith('.')?load(path.resolve(path.dirname(full),name)):require(name),output,output.exports);return output.exports;}
   const route=load('app/api/travel-assistant/journey-plan/route.ts');
   const request=(body={},key=randomUUID(),authenticated=true)=>new Request('http://local/plan?quotaVersion=2',{method:'POST',headers:{...(authenticated?{Authorization:'Bearer valid'}:{}),...(key?{'Idempotency-Key':key}:{})},body:JSON.stringify(body)});

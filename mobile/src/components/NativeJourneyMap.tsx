@@ -57,7 +57,7 @@ function measuredLayout(canvas: HTMLElement, props: JourneyMapProps) {
   // Only opaque controls become holes. Cutting out the transparent toolbar as
   // one rectangle exposes the WebView's pale placeholder between its buttons.
   const confirmation = workspace?.querySelector('.mj-close-confirm');
-  const elements = confirmation ? [confirmation] : workspace ? Array.from(workspace.querySelectorAll('.mj-topbar > *,.mj-day-tabs,.mj-area-search')) : [];
+  const elements = confirmation ? [confirmation] : workspace ? Array.from(workspace.querySelectorAll('.mj-topbar > *,.mj-day-tabs,.mj-area-search,.mj-tour-control')) : [];
   // The guide is portalled alongside .sheet-body, not inside the workspace.
   // Mask only this editor sheet's visible card, never a nested/other sheet's tip.
   const sheet = canvas.closest('.sheet[role="dialog"]');
@@ -70,7 +70,10 @@ function measuredLayout(canvas: HTMLElement, props: JourneyMapProps) {
   const occlusions = elements.flatMap(element => {
     const rect = measure(element);
     if (!intersects(frame, rect) || rect.width <= 0 || rect.height <= 0) return [];
-    const radius = parseFloat(window.getComputedStyle(element).borderTopLeftRadius) || 0;
+    const style = window.getComputedStyle(element);
+    if (style.visibility === 'hidden' || style.display === 'none') return [];
+    const cssRadius = style.borderTopLeftRadius;
+    const radius = (parseFloat(cssRadius) || 0) * (cssRadius.endsWith('%') ? Math.min(rect.width, rect.height) / 100 : 1);
     return [{ ...rect, radius: Math.max(0, Math.min(300, radius)) }];
   }).slice(0, 12);
   const parentBottom = inset(props.contentInsets?.bottom);
@@ -82,7 +85,7 @@ function measuredLayout(canvas: HTMLElement, props: JourneyMapProps) {
     contentInsets: { top: inset(props.contentInsets?.top), right: inset(props.contentInsets?.right),
       // The panel is already removed from the native frame. Reserve just the
       // floating search button and Apple's attribution, not the whole panel.
-      bottom: shortened ? 84 : parentBottom, left: inset(props.contentInsets?.left) },
+      bottom: shortened ? (props.tour ? 24 : 84) : parentBottom, left: inset(props.contentInsets?.left) },
     observed: [canvas, ...(workspace ? [workspace] : []), ...elements, ...(panel ? [panel] : [])],
   };
 }
@@ -127,7 +130,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
   useEffect(() => {
     if (!visible) return;
     const bridge = plugin('AppleJourneyMap');
-    if (!isIOSNative() || !bridge?.show || !bridge.update || !bridge.hide) { setStatus('failed'); return; }
+    if (!isIOSNative() || !bridge?.show || !bridge.update || !bridge.hide) { setStatus('failed'); current.current.onMapReady?.(false); return; }
     const sessionId = createId();
     const generation = Math.max(Date.now(), lastGeneration + 1);
     lastGeneration = generation;
@@ -135,6 +138,8 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     foregroundSession = sessionId;
     let disposed = false, failed = false, listenersReady = false, nativeShown = false;
     let busy = false, dirty = false, revision = 0, animationFrame = 0, lastState = '';
+    let previousRoutes: JourneyMapProps['routes'], routeKey = '', sentRouteKey = '', lastProgress = -1;
+    let previousDay: number | null = null, routes: NonNullable<JourneyMapProps['routes']> = [];
     const listeners: Listener[] = [];
     const observed = new Set<Element>();
     const active = () => !disposed && !failed && foregroundSession === sessionId
@@ -144,6 +149,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
       if (!active()) return;
       failed = true;
       setStatus('failed');
+      current.current.onMapReady?.(false);
       void serialize(hide).catch(() => {});
     };
     const resize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => requestUpdate()) : null;
@@ -173,23 +179,54 @@ export function NativeJourneyMap(props: JourneyMapProps) {
           const category = journeyMapCategory(point.category, language.current);
           return { ...point, label: `${label}${point.category ? ` · ${category.label}` : ''}`, categorySymbol: category.symbol, categoryLabel: category.label };
         };
+        // The parent memoizes provider geometry. Keep this outside the per-frame
+        // header so a long route is never re-encoded for each preview tick.
+        const tour = latest.tour;
+        const day = tour ? latest.activeDay ?? null : null;
+        if (latest.routes !== previousRoutes || day !== previousDay) {
+          previousRoutes = latest.routes;
+          previousDay = day;
+          routes = day == null ? latest.routes ?? [] : (latest.routes ?? []).filter(route => route.day === day);
+          routeKey = JSON.stringify(routes);
+        }
+        // Tour pins only need a number. Late photo/metadata arrivals and
+        // routes for other days must not reset a playing preview.
+        const stops = tour ? latest.stops.filter(stop => day == null || stop.day === day)
+          .map(({ id, name, latitude, longitude, day, order, category }) => ({ id, name, latitude, longitude, day, order, category }))
+          : latest.stops;
+        const progress = tour?.mode === 'preview' && Number.isFinite(tour.progress) ? Math.min(1, Math.max(0, tour.progress)) : 1;
+        const location = tour?.mode === 'active' && coordinate(tour.location) && Math.abs(tour.location.latitude) <= 85.051129
+          ? { latitude: tour.location.latitude, longitude: tour.location.longitude } : undefined;
         const payload = {
           ...identity, frame: layout.frame, occlusions: layout.occlusions, contentInsets: layout.contentInsets,
-          center: latest.center, stops: latest.stops.map(stop => annotated(stop, latest.labels.stop(stop.order, stop.day, stop.name || journeyMapCategory(stop.category, language.current).label))),
-          discoveredPlaces: (latest.discoveredPlaces ?? []).map(point => annotated(point, latest.labels.place(point.name || journeyMapCategory(point.category, language.current).label))),
-          routes: latest.routes ?? [], activeDay: latest.activeDay ?? null, selectedPlaceId: latest.selectedPlaceId ?? null,
-          theme: getThemeSnapshot().resolved, searchEnabled: latest.searchEnabled !== false, showSearchArea: false,
+          center: latest.center, stops: stops.map(stop => annotated(stop, latest.labels.stop(stop.order, stop.day, stop.name || journeyMapCategory(stop.category, language.current).label))),
+          discoveredPlaces: (tour ? [] : latest.discoveredPlaces ?? []).map(point => annotated(point, latest.labels.place(point.name || journeyMapCategory(point.category, language.current).label))),
+          activeDay: latest.activeDay ?? null, selectedPlaceId: latest.selectedPlaceId ?? null,
+          tour: tour ? { mode: tour.mode, tilt: tour.tilt, completedIds: tour.completedIds, nextId: tour.nextId, focusKey: tour.focusKey, location } : undefined,
+          theme: getThemeSnapshot().resolved, searchEnabled: !tour && latest.searchEnabled !== false, showSearchArea: false,
           labels: { map: latest.labels.map, zoomIn: latest.labels.zoomIn, zoomOut: latest.labels.zoomOut,
             searchArea: latest.searchAreaLabel || latest.labels.map, cluster },
         };
         const key = JSON.stringify(payload);
-        if (key === lastState && nativeShown) return;
+        if (nativeShown && key === lastState && routeKey === sentRouteKey) {
+          if (tour?.mode === 'preview' && progress !== lastProgress && bridge.preview) {
+            await bridgeDeadline(bridge.preview({ ...identity, revision, progress }));
+            lastProgress = progress;
+          }
+          return;
+        }
+        const firstShow = !nativeShown;
         const operation = nativeShown ? bridge.update : bridge.show;
-        await bridgeDeadline(operation.call(bridge, { ...payload, revision: ++revision }));
+        const result = await bridgeDeadline(operation.call(bridge, { ...payload, routes, progress, revision: ++revision }));
         nativeShown = true;
         if (!active()) { await hide(); return; }
         lastState = key;
+        sentRouteKey = routeKey;
+        lastProgress = progress;
         setStatus('ready');
+        // New MapKit builds signal their first complete tile pass. Keep older
+        // iOS packages working when their bridge only acknowledges the view.
+        if (firstShow && !(result as { waitForTiles?: boolean } | undefined)?.waitForTiles) current.current.onMapReady?.(true);
       }).catch(fail).finally(() => {
         busy = false;
         if (dirty && active()) requestUpdate();
@@ -217,9 +254,10 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         if (viewport) current.current.onViewportChange?.(viewport);
       })),
       addPluginListener('AppleJourneyMap', 'searchArea', event(() => {
-        if (current.current.searchEnabled !== false) current.current.onSearchArea?.();
+        if (!current.current.tour && current.current.searchEnabled !== false) current.current.onSearchArea?.();
       })),
       addPluginListener('AppleJourneyMap', 'mapError', event(fail)),
+      addPluginListener('AppleJourneyMap', 'mapReady', event(() => current.current.onMapReady?.(true))),
     ];
     for (const registration of registrations) void registration.then(listener => {
       if (!listener) return;

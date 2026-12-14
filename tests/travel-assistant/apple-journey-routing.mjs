@@ -43,7 +43,8 @@ function harness({ env = {}, fetch: suppliedFetch, globals = {} } = {}) {
   }, ...globals };
   const server = load('lib/maps/apple-maps-server.ts', { 'node:crypto': crypto }, context);
   const apple = load('lib/travel-assistant/journey-apple-routing.ts', { '../maps/apple-maps-server': server, './places': places }, context);
-  const router = load('lib/travel-assistant/journey-routing.ts', { './places': places, './journey-apple-routing': apple }, context);
+  const router = load('lib/travel-assistant/journey-routing.ts', { './places': places, './journey-apple-routing': apple,
+    './osrm': load('lib/travel-assistant/osrm.ts', {}, context) }, context);
   return { server, apple, router, calls, values, advance(seconds) { now += seconds * 1000; }, get now() { return now; } };
 }
 
@@ -329,7 +330,7 @@ test('Every Apple service call consumes the shared per-minute budget, including 
 test('Public route response has generic errors and export includes all Apple provider dependencies', async () => {
   const h = harness({ fetch: async () => new Response('PRIVATE_APPLE_ERROR', { status: 401 }) });
   const route = load('app/api/travel-assistant/journey-route/route.ts', {
-    '@/lib/travel-assistant/journey-routing': h.router, '@/lib/travel-assistant/http': { boundedJson: request => request.json() },
+    '@/lib/travel-assistant/journey-routing': h.router, '@/lib/travel-assistant/http': load('lib/travel-assistant/http.ts'),
   });
   const response = await route.POST(new Request('https://app.example/api/travel-assistant/journey-route', { method: 'POST', body: JSON.stringify({ stops: [a, b] }) }));
   assert.equal(response.status, 503); assert.equal((await response.json()).code, 'routing_unavailable');

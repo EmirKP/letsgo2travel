@@ -1,6 +1,6 @@
 import { isIOSNative, plugin } from "./capacitor";
 import { formatJourneyTime, journeyDayStops, scheduleJourneyDay, type MapJourney } from "./mapJourney";
-import { clearJourneyProgressOwner, journeyProgressIsActive, readJourneyProgress, type JourneyProgress } from "./journeyProgress";
+import { nextJourneyStopId, clearJourneyProgressOwner, journeyProgressIsActive, readJourneyProgress, type JourneyProgress } from "./journeyProgress";
 
 type NativeJourneySurface = {
   isAvailable?:()=>Promise<{available?:boolean}>;
@@ -43,7 +43,8 @@ export async function journeyLiveActivityAvailability():Promise<JourneyActivityR
 export function journeyActivityPayload(journey:MapJourney,day:number,progress:JourneyProgress,language:"tr"|"en"|"sq" | "ro",tripId?:string,now=Date.now()) {
   if(progress.journeyId!==journey.id||progress.day!==day||!journeyProgressIsActive(progress,now))return null;
   const stops=journeyDayStops(journey,day),completed=new Set(progress.completedStopIds);
-  const next=stops.find(stop=>!completed.has(stop.id));
+  const nextId=nextJourneyStopId(progress);
+  const next=stops.find(stop=>stop.id===nextId);
   if(!next)return null;
   const scheduled=scheduleJourneyDay(journey,day).stops.find(stop=>stop.stopId===next.id);
   return{ownerId:progress.ownerId,journeyId:journey.id,day,tripId:tripId||"",title:journey.title.slice(0,100),city:journey.city.slice(0,80),language,

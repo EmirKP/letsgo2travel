@@ -91,6 +91,9 @@
     "unrs-resolver@1.11.1": true
   },
   "overrides": {
+    "@capacitor/cli": {
+      "tar": "8.1.8"
+    },
     "@next/eslint-plugin-next@16.4.3": {
       "fast-glob": "3.3.1-l2t.1"
     },

@@ -1,0 +1,275 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { Map as GLMap, Marker, NavigationControl, AttributionControl, addProtocol, setWorkerUrl, type StyleSpecification } from 'maplibre-gl';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { useI18n } from '../lib/i18n';
+import { getThemeSnapshot, subscribeTheme } from '../lib/theme';
+import { loadOpenMapStyle, preparedMapStyle, resourceTransform, resolveMapResource } from '../lib/openMapOffline';
+import { applyOpenMapAppearance, openMapAppearanceStyle } from '../lib/openMapAppearance';
+import { journeyMapCategory } from './journeyMapCategory';
+import { safeJourneyPhotoUrl } from '../../../lib/travel-assistant/places';
+import type { JourneyMapPoint, JourneyMapProps, JourneyMapStop } from './journeyMapTypes';
+import { cameraPadding, dayColor, lngLat, openMapPins, pathBounds, stopProgress, usablePoint, visiblePaths } from './openJourneyGeometry';
+import { addJourneyLayers, revealRoute, setBuildings, updateRoute } from './openJourneyLayers';
+import { EIFFEL_AXIS, EIFFEL_LAYER, eiffelLayer, nearTower, towerZoom } from './openJourneyEiffel';
+import './journey-map.css';
+import './open-journey-map.css';
+
+setWorkerUrl(workerUrl);
+addProtocol('l2t-map', (request, abort) => resolveMapResource(request.url, abort.signal, request.type));
+
+function pinButton(point: JourneyMapPoint, stop: JourneyMapStop | undefined, locale: string, props: JourneyMapProps) {
+  const category = journeyMapCategory(point.category, locale);
+  const label = point.name || category.label;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'oj-pin ' + (stop ? 'oj-stop' : 'oj-place');
+  button.setAttribute('role', 'button');
+  button.setAttribute('aria-label', stop ? props.labels.stop(stop.order, stop.day, label) : props.labels.place(label));
+  button.title = label;
+  const badge = document.createElement('span');
+  badge.className = 'oj-badge';
+  if (stop) {
+    button.style.setProperty('--oj-color',dayColor(stop.day));
+    badge.textContent = String(stop.order);
+  } else {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+    for (const [key, value] of Object.entries({viewBox:'0 0 24 24',width:'21',height:'21',fill:'none',stroke:'currentColor','stroke-width':'1.9','stroke-linecap':'round','stroke-linejoin':'round'})) svg.setAttribute(key, value);
+    const path = document.createElementNS('http://www.w3.org/2000/svg','path');
+    path.setAttribute('d',category.path);
+    svg.append(path); badge.append(svg);
+  }
+  // Keep preview numbers unobstructed. Place details retain the licensed photo and credits.
+  const url = !props.tour && safeJourneyPhotoUrl(point.imageUrl);
+  if (url) {
+    const image = document.createElement('img');
+    image.alt = ''; image.draggable = false; image.referrerPolicy = 'no-referrer';
+    image.onerror = () => image.remove();
+    image.src = url; button.append(image);
+  }
+  const tooltip = document.createElement('span');
+  tooltip.className = 'journey-marker-label'; tooltip.textContent = label;
+  button.append(badge,tooltip);
+  return button;
+}
+
+const motionQuery = '(prefers-reduced-motion: reduce)';
+const reportLabel = {tr:'Harita hatası bildir',en:'Report a map error',sq:'Raporto një gabim në hartë',ro:'Raportează o eroare pe hartă'};
+const reduced = () => window.matchMedia(motionQuery).matches;
+function subscribeMotion(listener: () => void) {
+  const media = window.matchMedia(motionQuery);
+  media.addEventListener('change',listener);
+  return () => media.removeEventListener('change',listener);
+}
+
+export function OpenJourneyMap(props: JourneyMapProps) {
+  const { locale, copy } = useI18n();
+  const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot);
+  const reduce = useSyncExternalStore(subscribeMotion, reduced);
+  const host = useRef<HTMLDivElement>(null);
+  const current = useRef(props);
+  useLayoutEffect(() => { current.current = props; });
+  const [map, setMap] = useState<GLMap | null>(null);
+  const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const original = useRef<StyleSpecification | null>(null);
+  const elements = useRef(new Map<string, HTMLButtonElement>());
+  const [revision, resize] = useState(0);
+  const { activeDay, tour, selectedPlaceId, contentInsets } = props;
+  const editing = !tour;
+  const tilt = !!tour?.tilt && !reduce;
+  const paris = Math.abs(props.center.latitude-EIFFEL_AXIS[1])<.2 && Math.abs(props.center.longitude-EIFFEL_AXIS[0])<.3;
+  const progress = tour?.mode === 'preview' && !reduce ? Math.min(1,Math.max(0,tour.progress)) : 1;
+  const discovered = editing ? props.discoveredPlaces : undefined;
+  const { stops, places } = useMemo(() => openMapPins({ stops:props.stops, activeDay, discoveredPlaces:discovered }),[props.stops,activeDay,discovered]);
+  const paths = useMemo(() => visiblePaths(props.routes,activeDay), [props.routes,activeDay]);
+  const bounds = useMemo(() => pathBounds(stops,paths),[stops,paths]);
+  const reveals = useMemo(() => stopProgress(stops, paths.length === 1 ? paths[0].coordinates : undefined), [stops,paths]);
+  const selected = [...stops, ...places].find(p => p.id === selectedPlaceId);
+  const next = stops.find(p => p.id === tour?.nextId);
+  const intro = tilt && tour?.mode === 'preview' && progress < .16 && stops.length > 0;
+
+  useEffect(() => {
+    const container = host.current;
+    if (!container) return;
+    const controller = new AbortController();
+    let live = true, loaded = false;
+    let instance: GLMap | undefined;
+    let observer: ResizeObserver | undefined;
+    const failed = new Set<string>();
+    setMap(null); setError(false);
+    let announced: boolean | undefined;
+    const announce = (ready: boolean) => {
+      if (live && ready !== announced) {
+        announced = ready;
+        current.current.onMapReady?.(ready);
+      }
+    };
+    const fail = () => {
+      if (!live) return;
+      setError(true);
+      announce(false);
+    };
+    const recovered = () => {
+      if (!live || !loaded || failed.size) return;
+      setError(false); announce(true);
+    };
+    const timeout = window.setTimeout(() => { if (!loaded) { controller.abort(); fail(); } }, 15000);
+    void (async () => {
+      const raw = preparedMapStyle(await loadOpenMapStyle(controller.signal));
+      if (!live || controller.signal.aborted) return;
+      original.current = raw;
+      const style = openMapAppearanceStyle(raw,getThemeSnapshot().resolved);
+      addJourneyLayers(style);
+      const { center, labels } = current.current;
+      const gl = instance = new GLMap({
+        container, style, center: usablePoint(center) ? lngLat(center) : [0,0],
+        zoom: usablePoint(center) ? 13 : 2, minZoom: 2, maxZoom: 19,
+        canvasContextAttributes:{antialias:paris && window.devicePixelRatio <= 1.5},
+        dragRotate: false, pitchWithRotate: false, touchPitch: false,
+        locale: {'NavigationControl.ZoomIn':labels.zoomIn,'NavigationControl.ZoomOut':labels.zoomOut,
+          'AttributionControl.ToggleAttribution':copy('Harita kaynakları','Map sources','Burimet e hartës')},
+        attributionControl: false, transformRequest: url => resourceTransform(url),
+      });
+      gl.touchZoomRotate.disableRotation();
+      gl.addControl(new NavigationControl({showCompass:false}), 'bottom-right');
+      // OpenFreeMap's TileJSON carries all three linked credits, including OpenMapTiles.
+      gl.addControl(new AttributionControl({ compact:true,
+        customAttribution:'<a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noreferrer">'+reportLabel[locale]+'</a>',
+      }), 'bottom-left');
+      gl.on('style.load', () => { if (live) setMap(gl); });
+      gl.on('load', () => {
+        if (!live) return;
+        window.clearTimeout(timeout); loaded = true;
+        recovered();
+      });
+      gl.on('webglcontextlost', fail);
+      gl.on('webglcontextrestored', recovered);
+      gl.on('error', event => {
+        const tile = 'tile' in event ? event.tile as { tileID?:{key?:unknown} } : null;
+        const key = tile?.tileID?.key;
+        failed.add('sourceId' in event && key !== undefined ? event.sourceId + ':' + key : 'unknown');
+        fail();
+      });
+      gl.on('sourcedata', event => {
+        const key = event.tile?.tileID?.key ?? event.coord?.key;
+        if (live && event.tile?.state === 'loaded' && failed.delete(event.sourceId + ':' + key)) recovered();
+      });
+      gl.on('moveend', () => {
+        if (!live) return;
+        const c = gl.getCenter().wrap(), b = gl.getBounds();
+        const world = b.getEast() - b.getWest() >= 360;
+        current.current.onViewportChange?.({ center:{ latitude:c.lat, longitude:c.lng }, zoom:gl.getZoom(),
+          bounds:{north:b.getNorth(),south:b.getSouth(),west:world ? -180 : b.getSouthWest().wrap().lng,
+            east:world ? 180 : b.getNorthEast().wrap().lng} });
+      });
+      if (typeof ResizeObserver !== 'undefined') {
+        observer = new ResizeObserver(() => { if (live) { gl.resize(); resize(value => value + 1); } });
+        observer.observe(container);
+      }
+    })().catch(fail);
+    return () => {
+      live = false; window.clearTimeout(timeout); controller.abort();
+      observer?.disconnect(); instance?.remove(); original.current = null;
+    };
+  },[retry,locale,props.ownerId]);
+
+  useEffect(() => {
+    if (!map || !original.current) return;
+    applyOpenMapAppearance(map, original.current, theme.resolved);
+    setBuildings(map, tilt, theme.resolved === 'dark');
+  },[map,theme.resolved,tilt]);
+
+  useEffect(() => {
+    if (!map) return;
+    const supported = tilt && paris && (map.getProjection()?.type ?? 'mercator') === 'mercator';
+    if (supported && !map.getLayer(EIFFEL_LAYER)) map.addLayer(eiffelLayer(map),'l2t-journey-edge');
+    if (!supported && map.getLayer(EIFFEL_LAYER)) map.removeLayer(EIFFEL_LAYER);
+  },[map,paris,tilt]);
+
+  useEffect(() => { if (map) updateRoute(map,paths); },[map,paths]);
+  useEffect(() => { if (map) revealRoute(map,paths,progress); },[map,paths,progress]);
+
+  // Long polling, a new photo, GPS fixes or a frame tick must not undo a manual pan.
+  const cameraKey = JSON.stringify([bounds, activeDay, tour?.mode, tour?.focusKey, tilt, reduce, intro,
+    contentInsets, revision, selected?.id, selected?.longitude, selected?.latitude, next?.id]);
+  const centerKey = JSON.stringify([props.center.latitude, props.center.longitude]);
+  const previous = useRef<{camera:string;center:string} | null>(null);
+  useEffect(() => {
+    if (!map || !host.current) return;
+    const width = host.current.clientWidth, height = host.current.clientHeight;
+    if (!width || !height) return;
+    const padding = cameraPadding(contentInsets,width,height,editing);
+    const explicit = previous.current?.camera === cameraKey && previous.current.center !== centerKey;
+    previous.current = {camera:cameraKey,center:centerKey};
+    const target = selected ?? (intro ? stops[0] : explicit ? props.center : tour?.mode === 'active'
+      ? (usablePoint(tour.location) ? tour.location : next) : undefined);
+    const pitch = tilt ? (intro || tour?.mode === 'active' ? 45 : 33) : 0;
+    const duration = reduce ? 0 : tour?.mode === 'preview' ? 950 : 380;
+    if (target && usablePoint(target)) {
+      const landmark=tilt && nearTower(target);
+      const heightLeft=height-padding.top-padding.bottom;
+      const zoom=landmark ? towerZoom(heightLeft,width) : intro ? 16 : Math.max(map.getZoom(), tour?.mode==='active' ? 16 : 14);
+      if(landmark) padding.top += Math.floor(heightLeft*.31);
+      map.easeTo({center:lngLat(target), zoom, padding, pitch, duration});
+    } else if (bounds) {
+      if (tilt && stops.some(nearTower)) padding.top+=Math.floor((height-padding.top-padding.bottom)*.2);
+      const fitted = map.cameraForBounds(bounds, {padding,absolutePadding:true,maxZoom:16});
+      if (fitted) map.easeTo({...fitted, zoom:Math.max(2,(fitted.zoom ?? 14) - (pitch ? 0.24 : 0)), pitch, duration});
+    } else if (usablePoint(props.center)) {
+      map.easeTo({center:lngLat(props.center),zoom:13,padding,pitch,duration});
+    }
+  },[map,cameraKey,centerKey]);
+
+  // Keep the same DOM buttons while the line is drawing or a guide is advancing.
+  const markerKey = JSON.stringify([stops,places,editing,locale]);
+  useEffect(() => {
+    if (!map) return;
+    const buttons = elements.current;
+    const markers: Marker[] = [];
+    function add(point: JourneyMapPoint, map: GLMap, stop?: JourneyMapStop) {
+      const button = pinButton(point,stop,locale,current.current);
+      button.onclick = event => {
+        event.stopPropagation();
+        current.current.onSelectPlace(point, stop ? 'stop' : 'discovered');
+      };
+      buttons.set(point.id,button);
+      markers.push(new Marker({element:button, anchor:'center'}).setLngLat(lngLat(point)).addTo(map));
+    }
+    stops.forEach(stop=>add(stop,map,stop));
+    places.forEach(place=>add(place,map));
+    return () => { markers.forEach(marker => marker.remove()); buttons.clear(); };
+  },[map,markerKey]);
+
+  useEffect(() => {
+    const visible = new Set(stops.filter((_,i) => reveals[i] <= progress).map(s => s.id));
+    const completed = new Set(tour?.completedIds);
+    for (const [id,element] of elements.current) {
+      element.toggleAttribute('hidden', !editing && !visible.has(id));
+      element.classList.toggle('oj-complete', completed.has(id));
+      element.classList.toggle('oj-next', id === tour?.nextId);
+      element.setAttribute('aria-pressed', String(id === selectedPlaceId));
+    }
+  },[map,markerKey,selectedPlaceId,progress,reveals,tour?.nextId,tour?.completedIds]);
+
+  const location = tour?.mode === 'active' ? tour.location : undefined;
+  useEffect(() => {
+    if (!map || !usablePoint(location)) return;
+    const dot = document.createElement('div');
+    dot.className = 'oj-location'; dot.setAttribute('role','img');
+    dot.setAttribute('aria-label',copy('Konumun','Your location','Vendndodhja jote'));
+    const marker = new Marker({element:dot}).setLngLat(lngLat(location)).addTo(map);
+    return () => { marker.remove(); };
+  },[map,location?.latitude,location?.longitude]);
+
+  return <div className={'journey-map-shell oj-shell' + (editing ? ' oj-editor' : '')} style={{
+    '--oj-left':(contentInsets?.left ?? 12)+'px', '--oj-bottom':(contentInsets?.bottom ?? 12)+'px',
+    '--oj-top':(contentInsets?.top ?? 12)+'px',
+  } as CSSProperties}>
+    <div ref={host} className="journey-map-canvas" role="region" aria-label={props.labels.map}/>
+    {(error || !map) && <div className="journey-map-tile-error" role="status">
+      <span>{error ? props.labels.tilesUnavailable : copy('Harita açılıyor…','Opening map…','Po hapet harta…')}</span>
+      {error && <button type="button" onClick={() => setRetry(value => value + 1)}>{props.labels.retryTiles}</button>}
+    </div>}
+  </div>;
+}

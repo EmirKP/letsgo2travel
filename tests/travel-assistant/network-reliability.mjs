@@ -356,6 +356,7 @@ function classicMapAdapter(provider='apple') {
     return respond(path,options);
   };
   const journey=load('mobile/src/lib/mapJourneyClient.ts',{
+    './journeyMapRequest':{usesOpenJourneyMap:()=>false},
     './api':{requestJson},'./travelAreas':{TRAVEL_CENTRES:[]},'./searchText':{normalizeSearchText:value=>value.trim().toLowerCase()},
     '../../../lib/travel-assistant/places':places,
   },{Date:Clock});

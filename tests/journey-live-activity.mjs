@@ -51,6 +51,44 @@ test('Only manual stop completion advances progress; resume preserves the fixed 
   now=Date.parse(expiry);state=p.readJourneyProgress('owner-a',j,1);assert.equal(p.journeyProgressIsActive(state),false);assert.equal(state.endedAt,expiry);
   assert.throws(()=>p.completeJourneyStop('owner-a',j,1,ids[1],true),/inactive/);
 });
+test('Visit later survives a pause, never counts as a visit and moves the lock screen to the actual next stop',async()=>{
+  const {progress:p,bridge:b,calls}=fixture(),j=journey(),owner='owner-a';
+  await b.syncJourneyLiveActivityOwner(owner);
+  const [a,second,c]=p.startJourneyProgress(owner,j,1).stopIds;
+  assert.throws(()=>p.deferJourneyStop(owner,j,1,second),/invalid-deferred-stop/);
+  let state=p.deferJourneyStop(owner,j,1,a);
+  assert.deepEqual(plain(state.completedStopIds),[]);
+  assert.equal(p.validJourneyProgress({...state,deferredStopIds:[a,a]},owner),false);
+  assert.equal(p.validJourneyProgress({...state,deferredStopIds:['bogus']},owner),false);
+  await b.syncJourneyLiveActivity(owner,j,1,state,'en','trip-a');
+  const payload=calls.filter(call=>call[0]==='sync').at(-1)[1];
+  assert.equal(payload.nextStopName,'Stop 2');assert.equal(payload.completed,0);
+  p.endJourneyProgress(owner,j,1);
+  state=p.startJourneyProgress(owner,j,1);
+  assert.equal(p.nextJourneyStopId(state),second);
+  assert.equal(p.nextJourneyStopId(p.readJourneyProgress('owner-b',j,1)),a);
+  p.deferJourneyStop(owner,j,1,second);
+  state=p.completeJourneyStop(owner,j,1,c,true);
+  assert.equal(p.nextJourneyStopId(state),a);
+  state=p.completeJourneyStop(owner,j,1,a,true);
+  assert.deepEqual(plain(state.deferredStopIds),[second]);
+  assert.throws(()=>p.deferJourneyStop(owner,j,1,second),/invalid-deferred-stop/);
+  state=p.completeJourneyStop(owner,j,1,second,true);
+  assert.equal(p.nextJourneyStopId(state),undefined);assert.equal(p.journeyProgressIsActive(state),false);
+  assert.equal(p.nextJourneyStopId(p.startJourneyProgress(owner,j,1)),a);
+});
+test('Resume follows the last unfinished day for this itinerary and owner only',()=>{
+  const {progress:p}=fixture(),base=journey(),j={...base,stops:base.stops.map((s,i)=>i===2?{...s,day:2,order:0}:s)};
+  const [id]=p.startJourneyProgress('a',j,2).stopIds;
+  assert.equal(p.resumeJourneyDay('a',j),2);
+  p.endJourneyProgress('a',j,2);
+  assert.equal(p.resumeJourneyDay('a',j),2);
+  assert.equal(p.resumeJourneyDay('b',j),1);
+  assert.equal(p.resumeJourneyDay('a',{...j,id:'another'}),1);
+  p.startJourneyProgress('a',j,2);
+  p.completeJourneyStop('a',j,2,id,true);
+  assert.equal(p.resumeJourneyDay('a',j),1);
+});
 test('Stop reorder/deletion reconciles IDs without invented visits; another started day ends the earlier active guide',()=>{
   const {progress:p}=fixture(),j=journey(),ids=model.journeyDayStops(j,1).map(stop=>stop.id);
   p.startJourneyProgress('owner-a',j,1);p.completeJourneyStop('owner-a',j,1,ids[0],true);

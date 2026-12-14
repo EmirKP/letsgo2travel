@@ -35,6 +35,21 @@ const budgetPhotos = load('mobile/src/data/budgetCityPhotos.ts').BUDGET_CITY_PHO
 const benchmarks = load('lib/country-intelligence/city-benchmarks.ts').CITY_BENCHMARKS;
 const plain = value => JSON.parse(JSON.stringify(value));
 
+test('Android journey centres match every city card in every locale and reject changed names, sources or points', () => {
+  const { isJourneyCentre, findJourneyCentre } = load('lib/travel-assistant/journey-centres.ts');
+  for (const locale of ['tr', 'en', 'sq', 'ro']) {
+    for (const city of catalog.cityDestinations(locale)) {
+      const area = { name: city.name, ...city.center };
+      assert.deepEqual(plain(findJourneyCentre(city.name, locale)), area);
+      assert.equal(isJourneyCentre(area), true);
+      assert.equal(isJourneyCentre({ ...area, name: 'unknown' }), false);
+      assert.equal(isJourneyCentre({ ...area, longitude: city.center.longitude + 0.0001 }), false);
+      assert.equal(isJourneyCentre({ ...area, sourceUrl: 'https://www.openstreetmap.org/node/99' }), false);
+    }
+  }
+  assert.equal(findJourneyCentre('Par', 'en'), null);
+});
+
 test('Four Home destinations keep canonical city, ISO identity and existing portrait photographs', () => {
   const cities = catalog.cityDestinations('en').slice(0, 4);
   assert.deepEqual(plain(cities.map(({ code, name, countryCode, alpha3 }) => [code, name, countryCode, alpha3])), [

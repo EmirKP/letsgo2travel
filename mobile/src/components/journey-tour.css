@@ -1,0 +1,112 @@
+/* Compact, map-first presentation. The opaque controls are individually measured
+   for the native iOS map, which sits above the WebView. */
+.mj-workspace .jt-stage {
+  --jt-shadow:0 3px 15px #14294820,0 1px 3px #14294810;
+  --jt-blue:#0962ed;
+  --jt-sun:#ffda17;
+  --jt-navy:#0b2146;
+  color:var(--mj-ink);
+  isolation:isolate;
+}
+.jt-stage button {font:inherit;cursor:pointer;box-sizing:border-box;touch-action:manipulation}
+.jt-stage button:disabled {cursor:default}
+.jt-stage button:focus-visible,.jt-stage label:focus-within {outline:3px solid var(--mj-blue);outline-offset:-4px}
+.jt-stage .jt-top {justify-content:space-between;left:14px;right:14px;max-width:none;gap:12px}
+.jt-stage .jt-top>* {pointer-events:auto;background:var(--mj-bg);box-shadow:var(--jt-shadow);border:0;min-height:44px;color:var(--mj-ink)}
+.jt-stage .jt-top button,.jt-stage .mj-tour-control,.jt-inner .jt-gps,.jt-heading button {
+  width:44px;height:44px;flex:0 0 44px;display:grid;place-items:center;padding:0;border:0;
+  border-radius:50%;color:var(--mj-ink);background:var(--mj-bg);font-size:14px;font-weight:750;
+}
+.jt-stage .jt-top .jt-skip {margin-left:auto;border-radius:24px;padding:0 18px;flex-basis:auto;width:auto}
+.jt-stage .jt-top .jt-icon:disabled {opacity:1;color:var(--mj-blue)}
+.jt-stage .jt-top>.jt-city {
+  flex:0 1 auto;min-width:0;margin:0 auto;padding:0 20px;line-height:44px;
+  border-radius:24px;font-size:19px;font-weight:800;letter-spacing:-.04em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.jt-stage .jt-days {
+  width:calc(100% - 28px);max-width:430px;margin:auto;padding:4px;
+  border:0;border-radius:19px;box-shadow:var(--jt-shadow);background:var(--mj-bg);overflow:hidden;
+}
+.jt-days>div {display:flex;position:relative;flex:1;overflow-x:auto;scrollbar-width:none}
+.jt-days>div::-webkit-scrollbar {display:none}
+.jt-stage .jt-days button {flex:1 0 32%;min-width:max-content;justify-content:center;color:var(--mj-ink);font-size:14px;font-weight:720;border:0;border-radius:15px;min-height:40px;padding:7px 11px}
+.jt-stage .jt-days button[aria-pressed=true] {color:white;background:var(--jt-blue)}
+.jt-days label {position:relative;display:grid;place-items:center;flex:0 0 43px;color:var(--mj-ink);border-radius:16px}
+.jt-days label svg {transform:rotate(90deg)}
+.jt-days select {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}
+.jt-tools {position:absolute;z-index:501;right:14px;bottom:calc(var(--mj-panel-size, 220px) + 48px);display:grid;gap:10px;pointer-events:none}
+.jt-stage .mj-tour-control {pointer-events:auto;box-shadow:var(--jt-shadow)}
+.jt-stage .jt-panel {
+  left:0;right:0;bottom:0;width:100%;height:auto;min-height:0;max-height:52%;
+  border:0;border-radius:26px 26px 0 0;box-shadow:0 -4px 22px #122d5a1c;
+  padding:0 max(18px,env(safe-area-inset-left)) max(8px,env(safe-area-inset-bottom));
+  box-sizing:border-box;overflow:auto;overscroll-behavior:contain;
+}
+.jt-panel>* {flex:none;width:100%;max-width:560px;margin:0 auto}
+.jt-panel .jt-handle {display:grid;place-items:center;min-height:24px;touch-action:none;background:none;border:0}
+.jt-handle span {display:block;width:38px;height:4px;border-radius:6px;background:var(--mj-muted);opacity:.38}
+.jt-inner {display:grid;gap:4px;overflow-wrap:anywhere}
+.jt-heading,.jt-place {display:flex;gap:12px;align-items:center;justify-content:space-between;margin:0 0 8px}
+.jt-heading strong,.jt-place strong {display:block;font-weight:800;letter-spacing:-.045em;font-size:clamp(22px,6.8vw,29px);line-height:1.16;color:var(--mj-ink)}
+.jt-inner p,.jt-place span {margin:3px 0;font-size:14px;font-weight:510;line-height:1.45;color:var(--mj-muted);font-variant-numeric:tabular-nums}
+.jt-inner p[role=alert] {padding-block:5px;color:var(--mj-ink);font-weight:640}
+.jt-heading button,.jt-inner .jt-gps {color:var(--mj-blue);background:var(--mj-soft)}
+.jt-inner .jt-gps[aria-pressed=true] {background:var(--jt-blue);color:white}
+.jt-inner .jt-primary,.mj-workspace .jt-open {
+  display:flex;align-items:center;justify-content:center;gap:10px;min-height:56px;
+  padding:12px 16px;font:inherit;font-weight:790;letter-spacing:-.025em;font-size:18px;
+  border:0;border-radius:17px;color:var(--jt-navy,#0b2146);background:var(--jt-sun,#ffda17);
+}
+.jt-inner .jt-primary:disabled {opacity:.65}
+.jt-inner .jt-row {display:flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap}
+.jt-row button,.jt-inner .jt-retry {display:flex;align-items:center;justify-content:center;gap:5px;min-height:42px;background:transparent;border:0;padding:6px;color:var(--mj-blue);font-size:14px;font-weight:700}
+.jt-row button+button {margin-left:6px}
+.jt-inner .jt-retry {display:inline-flex;min-height:36px}
+.jt-source {font-size:10px;text-align:center;line-height:1.3;color:var(--mj-muted)}
+.jt-source button {border:0;background:none;color:var(--mj-blue);padding:2px 3px;min-height:26px;font-size:11px;font-weight:620;text-decoration:underline}
+.jt-place>div {flex:1;min-width:0}
+.jt-place strong {font-size:clamp(19px,5.3vw,24px);margin:3px 0}
+.jt-place small {color:var(--mj-blue);font-size:13px;font-weight:700}
+.jt-place .jt-number {display:grid;place-items:center;flex:0 0 46px;height:46px;margin:5px;box-shadow:0 0 0 5px var(--mj-tint);background:var(--jt-blue);color:white;border-radius:50%;font-size:21px;font-weight:780}
+.jt-place .jt-number+div {flex:1;min-width:0}
+.jt-place .mj-venue-photo.compact {width:72px;flex-shrink:0;margin:0;border-radius:16px}
+.jt-place .mj-venue-photo.compact img {height:65px}
+.jt-place .mj-venue-photo.compact .mj-photo-placeholder {min-height:65px;justify-content:center;background:var(--mj-tint)}
+.jt-place .mj-photo-placeholder span {display:none}
+.jt-place .mj-venue-photo figcaption {padding:0 4px}
+.jt-place .mj-venue-photo summary {font-size:10px;min-height:28px}
+.jt-place:has(details[open]) {flex-wrap:wrap}
+.jt-place .mj-venue-photo:has(details[open]) {width:100%}
+.jt-steps {padding-left:24px;margin:0;font-size:14px}
+.jt-steps li {margin:8px 0}
+.jt-stage[data-tour=preview] .jt-panel {background:#0a2045;color:white;padding-block:15px max(16px,env(safe-area-inset-bottom));border-radius:23px 23px 0 0}
+.jt-player {display:grid;grid-template-columns:46px 1fr;align-items:center;gap:12px 15px}
+.jt-player button {height:46px;width:46px;display:grid;place-items:center;color:var(--jt-navy);background:white;border-radius:50%;border:0}
+.jt-player strong {display:block;font-size:22px;letter-spacing:-.04em;font-weight:790;line-height:1.2;overflow-wrap:anywhere}
+.jt-player div span {font-size:14px;color:#dce9ff}
+.jt-player progress {grid-column:1 / -1;appearance:none;height:5px;width:100%;border:0;border-radius:9px;overflow:hidden;background:#49618a;accent-color:var(--jt-sun)}
+.jt-player progress::-webkit-progress-bar {background:#49618a}
+.jt-player progress::-webkit-progress-value {background:var(--jt-sun);border-radius:9px}
+.jt-play {width:0;height:0;border-style:solid;border-width:9px 0 9px 15px;border-color:transparent transparent transparent currentColor;margin-left:3px}
+.jt-pause {box-sizing:content-box;height:17px;width:5px;border-inline:4px solid currentColor;border-radius:1px}
+.mj-workspace .jt-open {width:100%;margin:8px 0 12px;min-height:44px;font-size:15px}
+@media(prefers-reduced-motion:no-preference) {
+  .jt-inner .jt-primary {transition:transform .14s ease}
+  .jt-inner .jt-primary:active {transform:scale(.98)}
+  .jt-place>div,.jt-heading {animation:jt-rise .24s ease-out}
+  @keyframes jt-rise {from{opacity:.15;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+}
+@media(max-height:560px) {
+  .jt-stage .jt-panel {max-height:46%;padding-bottom:6px}
+  .jt-stage .jt-top {top:6px;left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right))}
+  .jt-stage .jt-days {top:6px;max-width:35%;margin:0 auto}
+  .jt-stage:has(.jt-days) .jt-city {visibility:hidden}
+  .jt-stage .jt-tools {bottom:calc(var(--mj-panel-size,180px) + 10px);right:max(12px,env(safe-area-inset-right));display:flex}
+  .jt-inner {grid-template-columns:1fr 1fr;align-items:center;column-gap:14px}
+  .jt-inner>:not(.jt-heading,.jt-primary,.jt-place) {grid-column:1/-1}
+  .jt-heading strong {font-size:18px}
+  .jt-inner .jt-primary {min-height:44px;font-size:16px}
+  .jt-panel .jt-handle {min-height:16px}
+  .jt-heading,.jt-place {margin:0}
+}

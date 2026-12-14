@@ -17,6 +17,7 @@ function load(path, imports = {}) {
 }
 const places = load('lib/travel-assistant/places.ts');
 const client = requestJson => load('mobile/src/lib/mapJourneyClient.ts', {
+  './journeyMapRequest': { usesOpenJourneyMap: () => false },
   './api': { requestJson }, './travelAreas': { TRAVEL_CENTRES: [] },
   './searchText': { normalizeSearchText: text => text.toLowerCase() }, '../../../lib/travel-assistant/places': places,
 });

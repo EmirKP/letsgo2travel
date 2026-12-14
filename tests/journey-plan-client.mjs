@@ -31,7 +31,8 @@ function response(input = request) {
 function client(requestJson = async () => response(), environment = {}) {
   const output = { exports: {} };
   const source = ts.transpileModule(readFileSync('mobile/src/lib/journeyPlanClient.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const imports = { './api': { requestJson }, '../../../lib/travel-assistant/places': places, './mapJourney': model };
+  const imports = { './api': { requestJson }, '../../../lib/travel-assistant/places': places, './mapJourney': model,
+    './journeyMapRequest': { usesOpenJourneyMap: () => environment.platform === 'android' } };
   vm.runInNewContext(`(function(require,module,exports){${source}\n})`, { Error, Date, JSON, crypto:webcrypto, TextEncoder, Uint8Array, setTimeout, clearTimeout, ...environment })(name => {
     if (name in imports) return imports[name]; const localeModule=realLocaleModule(name);if(localeModule)return localeModule;throw Error(`Missing import ${name}`);
   }, output, output.exports);
@@ -57,6 +58,29 @@ test('Real AI response becomes a validated Apple map journey with every day, vis
   for (const stop of journey.stops) { assert.equal(stop.note, result.days[stop.day - 1].stops[stop.order].reason); assert.equal(stop.sourceUrl, stop.place.sourceUrl); assert.equal(stop.place.hours, null); }
   const saved = model.mapJourneyToSavedRoute(journey, 'tr');
   assert.deepEqual(model.mapJourneyFromSavedRoute(clone(saved)), clone(journey)); assert.equal(saved.input.budget, 'economical'); assert.equal(saved.input.who, 'family');
+});
+
+test('Android plans ask for open data, preserve receipt retries, reject Apple results and stay readable as saved journeys', async () => {
+  const input = { ...request, destination: { name: 'Tokyo', latitude: 35.68, longitude: 139.76 } };
+  const data = new Map(), calls = [];
+  const localStorage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) };
+  const openResult = response(input);
+  openResult.attribution = '© OpenStreetMap contributors';
+  openResult.days.flatMap(day => day.stops).forEach(({ place }, i) => {
+    place.id = 'node/' + (i + 1); place.sourceUrl = 'https://www.openstreetmap.org/' + place.id;
+  });
+  const app = client(async (_url, options) => { calls.push(clone(options)); return openResult; }, { localStorage, platform: 'android' });
+  const generate = () => app.generateJourneyPlan(input, 'test-access', new AbortController().signal, 'owner');
+  const result = await generate();
+  const journey = app.journeyFromAiPlan(result);
+  assert.ok(model.validateMapJourney(journey)); assert.equal(journey.stops[0].place.id, 'node/1');
+  assert.equal(await app.hasJourneyPlanRecovery(input, 'owner'), true);
+  assert.equal(await client(undefined, { localStorage }).hasJourneyPlanRecovery(input, 'owner'), false);
+  await generate();
+  assert.deepEqual(calls[0].body, { openMap: { ...input, placeCategoryVersion: 2 } });
+  assert.equal(calls[0].headers['Idempotency-Key'], calls[1].headers['Idempotency-Key']);
+  const wrong = client(async () => response(input), { platform: 'android' });
+  await assert.rejects(wrong.generateJourneyPlan(input, 'test-access', new AbortController().signal, 'owner'), /invalid-map-source/);
 });
 
 test('Client rejects old destination, locale, date, preference and interest echoes instead of applying a different survey', () => {

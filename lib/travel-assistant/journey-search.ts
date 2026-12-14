@@ -1,4 +1,5 @@
 import { coordinates } from './places';
+import type { JourneyMapSource } from './http';
 import { providerJson, providerUrl } from './journey-routing';
 import type { JourneySearchPlace, JourneySearchResult } from './journey-types';
 import { hasAppleJourneyPlaces, searchAppleJourneyPlaces } from './journey-apple-places';
@@ -31,15 +32,16 @@ export function normalizeJourneySearch(raw: unknown): JourneySearchPlace[] {
 const cache = new Map<string, { until: number; value: JourneySearchResult }>();
 const pending = new Map<string, Promise<JourneySearchResult>>();
 let nextRequest = 0;
-export async function searchJourneyPlaces(query: string, locale: string): Promise<JourneySearchResult> {
+export async function searchJourneyPlaces(query: string, locale: string, source: JourneyMapSource = 'default'): Promise<JourneySearchResult> {
   const q = journeySearchQuery(query);
   if (!q || !['tr', 'en', 'sq', 'ro'].includes(locale)) throw new Error('Invalid search');
-  if (hasAppleJourneyPlaces()) return searchAppleJourneyPlaces(q, locale);
-  const configured = process.env.TRAVEL_GEOCODER_URL?.trim();
+  if (source === 'default' && hasAppleJourneyPlaces()) return searchAppleJourneyPlaces(q, locale);
+  const configured = process.env.TRAVEL_GEOCODER_URL?.trim()
+    || (source === 'open' ? process.env.MAP_SEARCH_PROVIDER_URL?.trim() : undefined);
   if (!configured) throw new Error('Search provider not configured');
   const endpoint = providerUrl(configured);
-  if (endpoint.hostname === 'nominatim.openstreetmap.org') throw new Error('A dedicated search provider is required');
-  const key = `${locale}:${q.toLocaleLowerCase(locale)}`, now = Date.now();
+  if (endpoint.hostname.replace(/\.$/, '') === 'nominatim.openstreetmap.org') throw new Error('A dedicated search provider is required');
+  const key = `${endpoint.href}:${locale}:${q.toLocaleLowerCase(locale)}`, now = Date.now();
   const hit = cache.get(key); if (hit && hit.until > now) return hit.value;
   const waiting = pending.get(key); if (waiting) return waiting;
   if (pending.size || nextRequest > now) throw new Error('Search service busy');

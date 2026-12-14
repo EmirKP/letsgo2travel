@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { journeyCentres } from '../fixtures/journey-centres.mjs';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -16,6 +17,7 @@ function load(path, imports = {}, globals = {}) {
   }, output, output.exports);
   return output.exports;
 }
+const centres = journeyCentres(load);
 const clone = value => JSON.parse(JSON.stringify(value));
 const places = load('lib/travel-assistant/places.ts'), http = load('lib/travel-assistant/http.ts');
 const input = { destination: { name: 'Tokyo', latitude: 35.68, longitude: 139.76 }, dayCount: 2, startDate: '2026-11-01',
@@ -32,13 +34,14 @@ const plan = () => ({ summary: 'Aile için sakin ve molalı bir plan.', days: [
 function fixture(options = {}) {
   const calls = { search: 0, discovery: [], ai: [], quota: [], finalizations: [], warnings: [], auth: 0 };
   const core = load('lib/travel-assistant/journey-plan.ts', {
+    './journey-centres': centres,
     './journey-plan-groq': load('lib/travel-assistant/journey-plan-groq.ts', {
       'gpt-tokenizer/model/gpt-oss-20b': { countTokens }, './journey-plan-labels': load('lib/travel-assistant/journey-plan-labels.ts'),
     }),
     './places': places,
     './journey-plan-labels': load('lib/travel-assistant/journey-plan-labels.ts'),
-    './journey-search': { searchJourneyPlaces: async (query, locale) => { calls.search++; assert.equal(query, input.destination.name); assert.ok(['tr', 'en', 'sq'].includes(locale)); return options.search?.() ?? { places: [input.destination] }; } },
-    './journey-discovery': { discoverJourneyPlaces: async (_center, group) => { calls.discovery.push(group); return options.discover?.(group) ?? { places: candidates.filter(place => place.group === group), fetchedAt: new Date().toISOString(), attribution: 'Apple Maps' }; } },
+    './journey-search': { searchJourneyPlaces: async (query, locale, source) => { calls.search++; assert.equal(query, input.destination.name); assert.ok(['tr', 'en', 'sq'].includes(locale)); return options.search?.(source) ?? { places: [input.destination] }; } },
+    './journey-discovery': { discoverJourneyPlaces: async (_center, group, source) => { calls.discovery.push(group); return options.discover?.(group, source) ?? { places: candidates.filter(place => place.group === group), fetchedAt: new Date().toISOString(), attribution: 'Apple Maps' }; } },
     '@google/genai': { GoogleGenAI: class { models = { generateContent: async value => { calls.ai.push(value); return options.ai?.(value) ?? { text: JSON.stringify(plan()) }; } }; } },
   }, { console: { warn: (...args) => calls.warnings.push(args) }, ...(options.timers || {}),
     process: { env: options.noModel ? {} : { GEMINI_MODEL: 'configured-test-model', GEMINI_API_KEY: 'nonfunctional-fixture' } } });
@@ -82,6 +85,39 @@ test('Personalized plan uses only verified server places and sends all wishes as
   assert.deepEqual(JSON.parse(call.contents).interestLabels, { culture: 'kültür', nature: 'doğa' });
   assert.equal(app.calls.quota[0].name, 'begin_ai_route_operation'); assert.equal(app.calls.quota[0].args.p_owner, 'genuine-user');
   assert.equal(app.calls.finalizations[0].args.p_operation, app.calls.quota[0].args.p_operation); assert.ok(app.calls.finalizations[0].args.p_result);
+});
+
+test('Open-map planning verifies bundled centres, confines discovery to OSM and uses a separate receipt with the same account quota', async () => {
+  const sourceCalls = [];
+  const verified = candidates.map((candidate, i) => ({ ...candidate, id: 'node/' + (i + 1), sourceUrl: 'https://www.openstreetmap.org/node/' + (i + 1) }));
+  const app = fixture({
+    discover: (group, source) => {
+      sourceCalls.push(source);
+      return { places: verified.filter(place => place.group === group), fetchedAt: new Date().toISOString(), attribution: '© OpenStreetMap contributors' };
+    },
+    ai: () => ({ text: JSON.stringify(plan()).replaceAll('apple/venue', 'node/') }),
+  });
+  const result = await app.api.POST(request({ openMap: input }));
+  assert.equal(result.status, 200);
+  const value = await result.json();
+  assert.equal(value.attribution, '© OpenStreetMap contributors');
+  assert.equal(value.days[0].stops[0].place.id, 'node/1');
+  assert.equal(app.calls.search, 0);
+  assert.deepEqual(sourceCalls, ['open','open']);
+  assert.equal(app.calls.ai.length, 1);
+  assert.ok(!JSON.stringify(app.calls.ai).includes('openMap'));
+  const legacy = fixture();
+  assert.equal((await legacy.api.POST(request(input))).status, 200);
+  assert.equal(app.calls.quota[0].args.p_owner, legacy.calls.quota[0].args.p_owner);
+  assert.notEqual(app.calls.quota[0].args.p_hash, legacy.calls.quota[0].args.p_hash);
+  for (const destination of [{ ...input.destination, latitude: 34 }, { ...input.destination, sourceUrl: 'https://www.openstreetmap.org/node/1' }]) {
+    let selected;
+    const invalid = fixture({ search: source => { selected = source; return { places: [] }; } });
+    const failure = await invalid.api.POST(request({ openMap: { ...input, destination } }));
+    assert.equal((await failure.json()).code, 'plan_destination_unavailable');
+    assert.equal(selected, 'open'); assert.equal(invalid.calls.ai.length, 0);
+    assert.equal(invalid.calls.finalizations[0].args.p_result, null);
+  }
 });
 
 test('Dense destinations keep the provider grammar small while strict output validation retains verified place IDs', async () => {

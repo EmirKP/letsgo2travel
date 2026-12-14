@@ -22,8 +22,9 @@ const routeInput = { origin: center, destination, mode: 'walking', locale: 'tr' 
 const stamp = '2026-10-27T10:00:00.000Z';
 const row = (id, tags, fields = {}) => ({ type: 'node', id, lat: 48.861, lon: 2.291, tags, ...fields });
 const deferred = () => { let resolve; return { promise: new Promise(yes => { resolve = yes; }), resolve }; };
-function model(queryOverpass = async () => ({ elements: [] }), globals = {}) {
+function model(queryOverpass = async () => ({ elements: [] }), globals = {}, osrm = load('lib/travel-assistant/osrm.ts', {}, globals)) {
   return load('lib/maps/travel-map-services.ts', {
+    '../travel-assistant/osrm': osrm,
     '../travel-assistant/places': load('lib/travel-assistant/places.ts', {}, globals),
     '../travel-assistant/result-cache': load('lib/travel-assistant/result-cache.ts', {}, globals),
     '../travel-assistant/overpass': { queryOverpass }, 'next/cache': { unstable_cache: fn => fn },
@@ -195,9 +196,12 @@ test('Different route requests share one process budget with at least one second
 
 test('Provider quota denial blocks following requests, preserves Retry-After and does not switch hosts', async () => {
   const clock = fakeClock(), calls = [];
-  const api = model(undefined, { Date: clock.Date, fetch: async url => { calls.push(url); return new Response('quota', { status: 429, headers: { 'Retry-After': '120' } }); } });
+  const globals = { Date: clock.Date, fetch: async url => { calls.push(url); return new Response('quota', { status: 429, headers: { 'Retry-After': '120' } }); } };
+  const osrm = load('lib/travel-assistant/osrm.ts', {}, globals);
+  const api = model(undefined, globals, osrm);
   await assert.rejects(api.getTravelMapDirections(routeInput), error => error.code === 'busy' && error.retryAfter === 120);
   await assert.rejects(api.getTravelMapDirections({ ...routeInput, mode: 'driving' }), error => error.code === 'busy' && error.retryAfter === 120);
+  await assert.rejects(osrm.requestOsrmRoute([center, destination], 'walking', false), error => error.code === 'busy' && error.retryAfter === 120);
   assert.equal(calls.length, 1); assert.equal(new URL(calls[0]).hostname, 'routing.openstreetmap.de');
 });
 

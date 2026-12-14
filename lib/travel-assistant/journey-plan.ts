@@ -1,4 +1,6 @@
 import { translateAppCopy } from '../locale-copy';
+import { isJourneyCentre } from './journey-centres';
+import type { JourneyMapSource } from './http';
 import { GoogleGenAI } from '@google/genai';
 import { coordinates, distanceKm } from './places';
 import { discoverJourneyPlaces } from './journey-discovery';
@@ -284,7 +286,7 @@ export function inspectJourneyPlanOutput(raw: unknown, input: JourneyPlanRequest
       stops.push({ place, reason: stop.reason, durationMinutes: Number(stop.durationMinutes) });
     }
     // Straight-line bounds reject impossible pacing; they are never displayed as
-    // walking distances. Actual Apple directions are computed independently.
+    // walking distances. Actual directions are computed independently.
     if (visitMinutes > journeyDayVisitBudget(input, index + 1)) return invalid('day_visit_limit');
     if (straightDistance > (input.walking === 'light' ? 3 : 12)) return invalid('day_distance');
     days.push({ day: index + 1, theme: day.theme, explanation: day.explanation, stops });
@@ -301,13 +303,19 @@ export function parseJourneyPlanOutput(raw: unknown, input: JourneyPlanRequest, 
 }
 
 export async function createJourneyPlan(input: JourneyPlanRequest, signal: AbortSignal,
-  options: { reserveProviderAttempt?: GroqJourneyReserve } = {}): Promise<JourneyPlanResult> {
+  options: { reserveProviderAttempt?: GroqJourneyReserve; source?: JourneyMapSource } = {}): Promise<JourneyPlanResult> {
   const settings = journeyPlanModel();
   if (!settings) throw new JourneyPlanError('plan_unavailable');
   if (signal.aborted) throw new JourneyPlanError('plan_timeout');
   try {
-    const resolved = await journeyPlanWait(searchJourneyPlaces(input.destination.name, input.locale), signal);
-    if (!resolved.places.some(place => distanceKm(place, input.destination) <= 10)) throw new JourneyPlanError('plan_destination_unavailable');
+    // Only the exact bundled city records can be verified without a geocoder.
+    // Any custom name, coordinate or external source still requires a match.
+    const destination = input.destination;
+    const knownCentre = options.source === 'open' && isJourneyCentre(destination);
+    if (!knownCentre) {
+      const resolved = await journeyPlanWait(searchJourneyPlaces(destination.name, input.locale, options.source), signal);
+      if (!resolved.places.some(place => distanceKm(place, destination) <= 10)) throw new JourneyPlanError('plan_destination_unavailable');
+    }
   } catch (error) {
     if (error instanceof JourneyPlanError) throw error;
     throw new JourneyPlanError('plan_destination_unavailable');
@@ -322,7 +330,7 @@ export async function createJourneyPlan(input: JourneyPlanRequest, signal: Abort
         if (discoverySignal.aborted) throw new JourneyPlanError('plan_timeout');
         const group = groups.shift()!;
         try {
-          const result = await journeyPlanWait(discoverJourneyPlaces(input.destination, group), discoverySignal);
+          const result = await journeyPlanWait(discoverJourneyPlaces(input.destination, group, options.source), discoverySignal);
           if (result.stale || Date.now() - Date.parse(result.fetchedAt) > 24 * 3600_000 || !Number.isFinite(Date.parse(result.fetchedAt))) { incomplete = true; continue; }
           const usable = result.places.filter(place => coordinates(place) && distanceKm(input.destination, place) <= 3.8 && text(place.name, 180) && place.group === group
             && (input.placeCategoryVersion === 2 || !['beach', 'hiking'].includes(place.category)));

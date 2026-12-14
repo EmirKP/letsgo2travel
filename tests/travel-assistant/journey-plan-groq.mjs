@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { journeyCentres } from '../fixtures/journey-centres.mjs';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -15,6 +16,7 @@ function load(path, imports = {}, globals = {}) {
   }, output, output.exports);
   return output.exports;
 }
+const centres = journeyCentres(load);
 const clone = value => JSON.parse(JSON.stringify(value));
 const labels = load('lib/travel-assistant/journey-plan-labels.ts');
 const places = load('lib/travel-assistant/places.ts');
@@ -39,6 +41,7 @@ function fixture(options = {}) {
   } };
   const adapter = load('lib/travel-assistant/journey-plan-groq.ts', { 'gpt-tokenizer/model/gpt-oss-20b': { countTokens }, './journey-plan-labels': labels }, globals);
   const core = load('lib/travel-assistant/journey-plan.ts', {
+    './journey-centres': centres,
     './places': places, './journey-plan-labels': labels, './journey-plan-groq': adapter,
     './journey-search': { searchJourneyPlaces: async () => ({ places: [input.destination] }) },
     './journey-discovery': { discoverJourneyPlaces: async (_center, group) => ({ places: candidates.filter(place => place.group === group),
