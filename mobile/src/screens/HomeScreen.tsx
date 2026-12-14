@@ -18,6 +18,9 @@ import festival from "../assets/home-reference/event-festival-v3.webp";
 import coastal from "../assets/home-reference/coastal-banner.webp";
 import communityTravelers from "../assets/home-reference/community-travelers.webp";
 import "./reference-home.css";
+import { useTravelDay } from "../hooks/useTravelDay";
+import { TravelDay } from "../components/TravelDay";
+import type { JourneyGuideIntent } from "../lib/journeyGuideIntent";
 import type { AuthUser, RouteSuggestion, ViewId } from "../types";
 
 type CityStripPosition = { code: string | undefined; offset: number; left: number };
@@ -91,10 +94,11 @@ function HeadingArtwork({ kind }: { kind: "city" | "shortcuts" }) {
   </svg>;
 }
 
-export function HomeScreen({ user, ownerId, accessToken, refreshToken, onRefreshSettled, onNavigate, onOpenTool, onOpenJourneyTool, onOpenGuide, onOpenGlobalSearch, onOpenCountry, onOpenTrip, onOpenCommunity, onSearchDestination, onOpenCity, onOpenAllCities, savedCityCodes, onToggleCitySaved, initialSearchQuery }: {
+export function HomeScreen({ onOpenDay, user, ownerId, accessToken, refreshToken, onRefreshSettled, onNavigate, onOpenTool, onOpenJourneyTool, onOpenGuide, onOpenGlobalSearch, onOpenCountry, onOpenTrip, onOpenCommunity, onSearchDestination, onOpenCity, onOpenAllCities, savedCityCodes, onToggleCitySaved, initialSearchQuery }: {
   user: AuthUser | null; ownerId?: string | null; accessToken?: string; refreshToken?: number;
   onRefreshSettled?: (token: number) => void;
   onNavigate: (view: ViewId) => void; onOpenCommunity: (countryCode?: string) => void;
+  onOpenDay?: (intent: JourneyGuideIntent) => void;
   onOpenTrip?: (id: string, section?: "today") => void; onOpenSaved?: (section: "routes" | "places" | "events") => void;
   onSurprise: (route: RouteSuggestion) => void; onBuildRoute: (route: RouteSuggestion) => void; onNotice: (message: string) => void;
   onSearchDestination?: (query: string) => void; onToggleSaved?: (route: RouteSuggestion) => void;
@@ -141,7 +145,7 @@ export function HomeScreen({ user, ownerId, accessToken, refreshToken, onRefresh
   // The public catalog is local and cached. Typing never starts an AI or account request.
   const suggestions = useMemo(() => query.trim().length >= 2 ? searchApp(query, locale).slice(0, 6) : [], [query, locale]);
   const showSuggestions = searchFocused && query.trim().length >= 2;
-  const [trip, setTrip] = useState<{ owner: string; value: CockpitTrip } | null>(null);
+  const [trip, setTrip] = useState<{ owner: string; value: CockpitTrip | null; rows: CockpitTrip[] } | null>(null);
   const [tripRequest, setTripRequest] = useState<{ owner: string; state: "ready" | "error" } | null>(null);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -150,13 +154,15 @@ export function HomeScreen({ user, ownerId, accessToken, refreshToken, onRefresh
     if (ownerId && accessToken) void listCockpitTrips(ownerId, accessToken).then(items => {
       if (!active) return;
       const upcoming = nextHomeJourney(items, localIsoDate(0));
-      setTrip(upcoming ? { owner: ownerId, value: upcoming } : null);
+      setTrip({ owner: ownerId, value: upcoming, rows: items });
       setTripRequest({ owner: ownerId, state: "ready" });
     }).catch(() => { if (active) setTripRequest({ owner: ownerId, state: "error" }); }).finally(settled);
     else settled();
     return () => { active = false; };
   }, [ownerId, accessToken, refreshToken, retry, onRefreshSettled]);
   const nextTrip = trip && trip.owner === ownerId && user ? trip.value : null;
+  const dayView = useTravelDay(cities,ownerId,accessToken,trip?.owner===ownerId && user ? trip?.rows : undefined,refreshToken);
+  const today = (user?.id||null)===(ownerId||null) ? dayView : null;
   const loading = Boolean(ownerId && accessToken && tripRequest?.owner !== ownerId);
   const failed = Boolean(ownerId && tripRequest?.owner === ownerId && tripRequest.state === "error");
   const step = nextTrip ? homeJourneyStep(nextTrip, localIsoDate(0)) : null;
@@ -191,9 +197,13 @@ export function HomeScreen({ user, ownerId, accessToken, refreshToken, onRefresh
     companion: copy("Araçlar", "Tools", "Mjete"), costs: copy("Bütçe", "Budget", "Buxheti"),
   };
   return <div className="screen home-screen reference-home">
-    <section className="rh-hero" aria-labelledby="rh-title">
+    <section className={today ? "td-home" : "rh-hero"} aria-labelledby="rh-title">
+      {today ? <TravelDay view={today} user={user} owner={ownerId} onOpenDay={onOpenDay}
+        onTrip={id=>onOpenTrip?onOpenTrip(id,"today"):onNavigate("cockpit")}
+        onPlans={()=>onNavigate("trips")} refresh={refreshToken}/> : <>
       <img className="rh-hero-photo" src={daylight} alt="" fetchPriority="high" width={1536} height={1024}/>
       <div className="rh-hero-copy"><h1 id="rh-title">{copy("Sıradaki hikâyen", "Your next story", "Historia jote e radhës")}<span>{copy("nerede?", "starts where?", "ku fillon?")}</span></h1><p className="rh-hero-subtitle">{copy("Hayal et, planla, keşfet.", "Dream, plan, explore.", "Ëndërro, planifiko, zbulo.")}</p></div>
+      </>}
       <div className="rh-search-shell" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setSearchFocused(false); setActiveSuggestion(-1); } }}>
         <form className="rh-search" role="search" onSubmit={event => { event.preventDefault(); submitSearch(); }}>
           <Icon name="search" size={28}/><label className="sr-only" htmlFor="home-destination-search">{copy("Ülke, şehir, araç, kayıtlı rota veya seyahat ara", "Search countries, cities, tools, saved routes or trips", "Kërko shtete, qytete, mjete, itinerare ose udhëtime të ruajtura")}</label>
@@ -237,7 +247,7 @@ export function HomeScreen({ user, ownerId, accessToken, refreshToken, onRefresh
       <div className="rh-shortcuts-heading"><div className="rh-shortcuts-title"><HeadingArtwork kind="shortcuts"/><h2>{copy("Kısayollarım", "My shortcuts", "Shkurtoret e mia")}</h2></div><button type="button" onClick={() => setEditingShortcuts(true)}><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 15l-1 6Z"/></svg>{copy("Düzenle", "Edit", "Ndrysho")}</button></div>
       <nav className="rh-features" style={{ "--shortcut-count": features.length } as CSSProperties} aria-label={copy("Seyahatini planla", "Plan your journey", "Planifiko udhëtimin")}>{features.map(feature => <button key={feature.id} data-guide={feature.id === "route" ? "home-route" : undefined} type="button" aria-label={`${feature.label} — ${feature.text}`} onClick={() => feature.tool && onOpenTool ? onOpenTool(feature.tool) : onNavigate(feature.view)}><TravelToolArtwork kind={feature.icon} size={68}/><strong><span className="rh-shortcut-full">{feature.label}</span><span className="rh-shortcut-compact">{compactShortcutLabels[feature.id] || feature.label}</span></strong><small>{feature.text}</small></button>)}</nav>
       <button type="button" data-guide="home-events" className="rh-event-radar" onClick={() => onNavigate("events")}><span className="rh-event-copy"><Icon name="calendar" size={27}/><strong>{copy("Etkinlik Radarı", "Event Radar", "Radar aktivitetesh")}</strong><small>{copy("Gideceğin şehirde neler var?", "What's on in your next city?", "Çfarë ka në qytetin ku po shkon?")}</small><span>{copy("Etkinlikleri keşfet", "Explore events", "Eksploro aktivitetet")}<Arrow/></span></span><img className="rh-event-photo" src={festival} alt="" width={900} height={600} loading="lazy" decoding="async"/></button>
-      {nextTrip && step && <section className="rh-personal-banner rh-has-trip" aria-labelledby="rh-personal-title" aria-busy={loading}><img src={coastal} alt="" width={1600} height={533} loading="lazy"/><div className="rh-personal-copy"><p className="rh-eyebrow">{copy("SIRADAKİ SEYAHATİN", "YOUR NEXT TRIP", "UDHËTIMI YT I RADHËS")}</p><h2 id="rh-personal-title">{tripTitle}</h2>
+      {nextTrip && nextTrip.id !== today?.trip?.id && step && <section className="rh-personal-banner rh-has-trip" aria-labelledby="rh-personal-title" aria-busy={loading}><img src={coastal} alt="" width={1600} height={533} loading="lazy"/><div className="rh-personal-copy"><p className="rh-eyebrow">{copy("SIRADAKİ SEYAHATİN", "YOUR NEXT TRIP", "UDHËTIMI YT I RADHËS")}</p><h2 id="rh-personal-title">{tripTitle}</h2>
         <p>{labelDate(nextTrip.startDate)} – {labelDate(nextTrip.endDate)}{step.stage === "preparing" && step.total > 0 ? ` · ${step.completed}/${step.total} ${copy("hazırlık tamam", "tasks ready")}` : ""}</p><button type="button" className="rh-yellow-button" onClick={() => openTrip(step.stage === "travelling" ? "today" : undefined)}>{step.stage === "travelling" ? copy("Bugünün Programı", "Today's Itinerary", "Programi i sotëm") : step.stage === "wrap-up" ? copy("Seyahati Tamamla", "Finish Trip") : copy("Seyahatimi Aç", "Open My Trip")}<Arrow/></button>
       </div><p className="rh-banner-handwritten" aria-hidden="true">{copy("İyi yolculuklar", "Happy travels")}<br/><span>{copy("her zaman…", "always…")}</span></p></section>}
       {loading && <p className="rh-trip-feedback" role="status">{copy("Seyahatin hazırlanıyor…", "Getting your trip ready…")}</p>}

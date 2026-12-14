@@ -40,3 +40,20 @@
   .jt-adapt .ja-grid button { padding-inline:8px; gap:6px; font-size:13px }
   .jt-adapt .ja-grid svg { width:17px }
 }
+
+.jt-adapt .ja-prompt {
+  display:grid;grid-template-columns:auto minmax(0,1fr) 44px;gap:8px;align-items:center;
+  padding:4px 4px 4px 12px;border-radius:18px;color:var(--mj-blue);
+  background:var(--mj-soft);border:1px solid var(--mj-line)
+}
+.jt-adapt .ja-prompt:focus-within {border-color:var(--mj-blue);box-shadow:0 0 0 2px var(--mj-tint)}
+.ja-prompt input {
+  min-width:0;width:100%;min-height:40px;font:inherit;font-size:16px;color:var(--mj-ink);
+  outline:none;background:none;border:0;padding:0;margin:0
+}
+.ja-prompt input::placeholder {color:var(--mj-muted);opacity:1;font-size:14px}
+.ja-prompt button {padding:0;min-height:44px;border-radius:14px;background:var(--jt-sun,#ffda17);color:var(--jt-navy,#0b2146);border:0}
+.ja-prompt button:disabled {background:var(--mj-tint);color:var(--mj-blue)}
+.jt-adapt p.ja-said {justify-self:end;max-width:90%;background:var(--jt-blue,#0962ed);color:white;border-radius:16px 16px 4px 16px;padding:9px 13px;font-size:14px}
+.jt-adapt p.ja-clarify {color:var(--mj-ink);font-size:14px}
+.jt-adapt .ja-apply:disabled {opacity:.6}

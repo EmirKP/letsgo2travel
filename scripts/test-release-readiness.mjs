@@ -22,6 +22,7 @@ const checks = [
   ["--test", "tests/mobile-event-community-dev.mjs"],
   ["--test", "tests/journey-photos.mjs"],
   ["--test", "tests/journey-adapt.mjs", "tests/tour-navigation.mjs", "tests/journey-recap.mjs"],
+  ["--test", "tests/travel-day.mjs", "tests/travel-memories.mjs", "tests/journey-requests.mjs"],
   ["--test", "tests/travel-assistant/apple-journey-places.mjs", "tests/travel-assistant/journey-plan.mjs", "tests/travel-assistant/journey-plan-groq.mjs", "tests/journey-plan-quota.mjs", "tests/ai-route-quota.mjs", "tests/ai-route-quota-compat.mjs", "tests/journey-setup-survey.mjs", "tests/journey-plan-client.mjs"],
   ["--test", "tests/mapkit-token.mjs"],
   ["--test", "tests/travel-assistant/apple-journey-routing.mjs", "tests/travel-assistant/apple-walking-client.mjs"],

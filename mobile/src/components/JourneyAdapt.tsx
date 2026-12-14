@@ -8,17 +8,18 @@ import { formatAppDate } from '../lib/localeFormatting';
 import { formatJourneyTime, type JourneyStop, type MapJourney } from '../lib/mapJourney';
 import { discoverJourneyPlaces } from '../lib/mapJourneyClient';
 import {
-  adaptPlace, discoveryGroup, localMinute, rainTarget, rankedAlternatives, remainingDay,
+  adaptPlace, dinnerSlot, discoveryGroup, localMinute, rainTarget, rankedAlternatives, remainingDay,
   shorterVisits, sunsetSlot, type ChangeKind, type DayContext,
 } from '../lib/journeyAdapt';
+import { understandRequest, type EditIntent, type RequestMode } from '../lib/journeyRequests';
 import type { TravelNowResult } from '../types';
 import { Icon, type IconName } from './Icon';
 import './journey-adapt.css';
 
 type Props = DayContext & { location?: Coordinates; onClose: () => void; onApply: (journey: MapJourney) => void };
-type Mode = ChangeKind | 'short';
+type Mode = RequestMode;
 type Candidate = NonNullable<ReturnType<typeof adaptPlace>> & { km: number; place: JourneyStop['place'] };
-type Options = { kind: ChangeKind; target?: JourneyStop; from: string; sunset?: ReturnType<typeof sunsetSlot>;
+type Options = { kind: ChangeKind; target?: JourneyStop; from: string; sunset?: ReturnType<typeof sunsetSlot>; dinner?: number;
   candidates?: Candidate[]; source?: string; stale?: boolean; error?: boolean; };
 type Weather = TravelNowResult['weather'];
 
@@ -61,13 +62,23 @@ function AdaptPanel(props: Props) {
   const [options, setOptions] = useState<Options>();
   const [choice, setChoice] = useState(0);
   const [cut, setCut] = useState(30);
+  const [draft, setDraft] = useState('');
+  const [heard, setHeard] = useState('');
+  const [request, setRequest] = useState<EditIntent>();
+  const [clarify, setClarify] = useState('');
+  const prompt = useRef<HTMLInputElement>(null);
   const controller = useRef<AbortController | null>(null);
   const panel = useRef<HTMLElement>(null);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
-    const container = panel.current?.closest('.jt-panel');
-    if (container) container.scrollTop = 0;
-  }, [mode]);
+    const container = panel.current;
+    if (container) {
+      for (const selector of ['.jt-panel','.jt-inner']) {
+        const scroller = container.closest(selector);
+        if (scroller) scroller.scrollTop = 0;
+      }
+    }
+  }, [mode,heard,clarify]);
   const { stops, next, flexible } = remainingDay(props);
   const weather = useDestinationWeather(journey.center);
   const isRaining = weather && (weather.precipitation > 0 || (weather.weatherCode >= 51 && weather.weatherCode <= 67)
@@ -81,6 +92,8 @@ function AdaptPanel(props: Props) {
     swap:['swap',t('Durağı değiştir','Swap a stop','Ndrysho ndalesën','Schimbă o oprire')],
     short:['clock',t('Vaktim az','Short on time','Kam pak kohë','Am puțin timp')],
     sunset:['sun',t('Gün batımını yakala','Catch the sunset','Shijo perëndimin','Prinde apusul')],
+    shopping:['suitcase',t('Alışveriş','Shopping','Blerje','Cumpărături')],
+    dinner:['heart',t('Akşam yemeği','Dinner','Darka','Cină')],
   };
   const title = mode ? labels[mode][1] : t('Planı uyarla','Adjust your day','Përshtat ditën','Adaptează ziua');
   const slot = weather ? sunsetSlot(props, weather.timeZone) : undefined;
@@ -88,38 +101,42 @@ function AdaptPanel(props: Props) {
   const back = () => {
     controller.current?.abort();
     if (!mode) { onClose(); return; }
+    setDraft('');setHeard('');setClarify('');setRequest(undefined);
     setMode(undefined);
     setOptions(undefined);
   };
 
-  async function suggest(kind: Mode, selected?: JourneyStop) {
+  async function suggest(kind: Mode, selected?: JourneyStop, edit?: EditIntent) {
     controller.current?.abort();
+    if (!edit) {setDraft('');setHeard('');setClarify('');}
+    setRequest(edit);
     setMode(kind);
     setChoice(0);
-    if (kind === 'short') return;
+    if (kind === 'short') {setOptions(undefined);setCut(edit?.minutes ?? 30);return;}
     const eligible = kind === 'rain' ? outdoor : flexible;
     const target = kind === 'swap' || kind === 'rain'
       ? selected ?? eligible.find(s => s.id === next?.id) ?? eligible[0] : undefined;
-    const anchor = target ?? (kind === 'sunset' ? stops.at(-1) : next);
-    const here = kind === 'break' && location && distanceKm(location, anchor?.place ?? journey.center) <= 5;
+    const anchor = target ?? (kind === 'sunset' || kind === 'dinner' ? stops.at(-1) : next);
+    const here = (kind === 'break' || kind==='shopping') && location && distanceKm(location, anchor?.place ?? journey.center) <= 5;
     const from = here ? t('Konumun','Your location','Vendndodhja jote','Locația ta') : anchor?.place.name || journey.city;
     const center = here ? location : anchor?.place ?? journey.center;
-    const pending: Options = { kind, target, from, sunset: kind === 'sunset' ? slot : undefined };
-    if ((kind === 'swap' || kind === 'rain') && !target || kind === 'sunset' && !slot) {
+    const pending: Options = { kind, target, from, sunset: kind === 'sunset' ? slot : undefined,
+      dinner: kind==='dinner' ? dinnerSlot(props,weather?.timeZone,edit?.at) : undefined };
+    if ((kind === 'swap' || kind === 'rain') && !target || kind === 'sunset' && !slot || kind==='dinner' && !pending.dinner) {
       setOptions({...pending,candidates:[]}); return;
     }
-    const request = new AbortController();
-    controller.current = request;
+    const search = new AbortController();
+    controller.current = search;
     setOptions(pending);
     try {
-      const group = discoveryGroup(kind, target);
+      const group = discoveryGroup(kind, target, edit);
       const nearby = async (category: typeof group) => {
-        const data = await discoverJourneyPlaces(coarseLocation(center), category, request.signal);
+        const data = await discoverJourneyPlaces(coarseLocation(center), category, search.signal);
         const candidates: Candidate[] = [];
-        if (!request.signal.aborted) {
-          const ranked = rankedAlternatives(kind, data.places, center, journey);
+        if (!search.signal.aborted) {
+          const ranked = rankedAlternatives(kind, data.places, center, journey, edit);
           for (const {place,km} of ranked.slice(0, 10)) {
-            const draft = adaptPlace(props, kind, place, target?.place.id, pending.sunset?.start);
+            const draft = adaptPlace(props, kind, place, target?.place.id, pending.sunset?.start ?? pending.dinner, edit);
             if (draft) candidates.push({...draft,place,km});
             if (candidates.length === 3) break;
           }
@@ -127,10 +144,12 @@ function AdaptPanel(props: Props) {
         return { ...pending, candidates, source:data.attribution, stale:data.stale };
       };
       let result = await nearby(group);
-      if (!request.signal.aborted && !result.candidates.length && kind === 'rain') result = await nearby('food');
-      if (!request.signal.aborted) setOptions(result);
+      if (!search.signal.aborted && !result.candidates.length && kind === 'rain') result = await nearby('food');
+      if (!search.signal.aborted && !result.candidates.length && kind==='swap' && edit?.avoid && !edit.preferred)
+        result = await nearby(group==='nature'?'culture':'nature');
+      if (!search.signal.aborted) setOptions(result);
     } catch {
-      if (!request.signal.aborted) setOptions({...pending, error:true});
+      if (!search.signal.aborted) setOptions({...pending, error:true});
     }
   }
 
@@ -140,7 +159,26 @@ function AdaptPanel(props: Props) {
     'Completed, fixed-time and priority stops stay intact.',
     'Ndalesat e përfunduara, me orar fiks dhe me përparësi ruhen.',
     'Opririle finalizate, cu oră fixă și cele prioritare rămân neschimbate.');
-  const apply = (plan: MapJourney) => <button type="button" className="ja-apply" onClick={() => onApply(plan)}>
+  const send = () => {
+    const sentence = draft.trim();
+    if (!sentence) return;
+    const previous = request ?? (mode && {mode,target:options?.target});
+    const response = understandRequest(sentence,props,previous,options?.candidates?.length);
+    prompt.current?.blur();
+    setHeard(sentence);setDraft('');setClarify('');
+    if ('another' in response) {setChoice((choice+1)%options!.candidates!.length);return;}
+    if ('edit' in response) {void suggest(response.edit.mode,response.edit.target,response.edit);return;}
+    controller.current?.abort();setOptions(undefined);setMode(undefined);setRequest(undefined);
+    setClarify({
+      protected:locked,
+      target:t('Hangi durak? Adını veya sıra numarasını yaz.','Which stop? Include its name or number.','Cila ndalesë? Jep emrin ose numrin.','Care oprire? Indică numele sau numărul.'),
+      time:t('Süreyi dakika olarak, akşam yemeği saatini 19.30 gibi yaz.','Use minutes for durations and a time like 19:30 for dinner.','Shkruaj minuta për kohëzgjatjen dhe orën si 19:30 për darkën.','Scrie durata în minute și ora cinei în formatul 19:30.'),
+      day:t('Önce değiştirmek istediğin günü seç.','Select the day you want to change first.','Fillimisht zgjidh ditën për ndryshim.','Alege mai întâi ziua de modificat.'),
+      multiple:t('Her seferinde bir değişiklik iste.','Ask for one change at a time.','Kërko një ndryshim në herë.','Cere câte o modificare.'),
+      unknown:t('Bunu anlayamadım. “20 dakika mola” ya da “Müzeyi değiştir” yazabilirsin.','Try “Take a 20 minute break” or “Swap the museum”.','Provo “Pushim 20 minuta” ose “Ndrysho muzeun”.','Încearcă „Pauză 20 de minute” sau „Schimbă muzeul”.'),
+    }[response.clarify]);
+  };
+  const apply = (plan: MapJourney) => <button type="button" className="ja-apply" disabled={!!draft.trim()} onClick={() => onApply(plan)}>
     <Icon name="check" size={18}/>{t('Plana uygula','Apply to plan','Zbato në plan','Aplică în plan')}
   </button>;
 
@@ -149,6 +187,20 @@ function AdaptPanel(props: Props) {
       <button type="button" aria-label={t('Geri','Back','Kthehu','Înapoi')} onClick={back}><Icon name="back" size={21}/></button>
       <h3>{title}</h3>
     </div>
+      {heard && <p className="ja-said" dir="auto">{heard}</p>}
+      {clarify && <p role="status" className="ja-clarify">{clarify}</p>}
+      <div className="ja-prompt">
+        <Icon name="message" size={19}/>
+        <input ref={prompt} type="text" enterKeyHint="send" maxLength={240} autoComplete="off"
+          aria-label={t('Rotanda ne değişsin?','What would you change?','Çfarë do të ndryshosh?','Ce vrei să schimbi?')}
+          placeholder={!mode?t('Örn. Akşama restoran bul','Try “Find dinner”','P.sh. Gjej një restorant','Ex. Caută un restaurant'):
+            mode==='dinner'?t('Örn. 20.30 olsun','Try “At 20:30”','P.sh. Në 20:30','Ex. La 20:30'):
+            mode==='break' || mode==='short' || mode==='shopping'?t('Örn. 30 dakika olsun','Try “30 minutes”','P.sh. 30 minuta','Ex. 30 de minute'):
+            t('Başka bir isteğin?','Any changes?','Kërkesë tjetër?','Alte modificări?')}
+          value={draft} onChange={e=>setDraft(e.target.value)}
+          onKeyDown={e=>{if(e.key==='Enter' && !e.nativeEvent.isComposing){e.preventDefault();send();}}}/>
+        <button type="button" onClick={send} disabled={!draft.trim()} aria-label={t('Öneri al','Get suggestion','Merr sugjerim','Cere o sugestie')}><Icon name="chevron" size={21}/></button>
+      </div>
     {!mode ? <>
       {weather && <p className="ja-now" role="status">
         <Icon name={isRaining?'cloud':'clock'} size={17}/>
@@ -157,7 +209,7 @@ function AdaptPanel(props: Props) {
         </span>
       </p>}
       {weather === null && <p>{t('Anlık hava alınamadı.','Live weather unavailable.','Moti aktual nuk është i disponueshëm.','Vremea curentă nu este disponibilă.')}</p>}
-      <div className="ja-grid">{(Object.keys(labels) as Mode[]).map(kind =>
+      <div className="ja-grid">{(['rain','break','swap','short','shopping','dinner','sunset'] as const).map(kind =>
         <button key={kind} type="button" onClick={()=>void suggest(kind)}
           className={kind==='rain' && isRaining && outdoor.length ? 'ja-best' : ''}>
           <Icon name={labels[kind][0]} size={20}/><span>{labels[kind][1]}</span>
@@ -166,7 +218,7 @@ function AdaptPanel(props: Props) {
       <small>{locked}{weather && ' · Open-Meteo'}</small>
     </> : mode === 'short' ? time ? <>
       <p>{t('Ziyaretlerden kaç dakika kazanalım?','How much visit time should we save?','Sa kohë të kursejmë nga vizitat?','Cât timp economisim din vizite?')}</p>
-      <div className="ja-chips">{[...new Set([15,30,60,90].map(value=>Math.min(value,time.total)))].map(value =>
+      <div className="ja-chips">{[...new Set([15,30,60,90,cut].map(value=>Math.min(value,time.total)))].sort((a,b)=>a-b).map(value =>
         <button type="button" key={value} aria-pressed={time.saving===value} onClick={()=>setCut(value)}>{value} {minutes}</button>)}</div>
       <ul className="ja-short" aria-live="polite">{time.changes.map((entry,i)=><li key={i}>
         <span>{entry.name}</span><b>{entry.before} → {entry.after} {minutes}</b></li>)}</ul>
@@ -176,7 +228,10 @@ function AdaptPanel(props: Props) {
     <>
       {alt && options?.target && <label className="ja-target">
         {t('Değişecek durak','Replace','Ndalesa për ndryshim','Oprirea de înlocuit')}
-        <select value={options.target.id} onChange={e=>void suggest(mode,targets.find(s=>s.id===e.target.value))}>
+        <select value={options.target.id} onChange={e=>{
+          const selected=targets.find(s=>s.id===e.target.value);
+          void suggest(mode,selected,request&&{...request,target:selected,avoid:request.avoid ? selected?.place.category : undefined});
+        }}>
           {targets.map(s=><option key={s.id} value={s.id}>{s.order+1}. {s.place.name}</option>)}
         </select></label>}
       {mode === 'sunset' && options?.sunset && <p>
@@ -190,11 +245,12 @@ function AdaptPanel(props: Props) {
           <p role="status">{weather === undefined ? t('Yerel saat alınıyor…','Checking local time…','Po merret ora lokale…','Se verifică ora locală…') :
             slot ? t('Gün batımı','Sunset','Perëndimi','Apus')+' ≈ '+formatJourneyTime(slot.sunset) :
             t('Bu gün için yaklaşan bir gün batımı hesaplanamadı.','No upcoming sunset was found for this day.','Nuk u gjet perëndim i ardhshëm për këtë ditë.','Nu s-a găsit un apus viitor pentru această zi.')}</p>
-          {slot && <button type="button" className="ja-apply" onClick={()=>void suggest('sunset')}>{t('Manzara bul','Find a view','Gjej një pamje','Caută o priveliște')}</button>}
+          {slot && <button type="button" className="ja-apply" onClick={()=>void suggest('sunset',undefined,request)}>{t('Manzara bul','Find a view','Gjej një pamje','Caută o priveliște')}</button>}
         </>
+      : mode==='dinner' && !options?.dinner ? <p role="status">{t('Bu akşam o saate yer yok. Daha geç bir saat veya başka bir gün dene.','That time does not fit. Try a later time or another day.','Kjo orë nuk përshtatet. Provo më vonë ose një ditë tjetër.','Ora nu se potrivește. Încearcă mai târziu sau în altă zi.')}</p>
       : options?.error ? <>
           <p role="alert">{t('Yakındaki yerler alınamadı. Planın aynı kaldı.','Nearby places unavailable. Your plan is unchanged.','Nuk u gjetën vendet pranë. Plani mbeti i njëjtë.','Locurile din apropiere nu sunt disponibile. Planul nu s-a schimbat.')}</p>
-          <button type="button" className="ja-retry" onClick={()=>void suggest(mode,options.target)}><Icon name="refresh" size={17}/>{t('Tekrar dene','Retry','Riprovo','Reîncearcă')}</button>
+          <button type="button" className="ja-retry" onClick={()=>void suggest(mode,options.target,request)}><Icon name="refresh" size={17}/>{t('Tekrar dene','Retry','Riprovo','Reîncearcă')}</button>
         </>
       : !options?.candidates ? <p role="status">{t('Yakındaki yerler aranıyor…','Looking nearby…','Po kërkohet pranë…','Se caută în apropiere…')}</p>
       : !current ? <p role="status">{t('Bu programa uygun bir yer bulunamadı.','No nearby place fits this itinerary.','Nuk u gjet vend i përshtatshëm për këtë program.','Nu s-a găsit un loc potrivit pentru acest program.')}</p>
@@ -208,6 +264,9 @@ function AdaptPanel(props: Props) {
             <small>{options.from} · {Math.round(current.km*1000)} m {t('kuş uçuşu','straight line','në vijë të drejtë','în linie dreaptă')}</small>
           </article>
           {mode==='break' && next && <p>{t('Öncesinde mola','Break before','Pushim para','Pauză înainte de')} · {next.place.name}</p>}
+          {mode==='shopping' && next && <p>{t('Öncesinde alışveriş','Shopping before','Blerje para','Cumpărături înainte de')} · {next.place.name}</p>}
+          {mode==='dinner' && <p>{t('Günün sonuna eklenir. Rezervasyon yapılmaz.','Added at the end of your day. No booking is made.','Shtohet në fund të ditës. Nuk bëhet rezervim.','Se adaugă la finalul zilei. Nu se face rezervare.')}
+            {request?.romantic && ' '+t('Romantik atmosferi mekândan doğrula.','Check the ambience with the venue.','Konfirmo atmosferën romantike me lokalin.','Verifică atmosfera romantică la restaurant.')}</p>}
           {mode==='sunset' && <p>{t('Manzarayı ve erişimi gitmeden kontrol et.','Check the view and access before leaving.','Kontrollo pamjen dhe hyrjen para nisjes.','Verifică priveliștea și accesul înainte să pleci.')}</p>}
           <small>{options.source} · {options.stale && t('Önbellek · ','Cached · ','Në kujtesë · ','Din cache · ')}
             {t('Saatleri ve yol süresini kontrol et.','Check opening hours and travel time.','Kontrollo oraret dhe kohën e udhëtimit.','Verifică programul și durata drumului.')}</small>

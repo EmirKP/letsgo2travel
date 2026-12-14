@@ -49,7 +49,7 @@ export function attachLandmarks(map:GLMap,locale:string,tilt:boolean,getStops:()
   let catalog=lookup(), extras:JourneyLandmark[]=[];
   let models=catalog.filter(p=>p.model);
   const custom=tilt && (map.getProjection()?.type ?? 'mercator')==='mercator';
-  if(custom)map.addLayer(landmarkLayer(map,()=>models,night),'l2t-journey-edge');
+  if(custom)map.addLayer(landmarkLayer(map,()=>models,night,getInsets),'l2t-journey-edge');
   function place(){
     const zoom=map.getZoom(), canvas=map.getCanvas();
     const width=canvas.clientWidth,height=canvas.clientHeight;
@@ -89,7 +89,7 @@ export function attachLandmarks(map:GLMap,locale:string,tilt:boolean,getStops:()
     const occupied:Rect[]=[];
     if(raised)for(const item of models){
       const p=position(item);
-      if(p){
+      if(p&&p.y>=top&&p.y<=bottom){
         occupied.push({x:p.x,y:p.y-modelRadius*.5,w:modelRadius,h:modelRadius*1.16});
         target(item,p.x,p.y-modelRadius*.45,modelRadius*1.4,modelRadius*1.8);
       }
@@ -120,6 +120,15 @@ export function attachLandmarks(map:GLMap,locale:string,tilt:boolean,getStops:()
       button.classList.toggle('oj-clear-model',offset);
     });
     occupied.push(...pins);
+    // The selected stop's caption sits below its marker. Reserve the CSS
+    // footprint without forcing a layout read during every pan or pinch.
+    const selected=stops.findIndex(stop=>buttons.get(stop.id)?.getAttribute('aria-pressed')==='true');
+    if(selected>=0){
+      const pin=pins[selected];
+      const lines=Math.ceil((buttons.get(stops[selected].id)?.title.length||1)/24);
+      const h=9+Math.min(5,lines)*9;
+      occupied.push({x:pin.x,y:pin.y+27+h,w:110,h});
+    }
     for(const item of [...catalog,...extras]){
       if(shown.size>=6)break;
       if(zoom<11+(item.rank-1)*.92)continue;
@@ -159,6 +168,15 @@ export function attachLandmarks(map:GLMap,locale:string,tilt:boolean,getStops:()
     for(const [id,label] of labels)if(!shown.has(id)){label.remove();labels.delete(id);}
     for(const [id,button] of targets)if(!tappable.has(id)){button.remove();targets.delete(id);}
   }
+  // A pinch or a camera transition may deliver several move events between
+  // paints. Project against the final transform once per rendered frame.
+  let pending=false;
+  function queueLayout(){pending=true;}
+  function render(){
+    if(!pending)return;
+    pending=false;
+    place();
+  }
   function moved(){
     const next=map.getCenter().wrap();
     if(anchor.distanceTo(next)>15000){
@@ -168,19 +186,22 @@ export function attachLandmarks(map:GLMap,locale:string,tilt:boolean,getStops:()
       extras=[];
       if(custom)map.triggerRepaint();
     }
-    place();
+    queueLayout();
   }
   function idle(){
     extras=tileLandmarks(map,vector,locale,catalog);
+    pending=false;
     place();
   }
-  map.on('move',place);
+  map.on('move',queueLayout);
+  map.on('render',render);
   map.on('moveend',moved);
   map.on('idle',idle);
   place();
   return ()=>{
     for(const button of buttons.values())button.classList.remove('oj-clear-model');
-    map.off('move',place);
+    map.off('move',queueLayout);
+    map.off('render',render);
     map.off('moveend',moved);
     map.off('idle',idle);
     overlay.remove();

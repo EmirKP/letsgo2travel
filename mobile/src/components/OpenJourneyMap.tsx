@@ -136,6 +136,9 @@ export function OpenJourneyMap(props: JourneyMapProps) {
       const gl = instance = new GLMap({
         container, style, center: usablePoint(center) ? lngLat(center) : [0,0],
         zoom: usablePoint(center) ? 13 : 2, minZoom: 2, maxZoom: 19,
+        // Keep overlay text and controls at full resolution, limit GPU work
+        // for the full-screen street and building pass on high-density phones.
+        pixelRatio:Math.min(window.devicePixelRatio||1,2),
         canvasContextAttributes:{antialias:window.devicePixelRatio <= 1.5},
         dragRotate: false, pitchWithRotate: false, touchPitch: false,
         locale: {'NavigationControl.ZoomIn':labels.zoomIn,'NavigationControl.ZoomOut':labels.zoomOut,
@@ -262,7 +265,7 @@ export function OpenJourneyMap(props: JourneyMapProps) {
   },[map,cameraKey,centerKey]);
 
   // Keep the same DOM buttons while the line is drawing or a guide is advancing.
-  const markerKey = JSON.stringify([stops,places,editing,locale]);
+  const markerKey = useMemo(()=>JSON.stringify([stops,places,editing,locale]),[stops,places,editing,locale]);
   useEffect(() => {
     if (!map) return;
     const buttons = elements.current;
@@ -310,7 +313,12 @@ export function OpenJourneyMap(props: JourneyMapProps) {
   useEffect(()=>{
     const fix=position.current;
     if(!map || !fix || !usablePoint(location))return;
-    fix.marker.setLngLat(lngLat(location));
+    const previous=fix.marker.getLngLat();
+    if(previous.lat!==location.latitude||previous.lng!==location.longitude)fix.marker.setLngLat(lngLat(location));
+  },[map,location?.latitude,location?.longitude,locale]);
+  useEffect(()=>{
+    const fix=position.current;
+    if(!map || !fix)return;
     const heading=tour?.heading;
     if(typeof heading!=='number'||!Number.isFinite(heading)||heading<0||heading>=360){fix.arrow.hidden=true;return;}
     const orient=()=>{
@@ -321,7 +329,7 @@ export function OpenJourneyMap(props: JourneyMapProps) {
     map.on('rotate',orient);
     fix.arrow.hidden=false;
     return ()=>{map.off('rotate',orient);};
-  },[map,location?.latitude,location?.longitude,tour?.heading,locale]);
+  },[map,showLocation,tour?.heading,locale]);
 
   const peers=useRef(new Map<string,Marker>());
   useEffect(()=>{
@@ -343,10 +351,15 @@ export function OpenJourneyMap(props: JourneyMapProps) {
         tag.className='oj-friend';tag.setAttribute('role','img');
         marker=new Marker({element:tag,anchor:'bottom',offset:[0,-6]}).setLngLat(lngLat(peer)).addTo(map);
         peers.current.set(peer.id,marker);
+      }else{
+        const previous=marker.getLngLat();
+        if(previous.lat!==peer.latitude||previous.lng!==peer.longitude)marker.setLngLat(lngLat(peer));
       }
-      marker.setLngLat(lngLat(peer));
-      marker.getElement().textContent=label;
-      marker.getElement().setAttribute('aria-label',label);
+      const element=marker.getElement();
+      if(element.textContent!==label){
+        element.textContent=label;
+        element.setAttribute('aria-label',label);
+      }
     }
     for(const [id,marker] of peers.current)if(!live.has(id)){marker.remove();peers.current.delete(id);}
   },[map,friends,props.ownerId]);

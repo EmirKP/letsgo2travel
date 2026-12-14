@@ -41,6 +41,7 @@ import type { SocialPlace } from "../lib/social";
 import "./reference-community-profile.css";
 import "./profile-passport-polish.css";
 import { JourneyStampCollection } from '../components/JourneyStampCollection';
+import { TravelMemoriesEntry } from '../components/TravelMemoriesEntry';
 import "./profile-feature-artwork.css";
 import "./profile-community.css";
 
@@ -407,6 +408,7 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
       <div className="section-heading"><div><span>{copy("SEYAHAT PROFİLİN", "YOUR TRAVEL PROFILE")}</span><h2>{copy("Kaşif alanın", "Explorer space")}</h2></div></div>
       {isAdmin && <div className="profile-action-list profile-admin-list"><button className="admin-entry" onClick={() => onNavigate("admin")}><span className="profile-feature-artwork"><TravelToolArtwork kind="settings" size={56} /></span><div><strong>{copy("Admin Paneli", "Admin Console")}</strong><small>{copy("Site ve uygulamanın canlı yönetim merkezi", "Live management for web and app")}</small></div><Icon name="chevron" size={17} /></button></div>}
       <div className="profile-action-list profile-travel-shortcuts">
+        <TravelMemoriesEntry key={ownerId||'guest'} ownerId={ownerId} visited={[...visitedCodes]} onEdit={()=>setVisitedOpen(true)}/>
         <button onClick={() => onNavigate("passport")}><span className="profile-feature-artwork"><TravelToolArtwork kind="passport" size={76} /></span><div><strong>{copy("Pasaport tercihim", "My passport preference", "Preferenca ime e pasaportës")}</strong><small>{copy("Seyahatte kullanacağın ülke ve pasaport türü", "Issuing country and passport type for your trip", "Shteti lëshues dhe lloji i pasaportës për udhëtimin")}</small></div><Icon name="chevron" size={17} /></button>
         <button onClick={() => setVisitedOpen(true)}><span className="profile-feature-artwork"><TravelToolArtwork kind="globe" size={76} /></span><div><strong>{copy("Ziyaret ettiğim ülkeler", "Countries I've visited")}</strong><small>{visited.length ? visited.map((item) => countryName(item.alpha3, item.name)).slice(0, 3).join(" · ") : copy("Haritana ilk ülkeyi ekle", "Add your first country")}</small></div><Icon name="chevron" size={17} /></button>
         <button onClick={() => onNavigate("trips")}><span className="profile-feature-artwork"><TravelToolArtwork kind="saved" size={76} /></span><div><strong>{copy("Kaydedilenler", "Saved")}</strong><small>{copy("Seyahatlerin, uçuşların, rotaların ve diğer kayıtların", "Your trips, flights, routes and saved items", "Udhëtimet, fluturimet, itineraret dhe ruajtjet e tua")}</small></div><Icon name="chevron" size={17} /></button>

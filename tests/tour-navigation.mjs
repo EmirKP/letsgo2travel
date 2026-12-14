@@ -54,10 +54,10 @@ test('Ephemeral groups reject expired and malformed codes, forged or stale fixes
   for(const patch of [{name:''},{at:Date.now()-24000},{at:Date.now()+50000},{longitude:181},{id:'a'}])
     assert.equal(await b.read(await a.seal({...fix,...patch})),undefined);
 });
-test('All 43 featured models include four original stories, visit times, photo attribution and source links',()=>{
+test('All featured models include four original stories, visit times, photo attribution and source links',()=>{
   const {landmarkStories}=require('../mobile/src/lib/landmarkStories.ts');
   const guides=require('../mobile/src/data/journeyGuides.json');
-  assert.ok(Object.keys(guides).length>=43);
+  assert.ok(Object.keys(guides).length>=55);
   for(const [key,item] of Object.entries(guides)){
     for(const lang of ['tr','en','ro','sq'])assert.ok(landmarkStories[key]?.[lang]?.trim().length>32,key+':'+lang);
     assert.ok(item.minutes>0&&item.image.credit&&item.image.license);

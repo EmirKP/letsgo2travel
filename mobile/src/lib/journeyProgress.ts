@@ -37,6 +37,8 @@ function readAll(ownerId?: string | null): JourneyProgress[] {
   return data.entries.map((item: JourneyProgress) => ({ version: 1, ownerId: item.ownerId, journeyId: item.journeyId, day: item.day,
     stopIds: [...item.stopIds], completedStopIds: [...item.completedStopIds], ...(item.deferredStopIds?.length ? {deferredStopIds:[...item.deferredStopIds]} : {}), startedAt: item.startedAt, expiresAt: item.expiresAt, endedAt: item.endedAt, updatedAt: item.updatedAt }));
 }
+/** A fresh, validated snapshot. Never persist reconciled data just to render a summary. */
+export function readStoredJourneyProgress(ownerId?: string | null) { return readAll(ownerId); }
 function writeAll(ownerId: string | null | undefined, entries: JourneyProgress[]) {
   localStorage.setItem(key(ownerId), JSON.stringify({ version: 1, ownerId: owner(ownerId), entries: entries.slice(0,30) }));
   window.dispatchEvent(new CustomEvent(eventName, { detail: { ownerId: owner(ownerId) } }));

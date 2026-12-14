@@ -52,6 +52,7 @@ function midpoint(a: TouchPoint, b: TouchPoint): TouchPoint {
 }
 
 type PassportWorldMapProps = {
+  visitedMap?: boolean;
   statusFor: (alpha3: string | null) => MapStatus;
   isHighlighted: (alpha3: string | null) => boolean;
   selectedAlpha3: string | null;
@@ -81,8 +82,10 @@ const WorldCountries = memo(function WorldCountries({ isHighlighted, selectedAlp
   });
 });
 
-export function PassportWorldMap({ statusFor, isHighlighted, selectedAlpha3, onSelectCountry }: PassportWorldMapProps) {
-  const { copy } = useI18n();
+export function PassportWorldMap({ statusFor, isHighlighted, selectedAlpha3, onSelectCountry, visitedMap }: PassportWorldMapProps) {
+  const { copy, locale } = useI18n();
+  const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
+  const visitedTitle=t('Ziyaret ettiğim ülkeler','Countries I’ve visited','Vendet që kam vizituar','Țările vizitate');
   const viewportRef = useRef<HTMLDivElement>(null);
   const transformRef = useRef<MapTransform>({ scale: 1, x: 0, y: 0 });
   const gestureRef = useRef<{ distance: number; midpoint: TouchPoint; transform: MapTransform } | null>(null);
@@ -253,17 +256,17 @@ export function PassportWorldMap({ statusFor, isHighlighted, selectedAlpha3, onS
       return placed;
     },[]);
 
-  return <div className={`passport-map ${fullscreen ? "fullscreen" : ""}`} data-no-gesture role={fullscreen ? "dialog" : "region"} aria-modal={fullscreen || undefined} aria-label={copy("Vize durumuna göre renklendirilmiş, yakınlaştırılabilir dünya haritası", "Zoomable world map coloured by visa status")} aria-describedby="passport-map-help">
+  return <div className={`passport-map ${fullscreen ? "fullscreen" : ""}`} data-no-gesture role={fullscreen ? "dialog" : "region"} aria-modal={fullscreen || undefined} aria-label={visitedMap ? visitedTitle : copy("Vize durumuna göre renklendirilmiş, yakınlaştırılabilir dünya haritası", "Zoomable world map coloured by visa status")} aria-describedby={visitedMap ? undefined : "passport-map-help"}>
     <div ref={viewportRef} className={`passport-map-viewport ${transform.scale > 1 ? "zoomed" : ""}`} onPointerDown={mouseDown} onPointerMove={mouseMove} onPointerUp={mouseUp} onPointerCancel={mouseUp} onPointerLeave={mouseLeave}>
       <svg
         viewBox="0 0 800 400"
         role="img"
         aria-label={copy("İki parmakla yakınlaştırıp sürükleyebileceğin dünya haritası", "World map you can pinch to zoom and drag")}
-        aria-describedby="passport-map-help"
+        aria-describedby={visitedMap ? undefined : "passport-map-help"}
         onClick={selectCountry}
       >
-        <title>{copy("Seçili pasaporta göre giriş haritası", "Entry map for the selected passport")}</title>
-        <desc>{copy("Renkler giriş koşullarını gösterir. Haritayı iki parmakla yakınlaştırabilir, sürükleyebilir ve ülkeye dokunabilirsin.", "Colours show entry requirements. Pinch to zoom, drag the map and tap a country.")}</desc>
+        <title>{visitedMap ? visitedTitle : copy("Seçili pasaporta göre giriş haritası", "Entry map for the selected passport")}</title>
+        <desc>{visitedMap ? t('Renkli ülkeleri ziyaret ettin. Ayrıntı için bir ülkeye dokun.','Countries you’ve visited are highlighted. Tap for details.','Vendet e vizituara janë me ngjyrë. Prek për detaje.','Țările vizitate sunt evidențiate. Atinge pentru detalii.') : copy("Renkler giriş koşullarını gösterir. Haritayı iki parmakla yakınlaştırabilir, sürükleyebilir ve ülkeye dokunabilirsin.", "Colours show entry requirements. Pinch to zoom, drag the map and tap a country.")}</desc>
         <rect width="800" height="400" fill="var(--passport-map-ocean, #F4F8FD)" />
         <g transform={groupTransform}>
           <WorldCountries isHighlighted={isHighlighted} selectedAlpha3={selectedAlpha3} statusFor={statusFor} />

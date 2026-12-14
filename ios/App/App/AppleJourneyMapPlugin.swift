@@ -13,6 +13,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "show", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "updateWalkers", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "updateLayout", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "updateSelection", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "preview", returnType: CAPPluginReturnPromise),
@@ -108,7 +109,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             }
             self.highestGeneration = next.generation
             self.apply(next)
-            call.resolve(["applied": true, "waitForTiles": true, "editorLayout": true, "editorSelection": true])
+            call.resolve(["applied": true, "waitForTiles": true, "editorLayout": true, "editorSelection": true, "walkers": true])
         }
     }
 
@@ -128,6 +129,34 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
                 return
             }
             self.apply(next)
+            call.resolve(["applied": true])
+        }
+    }
+
+    // Frequent position samples can move the blue dot and group members only.
+    // Any change to tracking mode, framing or itinerary requires a full update.
+    @objc func updateWalkers(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let values = call.jsObjectRepresentation
+            guard var current = self.state, let previous = current.tour, previous.mode == "active",
+                  call.getString("sessionId") == current.sessionId, call.getString("ownerId") == current.ownerId,
+                  mapNumber(values["generation"]) == Double(current.generation),
+                  let revision = mapInteger(values["revision"], minimum: 0, maximum: 9007199254740991),
+                  revision > current.revision, let fields = values["tour"] as? [String: Any],
+                  let next = JourneyTour(fields), next.mode == previous.mode,
+                  next.focusKey == previous.focusKey, next.tilt == previous.tilt,
+                  next.landmarkSelection == previous.landmarkSelection,
+                  next.nextId == previous.nextId, next.completedIds == previous.completedIds,
+                  previous.location != nil, next.location != nil else {
+                call.resolve(["applied": false])
+                return
+            }
+            current.revision = revision
+            current.tour = next
+            self.state = current
+            self.updateLocation(next.location)
+            self.updatePeers(next.friends)
+            self.requestLandmarkLayout()
             call.resolve(["applied": true])
         }
     }
@@ -517,7 +546,9 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         }
         for friend in friends {
             if let marker = peers[friend.id] {
-                marker.coordinate = friend.location
+                if marker.coordinate.latitude != friend.location.latitude || marker.coordinate.longitude != friend.location.longitude {
+                    marker.coordinate = friend.location
+                }
                 if marker.title != friend.name {
                     marker.title = friend.name
                     (map.view(for: marker) as? JourneyPeerView)?.setName(friend.name)
@@ -1703,7 +1734,8 @@ private struct JourneyMapState {
     let stops: [JourneyMapPoint], discovered: [JourneyMapPoint], routes: [JourneyMapRoute]
     let activeDay: Int?, dark: Bool, labels: [String: String], searchEnabled: Bool, showSearchArea: Bool
     var selectedPlaceId: String?
-    let tour: JourneyTour?, progress: CGFloat
+    var tour: JourneyTour?
+    let progress: CGFloat
     let landmarks: [JourneyLandmark]?
     init?(_ object: [String: Any]) {
         guard let session = mapText(object["sessionId"], limit: 200), let owner = mapText(object["ownerId"], limit: 200),

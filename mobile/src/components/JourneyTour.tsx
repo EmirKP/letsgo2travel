@@ -87,6 +87,7 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
   const openPin=(id?:string)=>{closeSheet();setPin(id);leg.clear();};
   const scroll=useRef<HTMLDivElement>(null);
   const drag=useRef<number|null>(null);
+  const openedByDrag=useRef(false);
   const busy=saving||guide.preparing;
   const days=Array.from({length:journey.dayCount},(_,i)=>i+1);
   const visibleDay=dayLabel(day);
@@ -158,7 +159,11 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
       </select></label>}
     </div>}
     {!preview&&!inPanel&&<div className="jt-tools">
-      {active&&gps.location&&<button className="mj-tour-control" aria-label={t('Konumuma dön','Recenter','Në vendndodhjen time','Recentrează')} onClick={gps.recenter}><Icon name="compass" size={20}/></button>}
+      {active&&gps.location&&<button className="mj-tour-control" aria-label={t('Konumuma dön','Recenter','Në vendndodhjen time','Recentrează')} onClick={gps.recenter}>
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>
+        </svg>
+      </button>}
       {isNativePlatform()&&!playback.reduced&&playback.mapReady&&<button className="mj-tour-control" aria-pressed={tilt} aria-label={t('3D harita','3D map','Harta 3D','Hartă 3D')} onClick={()=>setTilt(v=>!v)}>{tilt?'2D':'3D'}</button>}
     </div>}
     <section ref={bottom} className={'mj-panel jt-panel'+(inPanel?' jt-expanded':'')} aria-label={preview?t('Rota önizlemesi','Route preview','Pamja e rrugës','Previzualizare traseu'):title}>
@@ -169,10 +174,11 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
         <div><strong>{journey.city}</strong><span>{playback.waiting?t('Harita hazırlanıyor…','Preparing map…','Po përgatitet harta…','Se pregătește harta…'):t('Rota önizlemesi','Route preview','Pamja e rrugës','Previzualizare traseu')}</span></div>
         <progress aria-label={visibleDay} max={1} value={playback.progress}/>
       </div>:<>
-        {!inPanel&&<button className="jt-handle" disabled={busy} aria-label={t('Programı aç','Open itinerary','Hap programin','Deschide programul')} onClick={()=>onEdit()}
-          onPointerDown={e=>{drag.current=e.clientY;e.currentTarget.setPointerCapture(e.pointerId);}}
+        {!inPanel&&<button className="jt-handle" disabled={busy} aria-label={t('Programı aç','Open itinerary','Hap programin','Deschide programul')}
+          onClick={e=>{if(!openedByDrag.current||e.detail===0)onEdit();openedByDrag.current=false;}}
+          onPointerDown={e=>{openedByDrag.current=false;drag.current=e.clientY;e.currentTarget.setPointerCapture(e.pointerId);}}
           onPointerCancel={()=>{drag.current=null;}}
-          onPointerUp={e=>{if(drag.current!==null&&drag.current-e.clientY>28)onEdit();drag.current=null;}}><span/></button>}
+          onPointerUp={e=>{if(drag.current!==null&&drag.current-e.clientY>28){openedByDrag.current=true;onEdit();}drag.current=null;}}><span/></button>}
         <div className="jt-inner"
           onTouchStart={e=>{
             const touch=e.touches[0];

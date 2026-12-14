@@ -16,8 +16,15 @@ import java.io.FileOutputStream;
 public class JourneyMoviePlugin extends Plugin {
     @PluginMethod
     public void share(PluginCall call) {
+        sendMedia(call, false);
+    }
+    @PluginMethod
+    public void shareStory(PluginCall call) {
+        sendMedia(call, true);
+    }
+    private void sendMedia(PluginCall call, boolean story) {
         String raw = call.getString("base64");
-        if (raw == null || raw.length() > 16777216) {
+        if (raw == null || raw.length() > (story ? 4194304 : 16777216)) {
             call.reject("Invalid film");
             return;
         }
@@ -26,7 +33,12 @@ public class JourneyMoviePlugin extends Plugin {
             if (movie.length <= 64) throw new IllegalArgumentException();
             boolean mp4 = movie[4] == 'f' && movie[5] == 't' && movie[6] == 'y' && movie[7] == 'p';
             boolean webm = movie[0] == 0x1a && movie[1] == 0x45 && movie[2] == (byte)0xdf && movie[3] == (byte)0xa3;
-            if (!mp4 && !webm) throw new IllegalArgumentException();
+            if (story) {
+                int[] header = {137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,4,56,0,0,7,128};
+                for (int i = 0; i < header.length; i++) {
+                    if ((movie[i] & 255) != header[i]) throw new IllegalArgumentException();
+                }
+            } else if (!mp4 && !webm) throw new IllegalArgumentException();
             File dir = new File(getContext().getCacheDir(), "travel-films");
             if (!dir.isDirectory() && !dir.mkdirs()) throw new java.io.IOException();
             // A receiving application may read the attachment after the chooser closes.
@@ -35,11 +47,11 @@ public class JourneyMoviePlugin extends Plugin {
                 if (entry.isFile() && entry.getName().startsWith("LetsGo2Travel-")
                     && entry.lastModified() < System.currentTimeMillis() - 86400000L) entry.delete();
             }
-            File file = File.createTempFile("LetsGo2Travel-", mp4 ? ".mp4" : ".webm", dir);
+            File file = File.createTempFile("LetsGo2Travel-", story ? ".png" : mp4 ? ".mp4" : ".webm", dir);
             try (FileOutputStream out = new FileOutputStream(file)) { out.write(movie); }
             Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
             Intent send = new Intent(Intent.ACTION_SEND)
-                    .setType(mp4 ? "video/mp4" : "video/webm")
+                    .setType(story ? "image/png" : mp4 ? "video/mp4" : "video/webm")
                     .putExtra(Intent.EXTRA_STREAM, uri)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             send.setClipData(ClipData.newRawUri("LetsGo2Travel", uri));

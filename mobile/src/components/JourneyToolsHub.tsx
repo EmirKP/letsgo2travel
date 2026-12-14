@@ -27,6 +27,7 @@ import type { JourneyToolId } from "../lib/appTools";
 const PassportWorldMap = lazy(() => import("./PassportWorldMap").then((module) => ({ default: module.PassportWorldMap })));
 const AirportField = lazy(() => import("./AirportField").then((module) => ({ default: module.AirportField })));
 const TravelAssistant = lazy(() => import("./TravelAssistant").then((module) => ({ default: module.TravelAssistant })));
+const TravelStory = lazy(() => import("./TravelStory"));
 
 type ToolId = JourneyToolId;
 
@@ -143,7 +144,8 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
   const year = new Date().getFullYear();
   const recap = travelRecap(trips, year);
   const yearTrips = recap.trips;
-  const yearJournal = journal.filter((entry) => isCalendarDate(entry.entryDate) && Number(entry.entryDate.slice(0,4)) === year);
+  const today = localIsoDate();
+  const yearJournal = journal.filter((entry) => isCalendarDate(entry.entryDate) && entry.entryDate <= today && Number(entry.entryDate.slice(0,4)) === year);
   const yearCountries = new Set(yearTrips.map((trip) => trip.destinationCode).filter(Boolean));
   const travelDays = recap.days;
 
@@ -207,10 +209,11 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
     <Sheet open={active === "map"} title={copy("Dünya haritam", "My world map")} size="large" onClose={() => setActive(null)}>
       <div className="journey-map-summary"><span><strong>{visited.length}</strong><small>{copy("ülke", "countries")}</small></span><div><h3>{copy("Ayak izlerin dünyada", "Your footprints around the world")}</h3><p>{copy("Yeşil ülkeler ziyaret ettiklerin. Haritaya dokunup ayrıntıyı gör.", "Green countries are places you've visited. Tap the map for details.")}</p></div></div>
       <Suspense fallback={<div className="journey-map-loading" role="status"><span className="button-loader dark" /> {copy("Harita hazırlanıyor", "Preparing map")}</div>}>
-        <PassportWorldMap statusFor={(alpha3) => alpha3 && visitedCodes.has(alpha3) ? "free" : "unknown"} isHighlighted={(alpha3) => Boolean(alpha3 && visitedCodes.has(alpha3))} selectedAlpha3={selectedMapCountry} onSelectCountry={setSelectedMapCountry} />
+        <PassportWorldMap visitedMap statusFor={(alpha3) => alpha3 && visitedCodes.has(alpha3) ? "free" : "unknown"} isHighlighted={(alpha3) => Boolean(alpha3 && visitedCodes.has(alpha3))} selectedAlpha3={selectedMapCountry} onSelectCountry={setSelectedMapCountry} />
       </Suspense>
       {selectedMapCountry && <div className="journey-map-selected"><CountryFlag code={selectedMapCountry === "XKK" ? "XK" : alpha2FromAlpha3(selectedMapCountry)} label={selectedMapName} /><div><small>{visitedCodes.has(selectedMapCountry) ? copy("ZİYARET EDİLDİ", "VISITED") : copy("HENÜZ EKLENMEDİ", "NOT ADDED YET")}</small><strong>{selectedMapName}</strong></div></div>}
       <button className="secondary-wide" type="button" onClick={() => { setActive(null); if (onEditVisitedCountries) onEditVisitedCountries(); else onNavigate("profile"); }}><Icon name="plus" size={17} /> {copy("Gezdiğim ülkeleri düzenle", "Edit visited countries")}</button>
+      {active==="map" && !!visitedCodes.size && <Suspense fallback={null}><TravelStory key={ownerId} primary source={{kind:'world', codes:[...visitedCodes]}}/></Suspense>}
     </Sheet>
 
     <Sheet open={active === "airport"} title={copy("Havalimanı ve aktarma yardımcısı", "Airport & transfer assistant")} size="large" onClose={() => setActive(null)}>
@@ -234,6 +237,9 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
       {journalState.readError ? journalReadWarning : <div className="year-recap-memory"><JournalMood value={yearJournal[0]?.mood} locale={locale} /><div><small>{copy(`${yearJournal.length} GÜNLÜK ANI`, `${yearJournal.length} JOURNAL MEMORIES`, `${yearJournal.length} KUJTIME NË DITAR`)}</small><strong>{yearJournal[0]?.title || copy("İlk anını eklemeye hazır", "Ready for your first memory")}</strong><p>{yearJournal[0]?.note || copy("Seyahat günlüğüne yazdıkların burada özetlenecek.", "Your journal entries will be highlighted here.")}</p></div></div>}
       {yearTrips.length > 0 && <div className="year-route-list">{yearTrips.slice(0, 6).map((trip) => <article key={trip.id}><CountryFlag code={trip.destinationCode} label={trip.destinationCountry} /><div><strong>{tripLabel(trip)}</strong><small>{formatAppDate(new Date(`${trip.startDate}T12:00:00`), dateLocale, { day: "2-digit", month: "short" })} · {recap.daysForTrip(trip)} {copy("gün", "days")}</small></div></article>)}</div>}
       <button className="primary-wide" type="button" disabled={journalState.readError} onClick={() => void shareYear()}><Icon name="share" size={18} /> {copy("Özetimi paylaş", "Share my recap")}</button>
+      {active==="summary" && !journalState.readError && !!(yearTrips.length || yearJournal.length) && <Suspense fallback={null}>
+        <TravelStory key={ownerId} source={{kind:'year',stats:{year,trips:yearTrips.length,days:travelDays,entries:yearJournal.length,stops:0,stamps:0}}}/>
+      </Suspense>}
     </Sheet>
   </section>;
 }

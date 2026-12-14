@@ -31,6 +31,8 @@ function loader(globals = {}, imports = {}) {
   const compiled = ts.transpileModule(readFileSync(absolute, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
   vm.runInNewContext(`(function(require,module,exports){${compiled}\n})`, { Intl, Date, ...globals }, { filename: absolute })(name => {
    if (Object.hasOwn(imports, name)) return imports[name];
+   if (name === '../hooks/useTravelDay') return {useTravelDay:()=>null};
+   if (name === '../components/TravelDay') return {TravelDay:'TravelDay'};
    if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'fragment' };
    if (name === '../components/CityPhotoCredits' || name === './CityPhotoCredits') return { CityPhotoCredits: 'CityPhotoCredits' };
    if (name.endsWith('.css')) return {};

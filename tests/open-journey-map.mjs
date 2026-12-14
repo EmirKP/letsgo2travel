@@ -137,7 +137,9 @@ test('A single GPU upload is reused until removal, with no drawing in 2D or outs
   let pitch=0,visible=true,uploads=0,draws=0,releases=0;
   const models=landmarks.nearbyLandmarks({latitude:48.858,longitude:2.294},'fr').filter(s=>s.model==='eiffel');
   assert.equal(models.length,1);
-  const scene=scenery.landmarkLayer({getPitch:()=>pitch,getZoom:()=>16,getBounds:()=>({contains:()=>visible})},()=>models);
+  let y=70;
+  const scene=scenery.landmarkLayer({getPitch:()=>pitch,getZoom:()=>16,getBounds:()=>({contains:()=>visible}),
+    getCanvas:()=>({clientHeight:840}),project:()=>({x:130,y})},()=>models,()=>false,()=>({top:125,bottom:250}));
   const gl=new Proxy({createProgram:()=>({}),createShader:()=>({}),createBuffer:()=>({}),createVertexArray:()=>({}),
     getProgramParameter:()=>true,isProgram:()=>true,bufferData:()=>uploads++,drawArrays:()=>draws++,
     deleteBuffer:()=>releases++,deleteVertexArray:()=>releases++,deleteProgram:()=>releases++,
@@ -145,7 +147,9 @@ test('A single GPU upload is reused until removal, with no drawing in 2D or outs
   const draw=()=>scene.render(gl,{defaultProjectionData:{mainMatrix:new Float64Array(16)}});
   draw();pitch=42;visible=false;draw();
   assert.equal(uploads,0);
-  visible=true;draw();draw();
+  visible=true;draw();y=760;draw();
+  assert.equal(uploads,0,'Landmarks behind controls or the drawer do not use a GPU buffer');
+  y=355;draw();draw();
   assert.equal(uploads,1);
   assert.equal(draws,2);
   scene.onRemove(null,gl);
@@ -171,10 +175,16 @@ test('Lighting and zoom detail update on the existing mesh program without reupl
   scene.onRemove(null,gl);
 });
 
+test('New architectural landmarks preserve distinctive real-world elevations in metres',()=>{
+  for(const [id,meters] of Object.entries({q160659:135,q83125:65,q9188:443,q2027162:192,q64436:50,q28657490:369,q550576:33.9,q99309:43.3})){
+    assert.ok(Math.abs(landmarks.landmarkMesh(id).height-meters)<.5,id);
+  }
+});
+
 test('Every bespoke landmark resolves to one bounded, opaque, portable mesh in all four languages',()=>{
   const records=catalog.filter(row=>row.rank===1);
   assert.deepEqual(new Set(records.map(row=>row.id)),landmarks.modelIds);
-  assert.ok(records.length>=43);
+  assert.ok(records.length>=55);
   assert.ok(new Set(catalog.map(row=>row.cc)).size>=200);
   assert.ok(catalog.length>=3500);
   assert.equal(landmarks.landmarkMesh('unmapped'),undefined);

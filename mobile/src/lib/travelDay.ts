@@ -1,0 +1,164 @@
+import { airportTimeZone } from '../../../lib/airport-time-zones';
+import { zonedParts } from '../../../lib/zoned-time';
+import { distanceKm } from '../../../lib/travel-assistant/places';
+import type { CityDestination } from '../data/cityDestinations';
+import type { CockpitTrip } from './supabaseData';
+import type { CockpitJourneyDetails } from './cockpitJourney';
+import type { TripCollaborationWorkspace } from './tripCollaboration';
+import { normalizeSearchText } from './searchText';
+import { minutesFromPrevious } from './homeWalking';
+import { journeyDayStops, type MapJourney } from './mapJourney';
+import { journeyProgressIsActive, nextJourneyStopId, reconcileJourneyProgress, type JourneyProgress } from './journeyProgress';
+import { budgetTripContext } from './budgetTripContext';
+
+export type DayCity=Pick<CityDestination,'code'|'photo'|'name'|'heroPhoto'|'alpha3'|'countryCode'|'center'>;
+const daysBetween=(first:string,last:string)=>Math.round((Date.parse(last)-Date.parse(first))/86400000);
+const atDay=(date:string,index:number)=>new Date(Date.parse(date)+index*86400000).toISOString().slice(0,10);
+
+export function tripClock(now:number,zone?:string){
+  if(zone)try{return zonedParts(now,zone);}catch{ /* fall back to the device calendar */ }
+  const d=new Date(now);
+  const pad=(n:number)=>String(n).padStart(2,'0');
+  return {date:[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-'),time:pad(d.getHours())+':'+pad(d.getMinutes())};
+}
+
+function catalogForTrip(cities:DayCity[],trip:CockpitTrip){
+  const name=normalizeSearchText(trip.destinationCity||'');
+  const inCountry=cities.filter(c=>[c.countryCode,c.alpha3].includes(trip.destinationCode));
+  return inCountry.find(c=>normalizeSearchText(c.name)===name)||inCountry.find(c=>c.code===trip.destinationIata);
+}
+function catalogForRoute(cities:DayCity[],route:MapJourney){
+  let match:DayCity|undefined, radius=25;
+  for(const c of cities){
+    if(Math.abs(c.center.latitude-route.center.latitude)>.25)continue;
+    const km=distanceKm(route.center,c.center);
+    if(km<radius){match=c;radius=km;}
+  }
+  return match;
+}
+
+export function currentTrip(trips: CockpitTrip[],owner:string|null|undefined,cities:DayCity[],now:number,preferred?:string){
+  if(!owner)return;
+  const device=tripClock(now).date;
+  const candidates=trips.filter(t=>t.userId===owner&&(t.status==='active'||t.status==='upcoming')
+    &&daysBetween(t.startDate,device)>=-1&&daysBetween(device,t.endDate)>=-1)
+    .filter(t=>{
+      const zone=airportTimeZone(t.destinationIata||catalogForTrip(cities,t)?.code||'');
+      const {date}=tripClock(now,zone);
+      return t.startDate<=date&&date<=t.endDate;
+    });
+  if(candidates.length<=1)return candidates[0];
+  // On the final day a newly starting return flight must not displace its trip before takeoff.
+  const returns=new Set(candidates.filter(t=>t.startDate<t.endDate).map(t=>returnLeg(t,candidates,now)?.id));
+  return candidates.sort((a,b)=>Number(b.id===preferred)-Number(a.id===preferred)
+    ||Number(returns.has(a.id))-Number(returns.has(b.id))
+    ||Number(b.status==='active')-Number(a.status==='active')||b.startDate.localeCompare(a.startDate))[0];
+}
+
+// An end date alone does not imply a return flight. Require a unique, future,
+// reverse leg on the last day, with a departure time in its origin's zone.
+export function returnLeg(trip:CockpitTrip,rows:CockpitTrip[],now:number){
+  const zone=airportTimeZone(trip.destinationIata||'');
+  if(!zone||!trip.originIata||trip.originIata===trip.destinationIata)return;
+  const matches=rows.filter(t=>t.id!==trip.id&&t.userId===trip.userId&&t.startDate===trip.endDate
+    &&(t.status==='active'||t.status==='upcoming')&&t.originIata===trip.destinationIata&&t.destinationIata===trip.originIata
+    &&t.flightNumber&&t.departureAt&&Date.parse(t.departureAt)>now&&tripClock(Date.parse(t.departureAt),zone).date===trip.endDate);
+  if(matches.length===1){
+    const departure=Date.parse(matches[0].departureAt!);
+    return {id:matches[0].id,time:tripClock(departure,zone).time.slice(0,5),minutes:Math.ceil((departure-now)/60000)};
+  }
+}
+
+export type LocalDayData={routes:MapJourney[];entries:JourneyProgress[];unreadable?:boolean};
+type DayInput=LocalDayData & {now:number;owner?:string|null;cities:DayCity[];trip?:CockpitTrip;details?:CockpitJourneyDetails|null};
+export function travelDay({now,owner,cities,trip,details,routes,entries,unreadable}:DayInput){
+  const mine=entries.filter(e=>e.ownerId===(owner||'guest')&&e.startedAt&&Date.parse(e.startedAt)<=now)
+    .sort((a,b)=>Number(journeyProgressIsActive(b,now))-Number(journeyProgressIsActive(a,now))||b.updatedAt.localeCompare(a.updatedAt));
+  const base=trip?.userId===owner&&owner?trip:undefined;
+  const linked=base&&details?.tripId===base.id&&details.ownerId===owner?details.route:undefined;
+  const attached=linked?.route.mapJourney;
+  const tripPhoto=base&&catalogForTrip(cities,base);
+  const tripZone=airportTimeZone(base?.destinationIata||tripPhoto?.code||'');
+  const tripDate=tripClock(now,tripZone).date;
+  const validTrip=base&&tripDate>=base.startDate&&tripDate<=base.endDate?base:undefined;
+  const projection=(plan:MapJourney,entry?:JourneyProgress,attachedTo?:CockpitTrip)=>{
+    const city=catalogForRoute(cities,plan);
+    const zone=(attachedTo&&tripZone)||airportTimeZone(city?.code||'');
+    const local=tripClock(now,zone);
+    // The linked trip can be rescheduled without rewriting its route snapshot.
+    const start=attachedTo?.startDate??plan.startDate;
+    const planned=start?daysBetween(start,local.date)+1:0;
+    const index=entry?.day??planned;
+    if(index<1||index>plan.dayCount)return;
+    const stops=journeyDayStops(plan,index);
+    if(!stops.length)return;
+    const prior=entry||mine.find(x=>x.journeyId===plan.id&&x.day===index);
+    const progress=prior&&reconcileJourneyProgress(prior,stops.map(s=>s.id),now);
+    const complete=progress?.completedStopIds.length??0;
+    const active=!!progress&&journeyProgressIsActive(progress,now);
+    const done=complete===stops.length;
+    const next=unreadable?undefined:progress?stops.find(s=>s.id===nextJourneyStopId(progress)):stops[0];
+    const previous=next&&stops[next.order-1];
+    const walk=next&&previous&&progress?.completedStopIds.includes(previous.id)
+      ? minutesFromPrevious(owner,plan.id,previous,next,now):undefined;
+    const end=attachedTo?.endDate||(start&&planned===index?atDay(start,plan.dayCount-1):undefined);
+    return {plan,city:city||(attachedTo?tripPhoto:undefined),name:plan.city,zone,local,trip:attachedTo,
+      day:index,total:plan.dayCount,stops,complete,active,done,next,end,walk,
+      started:!!progress?.startedAt,unreadable:!!unreadable,
+      intent:{journeyId:plan.id,day:index,...(attachedTo?{tripId:attachedTo.id}:{})}};
+  };
+  // The actual foreground guide always wins, including an undated walk.
+  for(const e of mine){
+    const local=routes.find(r=>r.id===e.journeyId);
+    const matches=(plan:MapJourney)=>{
+      const stops=journeyDayStops(plan,e.day);
+      return stops.length===e.stopIds.length&&stops.every((stop,i)=>stop.id===e.stopIds[i]);
+    };
+    // A local plan can share an ID with its independently edited trip copy.
+    const tied=validTrip&&attached?.id===e.journeyId&&(!local||matches(attached)||!matches(local));
+    const plan=tied?attached:local;
+    if(!plan)continue;
+    const result=projection(plan,e,tied?validTrip:undefined);
+    if(!result)continue;
+    if(result.active)return result;
+    const sameDay=tripClock(Date.parse(e.updatedAt),result.zone).date===result.local.date;
+    const start=result.trip?.startDate??plan.startDate;
+    if(sameDay&&(!validTrip||tied)&&(!start||atDay(start,e.day-1)===result.local.date))return result;
+  }
+  if(validTrip){
+    const result=attached&&projection(attached,undefined,validTrip);
+    if(result)return result;
+    return {plan:undefined,trip:validTrip,city:tripPhoto,name:validTrip.destinationCity||validTrip.destinationCountry,
+      zone:tripZone,local:tripClock(now,tripZone),day:daysBetween(validTrip.startDate,tripDate)+1,
+      total:daysBetween(validTrip.startDate,validTrip.endDate)+1,stops:[],complete:0,active:false,done:false,next:undefined,
+      started:false,unreadable:false,intent:undefined,end:validTrip.endDate,walk:undefined};
+  }
+  for(const plan of routes.filter(r=>r.startDate).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))){
+    const result=projection(plan);
+    if(result)return result;
+  }
+}
+export type TravelDayData=NonNullable<ReturnType<typeof travelDay>>;
+
+export function dayBudget(trip:CockpitTrip,day:string,workspace?:TripCollaborationWorkspace|null,details?:CockpitJourneyDetails|null){
+  const days=daysBetween(trip.startDate,trip.endDate)+1;
+  if(!(days>0)||day<trip.startDate||day>trip.endDate)return;
+  const target=workspace?.budget;
+  if(workspace&&target&&workspace.trip.id===trip.id&&workspace.members.some(m=>m.userId===trip.userId)
+    &&Number.isFinite(target.targetAmount)&&target.targetAmount>0&&/^[A-Z]{3}$/.test(target.currency)){
+    const today=workspace.expenses.filter(e=>e.spentAt.slice(0,10)===day);
+    if(today.some(e=>e.currency!==target.currency||!Number.isFinite(e.amount)||e.amount<0))return;
+    const spent=today.reduce((sum,e)=>sum+Math.round(e.amount*100),0);
+    return {kind:'group' as const,currency:target.currency,limit:Math.round(target.targetAmount*100/days),spent};
+  }
+  const b=details?.budget;
+  if(b&&details.ownerId===trip.userId&&details.tripId===trip.id&&b.displayTotal!=null&&b.displayTotal>0&&!budgetTripContext(b,trip).differs){
+    return {kind:'estimate' as const,currency:b.displayCurrency,limit:Math.round(b.displayTotal*100/days),spent:0};
+  }
+}
+
+export function readAmount(input:string){
+  const digits=input.trim().replace(',','.');
+  if(!/^\d{1,9}(?:\.\d{1,2})?$/.test(digits))return;
+  return Math.round(Number(digits)*100);
+}

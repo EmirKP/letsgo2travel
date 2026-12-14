@@ -61,7 +61,15 @@ function fixture(options = {}) {
       nativeState.progress = payload.progress;
       return { applied: true };
     },
-    async show(payload) { calls.push({ method: 'show', payload: clone(payload) }); if (options.show) await options.show(payload); if (retired.has(payload.sessionId) || payload.generation < highestGeneration) throw Error('Map session ended'); highestGeneration = payload.generation; nativeState = clone(payload); return { applied: true, waitForTiles: options.waitForTiles, editorLayout: options.editorLayout, editorSelection: options.editorSelection }; },
+    async show(payload) { calls.push({ method: 'show', payload: clone(payload) }); if (options.show) await options.show(payload); if (retired.has(payload.sessionId) || payload.generation < highestGeneration) throw Error('Map session ended'); highestGeneration = payload.generation; nativeState = clone(payload); return { applied: true, waitForTiles: options.waitForTiles, editorLayout: options.editorLayout, editorSelection: options.editorSelection, walkers:options.walkers }; },
+    async updateWalkers(payload) {
+      calls.push({method:'updateWalkers',payload:clone(payload)});
+      for (const key of ['sessionId','ownerId','generation']) assert.equal(payload[key],nativeState[key]);
+      assert.ok(payload.revision > nativeState.revision);
+      if(options.rejectWalkers)return {applied:false};
+      nativeState.tour=clone(payload.tour);nativeState.revision=payload.revision;
+      return {applied:true};
+    },
     async updateSelection(payload) {
       calls.push({ method: 'updateSelection', payload: clone(payload) });
       if (options.selection) await options.selection(payload);
@@ -283,6 +291,48 @@ test('Model taps require the visible session and actual mesh, live friends and h
   assert.equal(h.state.tour.heading,undefined);
   app.render({tour:undefined});await h.flush();tap('topkapi');
   assert.deepEqual(selected,['topkapi']);
+  app.unmount();await h.flush();
+});
+
+test('GPS and peer changes retain native geometry; a changed day, focus, layout or rejected patch sends full state',async()=>{
+  const tour={mode:'active',tilt:true,focusKey:1,progress:1,completedIds:[],location:{latitude:41,longitude:29}};
+  const routes=[{id:'long',day:1,coordinates:Array.from({length:3000},(_,i)=>[41+i*.00001,29])}];
+  for (const setup of [{walkers:true},{walkers:false},{walkers:true,rejectWalkers:true}]) {
+    const h=fixture(setup);
+    const app=h.mount({tour,routes,activeDay:1});
+    await h.flush();
+    const moved={...tour,heading:40,location:{latitude:41.00012,longitude:29}};
+    app.render({tour:moved});await h.flush();
+    app.render({tour:{...moved,friends:[{id:'1',name:'A',...moved.location}]}});await h.flush();
+    const last=h.calls.at(-1);
+    assert.equal(h.state.tour.friends[0].id,'1');
+    assert.equal(h.state.routes[0].coordinates.length,3000);
+    if(setup.walkers&&!setup.rejectWalkers){
+      assert.deepEqual(h.calls.map(c=>c.method),['show','updateWalkers','updateWalkers']);
+      assert.ok(JSON.stringify(last.payload).length<500);
+      for(const key of ['frame','routes','landmarkModels','stops','occlusions'])assert.ok(!(key in last.payload));
+    } else assert.equal(last.method,'update');
+    for(const change of [{activeDay:2},{contentInsets:{top:151}},{tour:{...moved,focusKey:2}},{tour:{...moved,location:undefined}}]){
+      app.render(change);await h.flush();assert.equal(h.calls.at(-1).method,'update');
+    }
+    assert.equal(h.state.tour.location,undefined);
+    app.unmount();await h.flush();
+  }
+});
+
+test('Preview ticks do not force synchronous toolbar measurement, but layout events invalidate the cache',async()=>{
+  const h=fixture();
+  const tour={mode:'preview',tilt:true,focusKey:0,progress:0,completedIds:[]};
+  const app=h.mount({tour});
+  await h.flush();
+  let layouts=0;
+  const measure=h.canvas.getBoundingClientRect;
+  h.canvas.getBoundingClientRect=()=>{layouts++;return measure();};
+  for(const progress of [.2,.45,.8]){app.render({tour:{...tour,progress}});await h.flush();}
+  assert.equal(layouts,0);
+  assert.equal(h.state.progress,.8);
+  h.window.emit('resize',{});await h.flush();
+  assert.ok(layouts>0);
   app.unmount();await h.flush();
 });
 

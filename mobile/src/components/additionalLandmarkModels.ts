@@ -265,7 +265,268 @@ function belem(b: Builder) {
   }
 }
 
+
+// Further city silhouettes. Use local metre dimensions and simple flat shading
+// so the same geometry reads at street and district zoom on both renderers.
+function girder(b:Builder, a:Point3, c:Point3, radius:number, color:string){
+  // Square beam lying in a vertical plane parallel to the front facade.
+  const dx=c[0]-a[0], dz=c[2]-a[2], scale=radius/Math.hypot(dx,dz);
+  const p=(v:Point3,i:number):Point3=>[v[0]+(i<2?1:-1)*dz*scale,v[1]+(i===0||i===3?1:-1)*radius,v[2]-(i<2?1:-1)*dx*scale];
+  for(let i=0;i<4;i++){
+    const j=(i+1)%4;
+    b.quad(p(a,i),p(c,i),p(c,j),p(a,j),color);
+  }
+}
+
+function londonEye(b:Builder){
+  const white='#ecf4fa';
+  for(const sign of sides)girder(b,[sign*25,10,0],[0,2,71],2.9,white);
+  const ring=(i:number,y:number):Point3=>[Math.cos(i*turn/64)*60,y,71+Math.sin(i*turn/64)*60];
+  for(let i=0;i<64;i++){
+    girder(b,ring(i,0),ring(i+1,0),1.65,white);
+    if(i%2===0){
+      const [x,,z]=ring(i,0);
+      girder(b,[0,0,71],[x,0,z],.45,steel);
+      b.box(x*1.03,0,z+(z-71)/30-2,5,6,4,glass);
+    }
+  }
+  b.box(0,0,67,9,13,8,white);
+}
+
+function towerBridge(b:Builder){
+  const blue='#5fa8cf', roof='#304461';
+  b.box(0,0,7,244,17,4,steel);
+  for(const side of sides) {
+    const x=side*41;
+    b.box(x,0,0,20,32,9,limestone);
+    b.box(x,0,19,16,23,30,ivory);
+    for(const z of [21,37,47])b.box(x,0,z,18,25,1.4,limestone);
+    b.cylinder(x,0,49,13,1,13,roof,4,turn/8);
+    for(const t of sides){
+      for(const s of sides){
+        b.box(x+t*7,s*10,9,4,5,42,limestone);
+        b.cylinder(x+t*7,s*10,51,3,0,14,roof,4,turn/8);
+      }
+      if(side===1)b.box(0,t*7.5,41,72,4,4,blue);
+      for(const z of [26,39])for(const s of sides)b.box(x+s*2.3,t*11.8,z,2,.6,5,recess);
+      const cable=(i:number):Point3=>[side*(49+i*8.7),t*8,12+31*((8-i)/8)**2];
+      for(let i=0;i<8;i++){
+        const p=cable(i);
+        girder(b,p,cable(i+1),1.4,blue);
+        b.box(p[0],p[1],11,.65,.65,p[2]-11,whiteStone);
+      }
+    }
+  }
+}
+
+const whiteStone='#f2eee1';
+
+function empireState(b:Builder){
+  for(const [z,width,depth,h] of [[0,128,61,23],[23,105,58,37],[60,88,47,75],[135,68,47,125],[260,53,40,30],[290,38,34,30]]){
+    b.box(0,0,z,width,depth,h,limestone);
+    b.box(0,0,z+h-2,width+1,depth+1,2,ivory);
+    for(const s of sides){
+      for(let x=2.5;x<width/2-1;x+=5){
+        for(const side of sides)b.box(side*x,s*depth/2,z+2,2,1,h-5,slate);
+      }
+      for(let y=0;y<depth/2-2;y+=6){
+        b.box(s*width/2,y,z+2,1,3,h-5,slate);
+        if(y)b.box(s*width/2,-y,z+2,1,3,h-5,slate);
+      }
+    }
+  }
+  b.cylinder(0,0,320,17,8,46,steel,12);
+  b.cylinder(0,0,366,8,7,15,ivory,12);
+  b.cylinder(0,0,381,3,1,62,steel,8);
+  b.cylinder(0,0,402,3,3,8,'#ad4e32',8);
+}
+
+function gatewayArch(b:Builder){
+  // Inverted weighted catenary, tapering triangular section.
+  const p=(i:number,j:number):Point3=>{
+    const t=i/20-1,r=2.7+6.3*t*t,angle=j*turn/3;
+    const normal=Math.atan(2.25*Math.sinh(2.4*t));
+    return [88*t+r*Math.cos(angle)*Math.sin(normal),r*Math.sin(angle),
+      1+188.3*(1-(Math.cosh(2.4*t)-1)/(Math.cosh(2.4)-1))+r*Math.cos(angle)*Math.cos(normal)];
+  };
+  for(let i=0;i<40;i++)for(let k=0;k<3;k++)b.quad(p(i,k),p(i+1,k),p(i+1,k+1),p(i,k+1),k===0?'#899db0':'#bac9d4');
+}
+
+function triumph(b:Builder){
+  for(const s of sides){
+    b.box(s*15,0,0,14,22,33,limestone);
+    for(const t of sides){
+      b.box(s*15,t*10.6,2,11,2,18,ivory);
+      b.box(s*15,t*11,21,11,1,9,'#b9ab96');
+      b.box(s*15,t*12,2,9,2,3,limestone);
+    }
+  }
+  // The opening is cut out in geometry, with a coffered inner vault.
+  const edge=(i:number,t:number):Point3=>[8*Math.cos(i*Math.PI/18),t*11,21+8*Math.sin(i*Math.PI/18)];
+  for(let i=0;i<18;i++){
+    for(const t of sides){
+      const a=edge(i,t),c=edge(i+1,t);
+      b.quad(a,c,[c[0],c[1],33],[a[0],a[1],33],limestone);
+    }
+    b.quad(edge(i,-1),edge(i+1,-1),edge(i+1,1),edge(i,1),i%2?'#aa9575':ivory);
+  }
+  b.box(0,0,33,45,23,4,ivory);
+  b.box(0,0,37,46,24,2,limestone);
+  b.box(0,0,39,44,22,10,ivory);
+  for(const t of sides)for(let i=-6;i<=6;i++)b.box(i*3.25,t*11,40,2.45,.6,7,limestone);
+  b.box(0,0,49,45,23,1.3,limestone);
+}
+
+function camlica(b:Builder){
+  // A continuous asymmetric envelope wraps the observation decks and antenna.
+  const profile=[
+    [0,28,0],[13,22,-2],[44,12,-2],[98,11,0],[122,15,3],
+    [138,20,5],[154,21,3],[170,19,0],[184,17,-2],[197,13,-3],[211,6,0],
+  ];
+  const point=(i:number,k:number):Point3=>{
+    const [z,r,x]=profile[i];
+    return [x+Math.cos(k*turn/24)*r,Math.sin(k*turn/24)*r*.81,z];
+  };
+  for(let i=0;i<profile.length-1;i++)for(let k=0;k<24;k++){
+    const window=i>=5&&i<=7&&k%12>=2&&k%12<10;
+    b.quad(point(i,k),point(i,k+1),point(i+1,k+1),point(i+1,k),window?glass:k%4?whiteStone:steel);
+  }
+  b.cylinder(0,0,211,6,2.5,158,whiteStone,10);
+  for(let z=268;z<360;z+=24)b.cylinder(0,0,z,5,4.5,9,'#bd6550',10);
+}
+
+function whiteTower(b:Builder){
+  b.cylinder(0,0,0,10.85,10.45,26,'#c0a183',26);
+  b.cylinder(0,0,24,10.6,11.2,1.5,limestone,26);
+  b.cylinder(0,0,26,6.3,6.3,7,limestone,20);
+  for(let i=0;i<24;i++){
+    const a=i*turn/24;
+    b.box(10.3*Math.cos(a),10.3*Math.sin(a),25.4,1.5,1.45,1.75,limestone,a);
+    if(i%2===0){
+      b.box(6*Math.cos(a),6*Math.sin(a),33,.7,1.2,.9,'#c0a183',a);
+      for(let j=0;j<4;j++)b.box(10.6*Math.cos(a),10.6*Math.sin(a),4+j*5,.6,1.1,1.8,recess,a);
+    }
+  }
+}
+
+function pediment(b:Builder,y:number,z:number,width:number,h:number,n:number){
+  const half=width/2;
+  for(let i=0;i<n;i++) {
+    const x=(i/(n-1)-.5)*(width-3);
+    b.cylinder(x,y,z,1.1,.95,h,ivory,10);
+    b.cylinder(x,y,z+h-1,1.15,1.55,1,whiteStone,10);
+  }
+  b.box(0,y,z+h,width,6,2,whiteStone);
+  const peak=z+h+width*.19;
+  for(const t of sides){
+    const edge=y+t*3;
+    b.triangle([-half,edge,z+h+2],[half,edge,z+h+2],[0,edge,peak],limestone);
+    b.quad([t*half,y-3,z+h+2],[t*half,y+3,z+h+2],[0,y+3,peak],[0,y-3,peak],slate);
+  }
+}
+
+function pantheon(b:Builder){
+  b.cylinder(0,7,0,28,28,29,'#b58066',40);
+  for(const z of [12,19,28])b.cylinder(0,7,z,28.5,28.5,1,limestone,40);
+  // Model the open oculus rather than covering the centre with a sphere.
+  const ring=(i:number,k:number):Point3=>{
+    const angle=1.39*i/8;
+    return [24*Math.cos(angle)*Math.cos(k*turn/32),7+24*Math.cos(angle)*Math.sin(k*turn/32),29+14.5*Math.sin(angle)];
+  };
+  for(let i=0;i<8;i++)for(let k=0;k<32;k++)b.quad(ring(i,k),ring(i,k+1),ring(i+1,k+1),ring(i+1,k),i<3?limestone:'#bfc1b4');
+  b.cylinder(0,7,42.8,4.5,4.5,.2,recess,24);
+  b.box(0,-21,0,34,11,22,'#996a56');
+  b.box(0,-27,0,7,2,15,recess);
+  b.box(0,-30,0,36,22,1,limestone);
+  b.box(0,-31,16,34,14,2,slate);
+  pediment(b,-37,1,34,15,8);
+}
+
+function athenaeum(b:Builder){
+  b.cylinder(0,4,0,20,20,23,ivory,32);
+  b.cylinder(0,4,22,20.5,21,2,limestone,32);
+  b.dome(0,4,24,20,14,'#728890',28,6);
+  b.cylinder(0,4,37,2.1,2.1,3,limestone);
+  b.dome(0,4,40,2,1.5,slate);
+  for(let i=0;i<24;i++){
+    const a=i*turn/24;
+    b.box(20*Math.cos(a),4+20*Math.sin(a),9,.8,2.4,10,'#677068',a);
+  }
+  b.box(0,-14,0,32,11,20,limestone);
+  for(let i=1;i<=7;i++)b.box(0,-28+i,0,30,1.2,i*.43,ivory);
+  pediment(b,-21,3,30,13,6);
+}
+
+function pyramidTirana(b:Builder){
+  const palette=['#e4a52d','#337e9c','#b34b31','#f9de9c'];
+  const point=(i:number,k:number):Point3=>{
+    const a=i*turn/20;
+    return [Math.cos(a)*(51-41*k),Math.sin(a)*(36-28*k),k*21];
+  };
+  for(let i=0;i<20;i++){
+    const a=i*turn/20;
+    b.quad(point(i,0),point(i+1,0),point(i+1,1),point(i,1),i%2?'#50646b':'#d4d9d7');
+    for(let j=0;j<18;j++){
+      const [x,y,z]=point(i,j/18);
+      b.box(x,y,z,3.2,3.1,1.6,whiteStone,a);
+    }
+    if(i%3===1){
+      const [x,y,z]=point(i+.5,.45);
+      b.box(x,y,z,8,7,6,palette[i%4],a);
+    }
+  }
+  b.cylinder(0,0,21,11,11,.8,whiteStone,20);
+}
+
+function saintSava(b:Builder){
+  const green='#4d907c';
+  b.box(0,0,0,65,65,25,whiteStone);
+  for(let i=0;i<4;i++){
+    const a=i*turn/4,x=Math.cos(a),y=Math.sin(a);
+    b.cylinder(x*31,y*31,0,14,14,25,whiteStone,16);
+    b.dome(x*31,y*31,25,14,12,green,16);
+    b.cylinder(x*23,y*23,22,18,18,9,ivory,16);
+    b.dome(x*23,y*23,31,18,14,green,16);
+    const k=a+Math.PI/4,tx=34*Math.cos(k),ty=34*Math.sin(k);
+    b.cylinder(tx,ty,24,7,7,14,whiteStone,12);
+    b.dome(tx,ty,38,7,8,green,12);
+    for(let j=-2;j<=2;j++)b.box(44*x-3*j*y,44*y+3*j*x,3,3.2,1.75,13,recess,a);
+  }
+  b.cylinder(0,0,27,20,20,22,whiteStone,32);
+  for(let i=0;i<24;i++){
+    const a=i*turn/24;
+    b.box(Math.cos(a)*20,Math.sin(a)*20,38,.9,2.5,9,slate,a);
+  }
+  b.dome(0,0,49,20,20,green,24,7);
+  b.cylinder(0,0,68,1,1,11,gold,8);
+  b.box(0,0,75,7,1,1,gold);
+}
+
+function stonehenge(b:Builder){
+  const rock='#928a79';
+  // Suggest the surviving gaps, scattered slabs and the inner horseshoe.
+  const standing=new Set([0,1,2,3,4,5,7,9,10,13,16,17,19,20,22,25,27,28,29]);
+  for(const i of standing){
+    const a=i*turn/30;
+    b.box(Math.sin(a)*15,Math.cos(a)*15,0,2.1,1.25,4.2,rock,-a);
+    if([0,1,2,3,16,19,28].includes(i)){
+      const t=a+turn/60;
+      b.box(Math.sin(t)*15,Math.cos(t)*15,4.2,3.22,1.35,.94,'#b0a595',-t);
+    }
+  }
+  for(const i of [-2,-1,1,2]){
+    const a=i*turn/8,h=7-Math.abs(i)*.65;
+    for(const s of sides)b.box(8*Math.sin(a)+s*1.35*Math.cos(a),8*Math.cos(a)-s*1.35*Math.sin(a),0,2.2,1.55,h,rock,-a);
+    b.box(8*Math.sin(a),8*Math.cos(a),h,5,1.6,1,limestone,-a);
+  }
+  b.box(1,8,0,2.4,1.8,7.1,rock);
+  b.box(-2,3,0,1.8,7,1.1,rock,-.3);
+}
+
 export const additionalModels: Readonly<Record<string,(b: LandmarkBuilder)=>void>> = {
+  q160659: londonEye, q83125: towerBridge, q9188: empireState, q2027162: gatewayArch,
+  q64436: triumph, q28657490: camlica, q550576: whiteTower, q99309: pantheon,
+  q755457: athenaeum, q177335: pyramidTirana, q330385: saintSava, q39671: stonehenge,
   q615404: anitkabir, q3696052: izmirClock, q753230: atakule, q184534: selimiye,
   q548679: marinaBay, q223207: pearlTower, q125445: templeOfHeaven, q464535: shwedagon,
   q145151: monas, q2185890: tikal, q41346: hassan, q683632: djenne, q215003: belem,

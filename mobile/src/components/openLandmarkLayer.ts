@@ -1,6 +1,6 @@
 import { MercatorCoordinate, type CustomLayerInterface, type Map as GLMap } from 'maplibre-gl';
 import { landmarkMesh, nearbyLandmarks, type JourneyLandmark } from './journeyLandmarks';
-import type { JourneyMapStop } from './journeyMapTypes';
+import type { JourneyMapProps, JourneyMapStop } from './journeyMapTypes';
 import type { MapCoordinate } from './openJourneyGeometry';
 import { landmarkAxes } from './openLandmarkFootprints';
 
@@ -93,7 +93,8 @@ type Geometry=NonNullable<ReturnType<typeof upload>>;
 
 // Models read the same camera and depth buffer as the streets. No second WebGL
 // context, animation loop or network assets. Release the previous city's buffers.
-export function landmarkLayer(map:GLMap, models:()=>JourneyLandmark[], night:()=>boolean=()=>false):CustomLayerInterface {
+export function landmarkLayer(map:GLMap, models:()=>JourneyLandmark[], night:()=>boolean=()=>false,
+  insets?:()=>JourneyMapProps['contentInsets']):CustomLayerInterface {
   const matrix=new Float32Array(16);
   let gpu:ReturnType<typeof prepare>;
   const cache=new Map<string,Geometry>();
@@ -110,9 +111,17 @@ export function landmarkLayer(map:GLMap, models:()=>JourneyLandmark[], night:()=
       const items=models();
       if(city!==items){clear(gl);city=items;}
       const bounds=map.getBounds();
+      const panel=insets?.();
+      const bottom=panel ? map.getCanvas().clientHeight-panel.bottom-42 : Infinity;
       if(gpu && !gl.isProgram(gpu.program)){cache.clear();gpu=undefined;}
       for(const entry of items) {
         if(!bounds.contains(landmarkAxis(entry)))continue;
+        // The GL canvas extends under the day picker and bottom drawer. Their
+        // covered anchors must not upload a mesh or peek through the toolbar.
+        if(panel){
+          const {y}=map.project(landmarkAxis(entry));
+          if(y<panel.top||y>bottom)continue;
+        }
         gpu??=prepare(gl);
         if(!gpu)return;
         const geometry=cache.get(entry.id)??upload(gl,entry);

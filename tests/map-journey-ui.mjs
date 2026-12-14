@@ -102,6 +102,7 @@ function fixture(options = {}) {
     '../lib/mapJourneyClient': { ...client, searchJourneyArea: options.search || (async query => client.knownJourneyArea(query) ? [client.knownJourneyArea(query)] : []) },
   });
   const Main = load('mobile/src/components/MapJourneyPlanner.tsx', {
+    '../lib/homeWalking':load('mobile/src/lib/homeWalking.ts'),
     react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
     '../lib/activeTripContext': { useActiveTripContext: () => options.activeTrip || null },
     '../lib/i18n': { useI18n: () => ({ locale, copy: (tr, en, sq) => locale === 'tr' ? tr : locale === 'sq' ? sq : en }) },

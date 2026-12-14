@@ -125,6 +125,7 @@ function loadCityBrowser(host, locale='en') {
 function loadHome(host, { locale = 'en', listCockpitTrips = () => { throw Error('Guest Home must not request account trips'); } } = {}) {
   return load('mobile/src/screens/HomeScreen.tsx', {
     ...common(host), ...homeAssets,
+    '../hooks/useTravelDay': {useTravelDay:()=>null}, '../components/TravelDay': {TravelDay:'TravelDay'},
     '../lib/i18n': { useI18n: () => ({ locale, dateLocale: locale === 'tr' ? 'tr-TR' : 'en-GB', copy: (tr, en, sq) => locale === 'tr' ? tr : locale === 'sq' ? sq || en : en }) },
     '../components/Icon': { Icon: 'Icon' }, '../components/TravelToolArtwork': { TravelToolArtwork: 'TravelToolArtwork' },
     '../components/CityHeartButton': { CityHeartButton: loadCityHeart(host) },

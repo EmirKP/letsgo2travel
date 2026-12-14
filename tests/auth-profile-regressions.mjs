@@ -47,6 +47,7 @@ function profileHarness({remote,local=[],verificationRows=[],verificationFailure
  let props={user:{id:'a',email:'a@example.invalid',user_metadata:{full_name:'User A'}},ownerId:'a',accessToken:'token-a',isAdmin:false,onOpenAccount(){},onNavigate(){},onOpenRelease(){},onOpenOnboarding(){},onNotice:v=>notices.push(v)};
  const source=load('mobile/src/screens/ProfileScreen.tsx',{
   '../components/JourneyStampCollection':{JourneyStampCollection:'JourneyStampCollection'},
+  '../components/TravelMemoriesEntry':{TravelMemoriesEntry:'TravelMemoriesEntry'},
   react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'fragment'},
   '../components/TravelToolArtwork':{TravelToolArtwork:'TravelToolArtwork'},
   '../components/NotificationPreferences':{NotificationPreferences:'NotificationPreferences'},

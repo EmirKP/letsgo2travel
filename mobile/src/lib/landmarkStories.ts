@@ -301,4 +301,89 @@ export const landmarkStories: Record<string, Record<'tr' | 'en' | 'sq' | 'ro', s
     sq: "Brenda kësaj piramide, të quajtur edhe Tempulli i Jaguarit të Madh, arkeologët gjetën varrin e një sundimtari maja dhe dhuratat e varrosura me të.",
     ro: "În această piramidă, numită și Templul Marelui Jaguar, arheologii au descoperit mormântul unui conducător mayaș și ofrandele îngropate alături de el.",
   },
+
+  // https://www.londoneye.com/plan-your-visit/information-and-support/faqs/
+  q160659: {
+    tr: "London Eye’ın 32 kabini dış çemberin üzerinde döner. En tepedeki kabin yerden 135 metre yükseğe çıkar.",
+    en: "The London Eye carries 32 pods on the outside of its rim. At the top of the ride, you’re 135 metres above the ground.",
+    sq: "Syri i Londrës ka 32 kabina në pjesën e jashtme të rrotës. Në pikën më të lartë je 135 metra mbi tokë.",
+    ro: "Cele 32 de capsule sunt prinse pe marginea exterioară a roții. În punctul cel mai înalt, te afli la 135 de metri de sol.",
+  },
+  // https://www.towerbridge.org.uk/stories/timeline-the-construction-of-tower-bridge
+  q83125: {
+    tr: "1894’te açılan köprüde iki kuleyi birbirine bağlayan üst geçitler suyun 42 metre üzerinde. Altlarındaki yol, gemilere geçit vermek için iki kanat halinde açılır.",
+    en: "Two walkways connect the towers 42 metres above the river. Since the bridge opened in 1894, the road below has lifted in two halves to let ships pass.",
+    sq: "Dy kalime i lidhin kullat 42 metra mbi lumë. Që nga hapja e urës më 1894, rruga poshtë tyre ngrihet në dy pjesë që të kalojnë anijet.",
+    ro: "Două pasarele leagă turnurile la 42 de metri deasupra apei. Din 1894, cele două jumătăți ale carosabilului se ridică pentru a lăsa navele să treacă.",
+  },
+  // https://www.esbnyc.com/about/history
+  q9188: {
+    tr: "1931’de açılan bu Art Deco gökdelenin tepesine doğru bak. Cephe kat kat geri çekilerek ince bir kuleye dönüşüyor.",
+    en: "Look up at this Art Deco skyscraper, which opened in 1931. Notice how the façades step back as the building narrows to a spire.",
+    sq: "Ky rrokaqiell në stilin Art Deco u hap më 1931. Ndiq me sy fasadën që ngushtohet shkallë pas shkalle deri te maja.",
+    ro: "Privește acest zgârie-nori Art Deco, inaugurat în 1931. Fațadele se retrag în trepte, iar clădirea se îngustează spre vârf.",
+  },
+  // https://www.nps.gov/jeff/planyourvisit/gateway-arch-fact-sheet.htm
+  q2027162: {
+    tr: "Bu çelik kemer uzaktan ince ve uzun görünebilir. Oysa yerden tepeye yüksekliği ile iki ayağının dış kenarları arasındaki açıklık aynı, 192 metre.",
+    en: "From a distance the steel arch can look tall and slender. It measures exactly as much across its two feet as it does from ground to peak, 192 metres.",
+    sq: "Nga larg harku prej çeliku duket i gjatë dhe i hollë. Lartësia dhe gjerësia nga njëri skaj i bazës te tjetri janë të barabarta, 192 metra.",
+    ro: "De la distanță, arcul de oțel pare înalt și îngust. Distanța dintre marginile exterioare ale bazei este egală cu înălțimea lui, 192 de metri.",
+  },
+  // https://www.paris-arc-de-triomphe.fr/en/visit/informations-pratiques
+  q64436: {
+    tr: "Paris’in Zafer Takı 50 metre yüksekliğinde. Meydana çıkan caddelerin her birinden baktığında kemerin farklı bir siluetini görürsün.",
+    en: "The arch stands 50 metres tall. Each avenue that meets the square frames a different silhouette of the monument.",
+    sq: "Harku i Triumfit ngrihet 50 metra mbi shesh. Secila rrugë që të sjell këtu zbulon një siluetë tjetër të monumentit.",
+    ro: "Arcul are 50 de metri înălțime. Fiecare bulevard care ajunge în piață îți arată o altă siluetă a monumentului.",
+  },
+  // https://camlicakule.istanbul/duyurular/camlica-kulesi-nin-yildizlari
+  q28657490: {
+    tr: "Çamlıca Kulesi’nin anten ucuna kadar boyu 369 metre. İstanbul siluetinde onu bulmak için tepede genişleyip tekrar incelen beyaz gövdesini ara.",
+    en: "Çamlıca Tower reaches 369 metres at the tip of its antenna. Look for its white shaft swelling near the top, then tapering to a point.",
+    sq: "Kulla e Çamllixhasë arrin 369 metra deri në majën e antenës. Trupi i bardhë zgjerohet në pjesën e sipërme dhe pastaj ngushtohet sërish.",
+    ro: "Turnul Çamlıca măsoară 369 de metri până în vârful antenei. Caută silueta albă care se lărgește spre vârf, apoi se îngustează din nou.",
+  },
+  // https://www.hh.gr/en/destinations/white-tower-thessaloniki/
+  q550576: {
+    tr: "Selanik sahilindeki Beyaz Kule’nin yuvarlak duvarları altı katı ve zemin katını çevreliyor. Üst kısmında daha küçük ikinci bir silindir görebilirsin.",
+    en: "On Thessaloniki’s waterfront, the round walls of the White Tower enclose six storeys above the ground floor. A smaller turret crowns the structure.",
+    sq: "Në bregdetin e Selanikut, muret rrethore të Kullës së Bardhë mbajnë gjashtë kate mbi katin përdhes. Në majë dallohet një kullëz më e vogël.",
+    ro: "Pe faleza din Salonic, zidurile circulare ale Turnului Alb înconjoară parterul și șase etaje. Deasupra se distinge un turn mai mic.",
+  },
+  // https://pantheon.museum/the-pantheon/dome-and-oculus/
+  q99309: {
+    tr: "Kubbenin tam ortasındaki yuvarlak açıklığa oculus denir. Yaklaşık dokuz metre çapındaki bu açıklıktan süzülen güneş, içeride gün boyu yer değiştirir.",
+    en: "The circular opening at the centre of the dome is called the oculus. Nearly nine metres wide, it lets a patch of sunlight travel across the interior.",
+    sq: "Hapja rrethore në qendër të kupolës quhet oculus. Ajo ka diametër afro nëntë metra dhe lejon dritën e diellit të lëvizë brenda gjatë ditës.",
+    ro: "Deschiderea circulară din centrul cupolei se numește oculus. Are aproape nouă metri în diametru, iar lumina care o străbate se plimbă prin interior.",
+  },
+  // https://visitbucharest.today/romanian-athenaeum/
+  q755457: {
+    tr: "1888’de açılan bu konser salonuna karşıdan bakınca bir tapınağı andıran sütunları görürsün. Birkaç adım yana geçince arkadaki yuvarlak salon ortaya çıkar.",
+    en: "Seen from the front, this concert hall from 1888 resembles a temple. Step to one side to see the curve of the hall behind the columns.",
+    sq: "Nga përpara, kjo sallë koncertesh e hapur më 1888 ngjan me një tempull. Po të lëvizësh anash, do të shohësh sallën rrethore pas kolonave.",
+    ro: "Privită din față, sala de concerte inaugurată în 1888 seamănă cu un templu. Fă câțiva pași în lateral și vei descoperi forma rotundă din spatele coloanelor.",
+  },
+  // https://www.mvrdv.com/news/4449/the-people-reclaim-the-monument-mvrdvs-pyramid-of-tirana-inaugurated
+  q177335: {
+    tr: "1988’de müze olarak açılan Tiran Piramidi’nin eğimli yüzeyleri bugün basamaklarla kaplı. Beyaz merdivenlerin arasındaki renkli kutular yeni kullanım alanları.",
+    en: "The Pyramid opened as a museum in 1988. Today broad stairs climb its slopes, and colourful rooms fill the gaps between the concrete ribs.",
+    sq: "Piramida u hap si muze më 1988. Sot shkallët e gjera ngjiten përgjatë faqeve të pjerrëta dhe hapësirat shumëngjyrëshe gjallërojnë strukturën prej betoni.",
+    ro: "Piramida a fost deschisă ca muzeu în 1988. Astăzi, scări largi urcă pe laturile înclinate, iar între nervurile de beton apar încăperi colorate.",
+  },
+  // https://www.serbia.travel/en/orthodox-churches/
+  q330385: {
+    tr: "Belgrad’daki Aziz Sava’nın beyaz cephesinin ardında altın tonlarının öne çıktığı mozaikler var. İçeri girersen tavandaki figürlere bak.",
+    en: "Behind the white façade of Saint Sava, golden mosaics cover the interior. Look up for figures that follow the curves of the ceiling.",
+    sq: "Pas fasadës së bardhë të kishës së Shën Savës do të gjesh mozaikë në nuanca të arta. Shiko lart për të parë figurat që ndjekin harkun e tavanit.",
+    ro: "Dincolo de fațada albă a Catedralei Sfântul Sava se află mozaicuri în tonuri aurii. Privește în sus și urmărește figurile de pe boltă.",
+  },
+  // https://www.english-heritage.org.uk/visit/places/stonehenge/history-and-stories/history/description/
+  q39671: {
+    tr: "Dış halkada dik taşların üzerine yatay bloklar oturuyor. İç kısımda ise daha yüksek taşların bir at nalı çizdiğini görebilirsin.",
+    en: "Look for horizontal stones resting on the uprights of the outer circle. Inside, the taller stones trace a horseshoe.",
+    sq: "Në rrethin e jashtëm, blloqet horizontale mbështeten mbi gurët e ngritur. Brenda, gurët më të lartë formojnë një patkua.",
+    ro: "În cercul exterior, blocurile orizontale se sprijină pe pietrele ridicate în picioare. În interior, pietrele mai înalte formează o potcoavă.",
+  },
 };

@@ -1,4 +1,5 @@
 import { DATE_LOCALES } from "../lib/locale";
+import { rememberWalk } from '../lib/homeWalking';
 import { translateTuple } from "../lib/locale";
 import { formatAppDate } from '../lib/localeFormatting';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as PanelPointerEvent, type CSSProperties } from 'react';
@@ -327,6 +328,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
           if(route.profile!=='foot-walking'||route.legs.length!==stops.length-1)throw new Error('invalid');
           if(routeCache.current.size>=30)routeCache.current.delete(routeCache.current.keys().next().value!);
           routeCache.current.set(key,route);result[day]={...route,stopSignature:stopSignature(stops)};
+          rememberWalk(ownerId,current,stops,route);
           setRoutes({...result});
         }catch{if(!active)return;failed=true;}
       }
@@ -335,7 +337,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
       if(active)setRouteStatus(failed?'unavailable':'ready');
     });
     return()=>{active=false;controller.abort();};
-  },[routeKey,routeRetry,step,requestedOpenDay]);
+  },[routeKey,routeRetry,step,requestedOpenDay,ownerId]);
   const legs:JourneyLeg[]=useMemo(()=>journey?Object.entries(routes).flatMap(([day,route])=>{
     const stops=journeyDayStops(journey,Number(day));
     if(route.stopSignature!==stopSignature(stops))return [];

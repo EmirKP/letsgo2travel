@@ -32,18 +32,27 @@ class MainViewController: CAPBridgeViewController {
 }
 
 
-// Only the movie bytes are accepted. The WebView cannot select a file or
+// Only movie bytes or a fixed-size story PNG are accepted. The WebView cannot select a file or
 // destination, and the system share sheet always requires an explicit choice.
 @objc(JourneyMoviePlugin)
 public final class JourneyMoviePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "JourneyMoviePlugin"
     public let jsName = "JourneyMovie"
     public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "share", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "share", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "shareStory", returnType: CAPPluginReturnPromise)
     ]
 
     @objc func share(_ call: CAPPluginCall) {
-        guard let raw = call.getString("base64"), raw.utf8.count <= 16_777_216 else {
+        send(call, story: false)
+    }
+
+    @objc func shareStory(_ call: CAPPluginCall) {
+        send(call, story: true)
+    }
+
+    private func send(_ call: CAPPluginCall, story: Bool) {
+        guard let raw = call.getString("base64"), raw.utf8.count <= (story ? 4_194_304 : 16_777_216) else {
             call.reject("Invalid film")
             return
         }
@@ -53,7 +62,15 @@ public final class JourneyMoviePlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             let ext: String
-            if data[4..<8].elementsEqual("ftyp".utf8) {
+            if story {
+                // PNG signature, IHDR length, type and 1080 × 1920 pixels.
+                let header: [UInt8] = [137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,4,56,0,0,7,128]
+                guard data.starts(with: header) else {
+                    call.reject("Invalid story")
+                    return
+                }
+                ext = "png"
+            } else if data[4..<8].elementsEqual("ftyp".utf8) {
                 ext = "mp4"
             } else if data.starts(with: [0x1a, 0x45, 0xdf, 0xa3]) {
                 ext = "webm"

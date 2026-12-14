@@ -158,6 +158,9 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     let disposed = false, failed = false, listenersReady = false, nativeShown = false;
     let busy = false, dirty = false, revision = 0, animationFrame = 0, lastState = '';
     let supportsLayout = false, supportsSelection = false, lastLayout = '', lastSelection: string | null = null;
+    let supportsWalkers = false, lastWalkers = '';
+    let previewLayout: ReturnType<typeof measuredLayout> | undefined;
+    let previewInsets = '';
     let sentEditor: { props: JourneyMapProps; locale: string; theme: string } | undefined;
     let previousRoutes: JourneyMapProps['routes'], routeKey = '', sentRouteKey = '', lastProgress = -1;
     let previousDay: number | null = null, routes: NonNullable<JourneyMapProps['routes']> = [];
@@ -196,7 +199,14 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         if (!active() || !canvas.current) return;
         dirty = false;
         const latest = current.current;
-        const { observed: elements, ...layout } = measuredLayout(canvas.current, latest);
+        // Static playback controls rarely move. Resize, zoom, scroll and sheet
+        // mutations invalidate these measurements, not each progress tick.
+        const insets = latest.tour?.mode === 'preview' ? JSON.stringify(latest.contentInsets ?? {}) : '';
+        const measurement = insets && insets === previewInsets && previewLayout
+          ? previewLayout : measuredLayout(canvas.current, latest);
+        previewLayout = insets ? measurement : undefined;
+        previewInsets = insets;
+        const { observed: elements, ...layout } = measurement;
         observe(elements);
         const layoutKey = JSON.stringify(layout);
         const locale = language.current, theme = getThemeSnapshot().resolved;
@@ -266,18 +276,31 @@ export function NativeJourneyMap(props: JourneyMapProps) {
           labels: { map: latest.labels.map, zoomIn: latest.labels.zoomIn, zoomOut: latest.labels.zoomOut,
             searchArea: latest.searchAreaLabel || latest.labels.map, cluster },
         };
-        const key = JSON.stringify(payload);
+        // Reuse the route, meshes, toolbar and pin geometry for subsequent GPS
+        // fixes. Starting/stopping GPS, tapping recenter or editing still goes
+        // through the normal full update. Older native apps use that path too.
+        const walking = !!location;
+        const walkers = walking ? JSON.stringify([location,heading,friends]) : '';
+        const key = JSON.stringify(walking ? { ...payload, tour: {
+          ...payload.tour, location:true, heading:undefined, friends:undefined,
+        }} : payload);
         const sameContent = !refreshArea && nativeShown && key === lastState && routeKey === sentRouteKey;
         if (sameContent && canPatch) {
           await syncEditor();
           return;
         }
         if (sameContent && !selectionChanged && layoutKey === lastLayout) {
-          if (tour?.mode === 'preview' && progress !== lastProgress && bridge.preview) {
+          if (walking && walkers !== lastWalkers) {
+            if (supportsWalkers) {
+              const result = await bridgeDeadline(bridge.updateWalkers({ ...identity, revision: ++revision, tour:payload.tour })) as {applied?:boolean};
+              if (result?.applied) { lastWalkers = walkers; return; }
+            }
+            // A rejected patch must not leave the location marker stale.
+          } else if (tour?.mode === 'preview' && progress !== lastProgress && bridge.preview) {
             await bridgeDeadline(bridge.preview({ ...identity, revision, progress }));
             lastProgress = progress;
-          }
-          return;
+            return;
+          } else return;
         }
         const firstShow = !nativeShown;
         const operation = nativeShown ? bridge.update : bridge.show;
@@ -286,9 +309,10 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         const scenery = refreshArea ? tourScenery(area, locale) : undefined;
         const result = await bridgeDeadline(operation.call(bridge, { ...payload, ...layout, ...scenery, selectedPlaceId, routes, progress, revision: ++revision }));
         if (firstShow) {
-          const capabilities = result as { editorLayout?: boolean; editorSelection?: boolean } | undefined;
+          const capabilities = result as { editorLayout?: boolean; editorSelection?: boolean; walkers?:boolean } | undefined;
           supportsLayout = !!bridge.updateLayout && capabilities?.editorLayout === true;
           supportsSelection = !!bridge.updateSelection && capabilities?.editorSelection === true;
+          supportsWalkers = !!bridge.updateWalkers && capabilities?.walkers === true;
         }
         nativeShown = true;
         if (!tour) { sentArea = undefined; renderedLandmarks.clear(); }
@@ -298,6 +322,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         }
         if (!active()) { await hide(); return; }
         lastState = key;
+        lastWalkers = walkers;
         lastLayout = layoutKey;
         lastSelection = selectedPlaceId;
         sentEditor = tour ? undefined : { props: latest, locale, theme };
@@ -313,10 +338,14 @@ export function NativeJourneyMap(props: JourneyMapProps) {
       });
     };
     function requestUpdate() {
+      previewLayout = undefined;
+      requestProps();
+    }
+    function requestProps() {
       if (!active() || animationFrame) return;
       animationFrame = window.requestAnimationFrame(() => { animationFrame = 0; refresh(); });
     }
-    schedule.current = requestUpdate;
+    schedule.current = requestProps;
     setStatus('loading');
     const event = (handler: (value: Record<string, unknown>) => void) => (value: Record<string, unknown>) => {
       if (active() && value.sessionId === sessionId) handler(value);
@@ -362,7 +391,8 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     const unsubscribeTheme = subscribeTheme(requestUpdate);
     // Scrolls inside the itinerary move neither the map nor its controls.
     const onScroll = (event: Event) => {
-      if (!(event?.target as Element | null)?.closest?.('.mj-panel-scroll')) requestUpdate();
+      const element = event?.target as Element | null;
+      if (!element?.closest?.('.mj-panel-scroll') && !element?.closest?.('.jt-panel')) requestUpdate();
     };
     window.addEventListener('resize', requestUpdate);
     window.addEventListener('scroll', onScroll, true);

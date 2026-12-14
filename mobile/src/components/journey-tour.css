@@ -65,6 +65,7 @@
 .jt-inner .jt-retry {display:inline-flex;min-height:36px}
 .jt-source {font-size:10px;text-align:center;line-height:1.3;color:var(--mj-muted)}
 .jt-source button {border:0;background:none;color:var(--mj-blue);padding:2px 3px;min-height:26px;font-size:11px;font-weight:620;text-decoration:underline}
+.jt-place {touch-action:pan-y pinch-zoom}
 .jt-place>div {flex:1;min-width:0}
 .jt-place strong {font-size:clamp(19px,5.3vw,24px);margin:3px 0}
 .jt-place small {color:var(--mj-blue);font-size:13px;font-weight:700}

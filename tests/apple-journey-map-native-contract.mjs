@@ -10,10 +10,22 @@ const controller = readFileSync('ios/App/App/MainViewController.swift', 'utf8');
 const project = readFileSync('ios/App/App.xcodeproj/project.pbxproj', 'utf8');
 const packageFile = readFileSync('ios/App/CapApp-SPM/Package.swift', 'utf8');
 
+test('Walking fixes are scoped to the visible owner, day, progress and revision and never refit the camera', () => {
+  assert.match(native,/CAPPluginMethod\(name: "updateWalkers"/);
+  const patch=native.split('@objc func updateWalkers(')[1].split('private func editorPatch(')[0];
+  for (const condition of [
+    'previous.mode == "active"','next.mode == previous.mode','== current.sessionId','== current.ownerId',
+    '== Double(current.generation)','revision > current.revision','next.completedIds == previous.completedIds',
+    'next.focusKey == previous.focusKey','next.nextId == previous.nextId',
+    'previous.location != nil','next.location != nil','self.updatePeers(next.friends)','self.updateLocation(next.location)',
+  ]) assert.ok(patch.includes(condition),condition);
+  assert.doesNotMatch(patch,/self\.apply\(|frameTour|MKMapCamera|setRegion|updateRoutes|setCamera/);
+});
+
 test('Apple map bridge is registered on the actual Capacitor controller and included in the iOS app build', () => {
   assert.match(native, /import MapKit/);
   assert.match(native, /jsName = "AppleJourneyMap"/);
-  for (const method of ['show', 'update', 'hide']) {
+  for (const method of ['show', 'update', 'updateWalkers', 'hide']) {
     assert.match(native, new RegExp(`CAPPluginMethod\\(name: "${method}", returnType: CAPPluginReturnPromise\\)`));
   }
   assert.match(controller, /private let journeyMap = AppleJourneyMapPlugin\(\)/);
