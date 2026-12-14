@@ -189,6 +189,41 @@ function fixture(options = {}) {
   return app;
 }
 
+test('Selecting stops replaces the list, resets detail scroll and reuses the same map and photo batch', async () => {
+  const app = fixture({initialJourney:journey(),photos:async()=>new Map()});
+  try {
+    await tick(); app.render();
+    const {stops,routes}=app.map;
+    const scroll=()=>find(app.tree,'div',props=>props.className==='mj-panel-scroll').props.ref.current;
+    const list=()=>find(app.tree,'div',props=>props.className==='mj-day-list');
+    const detail=()=>find(app.tree,'article',props=>props.className==='mj-place-detail');
+    const originalCalls=app.calls.photos.length;
+    assert.ok(originalCalls>0);
+    assert.ok(list());
+    scroll().scrollTop=188;
+    for(const stop of stops.filter(s=>s.day===1)){
+      app.map.onSelectPlace(stop); app.render();
+      assert.equal(app.map.selectedPlaceId,stop.id);
+      assert.equal(app.map.searchEnabled,false);
+      assert.equal(button(app.tree,'Search this area'),undefined);
+      assert.equal(list(),undefined);
+      assert.equal(scroll().scrollTop,0);
+      assert.equal(text(find(detail(),'h3')),stop.name);
+      assert.ok(button(detail(),'Directions') && button(detail(),'Save'));
+      assert.equal(nodes(detail()).filter(n=>n.type==='details'&&n.props.className==='mj-place-options').length,2);
+      assert.equal(app.map.stops,stops);
+      assert.equal(app.map.routes,routes);
+      scroll().scrollTop=340;
+    }
+    app.click('Close place details');
+    assert.equal(scroll().scrollTop,188);
+    assert.equal(detail(),undefined);
+    assert.ok(list() && button(app.tree,'Search this area'));
+    assert.equal(app.calls.photos.length,originalCalls);
+    assert.equal(app.calls.discovery.length,0);
+  } finally { app.dispose(); }
+});
+
 test('Map and day list share selected place identity, and moving the selected stop follows its new day', async () => {
   const app = fixture({ initialJourney: journey() });
   try {
@@ -947,7 +982,12 @@ test('An immediate area search uses a newly generated or opened Kyoto center bef
       }
       assert.equal(app.map.center.latitude,kyoto.latitude);
       assert.equal(app.map.center.longitude,kyoto.longitude);
-      if(mode==='generated')app.click('Edit itinerary');
+      if(mode==='generated'){
+        app.click('Edit itinerary');
+        assert.equal(button(app.tree,'Search this area'),undefined);
+        app.click('Discover places');
+        assert.equal(app.calls.discovery.length,0);
+      }
       app.click('Search this area');await tick();app.render();
       assert.equal(app.calls.discovery.length,1);
       assert.equal(app.calls.discovery[0][0].latitude,kyoto.latitude,`${mode} plan must replace the previous city's search latitude`);

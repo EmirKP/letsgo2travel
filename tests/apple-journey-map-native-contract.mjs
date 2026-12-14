@@ -51,6 +51,35 @@ test('Native map keeps HTML controls tappable and confines its drawing to the me
   assert.match(native, /height >= 205/);
 });
 
+test('Editor layout packets are capability gated, scoped and independent of routing and camera commands', () => {
+  assert.match(native,/CAPPluginMethod\(name: "updateLayout", returnType: CAPPluginReturnPromise\)/);
+  assert.match(native,/"editorLayout": true/);
+  const patch=native.split('private func editorPatch(')[1].split('@objc func updateSelection(')[0];
+  for(const invariant of ['current.tour == nil','current.sessionId','current.ownerId',
+    'current.generation','revision > current.revision','JourneyMapLayout(values)']){
+    assert.ok(patch.includes(invariant),invariant);
+  }
+  const update=native.split('@objc func updateLayout(')[1].split('@objc func preview(')[0];
+  for(const invariant of ['DispatchQueue.main.async','self.editorPatch(call)','self.layoutSurface()']){
+    assert.ok(update.includes(invariant),invariant);
+  }
+  const selection=native.split('@objc func updateSelection(')[1].split('@objc func updateLayout(')[0];
+  assert.match(native,/CAPPluginMethod\(name: "updateSelection", returnType: CAPPluginReturnPromise\)/);
+  assert.match(selection,/self\.editorPatch\(call\)/);
+  assert.match(selection,/self\.apply\(next, selectionOnly: true\)/);
+  assert.match(native,/!selectionOnly && previous\?\.pointsKey/);
+  assert.match(native,/if selectionOnly \{\s*finishSelection\([^)]+\)\s*return\s*\}\s*let routesChanged/);
+  assert.doesNotMatch(update,/JourneyMapState\(|\.apply\(|setCamera|setCenter|\.fit\(|\.routesKey|\.pointsKey|addOverlay|addAnnotation/);
+  const layout=native.split('private struct JourneyMapLayout {')[1].split('private struct JourneyMapState {')[0];
+  for(const invariant of ['JourneyMapFrame(','JourneyMapOcclusion(','holeRows.count <= 12','JourneyMapInsets(']){
+    assert.ok(layout.includes(invariant),invariant);
+  }
+  assert.match(native,/guard previousOcclusions != specifications \|\| previousOrigin != origin/);
+  assert.match(native,/!state\.layout\.dragging, surface\?\.isHidden == false/);
+  assert.match(native,/placeLabel\.isHidden = !selected \|\| detailVisible/);
+  assert.match(native,/view\.accessibilityLabel = point\.point\.label/);
+});
+
 test('Rendering uses only supplied provider geometry and never requests user location or records private payloads', () => {
   assert.match(native, /nativeMap\.mapType = \.mutedStandard/);
   assert.match(native, /nativeMap\.showsUserLocation = false/);
@@ -138,13 +167,49 @@ test('Tour draws only existing polylines, with bounded session-specific progress
   assert.match(native, /completed \? \.systemGreen/);
 });
 
+test('Tour scenery uses native cultural POIs plus bounded passive geometry, independently of route rendering', () => {
+  const configuration = native.split('private func configureMap(')[1].split('private func frameTour(')[0];
+  assert.match(configuration, /#available\(iOS 18\.0, \*\)[\s\S]*\.landmark, \.castle, \.fortress, \.nationalMonument/);
+  assert.match(configuration, /tour == nil \? \.excludingAll : MKPointOfInterestFilter\(including: categories\)/);
+  assert.match(configuration, /configuration\.pointOfInterestFilter = filter/);
+  assert.match(configuration, /map\.pointOfInterestFilter = filter/);
+  const read = native.split('private final class JourneyLandmark:')[1].split('private final class JourneyLandmarkView:')[0];
+  for (const bound of ['rows.count <= 128', '5_000_000', 'meshes.count < 16', 'min(budget, 600_000)', 'decoded.count % 48 == 0']) {
+    assert.ok(read.includes(bound), bound);
+  }
+  assert.match(read, /mapCoordinate\(row\)/);
+  assert.match(native, /landmarks = tour == nil \? nil : JourneyLandmark\.read\(object\)/);
+  assert.match(native, /next\.landmarks != nil \|\| \(next\.tour == nil && !landmarks\.isEmpty\)/);
+  const camera = native.split('private func frameTour(')[1].split('private func updateLocation(')[0];
+  assert.match(camera, /if tour.mode == "preview" \|\| tour.mode == "ready" \{[\s\S]*for landmark in landmarks where landmark.mesh != nil/);
+  assert.match(camera, /anchors\.contains\(where: \{ \$0\.distance\(to: point\) <= 280 \}\)/);
+  assert.match(camera, /fit\(points, modelPadding: modelPadding\)/);
+  assert.doesNotMatch(native.split('private func layoutLandmarks()')[1].split('private func reportViewport(')[0], /setCamera|frameTour|setVisibleMapRect/);
+  const progress = native.split('private func reveal(')[1].split('private func layoutSurface(')[0];
+  assert.doesNotMatch(progress, /landmark|\.render\(/i);
+  const layout = native.split('private func layoutLandmarks()')[1].split('private func reportViewport(')[0];
+  assert.match(layout, /tour.tilt && !UIAccessibility\.isReduceMotionEnabled/);
+  assert.match(layout, /reserved = pins \+ \(surface\?\.controlBounds/);
+  assert.match(native, /for obstacle in reserved where obstacle\.intersects\(base\)/);
+  assert.match(native, /shift < distance/);
+  assert.match(layout, /modelFrame\(at: anchor, side: side, visible: visible, reserved: reserved\)/);
+  assert.match(layout, /modelCount < 5/);
+  assert.match(layout, /!reserved\.contains\(where:/);
+  const view = native.split('private final class JourneyLandmarkView:')[1].split('private final class JourneyPhotoAnnotationView:')[0];
+  for (const invariant of ['isEnabled = false', 'isUserInteractionEnabled = false', 'zPriority = .min',
+    'imageAngle != angle', 'Self.rendering.async', 'camera.pitch', 'camera.heading', 'depth >= depths[pixel]']) {
+    assert.ok(view.includes(invariant), invariant);
+  }
+  assert.doesNotMatch(view, /notifyListeners|URLSession|CADisplayLink/);
+});
+
 test('Native lifecycle hides the map behind system screens and tears down delegates/content on navigation', () => {
   assert.match(controller, /viewWillDisappear[\s\S]*journeyMap\.setControllerSuspended\(true\)/);
   assert.match(controller, /viewDidAppear[\s\S]*journeyMap\.setControllerSuspended\(false\)/);
   assert.match(native, /willResignActiveNotification[\s\S]*surface\?\.isHidden = true/);
   assert.match(native, /shouldOverrideLoad[\s\S]*targetFrame\?\.isMainFrame == true[\s\S]*removeSurface\(\)/);
   const teardown = native.split('private func removeSurface()')[1].split('private func setCenter(')[0];
-  for (const required of ['map?.delegate = nil', 'surface?.removeFromSuperview()', 'state = nil', 'annotations = []', 'overlayDays.removeAll()']) {
+  for (const required of ['map?.delegate = nil', 'surface?.removeFromSuperview()', 'state = nil', 'annotations = []', 'landmarks = []', 'overlayDays.removeAll()']) {
     assert.ok(teardown.includes(required), `Teardown missing ${required}`);
   }
 });

@@ -8,7 +8,7 @@ import { realLocaleModule } from './fixtures/real-locale-modules.mjs';
 function loadCategory(path, imports = {}) {
   const output = { exports: {} };
   const source = ts.transpileModule(readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(`(function(require,module,exports){${source}\n})`, { URL })(name => realLocaleModule(name) || imports[name], output, output.exports);
+  vm.runInNewContext(`(function(require,module,exports){${source}\n})`, { URL, btoa })(name => realLocaleModule(name) || imports[name], output, output.exports);
   return output.exports;
 }
 const categories = loadCategory('mobile/src/components/journeyMapCategory.ts', { '../../../lib/travel-assistant/places': loadCategory('lib/travel-assistant/places.ts') });
@@ -26,17 +26,20 @@ function fixture(options = {}) {
   const deadlines = new Map(), retired = new Set();
   const calls = [], subscriptions = [], observers = [], mutations = [], frames = new Map(), themeListeners = new Set();
   const instances = [];
-  const events = () => ({ listeners: new Map(), addEventListener(name, fn) { const items = this.listeners.get(name) ?? new Set(); items.add(fn); this.listeners.set(name, items); }, removeEventListener(name, fn) { this.listeners.get(name)?.delete(fn); }, emit(name) { for (const fn of this.listeners.get(name) ?? []) fn(); } });
+  const events = () => ({ listeners: new Map(), addEventListener(name, fn) { const items = this.listeners.get(name) ?? new Set(); items.add(fn); this.listeners.set(name, items); }, removeEventListener(name, fn) { this.listeners.get(name)?.delete(fn); }, emit(name, event) { for (const fn of this.listeners.get(name) ?? []) fn(event); } });
   const rect = (x, y, width, height) => ({ left: x, top: y, right: x + width, bottom: y + height, width, height });
   const element = box => ({ box, getBoundingClientRect() { return this.box; } });
   const panel = element(rect(0, 450, 400, 350));
+  panel.classes = new Set();
+  panel.classList = { contains(value) { return panel.classes.has(value); } };
+  panel.querySelector = selector => selector === '.mj-place-detail' && panel.detail ? panel.detail : null;
   const topbar = element(rect(12, 12, 376, 44)), days = element(rect(12, 66, 376, 44)), search = element(rect(100, 130, 200, 44));
   const exit = element(rect(12, 12, 44, 44)), title = element(rect(62, 12, 180, 44)), save = element(rect(300, 12, 88, 44));
   let confirmation = null;
   const guide = {...element(rect(28,150,332,265)),closest:()=>null,style:{display:'block',visibility:'visible'}};
   let guideVisible = false;
   const sheet = {querySelectorAll: selector => selector === ':scope > .app-guide-card' && guideVisible ? [guide] : []};
-  const workspace = { querySelector: selector => selector === '.mj-close-confirm' ? confirmation : selector === '.mj-panel' ? panel : null,
+  const workspace = { querySelector: selector => selector === '.mj-close-confirm' ? confirmation : selector === '.mj-panel' ? panel : selector === '.mj-area-search' ? search : null,
     querySelectorAll: selector => selector.includes('.mj-topbar > *') ? [exit, title, save, days, search, ...(options.control && selector.includes('.mj-tour-control') ? [options.control] : [])] : [topbar, days, search] };
   const canvas = { ...element(rect(0, 0, 400, 800)), closest: selector => selector === '.sheet[role="dialog"]' ? sheet : workspace };
   const document = { ...events(), visibilityState: 'visible', documentElement: { clientWidth: 400 } };
@@ -58,7 +61,25 @@ function fixture(options = {}) {
       nativeState.progress = payload.progress;
       return { applied: true };
     },
-    async show(payload) { calls.push({ method: 'show', payload: clone(payload) }); if (options.show) await options.show(payload); if (retired.has(payload.sessionId) || payload.generation < highestGeneration) throw Error('Map session ended'); highestGeneration = payload.generation; nativeState = clone(payload); return { applied: true, waitForTiles: options.waitForTiles }; },
+    async show(payload) { calls.push({ method: 'show', payload: clone(payload) }); if (options.show) await options.show(payload); if (retired.has(payload.sessionId) || payload.generation < highestGeneration) throw Error('Map session ended'); highestGeneration = payload.generation; nativeState = clone(payload); return { applied: true, waitForTiles: options.waitForTiles, editorLayout: options.editorLayout, editorSelection: options.editorSelection }; },
+    async updateSelection(payload) {
+      calls.push({ method: 'updateSelection', payload: clone(payload) });
+      if (options.selection) await options.selection(payload);
+      for (const key of ['sessionId','ownerId','generation']) assert.equal(payload[key],nativeState[key]);
+      assert.ok(payload.revision > nativeState.revision);
+      assert.equal(nativeState.tour,undefined);
+      Object.assign(nativeState,clone(payload));
+      return { applied: true };
+    },
+    async updateLayout(payload) {
+      calls.push({ method: 'updateLayout', payload: clone(payload) });
+      if (options.layout) await options.layout(payload);
+      for (const key of ['sessionId','ownerId','generation']) assert.equal(payload[key],nativeState[key]);
+      assert.ok(payload.revision > nativeState.revision);
+      assert.equal(nativeState.tour,undefined);
+      Object.assign(nativeState,clone(payload));
+      return { applied: true };
+    },
     async update(payload) { calls.push({ method: 'update', payload: clone(payload) }); if (options.update) await options.update(payload); assert.equal(nativeState?.sessionId, payload.sessionId, 'Update must belong to the actual native session'); nativeState = clone(payload); return { applied: true }; },
     async hide(payload) { calls.push({ method: 'hide', payload: clone(payload) }); if (options.hide) await options.hide(payload); retired.add(payload.sessionId); if (nativeState?.sessionId === payload.sessionId && nativeState.ownerId === payload.ownerId) nativeState = null; return { applied: true }; },
   };
@@ -76,7 +97,8 @@ function fixture(options = {}) {
     };
     if (name === '../lib/id') return { createId: () => `session-${++nextId}` };
     if (name === './journeyMapCategory') return categories;
-    if (name === '../lib/i18n') return { useI18n: () => ({ copy: (_tr, en) => en }) };
+    if (name === './journeyLandmarks') return { nativeLandmarkPayload: options.scenery ?? (() => ({ landmarks: [], landmarkModels: {} })) };
+    if (name === '../lib/i18n') return { useI18n: () => ({ locale: options.locale ?? 'en', copy: (_tr, en) => en }) };
     if (name === '../lib/theme') return { getThemeSnapshot: () => ({ resolved: theme }), subscribeTheme: fn => { themeListeners.add(fn); return () => themeListeners.delete(fn); } };
     if (name.endsWith('.css')) return {};
     throw Error(`Unknown fixture import: ${name}`);
@@ -115,6 +137,96 @@ test('Native frame stops above the mobile panel, leaves HTML holes and sends act
   assert.equal(h.state.frame.height, 280); assert.equal(h.calls.at(-1).method, 'update');
 });
 
+test('Editor drag syncs only bounded layout data, retains geometry and does not rebuild stop labels', async () => {
+  let labelCalls = 0;
+  const h = fixture({ editorLayout:true });
+  const routes = [{ id:'long',day:1,coordinates:Array.from({length:20_000},(_,i)=>[41.9+i/1_000_000,12.5]) }];
+  const app = h.mount({routes, selectedPlaceId:'node/1',labels:{...labels,stop:(...args)=>{labelCalls++;return labels.stop(...args);}}});
+  await h.flush();
+  const before=labelCalls, geometry=h.state.routes;
+  h.search.style={display:'none'};
+  h.panel.detail={};
+  h.panel.classes.add('is-dragging');
+  for(let i=0;i<30;i++){
+    h.panel.box.top=450-i*5;
+    h.mutations[0].callback();
+    h.observers[0].callback();
+    await h.flush();
+  }
+  assert.equal(labelCalls,before);
+  assert.equal(h.calls.length,31);
+  for(const {method,payload} of h.calls.slice(1)){
+    assert.equal(method,'updateLayout');
+    assert.equal(payload.dragging,true);
+    assert.equal(payload.detailVisible,true);
+    assert.ok(JSON.stringify(payload).length<1200);
+    for(const key of ['stops','discoveredPlaces','routes','selectedPlaceId','landmarks','landmarkModels'])assert.ok(!(key in payload));
+  }
+  assert.equal(h.state.routes,geometry);
+  assert.equal(h.state.frame.height,305);
+  assert.equal(h.state.contentInsets.bottom,24);
+  assert.equal(h.state.occlusions.length,4);
+  h.panel.classes.delete('is-dragging');
+  h.panel.classes.add('is-collapsed');
+  h.mutations[0].callback();await h.flush();
+  assert.equal(h.state.dragging,false);assert.equal(h.state.detailVisible,false);
+  assert.equal(h.state.selectedPlaceId,'node/1');
+  h.canvas.getBoundingClientRect=()=>{throw Error('Inner scrolling must not force another native layout');};
+  h.window.emit('scroll',{target:{closest: selector=>selector==='.mj-panel-scroll'?h.panel:null}});
+  await h.flush();
+  assert.equal(h.calls.length,32);
+  app.unmount();await h.flush();
+});
+
+test('A delayed layout packet coalesces to the latest geometry and never loses React changes', async () => {
+  const gate=deferred(), h=fixture({editorLayout:true,layout:()=>gate.promise});
+  const app=h.mount();await h.flush();
+  h.panel.box.top=340;h.observers[0].callback();await h.flush();
+  assert.equal(h.calls.at(-1).method,'updateLayout');
+  h.panel.box.top=305;app.render({selectedPlaceId:'node/1'});await h.flush();
+  h.panel.box.top=285;h.theme('dark');await h.flush();
+  assert.equal(h.calls.length,2);
+  gate.resolve();await h.flush();
+  assert.deepEqual(h.calls.map(e=>e.method),['show','updateLayout','update']);
+  assert.equal(h.state.frame.height,285);assert.equal(h.state.selectedPlaceId,'node/1');assert.equal(h.state.theme,'dark');
+  app.unmount();await h.flush();
+});
+
+test('Rapid editor selections keep the actual route and latest layout, and new route data takes precedence', async () => {
+  const gate=deferred();
+  const h=fixture({editorLayout:true,editorSelection:true,selection:()=>gate.promise});
+  const routes=[{id:'leg',day:1,coordinates:Array.from({length:20_000},(_,i)=>[41.9+i/1_000_000,12.5])}];
+  const app=h.mount({routes});await h.flush();
+  const geometry=h.state.routes;
+  h.panel.detail={};
+  app.render({selectedPlaceId:'node/1'});await h.flush();
+  h.panel.box.top=292;h.observers[0].callback();
+  app.render({selectedPlaceId:null});await h.flush();
+  app.render({selectedPlaceId:'node/2'});await h.flush();
+  assert.equal(h.calls.length,2);
+  gate.resolve();await h.flush();
+  assert.deepEqual(h.calls.map(c=>c.method),['show','updateSelection','updateSelection']);
+  assert.equal(h.state.selectedPlaceId,'node/2');assert.equal(h.state.frame.height,292);
+  assert.equal(h.state.routes,geometry);
+  h.panel.detail=null;
+  app.render({selectedPlaceId:null});await h.flush();
+  assert.equal(h.state.selectedPlaceId,null);assert.equal(h.state.detailVisible,false);
+  for(const {payload} of h.calls.slice(1)){
+    assert.ok(!('routes' in payload) && !('stops' in payload));
+    assert.ok(JSON.stringify(payload).length<1200);
+  }
+  const updated=[{id:'leg',day:1,coordinates:[[41.9,12.5],[41.99,12.61]]}];
+  h.panel.box.top=388;app.render({routes:updated,selectedPlaceId:'node/1'});await h.flush();
+  assert.equal(h.calls.at(-1).method,'update');
+  assert.deepEqual(h.state.routes,updated);assert.equal(h.state.selectedPlaceId,'node/1');
+  assert.equal(h.state.frame.height,388);
+  const tour={mode:'ready',progress:1,completedIds:[],tilt:true,focusKey:0};
+  app.render({tour,selectedPlaceId:null});await h.flush();
+  app.render({selectedPlaceId:'node/2'});await h.flush();
+  assert.deepEqual(h.calls.slice(-2).map(c=>c.method),['update','update']);
+  app.unmount();await h.flush();
+});
+
 test('Tour preview reveals cached native geometry with scoped, coalesced frames and respects pause and skip', async () => {
   const gate = deferred(), ready = [];
   const control = { getBoundingClientRect: () => ({ left: 335, top: 220, width: 46, height: 46 }) };
@@ -144,6 +256,98 @@ test('Tour preview reveals cached native geometry with scoped, coalesced frames 
   assert.equal(h.state.tour.mode, 'ready');
   assert.deepEqual(ready, [true]);
   app.unmount(); await h.flush(); assert.equal(h.state, null);
+});
+
+test('Tour sends nearby scenery once per area and locale without promoting landmarks to stops', async () => {
+  const origins = [];
+  const options = {
+    locale: 'tr',
+    scenery: ({ latitude, longitude }, locale) => {
+      origins.push([latitude, longitude, locale]);
+      return {
+        landmarks: [{ id: 'topkapi', rank: 1, model: 'topkapi', latitude: 41.0116, longitude: 28.9834, name: locale === 'tr' ? 'Topkapı Sarayı' : 'Topkapi Palace' }],
+        landmarkModels: { topkapi: 'packed' },
+      };
+    },
+  };
+  const tour = { mode: 'preview', tilt: true, progress: 0, completedIds: [], focusKey: 0 };
+  const h = fixture(options);
+  const point = { ...stops[0], latitude: 41.0054, longitude: 28.9768 };
+  const app = h.mount({ stops: [point] });
+  await h.flush();
+  assert.equal(h.state.landmarks, undefined);
+  assert.equal(origins.length, 0);
+  app.render({ tour }); await h.flush();
+  assert.deepEqual(origins, [[point.latitude, point.longitude, 'tr']]);
+  assert.equal(h.state.landmarks[0].name, 'Topkapı Sarayı');
+  assert.deepEqual(h.state.landmarkModels, { topkapi: 'packed' });
+  assert.deepEqual(h.state.stops.map(stop => stop.id), [point.id]);
+  assert.deepEqual(h.state.discoveredPlaces, []);
+  app.render({ tour: { ...tour, progress: 0.4 } }); await h.flush();
+  h.theme('dark'); await h.flush();
+  app.render({ tour: { ...tour, mode: 'active', location: { latitude: 41.009, longitude: 28.976 } } }); await h.flush();
+  assert.ok(h.calls.slice(2).every(call => !call.payload.landmarks && !call.payload.landmarkModels));
+  assert.equal(origins.length, 1);
+  const pan = (latitude, longitude, sessionId = h.state.sessionId) => h.emit('viewportChanged', {
+    sessionId, center: { latitude, longitude }, zoom: 14, bounds: { north: latitude + 0.01, south: latitude - 0.01, east: longitude + 0.01, west: longitude - 0.01 },
+  });
+  pan(41.02, 29); await h.flush();
+  pan(48.85, 2.29, 'old'); await h.flush();
+  assert.equal(origins.length, 1);
+  pan(41.23, 29.1); await h.flush();
+  assert.deepEqual(origins[1], [41.23, 29.1, 'tr']);
+  options.locale = 'en';
+  app.render(); await h.flush();
+  assert.equal(h.state.landmarks[0].name, 'Topkapi Palace');
+  app.render({ tour: undefined }); await h.flush();
+  assert.equal(h.state.landmarks, undefined);
+  app.render({ tour }); await h.flush();
+  assert.deepEqual(origins[3], [point.latitude, point.longitude, 'en']);
+  app.unmount(); await h.flush();
+});
+
+test('Istanbul native payload includes both requested buildings even when neither is a stop', async () => {
+  const load = (name, imports) => loadCategory(`mobile/src/components/${name}.ts`, imports);
+  const { nativeLandmarkPayload } = load('journeyLandmarks', {
+    '../data/journeyLandmarks.json': { default: JSON.parse(readFileSync('mobile/src/data/journeyLandmarks.json', 'utf8')) },
+    './landmarkMesh': load('landmarkMesh'),
+    './istanbulLandmarkModels': load('istanbulLandmarkModels'),
+    './additionalLandmarkModels': load('additionalLandmarkModels'),
+    './worldLandmarkModels': load('worldLandmarkModels', { './eiffelMesh': load('eiffelMesh') }),
+  });
+  const h = fixture({ locale: 'tr', scenery: nativeLandmarkPayload });
+  const point = { ...stops[0], latitude: 41.009, longitude: 28.978 };
+  const tour = { mode: 'preview', tilt: true, progress: 0, completedIds: [], focusKey: 0 };
+  const app = h.mount({ stops: [point], tour }); await h.flush();
+  const { landmarks, landmarkModels } = h.state;
+  assert.ok(landmarks.length <= 128 && Object.keys(landmarkModels).length <= 16);
+  assert.ok(Object.values(landmarkModels).reduce((sum, value) => sum + value.length, 0) <= 5_000_000);
+  for (const name of ['Sultanahmet Camii', 'Topkapı Sarayı']) {
+    const landmark = landmarks.find(item => item.name === name);
+    assert.ok(landmark?.model, name);
+    const encoded = landmarkModels[landmark.model];
+    assert.ok(encoded.length <= 600_000);
+    const mesh = Buffer.from(encoded, 'base64');
+    assert.ok(mesh.length > 0 && mesh.length % 48 === 0, 'One triangle is three XYZ + RGBA vertices');
+    for (let i = 0; i < mesh.length; i += 16) {
+      for (const axis of [0, 4, 8]) assert.ok(Math.abs(mesh.readFloatLE(i + axis)) <= 2_000);
+      assert.equal(mesh[i + 15], 255);
+    }
+  }
+  assert.equal(h.state.stops.length, 1);
+  assert.deepEqual(h.state.routes, []);
+  app.unmount(); await h.flush();
+});
+
+test('An unavailable optional mesh does not block the native tour or alter the route', async () => {
+  const h = fixture({ scenery() { throw Error('Unavailable mesh'); } });
+  const tour = { mode: 'ready', tilt: false, completedIds: [], focusKey: 0 };
+  const routes = [{ id: 'real', day: 1, coordinates: [[41.9, 12.5], [41.9005, 12.504], [41.91, 12.51]] }];
+  const app = h.mount({ tour, routes }); await h.flush();
+  assert.deepEqual(h.state.landmarks, []);
+  assert.deepEqual(h.state.routes, routes);
+  assert.equal(h.state.tour.mode, 'ready');
+  app.unmount(); await h.flush();
 });
 
 test('Native tour waits for the matching rendered session and masks only visible controls', async () => {

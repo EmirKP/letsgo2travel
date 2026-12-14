@@ -1,5 +1,8 @@
 // Bundled Romanian interface and editorial copy.
 export const RO_MESSAGES: Record<string, string> = {
+  "Edit stop": "Editează oprirea",
+  "Hours and source": "Program și sursă",
+  "stop": "oprire",
   "Choose how you appear in the community.": "Alege numele cu care apari în comunitate.",
   "3–20 lowercase letters, numbers or _": "3–20 de litere mici, cifre sau _",
   "Activity budget missing": "Buget activitate lipsă",

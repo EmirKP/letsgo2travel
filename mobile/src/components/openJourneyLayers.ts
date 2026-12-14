@@ -1,5 +1,6 @@
 import type { GeoJSONSource, Map as GLMap, StyleSpecification } from 'maplibre-gl';
 import { dayColor, type visiblePaths } from './openJourneyGeometry';
+import { coveredFootprints } from './openLandmarkFootprints';
 
 const routeId = 'l2t-journey';
 const buildingsId = 'l2t-journey-buildings';
@@ -11,11 +12,11 @@ export function addJourneyLayers(style: StyleSpecification) {
   if (footprint?.type === 'fill') {
     style.layers.splice(style.layers.indexOf(footprint) + 1, 0, {
       id: buildingsId, type: 'fill-extrusion', minzoom: 13.5, source: footprint.source, 'source-layer': 'building',
-      // Omit the nine OpenFreeMap tower components rendered separately as a lattice.
-      // Using their exact vector IDs leaves other tall buildings, including nearby ones, intact.
+      // Omit only building parts with a model. A single match expression keeps
+      // the per-feature lookup constant-time even in dense urban tiles.
       filter: ['all', ['>', ['to-number', ['get','render_height'], 0], 0],
         ['!=',['get','hide_3d'],true],
-        ['!', ['in',['id'],['literal',[690341270,3086891640,41148393,3081452390,3086877440,41148423,3086877450,3080213892,14625977622]]]]],
+        ['match',['id'],coveredFootprints,false,true]],
       layout: { visibility: 'none' },
       paint: {
         'fill-extrusion-height': ['to-number', ['get','render_height'], 0],

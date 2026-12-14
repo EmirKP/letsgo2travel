@@ -5,6 +5,7 @@ import { useI18n } from '../lib/i18n';
 import { getThemeSnapshot, subscribeTheme } from '../lib/theme';
 import type { JourneyMapPoint, JourneyMapProps, JourneyMapViewport } from './journeyMapTypes';
 import { journeyMapCategory } from './journeyMapCategory';
+import { nativeLandmarkPayload } from './journeyLandmarks';
 import './journey-map.css';
 
 // All mounted editors share one native surface. An earlier delayed show must
@@ -26,6 +27,19 @@ function serialize(operation: () => Promise<void>) {
 
 type Listener = { remove: () => Promise<void> };
 type Rectangle = { x: number; y: number; width: number; height: number };
+type Coordinate = JourneyMapProps['center'];
+// The local catalogue extends 35 km around its origin. Keep a generous buffer
+// while panning and handle short crossings of the date line as local movement.
+function sameLandmarkArea(a: Coordinate, b: Coordinate) {
+  const radians = Math.PI / 180;
+  const dy = Math.sin((b.latitude - a.latitude) * radians / 2);
+  const dx = Math.sin((b.longitude - a.longitude) * radians / 2);
+  return dy * dy + Math.cos(a.latitude * radians) * Math.cos(b.latitude * radians) * dx * dx < Math.sin(15 / (2 * 6371)) ** 2;
+}
+function tourScenery({ latitude, longitude }: Coordinate, locale: string) {
+  try { return nativeLandmarkPayload({ latitude, longitude }, locale); }
+  catch { return { landmarks: [], landmarkModels: {} }; } // The route remains usable if a mesh cannot be encoded.
+}
 const inset = (value?: number) => typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1000, value)) : 0;
 const numeric = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const coordinate = (value: unknown): value is { latitude: number; longitude: number } => {
@@ -67,11 +81,14 @@ function measuredLayout(canvas: HTMLElement, props: JourneyMapProps) {
   });
   elements.unshift(...guides);
   if (panel && !shortened) elements.push(panel);
+  const areaSearch = workspace?.querySelector('.mj-area-search');
+  let visibleSearch = false;
   const occlusions = elements.flatMap(element => {
     const rect = measure(element);
     if (!intersects(frame, rect) || rect.width <= 0 || rect.height <= 0) return [];
     const style = window.getComputedStyle(element);
     if (style.visibility === 'hidden' || style.display === 'none') return [];
+    if (element === areaSearch) visibleSearch = true;
     const cssRadius = style.borderTopLeftRadius;
     const radius = (parseFloat(cssRadius) || 0) * (cssRadius.endsWith('%') ? Math.min(rect.width, rect.height) / 100 : 1);
     return [{ ...rect, radius: Math.max(0, Math.min(300, radius)) }];
@@ -80,12 +97,14 @@ function measuredLayout(canvas: HTMLElement, props: JourneyMapProps) {
   return {
     frame: { ...frame, viewportWidth: viewport?.width || document.documentElement.clientWidth || window.innerWidth },
     occlusions,
+    dragging: !props.tour && !!panel?.classList?.contains('is-dragging'),
+    detailVisible: !props.tour && !panel?.classList?.contains('is-collapsed') && !!panel?.querySelector?.('.mj-place-detail'),
     // The mobile panel has already been removed from the native frame. Applying
     // its bottom padding again would push every route into the top toolbar.
     contentInsets: { top: inset(props.contentInsets?.top), right: inset(props.contentInsets?.right),
       // The panel is already removed from the native frame. Reserve just the
       // floating search button and Apple's attribution, not the whole panel.
-      bottom: shortened ? (props.tour ? 24 : 84) : parentBottom, left: inset(props.contentInsets?.left) },
+      bottom: shortened ? (props.tour || !visibleSearch ? 24 : 84) : parentBottom, left: inset(props.contentInsets?.left) },
     observed: [canvas, ...(workspace ? [workspace] : []), ...elements, ...(panel ? [panel] : [])],
   };
 }
@@ -138,8 +157,12 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     foregroundSession = sessionId;
     let disposed = false, failed = false, listenersReady = false, nativeShown = false;
     let busy = false, dirty = false, revision = 0, animationFrame = 0, lastState = '';
+    let supportsLayout = false, supportsSelection = false, lastLayout = '', lastSelection: string | null = null;
+    let sentEditor: { props: JourneyMapProps; locale: string; theme: string } | undefined;
     let previousRoutes: JourneyMapProps['routes'], routeKey = '', sentRouteKey = '', lastProgress = -1;
     let previousDay: number | null = null, routes: NonNullable<JourneyMapProps['routes']> = [];
+    let sentArea: { center: Coordinate; locale: string } | undefined;
+    let viewedCenter: Coordinate | undefined, anchorKey = '';
     const listeners: Listener[] = [];
     const observed = new Set<Element>();
     const active = () => !disposed && !failed && foregroundSession === sessionId
@@ -172,8 +195,30 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         if (!active() || !canvas.current) return;
         dirty = false;
         const latest = current.current;
-        const layout = measuredLayout(canvas.current, latest);
-        observe(layout.observed);
+        const { observed: elements, ...layout } = measuredLayout(canvas.current, latest);
+        observe(elements);
+        const layoutKey = JSON.stringify(layout);
+        const locale = language.current, theme = getThemeSnapshot().resolved;
+        const selectedPlaceId = latest.selectedPlaceId ?? null;
+        const selectionChanged = selectedPlaceId !== lastSelection;
+        const canPatch = nativeShown && supportsLayout && !latest.tour && (!selectionChanged || supportsSelection);
+        // Dragging and moving overlays change only the native clipping area.
+        // Retain the polyline and stop arrays on both sides of the bridge.
+        const syncEditor = async () => {
+          if (selectionChanged || layoutKey !== lastLayout) {
+            const packet = { ...identity, revision: ++revision, ...layout };
+            if (selectionChanged) await bridgeDeadline(bridge.updateSelection({ ...packet, selectedPlaceId }));
+            else await bridgeDeadline(bridge.updateLayout(packet));
+            lastLayout = layoutKey;
+            lastSelection = selectedPlaceId;
+          }
+          sentEditor = { props: latest, locale, theme };
+        };
+        if (canPatch && sentEditor?.props === latest
+          && sentEditor.locale === locale && sentEditor.theme === theme) {
+          await syncEditor();
+          return;
+        }
         const cluster = latest.labels.cluster(0).replace('0', '{count}');
         const annotated = <T extends JourneyMapPoint>(point: T, label: string) => {
           const category = journeyMapCategory(point.category, language.current);
@@ -194,21 +239,31 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         const stops = tour ? latest.stops.filter(stop => day == null || stop.day === day)
           .map(({ id, name, latitude, longitude, day, order, category }) => ({ id, name, latitude, longitude, day, order, category }))
           : latest.stops;
+        const anchor = stops[0] ?? latest.center;
+        const nextAnchor = tour ? `${day}:${anchor.latitude}:${anchor.longitude}` : '';
+        if (nextAnchor !== anchorKey) { anchorKey = nextAnchor; viewedCenter = undefined; }
+        const area = viewedCenter ?? anchor;
+        const refreshArea = tour && (!sentArea || sentArea.locale !== locale || !sameLandmarkArea(sentArea.center, area));
         const progress = tour?.mode === 'preview' && Number.isFinite(tour.progress) ? Math.min(1, Math.max(0, tour.progress)) : 1;
         const location = tour?.mode === 'active' && coordinate(tour.location) && Math.abs(tour.location.latitude) <= 85.051129
           ? { latitude: tour.location.latitude, longitude: tour.location.longitude } : undefined;
         const payload = {
-          ...identity, frame: layout.frame, occlusions: layout.occlusions, contentInsets: layout.contentInsets,
+          ...identity,
           center: latest.center, stops: stops.map(stop => annotated(stop, latest.labels.stop(stop.order, stop.day, stop.name || journeyMapCategory(stop.category, language.current).label))),
           discoveredPlaces: (tour ? [] : latest.discoveredPlaces ?? []).map(point => annotated(point, latest.labels.place(point.name || journeyMapCategory(point.category, language.current).label))),
-          activeDay: latest.activeDay ?? null, selectedPlaceId: latest.selectedPlaceId ?? null,
+          activeDay: latest.activeDay ?? null,
           tour: tour ? { mode: tour.mode, tilt: tour.tilt, completedIds: tour.completedIds, nextId: tour.nextId, focusKey: tour.focusKey, location } : undefined,
-          theme: getThemeSnapshot().resolved, searchEnabled: !tour && latest.searchEnabled !== false, showSearchArea: false,
+          theme, searchEnabled: !tour && latest.searchEnabled !== false, showSearchArea: false,
           labels: { map: latest.labels.map, zoomIn: latest.labels.zoomIn, zoomOut: latest.labels.zoomOut,
             searchArea: latest.searchAreaLabel || latest.labels.map, cluster },
         };
         const key = JSON.stringify(payload);
-        if (nativeShown && key === lastState && routeKey === sentRouteKey) {
+        const sameContent = !refreshArea && nativeShown && key === lastState && routeKey === sentRouteKey;
+        if (sameContent && canPatch) {
+          await syncEditor();
+          return;
+        }
+        if (sameContent && !selectionChanged && layoutKey === lastLayout) {
           if (tour?.mode === 'preview' && progress !== lastProgress && bridge.preview) {
             await bridgeDeadline(bridge.preview({ ...identity, revision, progress }));
             lastProgress = progress;
@@ -217,10 +272,23 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         }
         const firstShow = !nativeShown;
         const operation = nativeShown ? bridge.update : bridge.show;
-        const result = await bridgeDeadline(operation.call(bridge, { ...payload, routes, progress, revision: ++revision }));
+        // Keep meshes out of the state hash and all progress, GPS and UI updates.
+        // MapKit retains them within this session until the area changes or the tour ends.
+        const scenery = refreshArea ? tourScenery(area, locale) : undefined;
+        const result = await bridgeDeadline(operation.call(bridge, { ...payload, ...layout, ...scenery, selectedPlaceId, routes, progress, revision: ++revision }));
+        if (firstShow) {
+          const capabilities = result as { editorLayout?: boolean; editorSelection?: boolean } | undefined;
+          supportsLayout = !!bridge.updateLayout && capabilities?.editorLayout === true;
+          supportsSelection = !!bridge.updateSelection && capabilities?.editorSelection === true;
+        }
         nativeShown = true;
+        if (!tour) sentArea = undefined;
+        else if (refreshArea) sentArea = { center: area, locale };
         if (!active()) { await hide(); return; }
         lastState = key;
+        lastLayout = layoutKey;
+        lastSelection = selectedPlaceId;
+        sentEditor = tour ? undefined : { props: latest, locale, theme };
         sentRouteKey = routeKey;
         lastProgress = progress;
         setStatus('ready');
@@ -251,7 +319,12 @@ export function NativeJourneyMap(props: JourneyMapProps) {
       })),
       addPluginListener('AppleJourneyMap', 'viewportChanged', event(value => {
         const viewport = viewportEvent(value);
-        if (viewport) current.current.onViewportChange?.(viewport);
+        if (!viewport) return;
+        if (current.current.tour) {
+          viewedCenter = viewport.center;
+          if (!sentArea || !sameLandmarkArea(sentArea.center, viewedCenter)) requestUpdate();
+        }
+        current.current.onViewportChange?.(viewport);
       })),
       addPluginListener('AppleJourneyMap', 'searchArea', event(() => {
         if (!current.current.tour && current.current.searchEnabled !== false) current.current.onSearchArea?.();
@@ -271,8 +344,12 @@ export function NativeJourneyMap(props: JourneyMapProps) {
       requestUpdate();
     }).catch(fail);
     const unsubscribeTheme = subscribeTheme(requestUpdate);
+    // Scrolls inside the itinerary move neither the map nor its controls.
+    const onScroll = (event: Event) => {
+      if (!(event?.target as Element | null)?.closest?.('.mj-panel-scroll')) requestUpdate();
+    };
     window.addEventListener('resize', requestUpdate);
-    window.addEventListener('scroll', requestUpdate, true);
+    window.addEventListener('scroll', onScroll, true);
     window.visualViewport?.addEventListener('resize', requestUpdate);
     window.visualViewport?.addEventListener('scroll', requestUpdate);
     return () => {
@@ -284,7 +361,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
       overlays?.disconnect();
       unsubscribeTheme();
       window.removeEventListener('resize', requestUpdate);
-      window.removeEventListener('scroll', requestUpdate, true);
+      window.removeEventListener('scroll', onScroll, true);
       window.visualViewport?.removeEventListener('resize', requestUpdate);
       window.visualViewport?.removeEventListener('scroll', requestUpdate);
       for (const listener of listeners) void listener.remove().catch(() => {});

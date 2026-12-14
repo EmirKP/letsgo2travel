@@ -11,7 +11,9 @@ import { safeJourneyPhotoUrl } from '../../../lib/travel-assistant/places';
 import type { JourneyMapPoint, JourneyMapProps, JourneyMapStop } from './journeyMapTypes';
 import { cameraPadding, dayColor, lngLat, openMapPins, pathBounds, stopProgress, usablePoint, visiblePaths } from './openJourneyGeometry';
 import { addJourneyLayers, revealRoute, setBuildings, updateRoute } from './openJourneyLayers';
-import { EIFFEL_AXIS, EIFFEL_LAYER, eiffelLayer, nearTower, towerZoom } from './openJourneyEiffel';
+import { nearTower, towerZoom } from './openJourneyEiffel';
+import { attachLandmarks } from './openLandmarkLabels';
+import { frameLandmarks } from './openLandmarkLayer';
 import './journey-map.css';
 import './open-journey-map.css';
 
@@ -78,10 +80,11 @@ export function OpenJourneyMap(props: JourneyMapProps) {
   const { activeDay, tour, selectedPlaceId, contentInsets } = props;
   const editing = !tour;
   const tilt = !!tour?.tilt && !reduce;
-  const paris = Math.abs(props.center.latitude-EIFFEL_AXIS[1])<.2 && Math.abs(props.center.longitude-EIFFEL_AXIS[0])<.3;
+  const visibleStops = useRef<JourneyMapStop[]>([]);
   const progress = tour?.mode === 'preview' && !reduce ? Math.min(1,Math.max(0,tour.progress)) : 1;
   const discovered = editing ? props.discoveredPlaces : undefined;
   const { stops, places } = useMemo(() => openMapPins({ stops:props.stops, activeDay, discoveredPlaces:discovered }),[props.stops,activeDay,discovered]);
+  useLayoutEffect(() => { visibleStops.current = stops; },[stops]);
   const paths = useMemo(() => visiblePaths(props.routes,activeDay), [props.routes,activeDay]);
   const bounds = useMemo(() => pathBounds(stops,paths),[stops,paths]);
   const reveals = useMemo(() => stopProgress(stops, paths.length === 1 ? paths[0].coordinates : undefined), [stops,paths]);
@@ -125,7 +128,7 @@ export function OpenJourneyMap(props: JourneyMapProps) {
       const gl = instance = new GLMap({
         container, style, center: usablePoint(center) ? lngLat(center) : [0,0],
         zoom: usablePoint(center) ? 13 : 2, minZoom: 2, maxZoom: 19,
-        canvasContextAttributes:{antialias:paris && window.devicePixelRatio <= 1.5},
+        canvasContextAttributes:{antialias:window.devicePixelRatio <= 1.5},
         dragRotate: false, pitchWithRotate: false, touchPitch: false,
         locale: {'NavigationControl.ZoomIn':labels.zoomIn,'NavigationControl.ZoomOut':labels.zoomOut,
           'AttributionControl.ToggleAttribution':copy('Harita kaynakları','Map sources','Burimet e hartës')},
@@ -182,10 +185,8 @@ export function OpenJourneyMap(props: JourneyMapProps) {
 
   useEffect(() => {
     if (!map) return;
-    const supported = tilt && paris && (map.getProjection()?.type ?? 'mercator') === 'mercator';
-    if (supported && !map.getLayer(EIFFEL_LAYER)) map.addLayer(eiffelLayer(map),'l2t-journey-edge');
-    if (!supported && map.getLayer(EIFFEL_LAYER)) map.removeLayer(EIFFEL_LAYER);
-  },[map,paris,tilt]);
+    if (!editing) return attachLandmarks(map,locale,tilt,()=>visibleStops.current,()=>current.current.contentInsets,elements.current);
+  },[map,locale,editing,tilt]);
 
   useEffect(() => { if (map) updateRoute(map,paths); },[map,paths]);
   useEffect(() => { if (map) revealRoute(map,paths,progress); },[map,paths,progress]);
@@ -213,8 +214,14 @@ export function OpenJourneyMap(props: JourneyMapProps) {
       if(landmark) padding.top += Math.floor(heightLeft*.31);
       map.easeTo({center:lngLat(target), zoom, padding, pitch, duration});
     } else if (bounds) {
-      if (tilt && stops.some(nearTower)) padding.top+=Math.floor((height-padding.top-padding.bottom)*.2);
-      const fitted = map.cameraForBounds(bounds, {padding,absolutePadding:true,maxZoom:16});
+      const framed=tour && tour.mode!=='active' ? frameLandmarks(bounds,stops) : bounds;
+      if(framed!==bounds){
+        const w=width-padding.left-padding.right,h=height-padding.top-padding.bottom;
+        padding.left+=Math.min(26,Math.floor(w*.10));padding.right+=Math.min(26,Math.floor(w*.10));
+        padding.top+=Math.floor(h*(tilt && stops.some(nearTower) ? .2 : .115));
+        padding.bottom+=Math.min(25,Math.floor(h*.07));
+      }
+      const fitted = map.cameraForBounds(framed, {padding,absolutePadding:true,maxZoom:16});
       if (fitted) map.easeTo({...fitted, zoom:Math.max(2,(fitted.zoom ?? 14) - (pitch ? 0.24 : 0)), pitch, duration});
     } else if (usablePoint(props.center)) {
       map.easeTo({center:lngLat(props.center),zoom:13,padding,pitch,duration});

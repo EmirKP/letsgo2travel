@@ -14,10 +14,22 @@ const compile = (name, imports = {}) => {
   return result;
 };
 const geo = compile('openJourneyGeometry');
-const layers = compile('openJourneyLayers',{'./openJourneyGeometry':geo});
-const tower = compile('openJourneyEiffel',{'maplibre-gl':{
+const maplibre={
   MercatorCoordinate:{fromLngLat:()=>({x:.5,y:.3,meterInMercatorCoordinateUnits:()=>1/26300000})},
-}});
+};
+const tower=compile('openJourneyEiffel',{'maplibre-gl':maplibre});
+const footprints=compile('openLandmarkFootprints',{'./openJourneyEiffel':tower});
+const layers=compile('openJourneyLayers',{'./openJourneyGeometry':geo,'./openLandmarkFootprints':footprints});
+const eiffel=compile('eiffelMesh');
+const catalog=JSON.parse(readFileSync(new URL('../mobile/src/data/journeyLandmarks.json',import.meta.url),'utf8'));
+const landmarks=compile('journeyLandmarks',{
+  '../data/journeyLandmarks.json':{default:catalog},
+  './landmarkMesh':compile('landmarkMesh'),
+  './istanbulLandmarkModels':compile('istanbulLandmarkModels'),
+  './additionalLandmarkModels':compile('additionalLandmarkModels'),
+  './worldLandmarkModels':compile('worldLandmarkModels',{'./eiffelMesh':eiffel}),
+});
+const scenery=compile('openLandmarkLayer',{'maplibre-gl':maplibre,'./openLandmarkFootprints':footprints,'./journeyLandmarks':landmarks});
 const stop = (id, order, longitude, day=1) => ({id,order,longitude,latitude:0,name:id,day});
 const route = (day, coordinates) => ({day,coordinates,id:String(day)});
 
@@ -89,7 +101,7 @@ test('MapLibre accepts actual building heights and route paint changes without r
 });
 
 test('Paris architectural model has a bounded mesh, correct deck elevations, ground scale and camera limits',()=>{
-  const data=tower.eiffelMesh();
+  const data=eiffel.eiffelMesh();
   assert.equal(data.length%12,0);
   assert.ok(data.byteLength<100000);
   assert.ok(data.every(Number.isFinite));
@@ -106,7 +118,9 @@ test('Paris architectural model has a bounded mesh, correct deck elevations, gro
 
 test('A single GPU upload is reused until removal, with no drawing in 2D or outside the landmark bounds',()=>{
   let pitch=0,visible=true,uploads=0,draws=0,releases=0;
-  const scene=tower.eiffelLayer({getPitch:()=>pitch,getZoom:()=>16,getBounds:()=>({contains:()=>visible})});
+  const models=landmarks.nearbyLandmarks({latitude:48.858,longitude:2.294},'fr').filter(s=>s.model==='eiffel');
+  assert.equal(models.length,1);
+  const scene=scenery.landmarkLayer({getPitch:()=>pitch,getZoom:()=>16,getBounds:()=>({contains:()=>visible})},()=>models);
   const gl=new Proxy({createProgram:()=>({}),createShader:()=>({}),createBuffer:()=>({}),createVertexArray:()=>({}),
     getProgramParameter:()=>true,isProgram:()=>true,bufferData:()=>uploads++,drawArrays:()=>draws++,
     deleteBuffer:()=>releases++,deleteVertexArray:()=>releases++,deleteProgram:()=>releases++,
@@ -119,4 +133,69 @@ test('A single GPU upload is reused until removal, with no drawing in 2D or outs
   assert.equal(draws,2);
   scene.onRemove(null,gl);
   assert.equal(releases,3);
+});
+
+test('Every bespoke landmark resolves to one bounded, opaque, portable mesh in all four languages',()=>{
+  const records=catalog.filter(row=>row.rank===1);
+  assert.deepEqual(new Set(records.map(row=>row.id)),landmarks.modelIds);
+  assert.ok(records.length>=43);
+  assert.ok(new Set(catalog.map(row=>row.cc)).size>=200);
+  assert.ok(catalog.length>=3500);
+  assert.equal(landmarks.landmarkMesh('unmapped'),undefined);
+  for(const entry of records){
+    const {bytes,span,height}=landmarks.landmarkMesh(entry.id);
+    assert.ok(span>1 && span<1000 && height>=1 && height<=1000,entry.id);
+    assert.equal(bytes.length%48,0,entry.id);
+    assert.ok(bytes.length>0 && bytes.length<450_000,entry.id);
+    const data=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+    for(let i=0;i<bytes.length;i+=16){
+      for(const axis of [0,4,8])assert.ok(Math.abs(data.getFloat32(i+axis,true))<=2000,entry.id);
+      assert.equal(data.getUint8(i+15),255);
+    }
+    for(const locale of ['tr','en','sq','ro']){
+      const local=landmarks.nearbyLandmarks(entry,locale).find(p=>p.model===entry.id);
+      assert.ok(local,entry.id);
+      assert.equal(local.name,entry[locale]);
+    }
+  }
+});
+
+test('Istanbul anchors appear without adding a stop or stretching the camera to the far side of the city',()=>{
+  const stops=[[28.97595,41.00574],[28.97486,41.00852],[28.97817,41.01188],[28.98224,41.01131]]
+    .map(([longitude,latitude],i)=>({...stop(String(i),i+1,longitude),latitude}));
+  const original=structuredClone(stops);
+  const bounds=geo.pathBounds(stops,[]),framed=scenery.frameLandmarks(bounds,stops);
+  assert.deepEqual(stops,original);
+  assert.notEqual(framed,bounds);
+  const data=landmarks.nearbyLandmarks(stops[0],'tr');
+  for(const id of ['sultanahmet','topkapi','ayasofya']){
+    const item=data.find(p=>p.model===id);
+    const [lon,lat]=scenery.landmarkAxis(item);
+    assert.ok(lon>=framed[0][0] && lon<=framed[1][0] && lat>=framed[0][1] && lat<=framed[1][1],id);
+  }
+  assert.ok(framed[1][0]-framed[0][0]<.011 && framed[1][1]-framed[0][1]<.009);
+  assert.equal(scenery.frameLandmarks(bounds,[]),bounds);
+  const remote=[stop('no model',1,-14)];
+  const unchanged=geo.pathBounds(remote,[]);
+  assert.equal(scenery.frameLandmarks(unchanged,remote),unchanged);
+  assert.deepEqual(landmarks.nearbyLandmarks({latitude:NaN,longitude:28},'tr'),[]);
+  assert.deepEqual(landmarks.nearbyLandmarks({latitude:0,longitude:181},'tr'),[]);
+  assert.deepEqual(landmarks.nativeLandmarkPayload({latitude:0,longitude:-14},'tr'),{landmarks:[],landmarkModels:{}});
+});
+
+test('Changing the viewport releases only old city geometry and keeps the shared GPU program',()=>{
+  const cities=['sultanahmet','topkapi','eiffel'].map(id=>catalog.find(entry=>entry.id===id));
+  let items=cities.slice(0,2),zoom=11,loaded=0,released=0,programs=0,drew=0;
+  const gl=new Proxy({createProgram:()=>({}),createShader:()=>({}),createBuffer:()=>({}),createVertexArray:()=>({}),
+    getProgramParameter:()=>true,isProgram:()=>true,bufferData:()=>loaded++,drawArrays:()=>drew++,
+    deleteBuffer:()=>released++,deleteProgram:()=>programs++,
+  },{get:(obj,key)=>obj[key]??(()=>{})});
+  const scene=scenery.landmarkLayer({getPitch:()=>35,getZoom:()=>zoom,getBounds:()=>({contains:()=>true})},()=>items);
+  const draw=()=>scene.render(gl,{defaultProjectionData:{mainMatrix:new Float64Array(16)}});
+  draw();assert.equal(loaded,0);
+  zoom=14;draw();draw();
+  assert.deepEqual([loaded,released,programs,drew],[2,0,0,4]);
+  items=cities.slice(2);
+  draw();assert.deepEqual([loaded,released,programs,drew],[3,2,0,5]);
+  scene.onRemove(null,gl);assert.deepEqual([loaded,released,programs],[3,3,1]);
 });

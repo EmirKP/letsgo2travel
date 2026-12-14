@@ -13,6 +13,8 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "show", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "updateLayout", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "updateSelection", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "preview", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise)
     ]
@@ -24,6 +26,9 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     private var zoomInButton: UIButton?
     private var zoomOutButton: UIButton?
     private var annotations: [JourneyMapAnnotation] = []
+    // Passive scenery never becomes itinerary stops, clusters or navigation targets.
+    private var landmarks: [JourneyLandmark] = []
+    private var landmarkLayoutPending = false
     private var overlayDays: [ObjectIdentifier: Int] = [:]
     private var routeSpans: [ObjectIdentifier: ClosedRange<CGFloat>] = [:]
     private var arrivals: [String: CGFloat] = [:]
@@ -97,7 +102,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             }
             self.highestGeneration = next.generation
             self.apply(next)
-            call.resolve(["applied": true, "waitForTiles": true])
+            call.resolve(["applied": true, "waitForTiles": true, "editorLayout": true, "editorSelection": true])
         }
     }
 
@@ -117,6 +122,58 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
                 return
             }
             self.apply(next)
+            call.resolve(["applied": true])
+        }
+    }
+
+    // Copy-on-write arrays retain the current markers and paths. Neither patch
+    // may replace them or reach a tour, a retired editor or another account.
+    private func editorPatch(_ call: CAPPluginCall) -> JourneyMapState? {
+        let values = call.jsObjectRepresentation
+        guard var current = state, current.tour == nil,
+              call.getString("sessionId") == current.sessionId, call.getString("ownerId") == current.ownerId,
+              mapNumber(values["generation"]) == Double(current.generation),
+              let revision = mapInteger(values["revision"], minimum: 0, maximum: 9007199254740991),
+              revision > current.revision, let layout = JourneyMapLayout(values) else { return nil }
+        current.revision = revision
+        current.layout = layout
+        return current
+    }
+
+    @objc func updateSelection(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard var next = self.editorPatch(call), let raw = call.jsObjectRepresentation["selectedPlaceId"] else {
+                call.resolve(["applied": false])
+                return
+            }
+            if raw is NSNull {
+                next.selectedPlaceId = nil
+            } else if let selected = mapText(raw, limit: 200) {
+                next.selectedPlaceId = selected
+            } else {
+                call.reject("Invalid map selection", "map_invalid_state")
+                return
+            }
+            self.apply(next, selectionOnly: true)
+            call.resolve(["applied": true])
+        }
+    }
+
+    /// WebView occlusions move with the editor sheet. No geometry, pin data,
+    /// selection or camera command is included in this lightweight packet.
+    @objc func updateLayout(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let next = self.editorPatch(call) else {
+                call.resolve(["applied": false])
+                return
+            }
+            let detailChanged = self.state?.layout.detailVisible != next.layout.detailVisible
+            self.state = next
+            self.applyingState = true
+            self.layoutSurface()
+            if detailChanged { self.updateSelectedLabel() }
+            self.applyingState = false
+            self.reportViewport()
             call.resolve(["applied": true])
         }
     }
@@ -215,7 +272,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         return button
     }
 
-    private func apply(_ next: JourneyMapState) {
+    private func apply(_ next: JourneyMapState, selectionOnly: Bool = false) {
         let previous = state
         state = next
         createSurface()
@@ -236,8 +293,14 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         layoutSurface()
         progress = UIAccessibility.isReduceMotionEnabled ? 1 : next.progress
 
+        if next.landmarks != nil || (next.tour == nil && !landmarks.isEmpty) {
+            map.removeAnnotations(landmarks)
+            landmarks = next.landmarks ?? []
+            map.addAnnotations(landmarks)
+        }
+
         // Frame, label and theme updates preserve the camera and MapKit selection.
-        let pointsChanged = previous?.pointsKey != next.pointsKey
+        let pointsChanged = !selectionOnly && previous?.pointsKey != next.pointsKey
         if pointsChanged || tourChanged {
             map.removeAnnotations(annotations)
             annotations = next.visiblePoints.map { JourneyMapAnnotation($0) }
@@ -253,6 +316,11 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
                     map.addAnnotation(annotation)
                 }
             }
+        }
+        if previous?.layout.detailVisible != next.layout.detailVisible { updateSelectedLabel() }
+        if selectionOnly {
+            finishSelection(next, previous: previous, map: map)
+            return
         }
         let routesChanged = previous?.routesKey != next.routesKey
         if routesChanged || tourChanged || (next.tour != nil && pointsChanged) {
@@ -304,6 +372,10 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             if stops.count > 1 { fit(stops.map { $0.coordinate }) }
             else { setCenter(stops.first?.coordinate ?? next.center, span: stops.isEmpty ? 0.06 : 0.025) }
         }
+        finishSelection(next, previous: previous, map: map)
+    }
+
+    private func finishSelection(_ next: JourneyMapState, previous: JourneyMapState?, map: MKMapView) {
         if let selected = annotations.first(where: { $0.point.id == next.selectedPlaceId }) {
             map.selectAnnotation(selected, animated: false)
             if previous?.selectedPlaceId != next.selectedPlaceId { map.setCenter(selected.coordinate, animated: false) }
@@ -311,21 +383,27 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             for selected in map.selectedAnnotations { map.deselectAnnotation(selected, animated: false) }
         }
         applyingState = false
+        requestLandmarkLayout()
         reportViewport()
     }
 
     private func configureMap(_ map: MKMapView, tour: JourneyTour?) {
         let tilted = tour?.tilt == true && !UIAccessibility.isReduceMotionEnabled
+        var categories: [MKPointOfInterestCategory] = [.museum, .nationalPark]
+        if #available(iOS 18.0, *) {
+            categories += [.landmark, .castle, .fortress, .nationalMonument]
+        }
+        let filter: MKPointOfInterestFilter = tour == nil ? .excludingAll : MKPointOfInterestFilter(including: categories)
         if #available(iOS 16.0, *) {
-            // Let MapKit render its own buildings and landmarks where available.
-            // Plain streets remain usable in cities without detailed models.
+            // Also keep native cultural sites in regions outside the bundled catalogue.
             let configuration = tour == nil
                 ? MKStandardMapConfiguration(emphasisStyle: .muted)
                 : MKStandardMapConfiguration(elevationStyle: tilted ? .realistic : .flat)
-            configuration.pointOfInterestFilter = .excludingAll
+            configuration.pointOfInterestFilter = filter
             map.preferredConfiguration = configuration
         } else {
             map.mapType = tour == nil ? .mutedStandard : .standard
+            map.pointOfInterestFilter = filter
             map.showsBuildings = tilted
         }
         map.showsScale = tour == nil
@@ -354,13 +432,26 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         } else {
             points.append(contentsOf: state.visibleRoutes.flatMap { $0.coordinates })
         }
+        // Allow room for adjacent models on the first fit, including a palace
+        // just beyond the final stop. Never chase the catalogue during a pan,
+        // change the active navigation camera, or fit a whole city's scenery.
+        var modelPadding: CGFloat = 0
+        if tour.mode == "preview" || tour.mode == "ready" {
+            let anchors = stops.map { MKMapPoint($0.coordinate) }
+            for landmark in landmarks where landmark.mesh != nil {
+                let point = MKMapPoint(landmark.coordinate)
+                guard anchors.contains(where: { $0.distance(to: point) <= 280 }) else { continue }
+                points.append(landmark.coordinate)
+                modelPadding = min(86, max(38, map.bounds.height * 0.15))
+            }
+        }
         let previousCamera = map.camera
         if previousCamera.pitch != 0 || previousCamera.heading != 0 {
             map.setCamera(MKMapCamera(lookingAtCenter: previousCamera.centerCoordinate,
                                       fromDistance: max(50, previousCamera.centerCoordinateDistance),
                                       pitch: 0, heading: 0), animated: false)
         }
-        if points.count > 1 { fit(points) }
+        if points.count > 1 { fit(points, modelPadding: modelPadding) }
         else { setCenter(points.first ?? state.center, span: 0.007) }
         let pitch: CGFloat = !tilt ? 0 : (tour.mode == "ready" ? 26 : 40)
         let distance = max(200, map.camera.centerCoordinateDistance) * (tilt ? 1.14 : 1.0)
@@ -466,14 +557,12 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             wrapper.isHidden = true
             return
         }
-        wrapper.frame = webView.convert(visible, to: host)
-        map?.frame = wrapper.bounds
-        wrapper.setOcclusions(state.occlusions.map { hole in
-            let rect = CGRect(x: CGFloat(hole.x) * scale - visible.minX, y: CGFloat(hole.y) * scale - visible.minY,
-                              width: CGFloat(hole.width) * scale, height: CGFloat(hole.height) * scale)
-            return UIBezierPath(roundedRect: rect, cornerRadius: CGFloat(hole.radius) * scale)
-        })
-        map?.layoutMargins = boundedInsets(state.insets.scaled(scale), size: wrapper.bounds.size)
+        let frame = webView.convert(visible, to: host)
+        if wrapper.frame != frame { wrapper.frame = frame }
+        if map?.frame != wrapper.bounds { map?.frame = wrapper.bounds }
+        wrapper.setOcclusions(state.layout.occlusions, origin: visible.origin, scale: scale, viewportSize: webView.bounds.size)
+        let margins = boundedInsets(state.insets.scaled(scale), size: wrapper.bounds.size)
+        if map?.layoutMargins != margins { map?.layoutMargins = margins }
         wrapper.isHidden = suspended || UIApplication.shared.applicationState != .active || webView.window == nil
         let width = wrapper.bounds.width
         let height = wrapper.bounds.height
@@ -493,6 +582,8 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         photos = nil
         map?.delegate = nil
         map?.removeAnnotations(annotations)
+        map?.removeAnnotations(landmarks)
+        landmarks = []
         if let map = map { map.removeOverlays(map.overlays) }
         surface?.removeFromSuperview()
         surface = nil
@@ -516,7 +607,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         map?.setRegion(MKCoordinateRegion(center: coordinate, span: MKCoordinateSpan(latitudeDelta: span, longitudeDelta: span)), animated: false)
     }
 
-    private func fit(_ coordinates: [CLLocationCoordinate2D]) {
+    private func fit(_ coordinates: [CLLocationCoordinate2D], modelPadding: CGFloat = 0) {
         guard let map = map, let first = coordinates.first else { return }
         let start = MKMapPoint(first)
         var rect = MKMapRect(x: start.x, y: start.y, width: 1, height: 1)
@@ -528,11 +619,17 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             if start.x - point.x > world / 2 { point.x += world }
             rect = rect.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
         }
-        if rect.size.width < 1000 && rect.size.height < 1000 { setCenter(first, span: 0.015) }
+        if modelPadding > 0 {
+            // A single stop may coincide with the model. Keep street context
+            // instead of zooming to a nearly zero-sized rectangle.
+            let minimum = 200 * MKMapPointsPerMeterAtLatitude(first.latitude)
+            rect = rect.insetBy(dx: min(0, (rect.width - minimum) / 2), dy: min(0, (rect.height - minimum) / 2))
+        }
+        if modelPadding == 0 && rect.size.width < 1000 && rect.size.height < 1000 { setCenter(first, span: 0.015) }
         else {
             let insets = map.layoutMargins
-            let desired = UIEdgeInsets(top: max(76, insets.top + 24), left: max(44, insets.left + 24),
-                                       bottom: max(56, insets.bottom + 24), right: max(64, insets.right + 24))
+            let desired = UIEdgeInsets(top: max(76, insets.top + 24 + modelPadding), left: max(44, insets.left + max(24, modelPadding * 0.6)),
+                                       bottom: max(56, insets.bottom + 24 + modelPadding * 0.5), right: max(64, insets.right + max(24, modelPadding * 0.6)))
             map.setVisibleMapRect(rect, edgePadding: boundedInsets(desired, size: map.bounds.size), animated: false)
         }
     }
@@ -554,11 +651,110 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     }
 
     public func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
-        if mapView === map && !applyingState { reportViewport() }
+        if mapView === map && !applyingState {
+            requestLandmarkLayout()
+            reportViewport()
+        }
+    }
+
+    public func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
+        if mapView === map { requestLandmarkLayout() }
+    }
+
+    public func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
+        if mapView === map && views.contains(where: { $0 is JourneyLandmarkView }) { requestLandmarkLayout() }
+    }
+
+    private func requestLandmarkLayout() {
+        guard !landmarks.isEmpty, !landmarkLayoutPending else { return }
+        landmarkLayoutPending = true
+        DispatchQueue.main.async { [weak self] in
+            self?.landmarkLayoutPending = false
+            self?.layoutLandmarks()
+        }
+    }
+
+    /// Move only far enough to clear an adjacent pin, another silhouette or
+    /// the toolbar. Small overlaps are common even when the GPS points differ.
+    private func modelFrame(at anchor: CGPoint, side: CGFloat, visible: CGRect, reserved: [CGRect]) -> CGRect? {
+        for size in [side, side * 0.74] {
+            let base = CGRect(x: anchor.x - size / 2, y: anchor.y - size * 0.66, width: size, height: size)
+            var candidates = [base]
+            for obstacle in reserved where obstacle.intersects(base) {
+                candidates.append(base.offsetBy(dx: 0, dy: obstacle.minY - base.maxY - 2))
+                candidates.append(base.offsetBy(dx: obstacle.maxX - base.minX + 2, dy: 0))
+                candidates.append(base.offsetBy(dx: obstacle.minX - base.maxX - 2, dy: 0))
+                candidates.append(base.offsetBy(dx: 0, dy: obstacle.maxY - base.minY + 2))
+            }
+            var best: CGRect?
+            var distance = size * 0.55 + 26
+            for box in candidates {
+                let shift = abs(box.minX - base.minX) + abs(box.minY - base.minY)
+                guard shift < distance, visible.contains(CGPoint(x: box.midX, y: box.midY)),
+                      !reserved.contains(where: { $0.intersects(box) }) else { continue }
+                best = box
+                distance = shift
+            }
+            if let best = best { return best }
+        }
+        return nil
+    }
+
+    private func layoutLandmarks() {
+        guard let map = map, let tour = state?.tour, !map.bounds.isEmpty, map.visibleMapRect.width > 0 else { return }
+        let zoom = log2(MKMapRect.world.width * Double(map.bounds.width) / (map.visibleMapRect.width * 256))
+        let tilted = tour.tilt && !UIAccessibility.isReduceMotionEnabled
+        let side = CGFloat(min(112, max(36, 42 * pow(2, (zoom - 13) / 3))))
+        let visible = map.bounds.inset(by: UIEdgeInsets(top: 8, left: 0, bottom: 28, right: 0))
+        let pins = annotations.map { marker -> CGRect in
+            // Reserve even the next pins that have not appeared during reveal yet.
+            let center = map.convert(marker.coordinate, toPointTo: map)
+            return CGRect(x: center.x - 23, y: center.y - 23, width: 46, height: 46)
+        }
+        var reserved = pins + (surface?.controlBounds ?? [])
+        if let location = tour.location {
+            let fix = map.convert(location, toPointTo: map)
+            reserved.append(CGRect(x: fix.x - 14, y: fix.y - 14, width: 28, height: 28))
+        }
+        var names: [(JourneyLandmarkView, CGPoint, CGRect?)] = []
+        var modelCount = 0
+        for landmark in landmarks {
+            guard let view = map.view(for: landmark) as? JourneyLandmarkView else { continue }
+            let anchor = map.convert(landmark.coordinate, toPointTo: map)
+            guard visible.contains(anchor), zoom >= 10.7 + Double(landmark.rank) * 0.65 else {
+                view.hideScenery()
+                continue
+            }
+            var frame: CGRect?
+            if tilted, let mesh = landmark.mesh, modelCount < 5,
+               let box = modelFrame(at: anchor, side: side, visible: visible, reserved: reserved) {
+                frame = box
+                reserved.append(box)
+                modelCount += 1
+                view.showModel(mesh, frame: box.offsetBy(dx: -anchor.x, dy: -anchor.y), camera: map.camera)
+            }
+            if frame == nil { view.hideModel() }
+            names.append((view, anchor, frame))
+        }
+        // Labels are placed last so a long name cannot evict a nearby building.
+        var remaining = 7
+        for (view, anchor, frame) in names {
+            let size = view.nameSize
+            let x = min(visible.maxX - size.width - 3, max(3, (frame?.midX ?? anchor.x) - size.width / 2))
+            let below = max(anchor.y + 5, (frame?.maxY ?? anchor.y) + 2)
+            let above = (frame?.minY ?? anchor.y - 3) - 2 - size.height
+            let candidates = [below, max(below, anchor.y + 25), above, min(above, anchor.y - 25 - size.height)]
+            guard remaining > 0, let box = candidates.map({ CGRect(x: x, y: $0, width: size.width, height: size.height) }).first(where: { box in
+                visible.contains(box) && !reserved.contains(where: { $0.intersects(box) })
+            }) else { view.hideName(); continue }
+            view.showName(frame: box.offsetBy(dx: -anchor.x, dy: -anchor.y))
+            reserved.append(box.insetBy(dx: -3, dy: -2))
+            remaining -= 1
+        }
     }
 
     private func reportViewport() {
-        guard let map = map, let state = state, surface?.isHidden == false else { return }
+        guard let map = map, let state = state, !state.layout.dragging, surface?.isHidden == false else { return }
         let rect = map.visibleMapRect
         let northWest = MKMapPoint(x: rect.minX, y: rect.minY).coordinate
         let southEast = MKMapPoint(x: rect.maxX, y: rect.maxY).coordinate
@@ -582,6 +778,9 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
 
     public func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
         guard mapView === map else { return nil }
+        if let landmark = annotation as? JourneyLandmark {
+            return JourneyLandmarkView(landmark)
+        }
         if let marker = locationMarker, annotation === marker {
             let dot = MKAnnotationView(annotation: marker, reuseIdentifier: nil)
             dot.bounds = CGRect(x: 0, y: 0, width: 19, height: 19)
@@ -614,12 +813,20 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         return view
     }
 
+    private func updateSelectedLabel() {
+        guard state?.tour == nil, let id = state?.selectedPlaceId,
+              let selected = annotations.first(where: { $0.point.id == id }),
+              let view = map?.view(for: selected) as? JourneyPhotoAnnotationView else { return }
+        view.setLabelVisibility(selected: true, detailVisible: state?.layout.detailVisible == true)
+    }
+
     private func configure(_ view: JourneyPhotoAnnotationView, for point: JourneyMapAnnotation) {
         let selected = point.point.id == state?.selectedPlaceId
         if let tour = state?.tour {
             view.configureTour(point.point, next: selected || point.point.id == tour.nextId, completed: tour.completedIds.contains(point.point.id))
         } else {
-            view.configure(point.point, selected: selected, image: photos?.image(for: point.point.imageUrl))
+            view.configure(point.point, selected: selected, image: photos?.image(for: point.point.imageUrl),
+                           detailVisible: state?.layout.detailVisible == true)
         }
         view.isHidden = progress < (arrivals[point.point.id] ?? 0)
         view.clusteringIdentifier = point.point.kind == "stop" || selected ? nil : "journey-discovery"
@@ -667,6 +874,203 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         guard mapView === map, fullyRendered, !rendered, let state = state else { return }
         rendered = true
         notifyListeners("mapReady", data: ["sessionId": state.sessionId])
+    }
+}
+
+/// Optional, bounded, session-local geometry. Bad scenery never invalidates a route.
+private final class JourneyLandmark: NSObject, MKAnnotation {
+    let name: String, rank: Int, mesh: Data?
+    @objc dynamic var coordinate: CLLocationCoordinate2D
+
+    init(name: String, rank: Int, coordinate: CLLocationCoordinate2D, mesh: Data?) {
+        self.name = name
+        self.rank = rank
+        self.coordinate = coordinate
+        self.mesh = mesh
+        super.init()
+    }
+
+    // Omission means retain this session's catalogue. An empty array clears it.
+    static func read(_ object: [String: Any]) -> [JourneyLandmark]? {
+        guard let rows = object["landmarks"] as? [[String: Any]] else { return nil }
+        guard rows.count <= 128 else { return [] }
+        var result: [JourneyLandmark] = []
+        var seen = Set<String>()
+        var meshes: [String: Data] = [:]
+        var budget = 5_000_000
+        let sources = object["landmarkModels"] as? [String: String] ?? [:]
+        for row in rows {
+            guard let id = mapText(row["id"], limit: 180), seen.insert(id).inserted,
+                  let name = mapText(row["name"], limit: 240), let coordinate = mapCoordinate(row),
+                  let rank = mapInteger(row["rank"], minimum: 1, maximum: 5) else { continue }
+            var mesh: Data?
+            if let key = mapText(row["model"], limit: 100) {
+                if let cached = meshes[key] { mesh = cached }
+                else if meshes.count < 16, let encoded = sources[key],
+                        encoded.utf8.count <= min(budget, 600_000),
+                        let decoded = Data(base64Encoded: encoded), !decoded.isEmpty, decoded.count % 48 == 0 {
+                    budget -= encoded.utf8.count
+                    meshes[key] = decoded
+                    mesh = decoded
+                }
+            }
+            result.append(JourneyLandmark(name: name, rank: rank, coordinate: coordinate, mesh: mesh))
+        }
+        return result.sorted {
+            if ($0.mesh != nil) != ($1.mesh != nil) { return $0.mesh != nil }
+            return $0.rank < $1.rank
+        }
+    }
+}
+
+/// A passive layer below stops. MapKit tracks each geographic anchor while the
+/// camera moves. Only a change of angle needs to rasterize the mesh again.
+private final class JourneyLandmarkView: MKAnnotationView {
+    private static let rendering = DispatchQueue(label: "travel.landmark.projection", qos: .userInitiated)
+    private let graphic = UIImageView()
+    private let name = UILabel()
+    private(set) var nameSize: CGSize = .zero
+    private var imageAngle: LandmarkAngle?
+    private var requestedAngle: LandmarkAngle?
+    private var renderingImage = false
+
+    init(_ landmark: JourneyLandmark) {
+        super.init(annotation: landmark, reuseIdentifier: nil)
+        bounds = CGRect(x: 0, y: 0, width: 2, height: 2)
+        clipsToBounds = false
+        backgroundColor = .clear
+        isEnabled = false
+        isUserInteractionEnabled = false
+        displayPriority = .required
+        zPriority = .min
+        canShowCallout = false
+        accessibilityLabel = landmark.name
+        accessibilityTraits = .staticText
+        graphic.layer.shadowColor = UIColor.black.cgColor
+        graphic.layer.shadowOpacity = 0.28
+        graphic.layer.shadowOffset = CGSize(width: 0, height: 2)
+        graphic.layer.shadowRadius = 2
+        name.font = .systemFont(ofSize: 11, weight: .semibold)
+        name.textColor = .label
+        name.textAlignment = .center
+        name.numberOfLines = 2
+        name.backgroundColor = .secondarySystemBackground.withAlphaComponent(0.92)
+        name.clipsToBounds = true
+        name.layer.cornerRadius = 6
+        name.text = landmark.name
+        let measured = name.sizeThatFits(CGSize(width: 122, height: 32))
+        nameSize = CGSize(width: min(134, ceil(measured.width) + 12), height: ceil(measured.height) + 5)
+        addSubview(graphic)
+        addSubview(name)
+        hideScenery()
+    }
+    required init?(coder: NSCoder) { return nil }
+
+    func hideScenery() { hideName(); hideModel() }
+    func hideName() { name.isHidden = true; isAccessibilityElement = !graphic.isHidden }
+    func hideModel() { graphic.isHidden = true; requestedAngle = nil }
+    func showName(frame: CGRect) {
+        name.frame = frame.offsetBy(dx: 1, dy: 1)
+        name.isHidden = false
+        isAccessibilityElement = true
+    }
+    func showModel(_ mesh: Data, frame: CGRect, camera: MKMapCamera) {
+        graphic.frame = frame.offsetBy(dx: 1, dy: 1)
+        graphic.isHidden = false
+        requestedAngle = LandmarkAngle(camera)
+        renderIfNeeded(mesh)
+    }
+    private func renderIfNeeded(_ mesh: Data) {
+        guard !renderingImage, let angle = requestedAngle, imageAngle != angle else { return }
+        renderingImage = true
+        Self.rendering.async { [weak self] in
+            guard self != nil else { return }
+            let image = angle.render(mesh)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.renderingImage = false
+                self.imageAngle = angle
+                self.graphic.image = image.map { UIImage(cgImage: $0) }
+                self.renderIfNeeded(mesh)
+            }
+        }
+    }
+}
+
+/// Small orthographic render of the shared east/north/up triangle mesh. A
+/// depth buffer keeps domes, columns and walls in the correct order from both
+/// sides. No extra map renderer, render loop or GPU surface per annotation.
+private struct LandmarkAngle: Equatable {
+    let heading: Float, pitch: Float
+
+    init(_ camera: MKMapCamera) {
+        // Avoid rebuilding identical images for sub-pixel camera changes.
+        heading = Float((camera.heading / 3).rounded() * 3) * .pi / 180
+        pitch = Float((camera.pitch / 3).rounded() * 3) * .pi / 180
+    }
+
+    func render(_ mesh: Data) -> CGImage? {
+        // 16 bytes per vertex: three little-endian Float32 values and RGBA8.
+        // Copy to aligned storage before interpreting the packed bridge data.
+        var words = [UInt32](repeating: 0, count: mesh.count / 4)
+        _ = words.withUnsafeMutableBytes { mesh.copyBytes(to: $0) }
+        let ch = cos(heading), sh = sin(heading), cp = cos(pitch), sp = sin(pitch)
+        var points: [SIMD3<Float>] = []
+        points.reserveCapacity(words.count / 4)
+        var left = Float.infinity, right = -Float.infinity, top = Float.infinity, bottom = -Float.infinity
+        for i in stride(from: 0, to: words.count, by: 4) {
+            let x = Float(bitPattern: words[i]), y = Float(bitPattern: words[i + 1]), z = Float(bitPattern: words[i + 2])
+            guard abs(x) <= 2_000, abs(y) <= 2_000, abs(z) <= 2_000 else { return nil }
+            let east = x * ch - y * sh, north = x * sh + y * ch
+            let down = -north * cp - z * sp, depth = z * cp - north * sp
+            points.append(SIMD3(east, down, depth))
+            left = min(left, east)
+            right = max(right, east)
+            top = min(top, down)
+            bottom = max(bottom, down)
+        }
+        let extent = max(right - left, bottom - top)
+        guard extent > 0.001, extent.isFinite else { return nil }
+        let size = 256
+        let scale = Float(size - 4) / extent
+        for i in points.indices {
+            points[i].x = (points[i].x - (left + right) / 2) * scale + Float(size) / 2
+            points[i].y = (points[i].y - (top + bottom) / 2) * scale + Float(size) / 2
+        }
+
+        var rgba = [UInt32](repeating: 0, count: size * size)
+        var depths = [Float](repeating: -.infinity, count: size * size)
+        for i in stride(from: 0, to: points.count, by: 3) {
+            let a = points[i], b = points[i + 1], c = points[i + 2]
+            let ab = b - a, ac = c - a
+            let determinant = ab.x * ac.y - ab.y * ac.x
+            guard abs(determinant) > 0.0001 else { continue }
+            let x0 = max(0, Int(min(a.x, b.x, c.x))), x1 = min(size - 1, Int(max(a.x, b.x, c.x)))
+            let y0 = max(0, Int(min(a.y, b.y, c.y))), y1 = min(size - 1, Int(max(a.y, b.y, c.y)))
+            guard x0 <= x1, y0 <= y1 else { continue }
+            let color = words[i * 4 + 3] | 0xff000000
+            for y in y0...y1 {
+                let dy = Float(y) + 0.5 - a.y
+                for x in x0...x1 {
+                    let dx = Float(x) + 0.5 - a.x
+                    let u = (dx * ac.y - dy * ac.x) / determinant
+                    let v = (dy * ab.x - dx * ab.y) / determinant
+                    guard u >= 0, v >= 0, u + v <= 1 else { continue }
+                    let depth = a.z + ab.z * u + ac.z * v
+                    let pixel = y * size + x
+                    if depth >= depths[pixel] {
+                        rgba[pixel] = color
+                        depths[pixel] = depth
+                    }
+                }
+            }
+        }
+        let bytes = rgba.withUnsafeBytes { Data($0) }
+        guard let provider = CGDataProvider(data: bytes as CFData) else { return nil }
+        let format = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue).union(.byteOrder32Big)
+        return CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size * 4,
+                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format,
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 }
 
@@ -725,7 +1129,12 @@ private final class JourneyPhotoAnnotationView: MKAnnotationView {
         layer.shadowOffset = CGSize(width: 0, height: 2)
         layer.shadowPath = UIBezierPath(ovalIn: photo.frame).cgPath
     }
-    func configure(_ point: JourneyMapPoint, selected: Bool, image: UIImage?) {
+    func setLabelVisibility(selected: Bool, detailVisible: Bool) {
+        // The sheet already names the place. Keep its highlighted and accessible
+        // pin without a duplicate callout in the narrow space above the sheet.
+        placeLabel.isHidden = !selected || detailVisible
+    }
+    func configure(_ point: JourneyMapPoint, selected: Bool, image: UIImage?, detailVisible: Bool) {
         photo.isHidden = false
         boundURL = point.imageUrl?.absoluteString
         isStop = point.kind == "stop"
@@ -742,7 +1151,7 @@ private final class JourneyPhotoAnnotationView: MKAnnotationView {
         number.isHidden = point.kind != "stop"
         arrangeNumber(hasPhoto: image != nil)
         placeLabel.text = point.name.isEmpty ? point.categoryLabel : "\(point.name) · \(point.categoryLabel)"
-        placeLabel.isHidden = !selected
+        setLabelVisibility(selected: selected, detailVisible: detailVisible)
         layer.shadowPath = UIBezierPath(roundedRect: photo.frame, cornerRadius: photo.layer.cornerRadius).cgPath
     }
     func configureTour(_ point: JourneyMapPoint, next: Bool, completed: Bool) {
@@ -791,30 +1200,50 @@ private final class JourneyPhotoAnnotationView: MKAnnotationView {
 /// The mask is applied to the entire native subtree, not only the map background.
 private final class JourneyMapSurface: UIView {
     private var holes: [UIBezierPath] = []
-    func setOcclusions(_ paths: [UIBezierPath]) {
+    private var previousOcclusions: [JourneyMapOcclusion] = []
+    private var previousOrigin: CGPoint = .zero
+    private var previousScale: CGFloat = 0
+    private var previousSize: CGSize = .zero
+    var controlBounds: [CGRect] { holes.map { $0.bounds } }
+    func setOcclusions(_ specifications: [JourneyMapOcclusion], origin: CGPoint, scale: CGFloat, viewportSize: CGSize) {
+        // The wrapper clips its contents to the sheet edge. A viewport-sized
+        // mask can be reused as that edge moves, including overlapping controls.
+        guard previousOcclusions != specifications || previousOrigin != origin ||
+            previousScale != scale || previousSize != viewportSize else { return }
+        previousOcclusions = specifications
+        previousOrigin = origin
+        previousScale = scale
+        previousSize = viewportSize
+        let paths = specifications.map { hole in
+            let rect = CGRect(x: CGFloat(hole.x) * scale - origin.x, y: CGFloat(hole.y) * scale - origin.y,
+                              width: CGFloat(hole.width) * scale, height: CGFloat(hole.height) * scale)
+            return UIBezierPath(roundedRect: rect, cornerRadius: CGFloat(hole.radius) * scale)
+        }
         holes = paths
+        guard !paths.isEmpty else { layer.mask = nil; return }
+        let viewport = CGRect(origin: .zero, size: viewportSize)
         let overlap = paths.indices.contains { index in
             paths.indices.contains { other in other > index && paths[index].bounds.intersects(paths[other].bounds) }
         }
         if overlap && !bounds.isEmpty {
             // An even-odd path alone would re-paint intersections of two holes.
             // Clear their union when floating controls overlap during animation.
-            let image = UIGraphicsImageRenderer(size: bounds.size).image { context in
+            let image = UIGraphicsImageRenderer(size: viewport.size).image { context in
                 UIColor.white.setFill()
-                context.fill(bounds)
+                context.fill(viewport)
                 context.cgContext.setBlendMode(.clear)
                 paths.forEach { $0.fill() }
             }
             let mask = CALayer()
-            mask.frame = bounds
+            mask.frame = viewport
             mask.contents = image.cgImage
             layer.mask = mask
             return
         }
-        let path = UIBezierPath(rect: bounds)
+        let path = UIBezierPath(rect: viewport)
         paths.forEach { path.append($0) }
         let mask = CAShapeLayer()
-        mask.frame = bounds
+        mask.frame = viewport
         mask.path = path.cgPath
         mask.fillRule = .evenOdd
         layer.mask = mask
@@ -878,7 +1307,7 @@ private struct JourneyMapFrame {
         self.x = x; self.y = y; self.width = width; self.height = height; viewportWidth = viewport
     }
 }
-private struct JourneyMapOcclusion {
+private struct JourneyMapOcclusion: Equatable {
     let x: Double, y: Double, width: Double, height: Double, radius: Double
     init?(_ object: [String: Any]) {
         guard let x = mapNumber(object["x"]), let y = mapNumber(object["y"]), let width = mapNumber(object["width"]),
@@ -965,29 +1394,46 @@ private struct JourneyTour {
     }
 }
 
-private struct JourneyMapState {
-    let sessionId: String, ownerId: String, revision: Int, generation: Int
-    let frame: JourneyMapFrame, center: CLLocationCoordinate2D
-    let stops: [JourneyMapPoint], discovered: [JourneyMapPoint], routes: [JourneyMapRoute]
-    let activeDay: Int?, selectedPlaceId: String?, dark: Bool, labels: [String: String], searchEnabled: Bool, showSearchArea: Bool
-    let occlusions: [JourneyMapOcclusion], insets: JourneyMapInsets
-    let tour: JourneyTour?, progress: CGFloat
+private struct JourneyMapLayout {
+    let frame: JourneyMapFrame, occlusions: [JourneyMapOcclusion], insets: JourneyMapInsets
+    let dragging: Bool, detailVisible: Bool
     init?(_ object: [String: Any]) {
-        guard let session = mapText(object["sessionId"], limit: 200), let owner = mapText(object["ownerId"], limit: 200),
-              let revision = mapInteger(object["revision"], minimum: 0, maximum: 9007199254740991),
-              let generation = mapInteger(object["generation"], minimum: 0, maximum: 9007199254740991),
-              let frame = JourneyMapFrame(object["frame"] as? [String: Any]), let center = mapCoordinate(object["center"] as? [String: Any]),
-              let stopRows = object["stops"] as? [[String: Any]], stopRows.count <= 120,
-              let discoveredRows = object["discoveredPlaces"] as? [[String: Any]], discoveredRows.count <= 750,
-              let routeRows = object["routes"] as? [[String: Any]], routeRows.count <= 120,
-              let theme = object["theme"] as? String, ["light", "dark"].contains(theme),
-              let labelRows = object["labels"] as? [String: Any] else { return nil }
+        guard let frame = JourneyMapFrame(object["frame"] as? [String: Any]) else { return nil }
         let holeRows = object["occlusions"] == nil ? [] : object["occlusions"] as? [[String: Any]]
         guard let holeRows = holeRows, holeRows.count <= 12 else { return nil }
         let holes = holeRows.compactMap { JourneyMapOcclusion($0) }
         guard holes.count == holeRows.count else { return nil }
         let insetRows = object["contentInsets"] == nil ? ["top": 0, "left": 0, "bottom": 0, "right": 0] : object["contentInsets"] as? [String: Any]
         guard let insetRows = insetRows, let insets = JourneyMapInsets(insetRows) else { return nil }
+        self.frame = frame
+        self.occlusions = holes
+        self.insets = insets
+        dragging = object["dragging"] as? Bool ?? false
+        detailVisible = object["detailVisible"] as? Bool ?? false
+    }
+}
+
+private struct JourneyMapState {
+    let sessionId: String, ownerId: String, generation: Int
+    var revision: Int, layout: JourneyMapLayout
+    var frame: JourneyMapFrame { layout.frame }
+    var insets: JourneyMapInsets { layout.insets }
+    let center: CLLocationCoordinate2D
+    let stops: [JourneyMapPoint], discovered: [JourneyMapPoint], routes: [JourneyMapRoute]
+    let activeDay: Int?, dark: Bool, labels: [String: String], searchEnabled: Bool, showSearchArea: Bool
+    var selectedPlaceId: String?
+    let tour: JourneyTour?, progress: CGFloat
+    let landmarks: [JourneyLandmark]?
+    init?(_ object: [String: Any]) {
+        guard let session = mapText(object["sessionId"], limit: 200), let owner = mapText(object["ownerId"], limit: 200),
+              let revision = mapInteger(object["revision"], minimum: 0, maximum: 9007199254740991),
+              let generation = mapInteger(object["generation"], minimum: 0, maximum: 9007199254740991),
+              let layout = JourneyMapLayout(object), let center = mapCoordinate(object["center"] as? [String: Any]),
+              let stopRows = object["stops"] as? [[String: Any]], stopRows.count <= 120,
+              let discoveredRows = object["discoveredPlaces"] as? [[String: Any]], discoveredRows.count <= 750,
+              let routeRows = object["routes"] as? [[String: Any]], routeRows.count <= 120,
+              let theme = object["theme"] as? String, ["light", "dark"].contains(theme),
+              let labelRows = object["labels"] as? [String: Any] else { return nil }
         let stops = stopRows.compactMap { JourneyMapPoint($0, kind: "stop") }
         let discovered = discoveredRows.compactMap { JourneyMapPoint($0, kind: "discovered") }
         let routes = routeRows.compactMap { JourneyMapRoute($0) }
@@ -1015,10 +1461,11 @@ private struct JourneyMapState {
             tour = parsed
             progress = parsed.mode == "preview" ? CGFloat(fraction) : 1
         } else { tour = nil; progress = 1 }
-        sessionId = session; ownerId = owner; self.revision = revision; self.generation = generation; self.frame = frame; self.center = center
+        landmarks = tour == nil ? nil : JourneyLandmark.read(object)
+        sessionId = session; ownerId = owner; self.revision = revision; self.generation = generation; self.layout = layout; self.center = center
         self.stops = stops; self.discovered = discovered; self.routes = routes; activeDay = day; selectedPlaceId = selected
         dark = theme == "dark"; self.labels = labels; searchEnabled = object["searchEnabled"] as? Bool ?? true
-        showSearchArea = tour == nil && (object["showSearchArea"] as? Bool ?? true); occlusions = holes; self.insets = insets
+        showSearchArea = tour == nil && (object["showSearchArea"] as? Bool ?? true)
     }
     var visiblePoints: [JourneyMapPoint] {
         let stopIds = Set(stops.map { $0.id })
