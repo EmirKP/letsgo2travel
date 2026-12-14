@@ -13,7 +13,7 @@ const departureAt = '2026-10-10T10:00:00.000Z';
 const arrivalAt = '2026-10-10T13:00:00.000Z';
 const trip = { id: 'trip', userId: 'user', title: 'London', originIata: 'IST', destinationIata: 'LHR', departureAtMs: Date.parse(departureAt), language: 'en' };
 
-function mobileFixture() {
+function mobileFixture(reminders={}) {
   const starts = [], ends = [];
   const source = ts.transpileModule(readFileSync('mobile/src/lib/liveActivity.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const testModule = { exports: {} };
@@ -21,7 +21,7 @@ function mobileFixture() {
     isNativePlatform: () => true, isIOSNative: () => true,
     plugin: (name) => name === 'FlightLiveActivity'
       ? { isAvailable: async () => ({ available: true }), startFlightActivity: async value => { starts.push(value); }, endFlightActivity: async value => { ends.push(value); } }
-      : { checkPermissions: async () => ({ display: 'denied' }) },
+      : { checkPermissions: async () => ({ display: 'denied' }), ...reminders },
   };
   vm.runInNewContext(`(function(require,module,exports){${source}\n})`, { Date })((id) => id === './locale' ? require('../mobile/src/lib/locale.ts') : bridge, testModule, testModule.exports);
   return { ...testModule.exports, starts, ends };
@@ -179,4 +179,20 @@ test('Native source preserves legacy decoding, fractional dates, safe countdowns
   assert.ok(bridge.includes('["tr", "en", "sq", "ro"].contains(call.getString("language") ?? "")'));
   for (const label of ['Nisja sipas orarit', 'Mbërritja sipas orarit', 'Statusi duhet përditësuar', 'Hap udhëtimin për ta rifreskuar', 'Fluturimi yt']) assert.ok(widget.includes(label), label);
   assert.ok(!widget.includes('"Flying"') && !widget.includes('"Arrived"') && !widget.includes('checkmark.circle.fill'));
+});
+
+test('Home closure ends only the selected Live Activity and owned trip notifications',async()=>{
+  const cancelled=[];
+  const app=mobileFixture({
+    getPending:async()=>({notifications:[
+      {id:411001,extra:{tripId:'completed'}},{id:411002,extra:{tripId:'other'}},
+      {id:411003},{id:199,extra:{tripId:'completed'}},
+    ]}),
+    cancel:async({notifications})=>cancelled.push(...notifications.map(n=>n.id)),
+  });
+  await app.finishFlightReminders('');
+  assert.equal(app.ends.length,0);
+  await app.finishFlightReminders('completed');
+  assert.deepEqual(cancelled,[411001]);
+  assert.deepEqual(app.ends.map(e=>e.tripId),['completed']);
 });

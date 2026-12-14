@@ -10,6 +10,7 @@ import type { CockpitTrip } from "../lib/supabaseData";
 import { createRouteCockpitIntent } from "../lib/routeCockpitIntent";
 import { mapJourneyToSavedRoute, validateMapJourney, type MapJourney } from "../lib/mapJourney";
 import { activeTripContextFromTrip, readActiveTripContext, writeActiveTripContext } from "../lib/activeTripContext";
+import { cacheTripDetails } from "../lib/offlineTrips";
 import type { JourneyGuideRequest } from "../lib/journeyGuideIntent";
 import { Sheet } from "./Sheet";
 import { LazyOverlay } from "./LazyOverlay";
@@ -54,7 +55,7 @@ export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTri
     if (!tripId) { setLoading(false); return () => { generation.current++; }; }
     setLoading(true);
     void readCockpitJourney(ownerId, tripId, accessToken, controller.signal).then(row => {
-      if (version === generation.current) { setDetails(row); setReady(true); }
+      if (version === generation.current) { cacheTripDetails(ownerId,tripId,row); setDetails(row); setReady(true); }
     }).catch(() => {
       if (version === generation.current) setError(copy("Seyahat programı yüklenemedi. Yeniden dene.", "The itinerary could not be loaded. Retry.", "Programi nuk u ngarkua. Provo sërish."));
     }).finally(() => { if (version === generation.current) setLoading(false); });
@@ -86,6 +87,7 @@ export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTri
     try {
       const saved = await saveCockpitJourney(ownerId, selectedTrip.id, accessToken, snapshot, details);
       if (version !== generation.current) return;
+      cacheTripDetails(ownerId,selectedTrip.id,saved);
       setDetails(saved); onHandled();
     } catch (cause) {
       if (version !== generation.current) return;
@@ -123,6 +125,7 @@ export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTri
     try {
       const saved = await saveCockpitJourney(ownerId, tripId, accessToken, intent, editor.base);
       if (!current()) return;
+      cacheTripDetails(ownerId,tripId,saved);
       // Fence a read started before this write (including token-refresh reads).
       generation.current++; setDetails(saved); setReady(true); setLoading(false); setError("");
       setMapCopy(previous => previous === editor ? { ...previous, base: saved } : previous);

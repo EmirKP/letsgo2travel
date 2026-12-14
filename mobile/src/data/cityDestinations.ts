@@ -104,6 +104,13 @@ const DESTINATIONS: Destination[] = [
 ];
 
 /** Each caller receives independent map/highlight data and the existing route. */
+/** A saved itinerary can use any supported language, even after a locale change. */
+export function cityNameIndex() {
+  return DESTINATIONS.map(({ name, countryCode, center }) => ({
+    names: Object.values(name), countryCode, center: { ...center },
+  }));
+}
+
 export function cityDestinations(locale: AppLocale): CityDestination[] {
   const startingRoutes = homeSearchDestinations(locale);
   return DESTINATIONS.map(destination => ({

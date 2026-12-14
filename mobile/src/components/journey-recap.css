@@ -18,6 +18,9 @@
 .jr-recap small {text-align:center;font-size:12px;line-height:1.35;color:var(--mj-muted)}
 .jr-recap video {margin:auto;display:block;aspect-ratio:9/16;max-height:30dvh;max-width:90%;border-radius:15px;background:var(--jt-navy)}
 .jr-recap .jr-canvas {position:absolute;pointer-events:none;opacity:0;width:1px;height:1px}
+@media (prefers-reduced-motion:no-preference) {
+  .jr-recap:has(.jr-rendering) .jr-canvas {position:static;display:block;margin-inline:auto;opacity:1;width:auto;max-width:95%;height:26dvh;aspect-ratio:9/16;border-radius:14px}
+}
 .jr-rendering {flex-wrap:wrap;font-size:13px;font-weight:660}
 .jr-rendering progress {flex:1;min-width:40px;height:10px;accent-color:var(--jt-blue)}
 @media(max-width:360px){.jr-ticket{padding:10px;gap:8px}.jr-ticket .l2t-stamp strong{font-size:13px}}

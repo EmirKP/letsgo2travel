@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n';
-import { drawStory, shareStory } from '../lib/travelStory';
+import { drawStory, shareStory, type StoryTheme } from '../lib/travelStory';
 import type { StorySource } from '../lib/travelMemories';
 import { Sheet } from './Sheet';
 import { Icon } from './Icon';
@@ -27,16 +27,22 @@ function Preview({source}:Props){
   const [busy,setBusy]=useState(false);
   const [failed,setFailed]=useState(false);
   const [url,setUrl]=useState('');
+  const [theme,setTheme]=useState<StoryTheme>('sky');
+  const themes:[StoryTheme,string][]=[
+    ['sky',t('Gökyüzü','Sky','Qiell','Cer')],
+    ['dusk',t('Gün batımı','Sunset','Perëndim','Apus')],
+    ['night',t('Gece','Night','Natë','Noapte')],
+  ];
   const canvas=useRef<HTMLCanvasElement>(null);
   useEffect(()=>{
     if(!canvas.current)return;
     try{
-      drawStory(canvas.current,source,locale);
+      drawStory(canvas.current,source,locale,theme);
       const result=canvas.current.toDataURL('image/png');
       if(!result.startsWith('data:image/png;base64,'))throw Error('unavailable');
       setUrl(result);
-    }catch{setFailed(true);}
-  },[source,locale]);
+    }catch{setUrl('');setFailed(true);}
+  },[source,locale,theme]);
   async function send(){
     if(busy||!url)return;
     setBusy(true);setFailed(false);
@@ -48,6 +54,10 @@ function Preview({source}:Props){
     t('Haritada ziyaret ettiğin ülkeler görünür.','Your visited countries are visible on the map.','Në hartë duken vendet që ke vizituar.','Pe hartă apar țările vizitate.');
   return <div className="mt-story">
     <canvas ref={canvas} aria-hidden="true" hidden={!url}/>
+    <div className="mt-themes" role="group" aria-label={t('Hikâye teması','Story theme','Tema e historisë','Tema poveștii')}>
+      {themes.map(([key,label])=><button type="button" key={key} data-tone={key} disabled={busy} aria-pressed={key===theme}
+        onClick={()=>{if(theme!==key){setUrl('');setFailed(false);setTheme(key);}}}>{label}</button>)}
+    </div>
     <p>Instagram · 1080 × 1920 · PNG<br/>{caption}</p>
     {!!url&&<button type="button" className="primary-wide" disabled={busy} onClick={()=>void send()}>
       <Icon name="share" size={18}/>{t('Paylaş veya kaydet','Share or save','Ndaj ose ruaj','Distribuie sau salvează')}

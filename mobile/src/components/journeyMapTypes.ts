@@ -44,6 +44,9 @@ export interface JourneyMapTour {
   mode: 'preview' | 'ready' | 'active';
   tilt: boolean;
   cinematic?: boolean;
+  /** True once an accurate walk crosses into the current target's near zone. */
+  approaching?: boolean;
+  conserve?: boolean;
   progress: number;
   completedIds: string[];
   nextId?: string;

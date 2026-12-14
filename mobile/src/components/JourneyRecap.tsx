@@ -121,7 +121,7 @@ function RecapBody({journey,day,ownerId,tripId,accessToken,meters,walkedMeters,c
           <small>{t('Bu cihazda film oluşturulamıyor.','Video creation unavailable on this device.','Krijimi i videos nuk mbështetet.','Acest dispozitiv nu poate crea un film.')}</small>}
         <button type="button" className="jr-secondary" disabled={sharing} onClick={()=>void send(false)}><Icon name="share" size={16}/>{t('Özeti paylaş','Share recap','Ndaj përmbledhjen','Distribuie rezumatul')}</button>
       </>}
-      <small>{t('Paylaşımda durak adları görünür. Konumun ve masrafların gizli kalır.','Shared items show stop names. Live location and costs stay private.','Duken emrat e ndalesave. Vendndodhja dhe shpenzimet mbeten private.','Se văd numele opririlor. Locația ta și costurile rămân private.')}</small>
+      <small>{t('Paylaşımda şehir ve durak adları görünür. Konumun ve masrafların gizli kalır.','Shared items show city and stop names. Live location and costs stay private.','Duken emri i qytetit dhe emrat e ndalesave. Vendndodhja dhe shpenzimet mbeten private.','Se văd orașul și numele opririlor. Locația ta și costurile rămân private.')}</small>
     </>}
     {error&&<p role="alert">{error}</p>}
   </section>;

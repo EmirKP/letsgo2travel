@@ -1,10 +1,134 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import ts from 'typescript';
 const require=createRequire(import.meta.url);
 require('ts-node').register({transpileOnly:true,moduleTypes:{'**':'cjs'},compilerOptions:{module:'CommonJS',moduleResolution:'node'}});
 const {awayFromPath,movement,routeSignal}=require('../mobile/src/lib/tourNavigation.ts');
 const {partyCipher,newPartyCode,partyExpiry,partyName}=require('../mobile/src/lib/journeyParty.ts');
+
+
+// Exercise the real hooks with a deterministic foreground clock. No device
+// permission, provider, live position or storage service is touched.
+function walkingHarness(platform='ios',low=false) {
+  const emitted={},slots=[],queue=[],timers=new Map(),frames=new Map(),intervals=new Map();
+  let i=0,id=0,now=200000,watch,policy;
+  const battery=Object.assign(new EventTarget(),{level:low ? .16 : .64,charging:false});
+  const react={
+    useRef(value){return slots[i++]??={current:value};},
+    useState(value){
+      const slot=slots[i++]??={value:typeof value==='function'?value():value};
+      return [slot.value,update=>{slot.value=typeof update==='function'?update(slot.value):update;}];
+    },
+    useEffect(run,deps){
+      const slot=slots[i++]??={};
+      if(!slot.deps||deps.some((dep,j)=>!Object.is(dep,slot.deps[j]))){
+        queue.push(()=>{slot.release?.();slot.release=run();slot.deps=deps;});
+      }
+    },
+  };
+  const window={
+    setTimeout(fn){timers.set(++id,fn);return id;},clearTimeout(key){timers.delete(key);},
+    setInterval(fn){intervals.set(++id,fn);return id;},clearInterval(key){intervals.delete(key);},
+  };
+  const context={
+    window,document:Object.assign(new EventTarget(),{visibilityState:'visible'}),
+    Date:{now:()=>now},performance:{now:()=>now},
+    requestAnimationFrame(fn){frames.set(++id,fn);return id;},cancelAnimationFrame(key){frames.delete(key);},
+    navigator:{getBattery:async()=>battery,geolocation:{
+      watchPosition(update,fail,options){watch={update,fail};policy=options;return ++id;},clearWatch(){watch=undefined;},
+    }},
+  };
+  const modules={
+    react,'./tourNavigation':{movement},'../../../lib/travel-assistant/places':require('../lib/travel-assistant/places.ts'),
+    './capacitor':{isNativePlatform:()=>true,isIOSNative:()=>platform==='ios',plugin:()=>({mapPower:async()=>({conserve:low})})},
+  };
+  const code=ts.transpileModule(readFileSync('mobile/src/lib/journeyTour.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  runInNewContext('(function(require,exports){'+code+'})',context)(key=>modules[key],emitted);
+  const render=(fn,...args)=>{i=0;const output=fn(...args);while(queue.length)queue.shift()();return output;};
+  const stop={id:'gate',latitude:0,longitude:0};
+  return {
+    location:(conserve=false,visible=true,target=stop)=>render(emitted.useTourLocation,true,visible,'day-1','run',conserve,target),
+    play:(paused=false)=>render(emitted.useTourPlayback,true,true,paused,false),
+    get watch(){return watch;},get policy(){return policy;},battery,intervals,frames,timers,
+    push:(meters,after=1000,accuracy=6,heading=0)=>{
+      now+=after;
+      watch.update({coords:{latitude:meters/111195,longitude:0,accuracy,heading,speed:1},timestamp:now});
+    },
+    frame:ms=>{now+=ms;const callbacks=[...frames.values()];frames.clear();callbacks.forEach(fn=>fn(now));},
+    dispose:()=>slots.forEach(slot=>slot?.release?.()),
+  };
+}
+
+test('Foreground GPS coalesces jitter but preserves turns, accuracy changes, approach and real expiry',()=>{
+  const h=walkingHarness();
+  try{
+    assert.equal(h.location().enabled,false);
+    assert.equal(h.watch,undefined);
+    h.location().toggle();h.location();
+    assert.equal(h.policy.enableHighAccuracy,true);
+    h.push(146);
+    const first=h.location();
+    assert.ok(first.location);assert.equal(first.approaching,false);
+    for(let i=0;i<5;i++){h.push(146+i*.18,900);assert.equal(h.location().location,first.location);}
+    h.push(146,500,6,90);assert.equal(h.location().heading,90);
+    h.push(146,500,37);assert.equal(h.location().accuracy,37);
+    h.push(146);h.push(116,10000);h.push(88,10000);assert.equal(h.location().approaching,false);
+    h.push(82,3000);assert.equal(h.location().approaching,true);
+    h.push(84);assert.equal(h.location().approaching,true);
+    assert.equal(h.location(false,true,{id:'another',latitude:0,longitude:0}).approaching,false);
+    assert.equal(h.timers.size,1);
+    [...h.timers.values()][0]();assert.equal(h.location().location,undefined);assert.equal(h.location().failed,true);
+    h.push(80);assert.ok(h.location().location);
+    h.location(false,false);assert.equal(h.watch,undefined);assert.equal(h.timers.size,0);
+  }finally{h.dispose();}
+});
+
+test('A cold start beside the stop or an inaccurate jump never starts a camera approach',()=>{
+  const h=walkingHarness();
+  try {
+    h.location().toggle();h.location();h.push(35);
+    assert.equal(h.location().approaching,false);
+    h.push(146,9000,60);h.push(35);
+    assert.equal(h.location().approaching,false);
+    h.push(151);h.push(83);assert.equal(h.location().approaching,false,'a teleport is not a walk');
+    const before=h.location();
+    h.location(true);assert.equal(h.policy.enableHighAccuracy,false);
+    assert.equal(h.location(true).location,before.location);
+    assert.equal(h.location(true).focusKey,before.focusKey);
+    assert.equal(h.timers.size,1);
+    h.push(155);h.push(83,30000);assert.equal(h.location(true).approaching,false);
+  }finally{h.dispose();}
+});
+
+test('Power saving disables playback on iOS and Android, and listeners stop with the screen',async()=>{
+  for(const platform of ['ios','android']){
+    const h=walkingHarness(platform,true);
+    try{
+      h.play();await new Promise(resolve=>setImmediate(resolve));
+      const state=h.play();assert.equal(state.conserve,true);assert.equal(state.running,false);
+      assert.equal(h.frames.size,0);
+      if(platform==='android'){
+        h.battery.charging=true;h.battery.dispatchEvent(new Event('chargingchange'));assert.equal(h.play().conserve,false);
+      }else assert.equal(h.intervals.size,1);
+      h.play(true);assert.equal(h.intervals.size,0);
+    }finally{h.dispose();}
+  }
+});
+
+test('Preview updates at display-paced intervals and never accumulates time while paused',async()=>{
+  const h=walkingHarness('ios');
+  try{
+    h.play().setMapReady(true);h.play();
+    h.frame(16);assert.equal(h.play().progress,0);
+    h.frame(17);assert.equal(h.play().progress,33/10000);
+    h.play().pause();h.play();assert.equal(h.frames.size,0);
+    h.frame(7000);assert.equal(h.play().progress,33/10000);
+    h.play().pause();h.play();h.frame(34);assert.equal(h.play().progress,67/10000);
+  }finally{h.dispose();}
+});
 
 test('Only plausible walks count. Jitter, large gaps, bad accuracy and jumps never accumulate',()=>{
   const fix={latitude:0,longitude:0,accuracy:6,at:1000};

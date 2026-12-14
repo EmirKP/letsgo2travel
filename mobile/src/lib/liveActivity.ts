@@ -129,6 +129,7 @@ export function plannedReminders(trips: FlightReminderTrip[], now: Date = new Da
 }
 
 type LocalNotificationsSurface = {
+  getPending?: () => Promise<{notifications: Array<{id:number;extra?:{tripId?:string}}> }>;
   checkPermissions?: () => Promise<{ display?: string }>;
   cancel?: (options: { notifications: Array<{ id: number }> }) => Promise<void>;
   schedule?: (options: { notifications: Array<Record<string, unknown>> }) => Promise<void>;
@@ -157,6 +158,22 @@ const reminderNotificationIds = Array.from(
 
 function isCurrentReminderSync(generation: number) {
   return generation === reminderSyncGeneration;
+}
+
+// Home does not load provider details. Never replace the full notification schedule with that partial list.
+export function finishFlightReminders(tripId:string):Promise<void>{
+  const generation=reminderSyncGeneration;
+  const task=reminderSyncQueue.catch(()=>undefined).then(async()=>{
+    if(!tripId||!isNativePlatform()||!isCurrentReminderSync(generation))return;
+    try{if(isIOSNative())await liveActivityPlugin()?.endFlightActivity?.({tripId});}catch{/* optional widget */}
+    const notifications=localNotifications();
+    const pending=await notifications?.getPending?.();
+    if(!pending||!isCurrentReminderSync(generation))return;
+    const matching=reminderNotificationIds.filter(({id})=>pending.notifications.some(n=>n.id===id&&n.extra?.tripId===tripId));
+    if(matching.length)await notifications?.cancel?.({notifications:matching});
+  }).catch(()=>undefined);
+  reminderSyncQueue=task;
+  return task;
 }
 
 async function cancelLocalFlightReminders(): Promise<void> {

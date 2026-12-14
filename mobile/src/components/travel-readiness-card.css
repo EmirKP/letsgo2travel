@@ -5,4 +5,5 @@
 .travel-readiness-rows strong { font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 .travel-readiness-rows span { color: var(--theme-muted, #62738a); font-size: 12px; line-height: 1.4; text-align: right; overflow-wrap: anywhere; }
 .travel-readiness-rows svg { flex: none; color: var(--theme-link, #0066ff); }
+.travel-readiness .travel-pack-open { margin-top:11px; }
 .travel-readiness-rows > button:focus-visible { outline: 3px solid var(--theme-link, #0066ff); outline-offset: 3px; border-radius: 8px; }

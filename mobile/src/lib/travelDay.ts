@@ -22,6 +22,10 @@ export function tripClock(now:number,zone?:string){
   return {date:[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-'),time:pad(d.getHours())+':'+pad(d.getMinutes())};
 }
 
+export function visitInTrip(entry:JourneyProgress,startDate?:string,zone?:string){
+  return !startDate||!entry.endedAt||tripClock(Date.parse(entry.endedAt),zone).date>=startDate;
+}
+
 function catalogForTrip(cities:DayCity[],trip:CockpitTrip){
   const name=normalizeSearchText(trip.destinationCity||'');
   const inCountry=cities.filter(c=>[c.countryCode,c.alpha3].includes(trip.destinationCode));
@@ -70,8 +74,8 @@ export function returnLeg(trip:CockpitTrip,rows:CockpitTrip[],now:number){
 }
 
 export type LocalDayData={routes:MapJourney[];entries:JourneyProgress[];unreadable?:boolean};
-type DayInput=LocalDayData & {now:number;owner?:string|null;cities:DayCity[];trip?:CockpitTrip;details?:CockpitJourneyDetails|null};
-export function travelDay({now,owner,cities,trip,details,routes,entries,unreadable}:DayInput){
+type DayInput=LocalDayData & {now:number;owner?:string|null;cities:DayCity[];trip?:CockpitTrip;details?:CockpitJourneyDetails|null;readWalk?:typeof minutesFromPrevious};
+export function travelDay({now,owner,cities,trip,details,routes,entries,unreadable,readWalk=minutesFromPrevious}:DayInput){
   const mine=entries.filter(e=>e.ownerId===(owner||'guest')&&e.startedAt&&Date.parse(e.startedAt)<=now)
     .sort((a,b)=>Number(journeyProgressIsActive(b,now))-Number(journeyProgressIsActive(a,now))||b.updatedAt.localeCompare(a.updatedAt));
   const base=trip?.userId===owner&&owner?trip:undefined;
@@ -84,6 +88,15 @@ export function travelDay({now,owner,cities,trip,details,routes,entries,unreadab
   const projection=(plan:MapJourney,entry?:JourneyProgress,attachedTo?:CockpitTrip)=>{
     const city=catalogForRoute(cities,plan);
     const zone=(attachedTo&&tripZone)||airportTimeZone(city?.code||'');
+    // A saved route can be used again on a later date. Keep the earlier
+    // visit in history without applying its checkmarks to a new trip.
+    const belongs=(e:JourneyProgress)=>e.journeyId===plan.id&&visitInTrip(e,attachedTo?.startDate,zone);
+    if(entry&&!belongs(entry))return;
+    const finished=mine.find(e=>e.day===plan.dayCount&&e.tripFinishedAt&&belongs(e));
+    if(finished){
+      const final=journeyDayStops(plan,plan.dayCount);
+      if(final.length===finished.stopIds.length&&final.every(stop=>finished.completedStopIds.includes(stop.id)))return;
+    }
     const local=tripClock(now,zone);
     // The linked trip can be rescheduled without rewriting its route snapshot.
     const start=attachedTo?.startDate??plan.startDate;
@@ -92,7 +105,7 @@ export function travelDay({now,owner,cities,trip,details,routes,entries,unreadab
     if(index<1||index>plan.dayCount)return;
     const stops=journeyDayStops(plan,index);
     if(!stops.length)return;
-    const prior=entry||mine.find(x=>x.journeyId===plan.id&&x.day===index);
+    const prior=entry||mine.find(x=>x.day===index&&belongs(x));
     const progress=prior&&reconcileJourneyProgress(prior,stops.map(s=>s.id),now);
     const complete=progress?.completedStopIds.length??0;
     const active=!!progress&&journeyProgressIsActive(progress,now);
@@ -100,9 +113,10 @@ export function travelDay({now,owner,cities,trip,details,routes,entries,unreadab
     const next=unreadable?undefined:progress?stops.find(s=>s.id===nextJourneyStopId(progress)):stops[0];
     const previous=next&&stops[next.order-1];
     const walk=next&&previous&&progress?.completedStopIds.includes(previous.id)
-      ? minutesFromPrevious(owner,plan.id,previous,next,now):undefined;
+      ? readWalk(owner,plan.id,previous,next,now):undefined;
     const end=attachedTo?.endDate||(start&&planned===index?atDay(start,plan.dayCount-1):undefined);
-    return {plan,city:city||(attachedTo?tripPhoto:undefined),name:plan.city,zone,local,trip:attachedTo,
+    const finalStart=done&&index===plan.dayCount&&!unreadable?progress?.startedAt:undefined;
+    return {plan,city:city||(attachedTo?tripPhoto:undefined),name:plan.city,zone,local,trip:attachedTo,finalStart,
       day:index,total:plan.dayCount,stops,complete,active,done,next,end,walk,
       started:!!progress?.startedAt,unreadable:!!unreadable,
       intent:{journeyId:plan.id,day:index,...(attachedTo?{tripId:attachedTo.id}:{})}};
@@ -128,7 +142,7 @@ export function travelDay({now,owner,cities,trip,details,routes,entries,unreadab
   if(validTrip){
     const result=attached&&projection(attached,undefined,validTrip);
     if(result)return result;
-    return {plan:undefined,trip:validTrip,city:tripPhoto,name:validTrip.destinationCity||validTrip.destinationCountry,
+    return {plan:undefined,trip:validTrip,finalStart:undefined,city:tripPhoto,name:validTrip.destinationCity||validTrip.destinationCountry,
       zone:tripZone,local:tripClock(now,tripZone),day:daysBetween(validTrip.startDate,tripDate)+1,
       total:daysBetween(validTrip.startDate,validTrip.endDate)+1,stops:[],complete:0,active:false,done:false,next:undefined,
       started:false,unreadable:false,intent:undefined,end:validTrip.endDate,walk:undefined};
@@ -161,4 +175,75 @@ export function readAmount(input:string){
   const digits=input.trim().replace(',','.');
   if(!/^\d{1,9}(?:\.\d{1,2})?$/.test(digits))return;
   return Math.round(Number(digits)*100);
+}
+
+/** Manual trip times only. Provider-only details stay on the flight screen. */
+function manualFlight(trip:CockpitTrip|undefined){
+  if(!trip||trip.flightLookupManaged||!trip.departureAt||!trip.originIata||!trip.destinationIata
+    ||trip.originIata===trip.destinationIata||!['upcoming','active'].includes(trip.status))return;
+  const at=Date.parse(trip.departureAt),zone=airportTimeZone(trip.originIata);
+  if(!zone||!Number.isFinite(at))return;
+  const takeoff=tripClock(at,zone);
+  if(takeoff.date!==trip.startDate)return;
+  return {at,zone,local:takeoff,origin:trip.originIata,destination:trip.destinationIata};
+}
+
+export function departureInfo(trip:CockpitTrip|undefined,now:number){
+  const flight=manualFlight(trip);
+  if(!flight||flight.at<=now)return;
+  return {...flight,minutes:Math.ceil((flight.at-now)/60000)};
+}
+
+export function leaveForAirport(flight:NonNullable<ReturnType<typeof departureInfo>>,ride:number,buffer:number,now:number){
+  if(!Number.isInteger(ride)||!Number.isInteger(buffer)||ride<0||buffer<0||ride>720||buffer>720||ride+buffer<1)return;
+  const at=flight.at-(ride+buffer)*60000;
+  return {...tripClock(at,flight.zone),minutes:Math.ceil((at-now)/60000),at};
+}
+
+type Preview=TravelDayData & {until:number};
+export function imminentTrip(rows:CockpitTrip[],owner:string|null|undefined,cities:DayCity[],routes:MapJourney[],entries:JourneyProgress[],now:number){
+  const all:Preview[]=[];
+  const base={finalStart:undefined,complete:0,started:false,active:false,done:false,unreadable:false,walk:undefined};
+  const near=(start:string)=>{const delta=daysBetween(tripClock(now).date,start);return delta>=-1&&delta<=8;};
+  for(const trip of rows){
+    if(!owner||trip.userId!==owner||!['upcoming','active'].includes(trip.status)||!near(trip.startDate)
+      ||trip.endDate<trip.startDate||!(trip.destinationCity||trip.destinationCountry))continue;
+    const city=catalogForTrip(cities,trip);
+    // Never rewind an expired departure to "tomorrow" if the destination
+    // is still on the previous calendar day. The trip card stays accessible.
+    const flight=manualFlight(trip);
+    if(flight&&flight.at<=now)continue;
+    const zone=flight?.zone||airportTimeZone(trip.destinationIata||city?.code||'');
+    const local=tripClock(now,zone);
+    const until=daysBetween(local.date,trip.startDate);
+    if(!(until>=1&&until<=7)&&!(flight&&until===0))continue;
+    all.push({...base,until,plan:undefined,trip,city,local,zone,name:trip.destinationCity||trip.destinationCountry,
+      day:0,total:daysBetween(trip.startDate,trip.endDate)+1,stops:[],next:undefined,intent:undefined,end:trip.endDate});
+  }
+  for(const plan of routes){
+    if(!plan.startDate||!near(plan.startDate)||entries.some(e=>e.journeyId===plan.id&&e.ownerId===(owner||'guest')&&e.tripFinishedAt))continue;
+    const city=catalogForRoute(cities,plan);
+    const zone=airportTimeZone(city?.code||'');
+    const local=tripClock(now,zone);
+    const until=daysBetween(local.date,plan.startDate);
+    if(!(until>=1&&until<=7))continue;
+    const first=plan.stops.reduce((n,s)=>Math.min(n,s.day),plan.dayCount);
+    const stops=journeyDayStops(plan,first);
+    if(!stops.length)continue;
+    all.push({...base,until,trip:undefined,plan,city,local,zone,name:plan.city,day:first,total:plan.dayCount,
+      stops,next:stops[0],intent:{journeyId:plan.id,day:first},end:atDay(plan.startDate,plan.dayCount-1)});
+  }
+  return all.sort((a,b)=>a.until-b.until||Number(!!b.trip)-Number(!!a.trip))[0] as Preview|undefined;
+}
+
+export function tomorrowPreview(view:TravelDayData){
+  if(view.trip&&view.local.date>=view.trip.endDate)return;
+  if(!view.plan||!view.intent||view.day===view.total||view.unreadable||(!view.done&&parseInt(view.local.time,10)<18))return;
+  const start=view.trip?.startDate||view.plan.startDate;
+  if(start&&atDay(start,view.day-1)!==view.local.date)return;
+  const day=view.day+1;
+  const stops=journeyDayStops(view.plan,day);
+  if(!stops.length)return;
+  const visit=stops.reduce((total,s)=>total+s.durationMinutes,0);
+  return {intent:{...view.intent,day},first:stops[0],count:stops.length,visit};
 }

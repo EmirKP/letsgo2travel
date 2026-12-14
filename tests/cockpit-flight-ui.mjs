@@ -164,6 +164,7 @@ test('Malformed and mismatched flight responses never render selectable routes',
 });
 
 function cockpitHarness(initialTrips = [], missingAirportZone = "", initialContexts = [], listService) {
+  const forgotten=[];
   const host = hookHost(), creates = [], updates = [], deletes = [], notices = [], reminders = [], loadArgs = [], timers = [], refreshes = [];
   const contexts=new Map(initialContexts),contextWrites=[],contextClears=[];
   const contextModel=load('mobile/src/lib/activeTripContext.ts',{react:{},'./dates':dates,'../data/countryIso':countryIso});
@@ -176,6 +177,7 @@ function cockpitHarness(initialTrips = [], missingAirportZone = "", initialConte
   const document = { visibilityState: 'visible', addEventListener: on, removeEventListener: off, getElementById: () => null };
   const navigator = { onLine: true };
   const testModule = load('mobile/src/screens/CockpitScreen.tsx', {
+    '../lib/offlineTrips':{cacheTripList:()=>true,forgetOfflineTrip:(owner,id)=>forgotten.push([owner,id])},
     '../lib/activeTripContext':{...contextModel,readActiveTripContext:owner=>contexts.get(owner)||null,writeActiveTripContext:(owner,value)=>{const normalized=contextModel.normalizeActiveTripContext(value);contextWrites.push({owner,value:normalized});if(normalized)contexts.set(owner,normalized);return !!normalized;},clearActiveTripContext:(owner,id)=>{contextClears.push({owner,id});if(!id||contexts.get(owner)?.tripId===id)contexts.delete(owner);}},
     react: host.react, 'react/jsx-runtime': jsxRuntime, '../../../lib/event-time': require('../lib/event-time.ts'),
     '../components/AirportField': { AirportField: 'AirportField' }, '../components/CountryPicker': { CountryPicker: 'CountryPicker' },
@@ -195,7 +197,7 @@ function cockpitHarness(initialTrips = [], missingAirportZone = "", initialConte
       createCockpitTrip: (user, payload, token) => { const wait = deferred(); creates.push({ user, payload, token, ...wait }); return wait.promise; } },
   }, { navigator, setTimeout: (fn, delay) => { timers.push(delay); jobs.set(++timerId, { fn, delay }); return timerId; }, clearTimeout: key => jobs.delete(key), window: { addEventListener: on, removeEventListener: off, setInterval: fn => { interval = fn; return 1; }, clearInterval: () => {}, requestAnimationFrame: fn => fn(), confirm: () => { throw new Error('Native popup unavailable'); } }, document });
   host.start(testModule.CockpitScreen, { user: { id: 'test-user-a' }, accessToken: 'UNIT_TEST_SESSION_A', onOpenAccount: () => {}, onNotice: value => notices.push(value) });
-  return { host, creates, updates, deletes, notices, reminders, loadArgs, timers, refreshes, jobs, contexts,contextWrites,contextClears, runTimer(delay) { const job = [...jobs].find(([, job]) => job.delay === delay); assert.ok(job, `No timer for ${delay}`); jobs.delete(job[0]); job[1].fn(); }, visibility(value) { document.visibilityState = value; fire('visibilitychange'); }, online(value) { navigator.onLine = value; fire(value ? 'online' : 'offline'); }, advance(milliseconds) { now += milliseconds; interval?.(); fire('visibilitychange'); return host.render(); }, async open() { await tick(); button(host.render(), 'Add trip').props.onClick(); return host.render(); } };
+  return { host, forgotten, creates, updates, deletes, notices, reminders, loadArgs, timers, refreshes, jobs, contexts,contextWrites,contextClears, runTimer(delay) { const job = [...jobs].find(([, job]) => job.delay === delay); assert.ok(job, `No timer for ${delay}`); jobs.delete(job[0]); job[1].fn(); }, visibility(value) { document.visibilityState = value; fire('visibilitychange'); }, online(value) { navigator.onLine = value; fire(value ? 'online' : 'offline'); }, advance(milliseconds) { now += milliseconds; interval?.(); fire('visibilitychange'); return host.render(); }, async open() { await tick(); button(host.render(), 'Add trip').props.onClick(); return host.render(); } };
 }
 const lookup = tree => find(tree, 'CockpitFlightLookup');
 
@@ -380,7 +382,9 @@ test('Trip deletion uses explicit in-app confirmation and submits only once with
     open();const confirm = button(sheet(), 'Yes, delete trip'); confirm.props.onClick();confirm.props.onClick();
     assert.equal(h.deletes.length, 1);assert.equal(h.deletes[0].tripId, base.id);assert.equal(h.deletes[0].version, base.updatedAt);
     assert.equal(sheet().props.dismissible, false);assert.equal(button(sheet(), 'Deleting…').props.disabled, true);
+    assert.deepEqual(h.forgotten,[]);
     h.deletes[0].resolve();await tick();
+    assert.deepEqual(h.forgotten,[[base.userId,base.id]]);
     assert.equal(sheet().props.open, false);assert.ok(h.notices.some(value => /The trip was removed\./.test(value)));
     assert.ok(h.reminders.at(-1).some(trip => trip.id === base.id && trip.status === 'cancelled'));
   } finally { h.host.dispose(); }

@@ -1161,6 +1161,49 @@ test('Map opens with a compact dock, its expand button receives taps, and the vi
 });
 
 
+test('Dragging the editor tabs tracks only the primary finger, respects CSS limits and keeps taps separate',()=>{
+  const app=fixture({initialJourney:journey()});
+  try {
+    app.render();
+    const controls=find(app.tree,'div',props=>props.className==='mj-panel-tabs').props;
+    const classes=new Set(),styles=new Map();
+    let captures=0,reads=0;
+    const panel={
+      classList:{add:key=>classes.add(key),remove:key=>classes.delete(key)},
+      style:{setProperty:(key,val)=>styles.set(key,val),removeProperty:key=>styles.delete(key)},
+      getBoundingClientRect(){reads++;return {height:classes.has('is-dragging')?580:100};},
+    };
+    const row={parentElement:panel,classList:{contains:()=>false},setPointerCapture:()=>captures++};
+    const start={button:0,pointerId:1,isPrimary:true,clientY:700,currentTarget:row,target:{closest:()=>null}};
+    controls.onPointerDown({...start,isPrimary:false});
+    assert.equal(captures,0);
+    controls.onPointerDown(start);
+    controls.onPointerMove({...start,clientY:698});
+    assert.equal(classes.size,0);
+    controls.onPointerMove({...start,pointerId:2,clientY:430});
+    assert.equal(classes.size,0);
+    controls.onPointerMove({...start,clientY:630});
+    assert.equal(styles.get('--mj-drag-y'),'410px');
+    controls.onPointerMove({...start,clientY:608});
+    assert.equal(styles.get('--mj-drag-y'),'388px');
+    assert.equal(reads,2);
+    controls.onPointerCancel({...start,type:'pointercancel'});app.render();
+    assert.equal(styles.size,0);assert.equal(classes.size,0);
+    assert.equal(button(app.tree,'Expand or collapse itinerary panel').props['aria-expanded'],false);
+    controls.onPointerDown(start);
+    controls.onPointerMove({...start,clientY:10});
+    assert.equal(styles.get('--mj-drag-y'),'0px');
+    controls.onPointerUp({...start,type:'pointerup',clientY:10});app.render();
+    assert.equal(find(app.tree,'section',props=>props['aria-label']==='Daily itinerary panel').props.style.height,'72.5%');
+    let prevented=0;
+    controls.onClickCapture({detail:1,preventDefault(){prevented++;},stopPropagation(){}});
+    controls.onClickCapture({detail:0});
+    assert.equal(prevented,1);
+    controls.onPointerDown(start);controls.onPointerUp({...start,type:'pointerup'});
+    controls.onClickCapture({detail:1});
+  } finally {app.dispose();}
+});
+
 test('A trip map updates explicitly without writing a library copy, while copying remains an independent action', async () => {
   const writes = [], initial = journey(), app = fixture({ownerId:'trip-owner',initialJourney:initial,updateTrip:async value=>writes.push(value)});
   try {

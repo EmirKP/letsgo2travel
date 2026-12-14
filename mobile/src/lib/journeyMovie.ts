@@ -90,11 +90,21 @@ function paintFilm(canvas:HTMLCanvasElement,data:TravelFilm){
   const plates=new Map([...new Set([cityModel,...chapters])].filter((id):id is string=>!!id).slice(0,4).map(id=>[id,landmarkPlate(id)]));
   const sky=c.createLinearGradient(0,0,0,920);
   sky.addColorStop(0,'#004fd6');sky.addColorStop(.49,'#3db1ff');sky.addColorStop(.77,'#fed7a4');sky.addColorStop(1,'#fb946f');
+  const evening=c.createLinearGradient(0,0,0,930);
+  evening.addColorStop(0,'#081e50');evening.addColorStop(.5,'#50468f');evening.addColorStop(.82,'#ef8179');evening.addColorStop(1,'#ffba70');
+  const plane=new Path2D('M-23 -3L-11 -4 -22 -28 -15 -28 7 -5 24 -4Q34 0 24 4L7 5 -15 28 -22 28 -11 4 -23 3 -30 10 -34 10 -31 0 -34 -10 -30 -10Z');
   const duration=2.9+stops.length*1.48;
   const draw=(t:number)=>{
     const progress=clamp(t/duration);
+    const sunset=ease((progress-.32)/.64);
     c.fillStyle=sky;c.fillRect(0,0,W,H);
-    c.fillStyle='#fff0b6';c.beginPath();c.arc(357+58*progress,642-progress*92,208,0,Math.PI*2);c.fill();
+    c.globalAlpha=sunset;c.fillStyle=evening;c.fillRect(0,0,W,920);
+    c.fillStyle='#fff7e0';
+    for(let i=0;i<38;i++)c.fillRect((i*131+31)%W,(i*77+26)%610,2+i%3,2+i%3);
+    c.globalAlpha=1;
+    const sunX=267+163*progress,sunY=635-75*Math.sin(progress*Math.PI)+170*sunset;
+    c.fillStyle='#ffec9d38';c.beginPath();c.arc(sunX,sunY,227,0,Math.PI*2);c.fill();
+    c.fillStyle='#fff0b6';c.beginPath();c.arc(sunX,sunY,208,0,Math.PI*2);c.fill();
     for(let i=0;i<3;i++){
       c.fillStyle=['#5589ba','#245891','#123d71'][i];c.beginPath();c.moveTo(-10,925);
       for(let x=-10;x<=W+10;x+=4){
@@ -107,13 +117,19 @@ function paintFilm(canvas:HTMLCanvasElement,data:TravelFilm){
     const current=Math.floor(cursor);
     const stop=stops[current];
     const fraction=cursor-current;
-    const plate=plates.get(chapters[current]??'')??plates.get(cityModel??'');
+    // Reserve the city's emblem for the opening and closing frames. A
+    // different stop should not be illustrated with that landmark.
+    const plate=plates.get((stop?chapters[current]:cityModel)??'');
+    c.save();
+    const intro=stop?ease(fraction/.13):1;
+    c.globalAlpha=.4+.6*intro;
+    c.translate(0,24*(1-intro));
     if(plate){
       const scale=.74+progress*.08;
       c.drawImage(plate,360-450*scale,876-670*scale,900*scale,670*scale);
     }else{
       // A simple original hot-air balloon against the mountains.
-      c.save();c.translate(360+45*Math.sin(progress*4),546+16*Math.sin(progress*9));
+      c.save();c.translate(360+45*Math.sin(progress*4),577+16*Math.sin(progress*9));
       c.fillStyle=ink;c.fillRect(-22,179,44,30);c.lineWidth=4;c.strokeStyle=ink;
       for(const d of [-1,1]){c.beginPath();c.moveTo(d*36,124);c.lineTo(d*16,181);c.stroke();}
       for(const [r,color] of [[128,ink],[88,'#fff8dd'],[45,'#ffb338']] as const){
@@ -123,11 +139,18 @@ function paintFilm(canvas:HTMLCanvasElement,data:TravelFilm){
       }
       c.restore();
     }
+    c.restore();
     c.textAlign='center';c.fillStyle='#fff';
     label(c,data.dayLabel,360,100,32,620);
     title(c,data.city,220+16*(1-ease(t/.76)),103,640);
     c.strokeStyle='rgba(255,255,255,.83)';c.lineWidth=3;c.setLineDash([10,13]);c.lineDashOffset=-progress*230;
-    c.beginPath();c.moveTo(-10,407);c.quadraticCurveTo(320,268,740,371);c.stroke();c.setLineDash([]);
+    c.beginPath();c.moveTo(-10,421);c.quadraticCurveTo(320,305,740,382);c.stroke();c.setLineDash([]);
+    // Follow the exact tangent of the decorative flight arc.
+    c.save();
+    const u=1-progress;
+    c.translate(-10*u*u+640*u*progress+740*progress*progress,421*u*u+610*u*progress+382*progress*progress);
+    c.rotate(Math.atan2(-116*u+77*progress,330*u+420*progress));
+    c.fillStyle=gold;c.fill(plane);c.restore();
     c.fillStyle=ink;
     c.beginPath();c.moveTo(0,836);c.quadraticCurveTo(325,909,W,836);c.lineTo(W,H);c.lineTo(0,H);c.fill();
     const x=(i:number)=>stops.length===1?360:100+520*i/(stops.length-1);

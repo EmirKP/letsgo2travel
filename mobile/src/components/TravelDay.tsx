@@ -1,4 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Sheet } from './Sheet';
+import { tripSummary,closeTravelPlan } from '../lib/journeyCompletion';
+import { updateCockpitTrip } from '../lib/supabaseData';
+import { clearActiveTripContext } from '../lib/activeTripContext';
+import { finishFlightReminders } from '../lib/liveActivity';
+import { endJourneyLiveActivity } from '../lib/journeyLiveActivity';
 import type { AuthUser, TravelNowResult } from '../types';
 import type { TravelDayView } from '../hooks/useTravelDay';
 import type { JourneyGuideIntent } from '../lib/journeyGuideIntent';
@@ -9,16 +15,17 @@ import { getTravelNow } from '../lib/api';
 import { CountryFlag } from './CountryFlag';
 import { Icon } from './Icon';
 import { TravelDayBudget } from './TravelDayBudget';
+import { DeparturePlan, TravelPrep } from './TravelDeparture';
 import './travel-day.css';
 
 type Weather=TravelNowResult['weather'];
 const readings=new Map<string,{at:number;weather:Weather}>();
 const loading=new Map<string,Promise<Weather>>();
 const interval=20*60_000;
-function useDayWeather(view:TravelDayView,refresh?:number){
+function useDayWeather(view:TravelDayView,refresh?:number,example?:Weather){
   const {locale}=useI18n();
   // Only the destination area, rounded to ~10 km when there is no catalog match.
-  const center=view.city?.center||view.plan?.center;
+  const center=example?undefined:view.city?.center||view.plan?.center;
   const lat=center?+center.latitude.toFixed(view.city?2:1):undefined;
   const lon=center?+center.longitude.toFixed(view.city?2:1):undefined;
   const id=JSON.stringify([lat,lon,locale]);
@@ -43,6 +50,7 @@ function useDayWeather(view:TravelDayView,refresh?:number){
     void op.then(weather=>{if(current)setValue({id,weather});}).catch(()=>{if(current)setValue(undefined);});
     return ()=>{current=false;};
   },[id,lat,lon,locale,refresh,slot]);
+  if(example)return example;
   if(!value||value.id!==id)return;
   const weather=value.weather;
   const clock=tripClock(view.now,weather.timeZone);
@@ -50,14 +58,17 @@ function useDayWeather(view:TravelDayView,refresh?:number){
   return age>=-5*60000&&age<60*60000?weather:undefined;
 }
 
-type Props={view:TravelDayView;user:AuthUser|null;owner?:string|null;refresh?:number;
+type Props={view:TravelDayView;user:AuthUser|null;owner?:string|null;refresh?:number;onFinish:()=>void;onPack?:()=>void;cached?:boolean;
+  example?:{weather:Weather;pocket:{currency:string;limit:number;spent:number};nextLabel:string};
   onOpenDay?:(intent:JourneyGuideIntent)=>void;onTrip:(id:string)=>void;onPlans:()=>void};
-export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh}:Props){
+export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh,onFinish,onPack,example,cached}:Props){
   const {locale,dateLocale,copy}=useI18n();
   const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
   const {plan,city,trip,day,total,intent,stops,next,done,active,started,complete,flight,walk}=view;
-  const weather=useDayWeather(view,refresh);
-  const local=view.local;
+  const weather=useDayWeather(view,refresh,example?.weather);
+  const {upcoming,departure,returning,tomorrow}=view;
+  const preparing=upcoming!==undefined||!!departure;
+  const local=preparing&&departure?tripClock(view.now,departure.zone):view.local;
   const hour=Number(local.time.slice(0,2));
   const greeting=hour<5||hour>=22?t('İyi geceler','Good night','Natën e mirë','Noapte bună')
     :hour<12?t('Günaydın','Good morning','Mirëmëngjes','Bună dimineața')
@@ -76,7 +87,7 @@ export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh}:Pro
   const left=remaining===0?countdown||t('Bugün','Today','Sot','Azi'):remaining===1?t('Yarın','Tomorrow','Nesër','Mâine')
     :t(remaining+' gün sonra','In '+remaining+' days','Pas '+remaining+' ditësh','Peste '+remaining+' zile');
   const scope=JSON.stringify([trip?'trip':'walk',trip?.id||plan?.id]);
-  const open=()=>intent&&onOpenDay?onOpenDay(intent):trip?onTrip(trip.id):onPlans();
+  const open=()=>preparing&&trip?onTrip(trip.id):intent&&onOpenDay?onOpenDay(intent):trip?onTrip(trip.id):onPlans();
   const title=t('Bugünün programı','Today’s itinerary','Programi i sotëm','Planul de azi');
   const pending=trip?.checklistItems.find(item=>item.kind==='event'&&!item.completed&&item.eventLocalDate===local.date)
     ||trip?.checklistItems.find(item=>item.kind!=='event'&&!item.completed);
@@ -84,12 +95,23 @@ export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh}:Pro
     next?started?t('Sıradaki durak','Next stop','Ndalesa tjetër','Următoarea oprire'):t('İlk durak','First stop','Ndalesa e parë','Prima oprire'):
     pending?.kind==='event'?t('Bugünkü etkinlik','Today’s event','Aktiviteti i sotëm','Evenimentul de azi'):
     pending?t('Hatırlatma','Reminder','Kujtesë','Memento'):t('Seyahatin','Your trip','Udhëtimi yt','Călătoria ta');
-  const action=done?t('Günü incele','Review my day','Shiko ditën','Vezi ziua'):
+  const offlineLabel=t('Çevrimdışı programı aç','Open offline itinerary','Hap programin pa internet','Deschide programul offline');
+  const review=cached?offlineLabel:t('Günü incele','Review my day','Shiko ditën','Vezi ziua');
+  const action=view.finalStart?t('Seyahati bitir','Finish trip','Përfundo udhëtimin','Încheie călătoria'):cached||done?review:
     active||started?t('Gezime devam et','Continue my walk','Vazhdo shëtitjen','Continuă plimbarea'):
     plan?t('Rotamı aç','Open my route','Hap itinerarin','Deschide traseul'):t('Programımı aç','Open my day','Hap programin','Deschide programul');
   const headline=done?t('Tüm durakları gezdin','Every stop visited','Vizitove çdo ndalesë','Ai văzut toate opririle'):
     next?.place.name||pending?.label||title;
   const dateText=date(local.date);
+  const soon=departure&&departure.minutes<=24*60;
+  const countdownLabel=soon?t('Kalkışa kalan süre','Until departure','Deri në nisje','Până la decolare'):
+    upcoming===undefined?t('Yaklaşan uçuş','Upcoming flight','Fluturimi i ardhshëm','Zborul următor'):
+    upcoming===1?t('Yarın yola çıkıyorsun','You leave tomorrow','Nisesh nesër','Pleci mâine'):
+    t('Yola çıkmana '+upcoming+' gün','Leaving in '+upcoming+' days','Nisja pas '+upcoming+' ditësh','Pleci în '+upcoming+' zile');
+  const weatherTip=weather&&(weather.precipitation>0||weather.weatherCode>=51)?
+    t('Yağış var. Kapalı durakları öne alabilirsin.','Wet weather. Consider indoor stops first.','Ka reshje. Fillo me vendet e mbyllura.','Sunt precipitații. Începe cu opririle în interior.'):
+    weather&&weather.temperature>=30?t('Sıcak bir gün. Öğle saatlerini gölgede planla.','Hot day. Plan a shaded midday break.','Ditë e nxehtë. Planifiko pushim në hije.','E cald. Planifică o pauză la umbră la prânz.'):
+    weather&&weather.temperature<=5?t('Soğuk bir gün. Kısa yürüyüşleri tercih et.','Cold day. Try shorter walks.','Ditë e ftohtë. Zgjidh ecje të shkurtra.','E frig. Alege plimbări scurte.'):undefined;
   const forecast=weather&&(weather.weatherCode===0||weather.weatherCode===1)?'sun':'cloud';
   return <div className="td-day">
     <header className={'td-hero'+(photo?'':' td-abstract')}>
@@ -99,7 +121,7 @@ export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh}:Pro
           <path d="m210 28 43-13-12 46-9-22Z" fill="#ffd448"/>
         </svg>}
       <div className="td-meta">
-        <span>{dateText}{view.zone&&<> · <time>{local.time.slice(0,5)}</time></>}</span>
+        <span>{preparing&&departure&&departure.origin+' · '}{dateText}{view.zone&&<> · <time>{local.time.slice(0,5)}</time></>}</span>
         {weather&&<span className="td-weather">{forecast==='sun'&&(hour<6||hour>=20)?
           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.9 15.1A9.4 9.4 0 0 1 9 3.1 9.5 9.5 0 1 0 20.9 15.1Z"/></svg>:
           <Icon name={forecast} size={19}/>}{Math.round(weather.temperature)}°C <span>{weather.description}</span></span>}
@@ -107,12 +129,15 @@ export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh}:Pro
       <div className="td-words">
         <p>{greeting}{first&&first.length<=22?', '+first:''}</p>
         <h1 id="rh-title">{view.name||t('Gezim','My trip','Udhëtimi im','Călătoria mea')}{code&&<span aria-hidden="true"><CountryFlag code={code}/></span>}</h1>
-        <div className="td-days"><strong>{dayLabel}</strong><span>/ {t(total+' gün',total+' '+(total===1?'day':'days'),total+' ditë',total+' '+(total===1?'zi':'zile'))}</span>
+        {preparing?<div className="td-days">
+          <strong>{countdownLabel}</strong>
+          {!soon&&view.end&&<span> · {date(trip?.startDate||plan?.startDate||view.end)}</span>}
+        </div>:<div className="td-days"><strong>{dayLabel}</strong><span>/ {t(total+' gün',total+' '+(total===1?'day':'days'),total+' ditë',total+' '+(total===1?'zi':'zile'))}</span>
           {total>1&&total<=14&&<div aria-hidden="true">{Array.from({length:total},(_,i)=><i className={i<day?'td-filled':''} key={i}/>)}</div>}
-        </div>
+        </div>}
       </div>
     </header>
-    <div className="td-pass">
+    {preparing?<TravelPrep cached={cached} example={example?.nextLabel} key={JSON.stringify([scope,owner])} view={view} open={open} owner={owner}/>:<div className="td-pass">
       <div className="td-main">
         <div className="td-row">
           <div className="td-place">
@@ -123,14 +148,21 @@ export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh}:Pro
             {view.unreadable&&<p role="status">{t('İlerleme okunamadı.','Progress unavailable.','Ecuria nuk u lexua.','Progres indisponibil.')}</p>}
           </div>
           {stops.length>0&&!view.unreadable?<div className="td-progress" role="img" aria-label={complete+' / '+stops.length+' '+t('durak tamamlandı','stops completed','ndalesa të përfunduara','opriri încheiate')}>
-            <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><circle cx="32" cy="32" r="28" pathLength="100" strokeDasharray={100*complete/stops.length+' 100'}/></svg>
+            <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><circle cx="32" cy="32" r="28" pathLength="100" strokeDasharray="100" strokeDashoffset={100-100*complete/stops.length}/></svg>
             {done?<Icon name="check" size={22}/>:<span>{complete}<small>/{stops.length}</small></span>}
           </div>:<span className="td-calendar"><Icon name="calendar" size={24}/></span>}
         </div>
-        <button type="button" className="td-go" onClick={open}><Icon name={done?'trophy':plan?'route':'calendar'} size={22}/>{action}<Icon name="chevron" size={18}/></button>
+        <button type="button" className="td-go" onClick={view.finalStart?onFinish:open}><Icon name={done?'trophy':plan?'route':'calendar'} size={22}/>{example&&!done?example.nextLabel:action}<Icon name="chevron" size={18}/></button>
+        {view.finalStart&&<button className="td-review" type="button" onClick={open}>{review}</button>}
       </div>
+      {weatherTip&&!done&&<p className="td-tip"><Icon name="cloud" size={16}/>{weatherTip}</p>}
+      {tomorrow&&onOpenDay&&<button type="button" className="td-next-day" onClick={()=>onOpenDay(tomorrow.intent)}>
+        <Icon name="calendar" size={18}/><span>{plan?.startDate||trip?t('Yarın','Tomorrow','Nesër','Mâine'):t('Sonraki gün','Next day','Dita tjetër','Ziua următoare')} · {tomorrow.count} {t('durak','stops','ndalesa','opriri')}
+          <strong>{tomorrow.first.fixedTime&&tomorrow.first.fixedTime+' · '}{tomorrow.first.place.name}</strong></span>
+        <Icon name="chevron" size={17}/></button>}
+      {returning&&<DeparturePlan temporary={!!example} key={returning.at} flight={returning} owner={owner} now={view.now}/>}
       <div className="td-foot">
-        <TravelDayBudget key={JSON.stringify([owner,scope,local.date])} scope={scope} owner={owner} view={view}/>
+        <TravelDayBudget preview={example?.pocket} key={JSON.stringify([owner,scope,local.date])} scope={scope} owner={owner} view={view}/>
         <button type="button" className="td-metric" onClick={()=>flight?onTrip(flight.id):trip?onTrip(trip.id):onPlans()}>
           <span><Icon name={flight?'plane':view.end?'calendar':'bookmark'} size={17}/>
             {flight?t('Dönüş uçuşu','Return flight','Fluturimi i kthimit','Zbor de întoarcere'):view.end?
@@ -138,6 +170,91 @@ export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh}:Pro
           <strong>{flight?left+' · '+flight.time:view.end?date(view.end)+' · '+left:t('Kayıtları aç','View saved','Të ruajturat','Vezi salvările')}</strong>
         </button>
       </div>
-    </div>
+    </div>}
+    {onPack&&!cached&&!view.finalStart&&<button className="td-pack" type="button" aria-haspopup="dialog" onClick={onPack}>
+      <Icon name="offline" size={16}/>{t('Çevrimdışı seyahat','Offline trip','Udhëtimi pa internet','Călătorie offline')}
+      <Icon name="chevron" size={14}/></button>}
   </div>;
+}
+
+export function TripHighlights({view,finished,summary}:{view:TravelDayView;finished:boolean;summary:ReturnType<typeof tripSummary>|null}){
+  const {locale,copy}=useI18n();
+  const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
+  const {city}=view;
+  return <>
+      <div className={'td-finish-cover'+(finished?' is-finished':'')}>
+        {(city?.heroPhoto||city?.photo)&&<img alt="" src={city.heroPhoto||city.photo}/>}
+        <div><Icon name={finished?'check':'trophy'} size={32}/></div>
+        <strong>{view.name}</strong>
+        {summary&&<span>{view.total} {t('gün',view.total===1?'day':'days','ditë',view.total===1?'zi':'zile')} · {summary.visits}/{summary.stops} {t('durak gezildi','stops visited','ndalesa të vizituara','opriri vizitate')}</span>}
+      </div>
+      {summary&&summary.names.length>0&&<div className="td-finish-trail">
+        <small>{t('Son durakların','Recent stops','Ndalesat e fundit','Ultimele opriri')}</small>{summary.names.map((name,i)=>
+        <span key={i}><Icon name="check" size={17}/>{name}</span>)}</div>}
+  </>;
+}
+
+export function TripFinishSheet({view,owner,token,onClose,onTripClosed,offline}:{
+  view:TravelDayView;owner?:string|null;token?:string;offline?:boolean;onClose:()=>void;onTripClosed:(id:string)=>void;
+}){
+  const {locale,copy}=useI18n();
+  const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
+  const {plan,trip,finalStart}=view;
+  const [state,setState]=useState<'review'|'saving'|'error'|'partial'|'success'>('review');
+  const current=useRef(false),pending=useRef(false);
+  useEffect(()=>{current.current=true;return ()=>{current.current=false;};},[]);
+  const [summary]=useState(()=>{
+    try{return plan?tripSummary(owner,plan,trip?.startDate,view.zone):null;}catch{return null;}
+  });
+  const finished=state==='success'||state==='partial';
+  const saving=state==='saving';
+  const waitForNetwork=!!trip&&offline&&!finished;
+  const label=t('Seyahati bitir','Finish trip','Përfundo udhëtimin','Încheie călătoria');
+  const title=finished?t('Seyahat tamamlandı','Trip complete','Udhëtimi përfundoi','Călătorie încheiată'):
+    t('Seyahat özeti','Trip summary','Përmbledhja e udhëtimit','Rezumatul călătoriei');
+  const submit=async()=>{
+    if(pending.current||!plan||!finalStart||finished||waitForNetwork)return;
+    pending.current=true;setState('saving');
+    try{
+      const result=await closeTravelPlan({plan,started:finalStart,trip,owner,inScope:()=>current.current,
+        persist:token&&owner?row=>updateCockpitTrip(owner,row.id,{status:'completed'},token,row.updatedAt):undefined});
+      if(!current.current)return;
+      if(trip){
+        clearActiveTripContext(owner,trip.id);
+        void finishFlightReminders(trip.id);
+        onTripClosed(trip.id);
+      }
+      void endJourneyLiveActivity(owner,plan.id,plan.dayCount);
+      setState(result.deviceSaved?'success':'partial');
+    }catch{if(current.current)setState('error');}
+    finally{pending.current=false;}
+  };
+  return <Sheet open title={title} onClose={onClose} dismissible={!saving} className="td-closure">
+    <div className="td-finish" aria-busy={saving}>
+      <TripHighlights view={view} finished={finished} summary={summary}/>
+      <p role="status">{finished?t('Rotanı ve gezdiğin durakları kayıtlarından tekrar açabilirsin.',
+        'You can revisit your route and visited stops in your saved plans.',
+        'Mund t’i rihapësh itinerarin dhe ndalesat te planet e ruajtura.',
+        'Poți revedea traseul și opririle în planurile salvate.'):
+        t('Seyahati bitirdiğinde ana ekranda tekrar keşfe döneceksin. Rotan ve gezi geçmişin saklanacak.',
+          'Finishing returns you to Discover. Your route and visit history will be kept.',
+          'Pasi ta përfundosh, do të kthehesh te Zbulo. Itinerari dhe historiku ruhen.',
+          'După încheiere revii la Descoperă. Traseul și istoricul rămân salvate.')}</p>
+      {state==='error'&&<p role="alert">{t('Seyahat bitirilemedi. Bağlantını kontrol et ve planı yenile.',
+        'Could not finish. Check your connection and refresh the trip.',
+        'Nuk u përfundua. Kontrollo lidhjen dhe rifresko udhëtimin.',
+        'Nu s-a putut încheia. Verifică conexiunea și reîncarcă planul.')}</p>}
+      {state==='partial'&&<p role="alert">{t('Hesabın güncellendi. Cihazdaki ilerleme kaydı yenilenemedi.',
+        'Account updated. Local progress could not be updated.',
+        'Llogaria u përditësua. Ecuria lokale nuk u ruajt.',
+        'Cont actualizat. Progresul local nu a putut fi actualizat.')}</p>}
+      {waitForNetwork&&<p role="status">{t('Seyahati hesabında bitirmek için internete bağlan. Durakların bu cihazda saklı.',
+        'Reconnect to finish the trip on your account. Your stops are saved on this device.',
+        'Lidhu me internetin për të mbyllur udhëtimin në llogari. Ndalesat ruhen në pajisje.',
+        'Conectează-te pentru a încheia călătoria în cont. Opririle sunt salvate pe dispozitiv.')}</p>}
+      <button className="td-go" type="button" disabled={saving||waitForNetwork} onClick={finished?onClose:submit}>
+        {finished?t('Keşfet’e dön','Back to Discover','Kthehu te Zbulo','Înapoi la Descoperă'):saving?t('Kaydediliyor…','Saving…','Duke ruajtur…','Se salvează…'):label}
+      </button>
+    </div>
+  </Sheet>;
 }

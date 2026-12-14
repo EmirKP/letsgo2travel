@@ -32,6 +32,7 @@ function loader(globals = {}, imports = {}) {
   vm.runInNewContext(`(function(require,module,exports){${compiled}\n})`, { Intl, Date, ...globals }, { filename: absolute })(name => {
    if (Object.hasOwn(imports, name)) return imports[name];
    if (name === '../hooks/useTravelDay') return {useTravelDay:()=>null};
+   if (name === '../lib/offlineTrips') return {cacheTripList:()=>true,readOfflineTrips:()=>[],forgetOfflineTrip:()=>{}};
    if (name === '../components/TravelDay') return {TravelDay:'TravelDay'};
    if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'fragment' };
    if (name === '../components/CityPhotoCredits' || name === './CityPhotoCredits') return { CityPhotoCredits: 'CityPhotoCredits' };

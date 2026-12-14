@@ -6,6 +6,7 @@ const require = createRequire(import.meta.url);
 require('ts-node').register({transpileOnly:true,moduleTypes:{'**':'cjs'},compilerOptions:{module:'CommonJS',moduleResolution:'node'}});
 const j=require('../mobile/src/lib/mapJourney.ts');
 const a=require('../mobile/src/lib/journeyAdapt.ts');
+const {dayAdvice,weatherClock,destinationDate,canVisit,planDelta}=require('../mobile/src/lib/journeyAdvice.ts');
 const point={latitude:48.86,longitude:2.35};
 const venue=(n,category='museum',extra={})=>({
   ...point,latitude:point.latitude+n*.0001,id:'node/'+n,name:'Paris '+n,category,hours:null,address:null,website:null,
@@ -22,6 +23,87 @@ function sample(){
   plan=j.addJourneyStop(plan,venue(6),2);
   return {journey:plan,day:1,completedIds:['node/1'],nextId:'node/2'};
 }
+
+const reading=(time,extra={})=>({localTime:'2027-06-21T'+time,timeZone:'Europe/Paris',temperature:18,weatherCode:0,precipitation:0,...extra});
+const instant=time=>Date.parse('2027-06-21T'+time+':00+02:00');
+const tip=(context,time,extra={},low=false)=>dayAdvice({...context,active:true},reading(time,extra),instant(time),low);
+const walking=()=>({mode:'walking',fromId:'node/1',toId:'node/2',durationMinutes:35,
+  sourceUrl:'https://www.openstreetmap.org/',fetchedAt:new Date().toISOString()});
+
+test('advice reads local time at destination, rejects stale or wrong-day weather, and never edits protected or completed stops',()=>{
+  const context=sample(), rain={weatherCode:61};
+  assert.deepEqual(weatherClock(reading('10:00'),instant('10:05')),{date:'2027-06-21',minute:605});
+  for(const item of [reading('08:59'),reading('10:06'),reading('10:00',{timeZone:'invalid'}),reading('10:00',{temperature:NaN})]){
+    assert.equal(weatherClock(item,instant('10:00')),undefined);
+  }
+  assert.equal(tip(context,'10:00',rain).reason,'rain');
+  assert.equal(tip(context,'10:00',{precipitation:1}).edit.target.place.id,'node/2');
+  assert.equal(destinationDate({...context,day:2}),'2027-06-22');
+  assert.equal(tip({...context,day:2},'12:15',{},true),undefined);
+  assert.equal(tip({...context,nextId:'node/3'},'10:00',rain,true),undefined);
+  const done={...context,completedIds:context.journey.stops.map(s=>s.place.id)};
+  assert.equal(tip(done,'10:00',rain,true),undefined);
+});
+test('closing times take priority and never invent hours from holidays, overlapping windows or midnight',()=>{
+  const context=sample(),next=context.journey.stops[1];
+  next.place.hours='Mo 09:00-10:25,14:00-18:00';
+  const closing=tip(context,'10:00',{precipitation:1});
+  assert.equal(closing.reason,'closing');
+  assert.equal(closing.time,'10:25');
+  assert.equal(closing.edit.mode,'swap');
+  assert.equal(tip(context,'19:10').reason,'closed');
+  assert.equal(tip(context,'11:00'),undefined);
+  next.place.hours='Mo off';
+  assert.equal(tip(context,'10:00').reason,'closed');
+  next.place.hours='Mo 09:00-10:25';
+  next.priority='high';
+  assert.equal(tip(context,'10:00').edit,undefined);
+  for(const hours of [null,'24/7','Mo 08:00-10:30; PH off','Mo 09:00-10:30; Mo 09:00-15:00']){
+    next.place.hours=hours;
+    assert.equal(tip(context,'10:00'),undefined);
+  }
+});
+test('long walks and lateness depend on validated walking legs and actual progress',()=>{
+  const context={...sample(),scheduleLegs:[walking()]};
+  assert.deepEqual(tip(context,'10:15'),{reason:'walk',minutes:35,edit:{mode:'break',minutes:20,preferred:'cafe'}});
+  assert.deepEqual(tip(context,'10:50'),{reason:'delay',minutes:30,edit:{mode:'short',minutes:30}});
+  assert.equal(tip({...context,nextId:'node/5'},'10:50'),undefined);
+  assert.equal(tip({...context,completedIds:['node/1','node/3']},'10:50')?.reason,'walk');
+  assert.equal(tip(sample(),'10:50'),undefined);
+  context.scheduleLegs[0].fetchedAt='2000-01-01T00:00:00Z';
+  assert.equal(tip(context,'10:50'),undefined);
+});
+test('meal, budget and sunset hints respect existing meals, admission and weather',()=>{
+  const context=sample();
+  assert.deepEqual(tip(context,'12:20').edit,{mode:'break',minutes:45,preferred:'restaurant'});
+  assert.equal(tip(context,'12:20',{},true).reason,'budget');
+  context.journey.stops[1].place.free=true;
+  assert.equal(tip(context,'12:20',{},true).reason,'lunch');
+  context.journey.stops[0].place.category='restaurant';
+  assert.equal(tip(context,'12:20'),undefined);
+  const sunset=tip(context,'21:00');
+  assert.equal(sunset.reason,'sunset');
+  assert.match(sunset.time,/^21:\d\d$/);
+  assert.notEqual(tip(context,'21:00',{precipitation:1})?.reason,'sunset');
+});
+test('free alternatives require explicit free admission, fit known windows and show visit-time differences only',()=>{
+  const context={...sample(),active:true};
+  const places=[venue(7),venue(8,'park',{free:false}),venue(9,'park',{free:true,hours:'Mo 09:00-11:00'}),venue(10,'cafe',{free:true})];
+  const ranked=a.rankedAlternatives('free',places,context.journey.center,context.journey);
+  assert.deepEqual(ranked.map(r=>r.place.id),['node/9']);
+  for(const candidate of [places[0],places[1],places[3]]){
+    assert.equal(a.adaptPlace(context,'free',candidate,context.nextId),undefined);
+    assert.equal(a.adaptPlace(context,'swap',candidate,context.nextId,undefined,{freeOnly:true}),undefined);
+  }
+  const draft=a.adaptPlace(context,'free',places[2],context.nextId);
+  assert.deepEqual(planDelta(context,draft.preview),{before:235,after:235,count:5});
+  assert.equal(canVisit(context,draft.preview,draft.inserted,{date:'2027-06-21',minute:600}),true);
+  assert.equal(canVisit(context,draft.preview,draft.inserted,{date:'2027-06-21',minute:625}),false);
+  const food=a.adaptPlace(context,'break',venue(15,'restaurant'),undefined,undefined,{preferred:'restaurant',minutes:45});
+  assert.deepEqual(planDelta(context,food.preview),{before:235,after:280,count:6});
+  assert.equal(context.journey.stops[1].place.id,context.nextId);
+});
+
 test('rain and one-tap swap preview new places without editing history, manual notes, other days or protected stops',()=>{
   const context=sample(), original=structuredClone(context.journey);
   const {next,flexible}=a.remainingDay(context);

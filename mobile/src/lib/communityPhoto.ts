@@ -73,10 +73,49 @@ async function jpegBlob(bytes: Uint8Array<ArrayBuffer>) {
   return new Blob([bytes], { type: "image/jpeg" });
 }
 
-/** Only the app's protected media endpoint receives account credentials. */
+type PendingPhoto = {
+  path: string;
+  token: string;
+  controller: AbortController;
+  promise: Promise<Blob>;
+  readers: number;
+};
+const pendingPhotos = new Set<PendingPhoto>();
+
+// A list and its detail sheet can ask for the same photo in one frame. Share
+// only work in progress, never the result of an earlier authorization.
+function photoRequest(path: string, token: string) {
+  for (const item of pendingPhotos) if (item.path === path && item.token === token) return item;
+  const controller = new AbortController();
+  const promise = fetchPhoto(path, token, controller.signal);
+  const item = { path, token, controller, promise, readers: 0 };
+  pendingPhotos.add(item);
+  const remove = () => pendingPhotos.delete(item);
+  void promise.then(remove, remove);
+  return item;
+}
+
 export async function loadCommunityPhoto(path: string, accessToken: string, signal?: AbortSignal): Promise<Blob> {
   if (!isCommunityPhotoPath(path)) throw new Error("photo_path");
   if (signal?.aborted) throw abortError();
+  const item = photoRequest(path, accessToken);
+  item.readers++;
+  if (!signal) return item.promise;
+  return new Promise((resolve, reject) => {
+    const cancel = () => {
+      if (--item.readers === 0) {
+        pendingPhotos.delete(item);
+        item.controller.abort();
+      }
+      reject(abortError());
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+    void item.promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+  });
+}
+
+/** Only the app's protected media endpoint receives account credentials. */
+async function fetchPhoto(path: string, accessToken: string, signal: AbortSignal): Promise<Blob> {
   const url = new URL(`${config.apiBaseUrl}${path}`);
   if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw new Error("photo_path");
   const controller = new AbortController();

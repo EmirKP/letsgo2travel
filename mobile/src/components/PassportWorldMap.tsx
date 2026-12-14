@@ -53,6 +53,8 @@ function midpoint(a: TouchPoint, b: TouchPoint): TouchPoint {
 
 type PassportWorldMapProps = {
   visitedMap?: boolean;
+  completedWalks?:Array<{x:number;y:number;index:number;city:string}>;
+  onSelectWalk?:(index:number)=>void;
   statusFor: (alpha3: string | null) => MapStatus;
   isHighlighted: (alpha3: string | null) => boolean;
   selectedAlpha3: string | null;
@@ -60,6 +62,16 @@ type PassportWorldMapProps = {
 };
 
 type WorldCountriesProps = Pick<PassportWorldMapProps, "isHighlighted" | "selectedAlpha3" | "statusFor">;
+
+function clusterWalks(walks:PassportWorldMapProps['completedWalks'],scale:number){
+  const clustered:Array<{index:number;city:string;x:number;y:number;count:number}>=[];
+  for(const pin of walks??[]){
+    const near=clustered.find(c=>Math.hypot(pin.x-c.x,pin.y-c.y)*scale<19);
+    if(near)near.count++;
+    else clustered.push({...pin,count:1});
+  }
+  return clustered;
+}
 
 const WorldCountries = memo(function WorldCountries({ isHighlighted, selectedAlpha3, statusFor }: WorldCountriesProps) {
   return WORLD_PATHS.map((country) => {
@@ -82,7 +94,7 @@ const WorldCountries = memo(function WorldCountries({ isHighlighted, selectedAlp
   });
 });
 
-export function PassportWorldMap({ statusFor, isHighlighted, selectedAlpha3, onSelectCountry, visitedMap }: PassportWorldMapProps) {
+export function PassportWorldMap({ statusFor, isHighlighted, selectedAlpha3, onSelectCountry, visitedMap, completedWalks, onSelectWalk }: PassportWorldMapProps) {
   const { copy, locale } = useI18n();
   const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
   const visitedTitle=t('Ziyaret ettiğim ülkeler','Countries I’ve visited','Vendet që kam vizituar','Țările vizitate');
@@ -205,8 +217,23 @@ export function PassportWorldMap({ statusFor, isHighlighted, selectedAlpha3, onS
     return [{ ...country, alpha3, alpha2, level }];
   }), []);
 
+  // The map uses one unit size on both axes even in a letterboxed viewport.
+  const pixelsPerUnit = mapPixelsPerUnit(viewportSize.width,viewportSize.height);
+  const pins=clusterWalks(completedWalks,pixelsPerUnit*transform.scale);
   const selectCountry = (event: ReactMouseEvent<SVGSVGElement>) => {
     if (suppressClickRef.current) return;
+    if (visitedMap && onSelectWalk && event.target instanceof Element) {
+      const marker=event.target.closest<SVGElement>('[data-walk-index]');
+      if(marker){
+        const index=Number(marker.dataset.walkIndex);
+        const pin=pins.find(p=>p.index===index);
+        if(pin&&pin.count>1&&transform.scale<MAX_SCALE){
+          const scale=Math.min(MAX_SCALE,transform.scale*3);
+          commitTransform({scale,x:(400-pin.x)*pixelsPerUnit*scale,y:(200-pin.y)*pixelsPerUnit*scale});
+        }else if(pin)onSelectWalk(index);
+        return;
+      }
+    }
     const target = event.target instanceof Element ? event.target.closest<SVGElement>("[data-country-alpha3]") : null;
     const alpha3 = target?.dataset.countryAlpha3 || "";
     if (alpha3) onSelectCountry(alpha3);
@@ -240,9 +267,6 @@ export function PassportWorldMap({ statusFor, isHighlighted, selectedAlpha3, onS
     const scale = Math.max(MIN_SCALE,Math.min(MAX_SCALE,current.scale * (direction > 0 ? 1.5 : 1/1.5)));
     commitTransform({scale,x:current.x*scale/current.scale,y:current.y*scale/current.scale});
   };
-  // preserveAspectRatio="meet" uses ONE unit size on both axes, including
-  // the letterboxed area on portrait screens.
-  const pixelsPerUnit = mapPixelsPerUnit(viewportSize.width,viewportSize.height);
   const translateX = transform.x / pixelsPerUnit;
   const translateY = transform.y / pixelsPerUnit;
   const groupTransform = `translate(${400 + translateX} ${200 + translateY}) scale(${transform.scale}) translate(-400 -200)`;
@@ -288,6 +312,16 @@ export function PassportWorldMap({ statusFor, isHighlighted, selectedAlpha3, onS
             />;
           })}
         </g>
+        {visitedMap&&pins.length?<g transform={groupTransform} aria-hidden="true">
+          {pins.map(({x,y,city,index,count})=><g key={index} data-walk-index={index} style={{cursor:'pointer'}}
+            transform={`translate(${x} ${y}) scale(${1/(pixelsPerUnit*transform.scale)})`}>
+            <title>{city}</title>
+            <circle r="10" fill="transparent"/>
+            <circle r={count>1?9:7} fill="#ffdf32" stroke="#103668" strokeWidth="1.7"/>
+            {count>1?<text textAnchor="middle" y={3.5} fontWeight="bold" fontSize={10} fill="#103668">{count}</text>:
+              <path d="M-3 0l2 2 4-4" stroke="#103668" strokeWidth="1.7" fill="none" strokeLinecap="round" strokeLinejoin="round"/>}
+          </g>)}
+        </g>:null}
       </svg>
     </div>
     <div className="passport-map-controls" aria-label={copy("Harita yakınlaştırma kontrolleri", "Map zoom controls")}>

@@ -2,12 +2,47 @@ import { useEffect, useRef, useState } from 'react';
 import { distanceKm } from '../../../lib/travel-assistant/places';
 import type { Coordinates } from '../../../lib/travel-assistant/types';
 import { getMapDirections, type MapDirections } from './travelMapClient';
-import { isNativePlatform } from './capacitor';
+import { isIOSNative, isNativePlatform, plugin } from './capacitor';
 import { usesOpenJourneyMap } from './journeyMapRequest';
 import { openExternal } from './native';
 import { movement } from './tourNavigation';
 
 function reduceMotion() { return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false; }
+
+// Ask for a boolean only while a map is visible. An older native bridge or
+// WebView without battery support just keeps the normal rendering profile.
+function useMapPower(visible:boolean) {
+  const [conserve,setConserve]=useState(false);
+  useEffect(()=>{
+    if(!visible || !isNativePlatform())return;
+    let live=true;
+    if(isIOSNative()){
+      const map=plugin('AppleJourneyMap');
+      if(!map?.mapPower)return;
+      const check=async()=>{
+        try {
+          const value=await map.mapPower() as {conserve?:boolean};
+          if(live && typeof value?.conserve==='boolean')setConserve(value.conserve);
+        } catch { /* Compatible with older builds. */ }
+      };
+      void check();
+      const interval=window.setInterval(check,60000);
+      return ()=>{live=false;window.clearInterval(interval);};
+    }
+    type Battery=EventTarget & {level:number;charging:boolean};
+    const source=navigator as Navigator & {getBattery?:()=>Promise<Battery>};
+    let battery:Battery|undefined;
+    const check=()=>{if(live&&battery)setConserve(!battery.charging && battery.level>=0 && battery.level<=.2);};
+    void source.getBattery?.().then(info=>{
+      if(!live)return;
+      battery=info;
+      for(const name of ['levelchange','chargingchange'])info.addEventListener(name,check);
+      check();
+    }).catch(()=>{});
+    return ()=>{live=false;for(const name of ['levelchange','chargingchange'])battery?.removeEventListener(name,check);};
+  },[visible]);
+  return conserve;
+}
 
 export function useTourPlayback(autoPlay:boolean, hasPath:boolean, suspended:boolean, disabled:boolean) {
   const [reduced,setReduced]=useState(reduceMotion);
@@ -17,6 +52,7 @@ export function useTourPlayback(autoPlay:boolean, hasPath:boolean, suspended:boo
   const [progress,setProgress]=useState(0);
   const elapsed=useRef(0);
   const [visible,setVisible]=useState(()=>document.visibilityState!=='hidden');
+  const conserve=useMapPower(visible&&!suspended);
   useEffect(()=>{
     const media=window.matchMedia?.('(prefers-reduced-motion: reduce)');
     const change=()=>setReduced(reduceMotion());
@@ -25,11 +61,11 @@ export function useTourPlayback(autoPlay:boolean, hasPath:boolean, suspended:boo
     media?.addEventListener?.('change',change);
     return ()=>{document.removeEventListener('visibilitychange',visibility);media?.removeEventListener?.('change',change);};
   },[]);
-  const running=playing && !disabled && !reduced && mapReady!==false;
+  const running=playing && !disabled && !reduced && !conserve && mapReady!==false;
   const waiting=!mapReady || !hasPath;
   useEffect(()=>{
-    if (disabled || reduced || mapReady===false) setPlaying(false);
-  },[disabled,reduced,mapReady]);
+    if (disabled || reduced || conserve || mapReady===false) setPlaying(false);
+  },[disabled,reduced,conserve,mapReady]);
   useEffect(()=>{
     if(!running||paused||suspended||!visible) return;
     // A slow tileserver or walking request must never trap a user in the player.
@@ -39,7 +75,9 @@ export function useTourPlayback(autoPlay:boolean, hasPath:boolean, suspended:boo
     }
     let raf=0, last=performance.now();
     const tick=(now:number)=>{
-      if(now-last>=48){
+      // About 30 updates/s on both 60 Hz and 120 Hz screens. Provider
+      // geometry stays in the native layer throughout playback.
+      if(now-last>=32){
         elapsed.current+=Math.min(150,now-last);last=now;
         setProgress(Math.min(1,elapsed.current/10000));
         if(elapsed.current>=10400){setPlaying(false);return;}
@@ -49,16 +87,19 @@ export function useTourPlayback(autoPlay:boolean, hasPath:boolean, suspended:boo
     raf=requestAnimationFrame(tick);
     return ()=>cancelAnimationFrame(raf);
   },[running,paused,suspended,visible,waiting]);
-  return {running,paused,progress,reduced,visible,waiting,mapReady,setMapReady,
+  return {running,paused,progress,reduced:reduced||conserve,conserve,visible,waiting,mapReady,setMapReady,
     pause:()=>setPaused(v=>!v), skip:()=>setPlaying(false),
     replay:()=>{elapsed.current=0;setProgress(0);setPaused(false);setPlaying(true);}};
 }
 
 // Only the foreground guide watches position, after a deliberate tap. Never write
 // GPS fixes to journey storage, crash reports, analytics or the lock screen.
-export function useTourLocation(active:boolean,visible:boolean,scope:string,session?:string|null) {
+export function useTourLocation(active:boolean,visible:boolean,scope:string,session?:string|null,conserve=false,target?:Coordinates & {id:string}) {
   const [tracking,setTracking]=useState('');
-  const [fix,setFix]=useState<{scope:string;point:Coordinates;heading?:number;accuracy:number;at:number}>();
+  const [fix,setFix]=useState<{scope:string;point:Coordinates;heading?:number;accuracy:number;at:number;approached?:string}>();
+  const published=useRef<{measurement:string;fix:NonNullable<typeof fix>} | null>(null);
+  const destination=useRef(target);
+  useEffect(()=>{destination.current=target;},[target]);
   const [distance,setDistance]=useState({scope:'',meters:0});
   const measurement=scope+':'+(session||'');
   const [failed,setFailed]=useState(false);
@@ -67,12 +108,24 @@ export function useTourLocation(active:boolean,visible:boolean,scope:string,sess
   const location=enabled && fix?.scope===scope ? fix.point : undefined;
   useEffect(()=>{
     if(!enabled){
-      setFix(undefined);setTracking('');if(!active)setFailed(false);
+      published.current=null;setFix(undefined);setTracking('');if(!active)setFailed(false);
       return;
     }
-    let disposed=false, first=true, watch:number|undefined,stale:number|undefined;
-    let last:Parameters<typeof movement>[0],bearing:number|undefined,latest=0;
-    const fail=()=>{if(!disposed){setFix(undefined);setFailed(true);setTracking('');}};
+    // Switching power policy replaces the watch, not the walk. Carry only a
+    // still-valid fix from this session, with its original expiry and focus.
+    let sent=published.current?.measurement===measurement?published.current.fix:undefined;
+    if(sent && Date.now()-sent.at>=30000)sent=undefined;
+    if(!sent){published.current=null;setFix(undefined);}
+    let disposed=false, first=!sent, watch:number|undefined,stale:number|undefined;
+    let last:Parameters<typeof movement>[0],bearing=sent?.heading,latest=sent?.at??0;
+    let armed:string|undefined,approached=sent?.approached;
+    const expire=()=>{
+      if(disposed)return;
+      last=undefined;bearing=undefined;sent=undefined;armed=undefined;published.current=null;
+      setFix(undefined);setFailed(true);
+    };
+    if(sent)stale=window.setTimeout(expire,Math.max(0,30000-(Date.now()-latest)));
+    const fail=()=>{if(!disposed){expire();setTracking('');}};
     const lost=(error:GeolocationPositionError)=>{
       // A watch can deliver POSITION_UNAVAILABLE between good fixes. Keep the
       // watch alive, but never extend the lifetime of the last real position.
@@ -96,15 +149,36 @@ export function useTourLocation(active:boolean,visible:boolean,scope:string,sess
           setDistance(prev=>({scope:measurement,meters:(prev.scope===measurement?prev.meters:0)+delta.meters}));
         }
         if(coords.heading!=null && coords.heading>=0 && coords.heading<360 && (coords.speed??1)>.2)bearing=coords.heading;
-        setFix({scope,point:{latitude,longitude},heading:bearing,accuracy,at});
         window.clearTimeout(stale);
-        stale=window.setTimeout(()=>{if(!disposed){last=undefined;bearing=undefined;setFix(undefined);setFailed(true);}},Math.max(0,30000-(Date.now()-at)));
+        stale=window.setTimeout(expire,Math.max(0,30000-(Date.now()-at)));
+        const stop=destination.current;
+        if(stop?.id!==armed)armed=undefined;
+        if(stop?.id!==approached)approached=undefined;
+        if(stop && !conserve && accuracy<=35 && !approached){
+          const meters=distanceKm(sample,stop)*1000;
+          if(meters>=125)armed=stop.id;
+          else if(armed===stop.id && meters<=85 && delta && delta!=='still')approached=stop.id;
+        }
+        // Keep refreshing the real fix timeout even when suppressing jitter.
+        // Publish a turn, an accuracy boundary or a new approach immediately.
+        const turn=sent?.heading==null || bearing==null ? sent?.heading!==bearing
+          : Math.abs((bearing-sent.heading+540)%360-180)>=(conserve?25:12);
+        if(sent && !turn && (!delta || delta==='still') && sent.approached===approached){
+          const previous=sent.accuracy;
+          if(at-sent.at<(conserve?12000:6000) && Math.abs(previous-accuracy)<5
+            && [35,50,80].every(limit=>(previous<=limit)===(accuracy<=limit))
+            && distanceKm(sent.point,sample)*1000<(conserve?5:2.5))return;
+        }
+        sent={scope,point:{latitude,longitude},heading:bearing,accuracy,at,approached};
+        published.current={measurement,fix:sent};
+        setFix(sent);
         if(first){first=false;setFocusKey(k=>k+1);}
-      },lost,{enableHighAccuracy:true,timeout:16000,maximumAge:10000});
+      },lost,{enableHighAccuracy:!conserve,timeout:16000,maximumAge:conserve?15000:10000});
     } catch { fail(); }
     return ()=>{disposed=true;window.clearTimeout(stale);if(watch!==undefined)navigator.geolocation.clearWatch(watch);};
-  },[enabled,scope,measurement]);
-  return {enabled,location,focusKey,failed,heading:location?fix?.heading:undefined,accuracy:location?fix?.accuracy:undefined,
+  },[enabled,scope,measurement,conserve]);
+  return {enabled,location,focusKey,failed,approaching:!!location && !conserve && !!target && fix?.approached===target.id,
+    heading:location?fix?.heading:undefined,accuracy:location?fix?.accuracy:undefined,
     walkedMeters:distance.scope===measurement?Math.round(distance.meters):0,
     toggle:()=>{setFailed(false);setTracking(enabled?'':scope);},
     recenter:()=>setFocusKey(k=>k+1)};

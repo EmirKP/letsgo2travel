@@ -1,15 +1,25 @@
-import type { CSSProperties } from 'react';
+import { useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { useI18n } from '../lib/i18n';
 import { PULL_REFRESH_THRESHOLD, pullRefreshProgress } from '../lib/pullRefresh';
 import './pull-refresh.css';
 
+export type PullControl = { update: (distance: number) => void };
+
 /** Decorative flight stays separate from the request; it never announces success. */
-export function PullRefreshIndicator({ distance, refreshing }: { distance: number; refreshing: boolean }) {
+export function PullRefreshIndicator({ ref, refreshing }: { ref: Ref<PullControl>; refreshing: boolean }) {
   const { copy } = useI18n();
+  const root = useRef<HTMLDivElement>(null);
+  const [distance, setDistance] = useState(0);
+  useImperativeHandle(ref, () => ({
+    update(value) {
+      root.current?.style.setProperty('--pull-progress', String(pullRefreshProgress(value)));
+      // Only the instructions and visibility change React state.
+      setDistance(value >= PULL_REFRESH_THRESHOLD ? PULL_REFRESH_THRESHOLD : value > 0 ? 1 : 0);
+    },
+  }), []);
   const visible = distance > 0 || refreshing;
-  return <div className="pull-flight" data-visible={visible || undefined} data-refreshing={refreshing || undefined}
-    role="status" aria-live="polite" aria-hidden={!visible || undefined}
-    style={{ '--pull-progress': pullRefreshProgress(distance) } as CSSProperties}>
+  return <div className="pull-flight" ref={root} data-visible={visible || undefined} data-refreshing={refreshing || undefined}
+    role="status" aria-live="polite" aria-hidden={!visible || undefined}>
     <span className="pull-flight-art" aria-hidden="true">
       <span className="pull-flight-trails"><i/><i/><i/></span>
       <svg className="pull-flight-plane" viewBox="0 0 48 48" fill="currentColor" focusable="false">

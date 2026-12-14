@@ -386,4 +386,144 @@ export const landmarkStories: Record<string, Record<'tr' | 'en' | 'sq' | 'ro', s
     sq: "Në rrethin e jashtëm, blloqet horizontale mbështeten mbi gurët e ngritur. Brenda, gurët më të lartë formojnë një patkua.",
     ro: "În cercul exterior, blocurile orizontale se sprijină pe pietrele ridicate în picioare. În interior, pietrele mai înalte formează o potcoavă.",
   },
+  // https://en.wikipedia.org/wiki/Ortaköy_Mosque
+  q176380: {
+    tr: "Ortaköy Camii’nin yüksek pencerelerine bak. İki sıra pencere Boğaz’dan yansıyan ışığı kubbenin altına kadar taşıyor.",
+    en: "Look at the tall windows of Ortaköy Mosque. Two rows bring light reflected from the Bosphorus into the space beneath the dome.",
+    sq: "Shiko dritaret e larta të Xhamisë së Ortaköy-t. Dy rreshta dritaresh sjellin nën kupolë dritën që pasqyrohet nga Bosfori.",
+    ro: "Privește ferestrele înalte ale moscheii Ortaköy. Două rânduri de ferestre lasă lumina reflectată de Bosfor să pătrundă sub cupolă.",
+  },
+  // https://en.wikipedia.org/wiki/Dolmabahçe_Clock_Tower
+  q1818013: {
+    tr: "Saat kulesinin dört katını ayıran taş kuşakları say. Her kat bir alttakinden daha dar, saat kadranları ise en üst katta.",
+    en: "Count the stone bands between the tower’s four storeys. Each level is narrower than the one below, with the clock faces at the top.",
+    sq: "Numëro brezat e gurit që ndajnë katër katet e kullës. Çdo kat është më i ngushtë se ai poshtë tij. Në majë duken fushat e orës.",
+    ro: "Numără brâurile de piatră dintre cele patru niveluri ale turnului. Fiecare nivel e mai îngust decât cel de sub el. Cadranele sunt la ultimul etaj.",
+  },
+  // https://en.wikipedia.org/wiki/German_Fountain
+  q322920: {
+    tr: "Alman Çeşmesi’nin sekiz sütunu arasından yukarı bak. Dışarıdan yeşil görünen kubbenin içinde altın renkli mozaikler var.",
+    en: "Look up between the eight columns of the German Fountain. The dome is green outside, with golden mosaics lining its underside.",
+    sq: "Shiko lart mes tetë kolonave të Shatërvanit Gjerman. Kupola e gjelbër nga jashtë ka mozaikë të artë nga brenda.",
+    ro: "Privește în sus printre cele opt coloane ale Fântânii Germane. Cupola verde la exterior e căptușită cu mozaicuri aurii.",
+  },
+  // https://en.wikipedia.org/wiki/Stari_Most
+  q188528: {
+    tr: "Neretva kıyısından köprünün tek kemerini baştan sona izle. Taş yolun ortada nasıl yükseldiği buradan daha iyi görülüyor.",
+    en: "From the banks of the Neretva, follow the bridge’s single arch from end to end. Notice how the stone walkway climbs towards the middle.",
+    sq: "Nga bregu i Neretvës ndiq harkun e vetëm të urës nga njëri skaj në tjetrin. Vër re si ngrihet kalldrëmi drejt mesit.",
+    ro: "De pe malul Neretvei, urmărește singurul arc al podului de la un capăt la altul. Observă cum urcă drumul de piatră spre mijloc.",
+  },
+  // https://en.wikipedia.org/wiki/Notre-Dame_de_Paris
+  q2981: {
+    tr: "Batı cephesindeki iki kule arasında büyük bir gül pencere göreceksin. Diğer iki gül pencereyi kuzey ve güney cephelerinde ara.",
+    en: "Between the two towers on the west front is a great rose window. Look for the other two roses on the north and south sides.",
+    sq: "Mes dy kullave të fasadës perëndimore do të shohësh një dritare të madhe në formë trëndafili. Kërko dy të tjerat në anën veriore dhe jugore.",
+    ro: "Între cele două turnuri de pe fațada vestică se află o rozetă mare. Caută celelalte două rozete pe laturile de nord și de sud.",
+  },
+  // https://en.wikipedia.org/wiki/St._Peter's_Basilica
+  q12512: {
+    tr: "Meydandan bazilikanın kubbesine bak. Kubbenin yüzeyindeki kaburgalar, tepedeki küçük fenerin çevresinde birleşiyor.",
+    en: "From the square, trace the ribs of the great dome as they draw together around the small lantern at the very top.",
+    sq: "Nga sheshi ndiq me sy brinjët e kupolës së madhe. Ato bashkohen rreth fanarit të vogël në majë.",
+    ro: "Din piață, urmărește nervurile cupolei mari. Se întâlnesc în jurul micului lanternou din vârf.",
+  },
+  // https://en.wikipedia.org/wiki/Great_Sphinx_of_Giza
+  q130958: {
+    tr: "Sfenkse yandan baktığında insan başının ardında uzanan aslan gövdesini görebilirsin. Ön pençeler doğuya doğru uzanıyor.",
+    en: "From the side, you can see how the lion’s body stretches out behind the human head. Its front paws point east.",
+    sq: "Shiko Sfinksin nga anash për të dalluar trupin e luanit pas kokës së njeriut. Putrat e përparme shtrihen drejt lindjes.",
+    ro: "Privește Sfinxul din lateral pentru a vedea trupul de leu din spatele capului de om. Labele din față se întind spre est.",
+  },
+  // https://en.wikipedia.org/wiki/Hassan_Tower
+  q579331: {
+    tr: "Rabat’taki Hasan Kulesi 44 metrede yarım kaldı. Çevresindeki sütun sıraları, yapımına başlanan caminin ne kadar geniş olduğunu gösteriyor.",
+    en: "Hassan Tower in Rabat was left unfinished at 44 metres. Rows of columns around it hint at the scale of the planned mosque.",
+    sq: "Kulla Hasan në Rabat mbeti e papërfunduar në lartësinë 44 metra. Rreshtat e kolonave përreth tregojnë përmasat e xhamisë së planifikuar.",
+    ro: "Turnul Hassan din Rabat a rămas neterminat la 44 de metri. Șirurile de coloane din jur sugerează dimensiunile moscheii proiectate.",
+  },
+  // https://en.wikipedia.org/wiki/Burj_Al_Arab
+  q62939: {
+    tr: "Kıyıdan bakınca Burj Al Arab’ın yelkeni andıran eğrisi belirginleşiyor. Üst kısımdan dışarı uzanan yuvarlak platform helikopter pisti.",
+    en: "From the shore, the curve of Burj Al Arab looks like a sail. The round platform that projects near the top is a helipad.",
+    sq: "Nga bregu, harku i Burj Al Arab ngjan me një velë. Platforma e rrumbullakët që del pranë majës shërben për uljen e helikopterëve.",
+    ro: "Privit de pe țărm, conturul clădirii Burj Al Arab seamănă cu o velă. Platforma rotundă care iese în afară aproape de vârf este un heliport.",
+  },
+  // https://en.wikipedia.org/wiki/Dubai_Frame
+  q20386392: {
+    tr: "Dubai Çerçevesi’nin iki kulesini tepede bir köprü birleştiriyor. Cam zeminli bölümünden aşağıdaki parkı görebilirsin.",
+    en: "A bridge links the two towers of Dubai Frame at the top. A section of glass floor gives a view down to the park.",
+    sq: "Një urë lidh majat e dy kullave të Kornizës së Dubait. Nga pjesa me dysheme xhami mund të shohësh parkun poshtë.",
+    ro: "Un pod unește cele două turnuri ale Ramei Dubaiului în partea de sus. Prin porțiunea de podea din sticlă poți vedea parcul de dedesubt.",
+  },
+  // https://en.wikipedia.org/wiki/Great_Mosque_of_Samarra
+  q593115: {
+    tr: "Samarra Ulu Camii’nin minaresi Melviye adıyla biliniyor. Dışındaki rampayı gözünle takip et, yukarı çıktıkça halkalar daralıyor.",
+    en: "The minaret of the Great Mosque of Samarra is known as the Malwiya. Trace the outer ramp as its spiral tightens towards the top.",
+    sq: "Minarja e Xhamisë së Madhe të Samarrës njihet si Malvija. Ndiq me sy rampën e jashtme që ngushtohet në formë spiraleje drejt majës.",
+    ro: "Minaretul Marii Moschei din Samarra este cunoscut drept Malwiya. Urmărește rampa exterioară, a cărei spirală se îngustează spre vârf.",
+  },
+  // https://en.wikipedia.org/wiki/Taipei_101
+  q83101: {
+    tr: "Taipei 101’in üst kısmında sekiz bölüm sayabilirsin. Her bölüm yukarı doğru genişliyor ve kuleye bambu gövdesini andıran biçimini veriyor.",
+    en: "Count the eight sections of the upper tower. Each flares out towards its top, giving Taipei 101 the profile of a bamboo stem.",
+    sq: "Numëro tetë pjesët e sipërme të kullës. Secila zgjerohet drejt majës dhe i jep Taipei 101 pamjen e një kërcelli bambuje.",
+    ro: "Numără cele opt secțiuni din partea de sus a turnului. Fiecare se lărgește spre vârf, dând clădirii Taipei 101 aspectul unei tulpini de bambus.",
+  },
+  // https://en.wikipedia.org/wiki/Hawa_Mahal
+  q836531: {
+    tr: "Jaipur’daki Rüzgâr Sarayı’nın pembe cephesinde 953 küçük pencere var. Yakından bakınca her sıradaki ince kafesleri görebilirsin.",
+    en: "The pink façade of Jaipur’s Palace of Winds has 953 small windows. Look closely at the delicate latticework across the rows.",
+    sq: "Fasada rozë e Pallatit të Erërave në Jaipur ka 953 dritare të vogla. Shiko nga afër rrjetat e holla në çdo rresht.",
+    ro: "Fațada roz a Palatului Vânturilor din Jaipur are 953 de ferestre mici. Privește de aproape grilajele fine de pe fiecare rând.",
+  },
+  // https://en.wikipedia.org/wiki/Sydney_Harbour_Bridge
+  q54495: {
+    tr: "Sidney Liman Köprüsü’nün çelik kemerini iki yanda birer çift kule çevreliyor. Yakından bakınca kulelerin granit kaplamasını fark edebilirsin.",
+    en: "A pair of towers stands at either end of the steel arch of Sydney Harbour Bridge. Look closely to see the granite facing on each one.",
+    sq: "Në të dy skajet e harkut prej çeliku të Urës së Portit të Sidneit ka nga dy kulla. Nga afër dallohet veshja prej graniti.",
+    ro: "La fiecare capăt al arcului de oțel al podului din Sydney se află câte două turnuri. De aproape le poți vedea placajul de granit.",
+  },
+  // https://en.wikipedia.org/wiki/Sky_Tower_(Auckland)
+  q722125: {
+    tr: "Auckland’daki Sky Tower, anteninin ucuna kadar 328 metre. Kulenin gövdesinde iki farklı yükseklikteki seyir alanlarını bulabilir misin?",
+    en: "Auckland’s Sky Tower reaches 328 metres to the tip of its mast. Can you spot the viewing decks at two different heights?",
+    sq: "Sky Tower në Auckland arrin 328 metra deri në majën e antenës. A i dallon platformat e vrojtimit në dy lartësi të ndryshme?",
+    ro: "Sky Tower din Auckland măsoară 328 de metri până la vârful antenei. Poți distinge platformele de observație aflate la două înălțimi diferite?",
+  },
+  // https://en.wikipedia.org/wiki/Willis_Tower
+  q29294: {
+    tr: "Willis Kulesi’nin tabanında kare kesitli dokuz bölüm yan yana duruyor. Bazıları daha aşağıda bittiği için kulenin kenarları basamaklı görünüyor.",
+    en: "Nine square tubes sit side by side at the base of Willis Tower. They end at different heights, giving the tower its stepped outline.",
+    sq: "Në bazën e Kullës Willis bashkohen nëntë struktura me prerje katrore. Ato përfundojnë në lartësi të ndryshme dhe i japin kullës formën e shkallëzuar.",
+    ro: "Nouă tuburi cu secțiune pătrată se alătură la baza Turnului Willis. Se termină la înălțimi diferite, formând profilul în trepte al clădirii.",
+  },
+  // https://en.wikipedia.org/wiki/Transamerica_Pyramid
+  q216865: {
+    tr: "Piramidin iki yanında dışa taşan bölümleri görüyor musun? Doğudaki kanatta asansör boşluğu, batıdakinde merdiven bulunuyor.",
+    en: "Can you spot the two wings projecting from the pyramid? The eastern wing houses a lift shaft and the western one contains a stairwell.",
+    sq: "A i dallon dy krahët që dalin nga piramida? Krahu lindor mban boshtin e ashensorit dhe ai perëndimor strehon shkallët.",
+    ro: "Observi cele două aripi care ies din piramidă? În cea estică se află puțul liftului, iar în cea vestică este casa scării.",
+  },
+  // https://en.wikipedia.org/wiki/Pyramid_of_the_Sun
+  q29238: {
+    tr: "Teotihuacán’daki Güneş Piramidi’ne karşıdan bak. Ortadaki uzun merdiven, taş terasların yatay çizgilerini tepeye kadar kesiyor.",
+    en: "Face the Pyramid of the Sun at Teotihuacán. A long central staircase cuts across the horizontal lines of the stone terraces all the way to the top.",
+    sq: "Shiko përballë Piramidën e Diellit në Teotihuacán. Shkallët e gjata në mes përshkojnë vijat horizontale të tarracave prej guri deri në majë.",
+    ro: "Privește din față Piramida Soarelui din Teotihuacán. Scara centrală traversează liniile orizontale ale teraselor de piatră până în vârf.",
+  },
+  // https://masp.org.br/en/about
+  q82941: {
+    tr: "Mimar Lina Bo Bardi, müzenin camlı bölümünü yerden yükseltti. Kırmızı taşıyıcıların arasında, binanın altında geniş bir açık alan kaldı.",
+    en: "Architect Lina Bo Bardi raised the glass gallery above the ground. Between the red supports, a broad open space runs beneath the museum.",
+    sq: "Arkitektja Lina Bo Bardi e ngriti galerinë prej xhami mbi tokë. Mes mbështetëseve të kuqe mbetet një hapësirë e gjerë e hapur nën muze.",
+    ro: "Arhitecta Lina Bo Bardi a ridicat galeria de sticlă deasupra solului. Între stâlpii roșii rămâne un spațiu deschis amplu sub muzeu.",
+  },
+  // https://en.wikipedia.org/wiki/Cathedral_of_Brasília
+  q201720: {
+    tr: "Brasília Katedrali’ni 16 beton sütun çevreliyor. Yukarı doğru birbirine yaklaşan sütunlar, tepede yeniden dışa kıvrılıyor.",
+    en: "Sixteen concrete columns encircle Brasília Cathedral. Follow their curves as they draw together and then fan out again at the top.",
+    sq: "Gjashtëmbëdhjetë kolona betoni rrethojnë Katedralen e Brasílias. Ato afrohen duke u ngritur dhe pastaj hapen përsëri në majë.",
+    ro: "Șaisprezece coloane de beton înconjoară Catedrala din Brasília. Urmărește cum se apropie pe măsură ce urcă și se desfac din nou la vârf.",
+  },
 };

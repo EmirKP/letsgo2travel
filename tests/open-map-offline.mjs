@@ -36,11 +36,17 @@ const place = overrides => ({ id: 'node/1', name: 'A real OSM place', category: 
 
 /** An asynchronous, atomic IDB contract fake: transactions stage writes and clone buffers. */
 function indexedDBHarness(initial = new Map()) {
-  const state = { records: new Map(initial), failWrite: false, beforePut: null, beforeCommit: null, onOpen: null, commits: 0 };
+  const state = { records: new Map(initial), failWrite: false, beforePut: null, beforeCommit: null, onOpen: null, commits: 0,
+    bulkReads: 0, pendingReads: 0, maxReads: 0 };
   const database = { createObjectStore() {}, transaction(_store, mode = 'readonly') {
     const staged = new Map(state.records); let pending = 0, aborted = false, scheduled = false;
     const tx = { oncomplete: null, onerror: null, onabort: null, abort() { if (aborted) return; aborted = true; setImmediate(() => tx.onabort?.()); }, objectStore() { return {
-      getAll: () => request(() => [...staged.values()]), getAllKeys: () => request(() => [...staged.keys()]), get: key => request(() => staged.get(key)),
+      getAll: () => { state.bulkReads++; return request(() => [...staged.values()]); },
+      getAllKeys: () => request(() => [...staged.keys()]),
+      get: key => {
+        state.maxReads = Math.max(state.maxReads, ++state.pendingReads);
+        return request(() => { state.pendingReads--; return staged.get(key); });
+      },
       put: value => request(() => { state.beforePut?.(tx); if (state.failWrite) throw new Error('quota'); staged.set(value.id, structuredClone(value)); return value.id; }),
       delete: key => request(() => staged.delete(key)),
     }; } };
@@ -330,6 +336,13 @@ test('three-pack limit is enforced atomically while existing regions can be repl
   const h = harness();
   for (let n = 0; n < 3; n++) await h.download({ center: { latitude: center.latitude + n / 10, longitude: center.longitude } });
   assert.equal(h.state.records.size, 3);
+  const scan = h.model.listOpenMapPacks();
+  assert.equal(h.model.listOpenMapPacks(), scan, 'concurrent Plans and pack reads share one scan');
+  const summaries = await scan;
+  assert.equal(summaries.length, 3);
+  assert.ok(summaries.every(pack => !('resources' in pack)));
+  assert.equal(h.state.bulkReads, 0, 'listing on Plans must not duplicate three full regions');
+  assert.equal(h.state.maxReads, 1, 'validate each region and discard its tile buffers before requesting the next');
   await assert.rejects(h.download({ center: { latitude: center.latitude + 1, longitude: center.longitude } }), /pack_limit/);
   assert.equal(h.state.records.size, 3);
   await h.download({ name: 'Updated existing' });

@@ -57,6 +57,8 @@ export default defineConfig(({ mode, command }) => {
       },
     ],
     define: {
+      // Only this internal workflow bundles the isolated itinerary examples.
+      __TRIP_REHEARSAL__: JSON.stringify(process.env.L2T_TRIP_REHEARSAL === "testflight"),
       __L2T_CONFIG__: JSON.stringify({
         ...publicConfig,
         apiBaseUrl: command === "serve" ? "" : publicConfig.apiBaseUrl,

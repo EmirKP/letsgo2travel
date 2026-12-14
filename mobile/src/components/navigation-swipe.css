@@ -1,0 +1,42 @@
+/* A browser-level horizontal history swipe on the sheet's own scroll area
+   can pop the page behind it. Nested horizontal scrollers keep their own
+   gestures, and map renderers keep handling their raw touch events. */
+.sheet-layer, .sheet-body { touch-action:pan-y pinch-zoom; }
+
+/* Keep native horizontal history swipes out of draft fields and the narrow
+   gutter beside trip cards. Text editing and deliberate back controls remain. */
+.navigation-pane form:not([role=search]),
+.navigation-pane:has(.cockpit-trip-form,.cockpit-edit-form,.trip-create-form) {
+  touch-action:pan-y pinch-zoom;
+}
+
+/* Inert, empty edge under the moving page. Does not retain a copy of the
+   last account, its images, or potentially private form fields. */
+.back-drag-rail {
+  display:none; position:fixed; inset:0; z-index:33; pointer-events:none;
+  color:#084ebb; background:linear-gradient(100deg,#e5f2ff,#eff6ff);
+  border-right:1px solid #19417e25; box-shadow:inset -6px 0 16px -9px #18365646;
+}
+.back-drag-rail > span {
+  width:38px; height:38px; display:grid; place-items:center;
+  position:absolute; right:10px; top:calc(50% - 19px); border-radius:50%;
+  background:#fff; box-shadow:0 2px 12px #10407326; transform:rotate(180deg);
+}
+:root[data-theme="dark"] .back-drag-rail {color:#ffdb29;background:linear-gradient(100deg,#081426,#102746)}
+:root[data-theme="dark"] .back-drag-rail > span {background:#1c385e}
+@media(prefers-reduced-motion:no-preference) {
+  .app-shell[data-edge-drag] .app-content,
+  .app-shell .app-content:has(.navigation-pane[data-sliding]) {overflow-x:clip}
+  .app-shell[data-edge-drag] .back-drag-rail {display:block;will-change:transform;transform:translate3d(-100%,0,0)}
+  .app-shell[data-edge-drag="returning"] :is(.navigation-pane,.back-drag-rail) {transition:transform 175ms cubic-bezier(.2,.75,.25,1)}
+  /* Only eligible inner content slides once. A map, fixed action bar or camera
+     mounted by a lazy child also cancels a slide before the next paint. */
+  .app-shell .navigation-pane[data-sliding][data-direction="back"] {--entry-x:-24px}
+  .app-shell .navigation-pane[data-sliding]:not(:has(.um-shell,.journey-map-shell,.ta-map,.ta-photo-preview,.passport-map.fullscreen,.budget-action-bar,.maplibregl-map,.leaflet-container,canvas,video,iframe)) > .screen {
+    animation:screen-arrive 190ms cubic-bezier(.18,.72,.22,1);
+  }
+  @keyframes screen-arrive {
+    from {transform:translate3d(var(--entry-x,24px),0,0)}
+    to {transform:translate3d(0,0,0)}
+  }
+}

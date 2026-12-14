@@ -2,7 +2,7 @@ import { DATE_LOCALES } from "../lib/locale";
 import { rememberWalk } from '../lib/homeWalking';
 import { translateTuple } from "../lib/locale";
 import { formatAppDate } from '../lib/localeFormatting';
-import { useEffect, useMemo, useRef, useState, type PointerEvent as PanelPointerEvent, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as PanelPointerEvent, type MouseEvent as PanelClickEvent, type CSSProperties } from 'react';
 import { useI18n } from '../lib/i18n';
 import { Icon } from './Icon';
 import { RouteAllowance } from './RouteAllowance';
@@ -149,28 +149,38 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   const panelScroll = useRef<HTMLDivElement>(null);
   const returnToList = useRef<{top:number;id:string;tab:string;day:number|null}|null>(null);
   const drag = useRef<{
-    panel:HTMLElement; pointer:number; y:number; height:number; limit:number; live:number; frame:number;
+    panel:HTMLElement; pointer:number; y:number; height:number; limit:number; live:number; frame:number; max:number;
   }|null>(null);
+  const suppressRowTap = useRef(false);
+  const measurePanel = useRef<(()=>void)|null>(null);
+  const releasedAtLimit = useRef(false);
 
-  // Keep pointer samples off the React render path. One CSS write per display frame
-  // lets the native surface follow the edge without refreshing the whole itinerary.
+  // Lay out the scroll area once, then slide the same layer under the finger.
+  // Neither the photo nor the itinerary needs to reflow for each pointer sample.
   function beginDrag(e:PanelPointerEvent<HTMLDivElement>){
     const panel=e.currentTarget.parentElement;
-    if(!panel || drag.current || e.button!==0)return;
+    if(!panel || drag.current || !e.isPrimary || e.button!==0)return;
+    suppressRowTap.current=false;
     const height=panel.getBoundingClientRect().height;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current={panel,pointer:e.pointerId,y:e.clientY,height,live:height,limit:workspace.current?.clientHeight||600,frame:0};
+    const target=(e.target as Element).closest('button')??e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+    drag.current={panel,pointer:e.pointerId,y:e.clientY,height,live:height,limit:workspace.current?.clientHeight||600,frame:0,max:0};
   }
   function resizePanel(e:PanelPointerEvent<HTMLDivElement>){
     const d=drag.current;
     if(!d || d.pointer!==e.pointerId)return;
-    d.live=Math.min(d.limit*.86,Math.max(88,d.height+d.y-e.clientY));
+    if(!d.max && Math.abs(d.y-e.clientY)<4)return;
+    d.live=Math.max(88,d.height+d.y-e.clientY);
     if(d.frame)return;
     d.frame=requestAnimationFrame(()=>{
       d.frame=0;
       if(drag.current!==d)return;
-      d.panel.style.setProperty('--mj-drag-height',Math.round(d.live)+'px');
-      d.panel.classList.add('is-dragging');
+      if(!d.max){
+        d.panel.classList.add('is-dragging');
+        d.max=d.panel.getBoundingClientRect().height;
+        suppressRowTap.current=true;
+      }
+      d.panel.style.setProperty('--mj-drag-y',Math.max(0,d.max-d.live)+'px');
     });
   }
   function finishDrag(e:PanelPointerEvent<HTMLDivElement>){
@@ -179,15 +189,26 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     drag.current=null;
     if(d.frame)cancelAnimationFrame(d.frame);
     d.panel.classList.remove('is-dragging');
-    d.panel.style.removeProperty('--mj-drag-height');
+    d.panel.style.removeProperty('--mj-drag-y');
     if(e.type==='pointerup'){
-      if(Math.abs(e.clientY-d.y)<4 && Math.abs(d.live-d.height)<4)setPanelHeight(v=>v?0:62);
+      if(!d.max && Math.abs(e.clientY-d.y)<4){
+        if(e.currentTarget.classList.contains('mj-drag'))setPanelHeight(v=>v?0:62);
+      }
       else {
-        const px=d.height+d.y-e.clientY;
-        setPanelHeight(px<112 ? 0 : Math.min(86,100*px/d.limit));
+        suppressRowTap.current=true;
+        const px=Math.min(d.max||d.limit*.86,d.height+d.y-e.clientY);
+        releasedAtLimit.current=!!d.max && d.max-px<.5;
+        setPanelHeight(px<112 ? 0 : 100*px/d.limit);
       }
     }
   }
+  const dragHandlers={
+    onPointerDown:beginDrag,onPointerMove:resizePanel,onPointerUp:finishDrag,onPointerCancel:finishDrag,onLostPointerCapture:finishDrag,
+    onClickCapture(event:PanelClickEvent<HTMLDivElement>){
+      // Dragging across a tab or Back must not also activate it. Keyboard clicks have detail 0.
+      if(suppressRowTap.current && event.detail>0){event.preventDefault();event.stopPropagation();}
+    },
+  };
   const savedCurrent = useRef(journey);
 
   useEffect(()=>{
@@ -209,6 +230,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null;
     const observe=()=>{root.querySelectorAll('.mj-topbar,.mj-day-tabs,.mj-panel').forEach(element=>observer?.observe(element));measure();};
     observer?.observe(root);observe();
+    measurePanel.current=measure;
     const controls=typeof MutationObserver==='function'&&showTour?new MutationObserver(observe):undefined;
     // Only the panel, toolbar and day bar affect the visible rectangle. Pin
     // changes inside the map must not force layout on every animation frame.
@@ -217,10 +239,20 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     window.addEventListener('resize',measure);
     return()=>{
       controls?.disconnect();observer?.disconnect();window.removeEventListener('resize',measure);
+      measurePanel.current=null;releasedAtLimit.current=false;
       if(drag.current?.frame)cancelAnimationFrame(drag.current.frame);
       drag.current=null;
     };
   },[step,showTour]);
+
+  // The drag layer already has its maximum CSS height. A release at that
+  // limit cannot trigger ResizeObserver, so resync once after React commits.
+  useEffect(()=>{
+    if(releasedAtLimit.current){
+      releasedAtLimit.current=false;
+      measurePanel.current?.();
+    }
+  },[panelHeight]);
 
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;operation.current++;request.current?.abort();};},[]);
   useEffect(()=>{
@@ -604,7 +636,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     return <div className="mj-workspace" ref={workspace}>
       <JourneyLiveGuide key={journey.id} journey={journey} day={activeDay} ownerId={ownerId} tripId={tripId} beforeStart={prepareGuideStart}
         tour={{view:JourneyTour,props:{
-          tripId,accessToken,onApply:applyPlan,onUndo:undo?()=>applyPlan(undo):undefined,walkingLegs:visibleRoutes[0]?.[1].legs,
+          tripId,accessToken,onApply:applyPlan,onUndo:undo?()=>applyPlan(undo):undefined,walkingLegs:visibleRoutes[0]?.[1].legs,scheduleLegs:legs,
           journey,day:activeDay,map:mapProps,autoPlay:presentation==='preview',suspended:confirmClose,
           loading:routeStatus==='loading'||routeStatus==='idle',unavailable:routeStatus==='unavailable'&&!visibleRoutes.length,
           restricted:useOpenMap&&stops.some(s=>s.place.id.startsWith('apple/')),meters:walkingMeters,minutes,source:walkingSource,saving:saveBusy,saved:!dirty,
@@ -630,12 +662,12 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
             aria-label={copy('Program panelini büyüt veya küçült','Expand or collapse itinerary panel','Zgjero ose zvogëlo panelin')}
             onClick={()=>setPanelHeight(value=>value?0:62)}><Icon name="chevron" size={18}/></button>
         </div>
-        {selectedPlace ? <div className="mj-back-row">
+        {selectedPlace ? <div className="mj-back-row" {...dragHandlers}>
           <button type="button" aria-label={copy('Mekân ayrıntısını kapat','Close place details','Mbyll hollësitë')} onClick={closePlace}>
             <Icon name="back" size={17}/>{tab==='plan'?copy('Programım','My itinerary','Programi im'):copy('Mekânları keşfet','Discover places','Zbulo vende')}
           </button>
           {selectedStop&&<span>{dayName(selectedStop.day)} · {selectedStop.order+1}. {copy('durak','stop','ndalesë')}</span>}
-        </div> : <div className="mj-panel-tabs"><button aria-pressed={tab==='plan'} onClick={()=>{setTab('plan');setPanelHeight(49);}}>{copy('Programım','My itinerary','Programi im')}</button><button data-guide="journey-discover" aria-pressed={tab==='discover'} onClick={()=>{setTab('discover');setPanelHeight(49);}}>{copy('Mekânları keşfet','Discover places','Zbulo vende')}</button></div>}
+        </div> : <div className="mj-panel-tabs" {...dragHandlers}><button aria-pressed={tab==='plan'} onClick={()=>{setTab('plan');setPanelHeight(49);}}>{copy('Programım','My itinerary','Programi im')}</button><button data-guide="journey-discover" aria-pressed={tab==='discover'} onClick={()=>{setTab('discover');setPanelHeight(49);}}>{copy('Mekânları keşfet','Discover places','Zbulo vende')}</button></div>}
         <div key={selectedPlace?.id??tab+'-'+activeDay} ref={panelScroll} className="mj-panel-scroll">
           {error&&<p className="mj-error" role="alert">{error}</p>}{notice&&<p className="mj-notice" role="status">{notice}</p>}{saveStatus&&<p data-guide="journey-saved" className="mj-saved-status" role="status">{saveStatus}</p>}
           {selectedPlace?<article className="mj-place-detail">
@@ -653,11 +685,11 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
               </button>
               <button aria-pressed={bookmarks.items.some(item=>item.place.id===selectedPlace.id)} onClick={()=>{try{saveTravelPlace(selectedRaw!,ownerId);setBookmarks(readSavedPlaces(ownerId));setNotice(copy('Mekân Kaydedilenler’e eklendi.','Place added to Saved.','Vendi u shtua te Të ruajturat.'));}catch{setError(copy('Mekân kaydedilemedi.','Place could not be saved.','Vendi nuk u ruajt.'));}}}><Icon name="bookmark" size={17}/>{bookmarks.items.some(item=>item.place.id===selectedPlace.id)?copy('Kaydedildi','Saved','Ruajtur'):copy('Kaydet','Save','Ruaj')}</button>
             </div>
-            {selectedStop?<details className="mj-place-options">
+            {selectedStop?<details className="mj-place-options" name={'mj-place-'+journey.id}>
               <summary><Icon name="calendar" size={18}/>{copy('Durağı düzenle','Edit stop','Ndrysho ndalesën')}<Icon name="chevron" size={16}/></summary>
               <StopEditor key={`${selectedStop.id}:${selectedStop.durationMinutes}:${selectedStop.fixedTime}:${selectedStop.note}:${selectedStop.priority}`} stop={selectedStop} dayCount={journey.dayCount} onChange={(patch)=>safeChange(()=>updateJourneyStop(journey,selectedStop.id,patch))} onMove={day=>{safeChange(()=>moveJourneyStop(journey,selectedStop.id,day));setActiveDay(day);}} onRemove={()=>{safeChange(()=>removeJourneyStop(journey,selectedStop.id));setSelectedId(null);}}/>
             </details>:<AddPlace key={selectedPlace.id} dayCount={journey.dayCount} initialDay={activeDay||1} onAdd={(day,duration,note)=>{safeChange(()=>addJourneyStop(journey,selectedRaw!,day,{durationMinutes:duration,note}));setActiveDay(day);setTab('plan');}}/>}
-            <details className="mj-place-options">
+            <details className="mj-place-options" name={'mj-place-'+journey.id}>
               <summary><Icon name="info" size={18}/>{copy('Saatler ve kaynak','Hours and source','Orari dhe burimi')}<Icon name="chevron" size={16}/></summary>
               {selectedPlace.hours?<p>{copy('Kayıtlı çalışma saatleri','Listed opening hours','Orari i regjistruar')}: {selectedPlace.hours}</p>:<p>{copy('Çalışma saatleri paylaşılmamış.','Opening hours not provided.','Orari nuk është dhënë.')}</p>}<small>{`${selectedPlace.id.startsWith('apple/')?'Apple Maps':'OpenStreetMap'} · ${copy('Canlı açık/kapalı bilgisi değildir.','Not live open/closed status.','Jo gjendje hapur/mbyllur drejtpërdrejt.')}`}</small>
               <button className="mj-text-button" onClick={()=>void openExternal(selectedPlace.sourceUrl)}>{copy('Kaynak','Source','Burimi')} <Icon name="external" size={14}/></button>

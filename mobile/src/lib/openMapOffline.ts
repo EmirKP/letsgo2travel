@@ -112,9 +112,48 @@ function validPack(value: unknown): value is OpenMapPack {
   }
   return bytes === value.bytes;
 }
-export async function listOpenMapPacks(): Promise<OpenMapPackSummary[]> {
+let regionsInFlight: Promise<OpenMapPackSummary[]> | undefined;
+export function listOpenMapPacks() {
+  // Plans and the travel sheet may be observing the same change. Never issue
+  // two full storage scans together and never reuse results across mutations.
+  if (!regionsInFlight) {
+    const operation = readRegionSummaries();
+    regionsInFlight = operation;
+    const release = () => { if (regionsInFlight === operation) regionsInFlight = undefined; };
+    void operation.then(release, release);
+  }
+  return regionsInFlight;
+}
+async function readRegionSummaries(): Promise<OpenMapPackSummary[]> {
   const database = await db();
-  return new Promise((resolve,reject) => { const r = database.transaction(STORE).objectStore(STORE).getAll(); r.onsuccess = () => resolve((r.result as unknown[]).filter(validPack).map(summary).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))); r.onerror=()=>reject(new Error('storage_unavailable')); });
+  // A region can hold 50 MB. Validate one at a time in a single read-only
+  // transaction instead of cloning all tile buffers into a getAll() result.
+  return new Promise((resolve, reject) => {
+    const tx = database.transaction(STORE);
+    const store = tx.objectStore(STORE);
+    const keys = store.getAllKeys();
+    const items: OpenMapPackSummary[] = [];
+    const fail = () => reject(new Error('storage_unavailable'));
+    tx.onabort = tx.onerror = keys.onerror = fail;
+    keys.onsuccess = () => {
+      let index = 0;
+      const next = () => {
+        if (index === keys.result.length) {
+          resolve(items.sort((a,b) => b.createdAt.localeCompare(a.createdAt)));
+          return;
+        }
+        const id = keys.result[index++];
+        const request = store.get(id);
+        request.onerror = fail;
+        request.onsuccess = () => {
+          const pack: unknown = request.result;
+          if (validPack(pack) && pack.id === id) items.push(summary(pack));
+          next();
+        };
+      };
+      next();
+    };
+  });
 }
 export async function readOpenMapPack(id: string): Promise<OpenMapPack | null> {
   if (memory.has(id)) return memory.get(id)!;
@@ -138,11 +177,16 @@ async function persist(pack: OpenMapPack, signal: AbortSignal) {
     r.onsuccess=()=>{ if(signal.aborted){abort();return;}if(r.result.length>=OPEN_MAP_MAX_PACKS&&!r.result.includes(pack.id)){full=true;tx.abort();} else store.put(pack); };
     tx.oncomplete=()=>done();tx.onerror=()=>done(new Error('storage_unavailable'));tx.onabort=()=>done(signal.aborted ? signal.reason || new DOMException('Aborted','AbortError') : new Error(full?'pack_limit':'storage_unavailable'));
   });
-  memory.clear();memory.set(pack.id,pack);window.dispatchEvent(new Event(eventName));
+  // Do not pin a downloaded region's binary data in memory. The map viewer
+  // caches the selected region when it actually opens.
+  regionsInFlight = undefined;
+  memory.delete(pack.id);
+  window.dispatchEvent(new Event(eventName));
 }
 export async function deleteOpenMapPack(id: string) {
   const database=await db();
   await new Promise<void>((resolve,reject)=>{const t=database.transaction(STORE,'readwrite');t.objectStore(STORE).delete(id);t.oncomplete=()=>resolve();t.onerror=()=>reject(new Error('storage_unavailable'));});
+  regionsInFlight = undefined;
   memory.delete(id);window.dispatchEvent(new Event(eventName));
 }
 export async function fetchOpenMapResource(url: string, signal?: AbortSignal): Promise<ArrayBuffer> {

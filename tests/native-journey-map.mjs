@@ -186,6 +186,36 @@ test('Editor drag syncs only bounded layout data, retains geometry and does not 
   app.unmount();await h.flush();
 });
 
+test('A translating mobile editor sends the edge in the same frame, remeasuring only after invalidation', async () => {
+  const h=fixture({editorLayout:true}),app=h.mount();
+  await h.flush();
+  let offset=180, reads=0;
+  h.panel.style={getPropertyValue:name=>name==='--mj-drag-y'?offset+'px':''};
+  h.panel.getBoundingClientRect=()=>{reads++;return {...h.panel.box,top:200+offset,height:600};};
+  h.panel.classes.add('is-dragging');
+  h.mutations[0].callback();await h.flush();
+  const initialReads=reads;
+  for (offset=170;offset>=0;offset-=10) {
+    h.mutations[0].callback([{target:h.panel,attributeName:'style'}]);
+    // Let the bridge drain without advancing another animation frame.
+    await tick();
+    assert.equal(h.state.frame.height,200+offset);
+    assert.equal(h.calls.at(-1).method,'updateLayout');
+    assert.ok(!('movingEdge' in h.calls.at(-1).payload));
+  }
+  assert.equal(reads,initialReads);
+  offset=40;
+  h.window.visualViewport.offsetTop=7;
+  h.window.visualViewport.emit('resize');await h.flush();
+  assert.ok(reads>initialReads);
+  assert.equal(h.state.frame.height,240);
+  assert.equal(h.state.frame.y,-7);
+  h.panel.classes.delete('is-dragging');
+  h.mutations[0].callback([{target:h.panel,attributeName:'class'}]);await h.flush();
+  assert.equal(h.state.dragging,false);
+  app.unmount();await h.flush();
+});
+
 test('A delayed layout packet coalesces to the latest geometry and never loses React changes', async () => {
   const gate=deferred(), h=fixture({editorLayout:true,layout:()=>gate.promise});
   const app=h.mount();await h.flush();
@@ -320,6 +350,23 @@ test('GPS and peer changes retain native geometry; a changed day, focus, layout 
   }
 });
 
+test('Entering the approach zone sends one camera-capable update between compact position packets',async()=>{
+  const h=fixture({walkers:true});
+  const tour={mode:'active',tilt:true,progress:1,completedIds:[],nextId:stops[0].id,focusKey:1,
+    location:{latitude:41.8986,longitude:12.5}};
+  const app=h.mount({tour,activeDay:1});
+  await h.flush();
+  for(const [latitude,approaching] of [[41.899,false],[41.8993,true],[41.8994,true]]){
+    app.render({tour:{...tour,approaching,location:{latitude,longitude:12.5}}});
+    await h.flush();
+  }
+  assert.deepEqual(h.calls.map(call=>call.method),['show','updateWalkers','update','updateWalkers']);
+  assert.equal(h.calls[2].payload.tour.approaching,true);
+  assert.equal(h.state.tour.focusKey,1);
+  assert.equal(h.state.tour.nextId,stops[0].id);
+  app.unmount();await h.flush();
+});
+
 test('Preview ticks do not force synchronous toolbar measurement, but layout events invalidate the cache',async()=>{
   const h=fixture();
   const tour={mode:'preview',tilt:true,focusKey:0,progress:0,completedIds:[]};
@@ -391,6 +438,7 @@ test('Istanbul native payload includes both requested buildings even when neithe
     './landmarkMesh': load('landmarkMesh'),
     './istanbulLandmarkModels': load('istanbulLandmarkModels'),
     './additionalLandmarkModels': load('additionalLandmarkModels'),
+    './cityLandmarkModels': load('cityLandmarkModels'),
     './worldLandmarkModels': load('worldLandmarkModels', { './eiffelMesh': load('eiffelMesh') }),
   });
   const h = fixture({ locale: 'tr', scenery: nativeLandmarkPayload });
@@ -400,7 +448,7 @@ test('Istanbul native payload includes both requested buildings even when neithe
   const { landmarks, landmarkModels } = h.state;
   assert.ok(landmarks.length <= 128 && Object.keys(landmarkModels).length <= 16);
   assert.ok(Object.values(landmarkModels).reduce((sum, value) => sum + value.length, 0) <= 5_000_000);
-  for (const name of ['Sultanahmet Camii', 'Topkapı Sarayı']) {
+  for (const name of ['Sultanahmet Camii', 'Topkapı Sarayı', 'Ortaköy Camii', 'Alman Çeşmesi', 'Dolmabahçe Saat Kulesi']) {
     const landmark = landmarks.find(item => item.name === name);
     assert.ok(landmark?.model, name);
     const encoded = landmarkModels[landmark.model];
@@ -540,6 +588,38 @@ test('In-flight updates coalesce to the latest props and theme without duplicate
   assert.equal(h.calls.filter(call => call.method === 'update').length, 2);
   assert.equal(h.state.activeDay, null); assert.equal(h.state.selectedPlaceId, 'node/2'); assert.equal(h.state.theme, 'dark');
   assert.equal(h.calls.filter(call => call.method === 'show').length, 1);
+});
+
+test('Deferred first-tile failure restores the completed tour once with its exact day and geometry', async () => {
+  const h = fixture({waitForTiles:true}), ready = [];
+  const tour = {mode:'ready', tilt:true, progress:1, completedIds:['node/2'], focusKey:2};
+  const routes = [{ id:'real',day:2,coordinates:[[41.9,12.5],[41.9005,12.504],[41.91,12.51]] }];
+  const app = h.mount({ tour, routes, activeDay:2, onMapReady:value=>ready.push(value) }); await h.flush();
+  const original=h.state.sessionId;
+  const emitFailure=sessionId=>h.emit('mapError',{sessionId,code:'map_loading_failed',retryable:true},true);
+  emitFailure('old'); await h.flush(); assert.equal(h.state.sessionId,original);
+  emitFailure(original); await h.flush();
+  const retry=h.state.sessionId;
+  assert.notEqual(retry,original);
+  assert.deepEqual(h.state.tour.completedIds,['node/2']); assert.equal(h.state.activeDay,2);
+  assert.deepEqual(h.state.routes,routes); assert.deepEqual(ready,[]);
+  emitFailure(original); await h.flush(); assert.equal(h.state.sessionId,retry);
+  h.emit('mapReady',{sessionId:retry}); await h.flush();
+  assert.deepEqual(ready,[true]); assert.equal(h.calls.filter(c=>c.method==='show').length,2);
+  app.unmount(); await h.flush();
+});
+
+test('A persistent initial tile outage falls back to explicit retry without a loop', async () => {
+  const h=fixture({waitForTiles:true}), ready=[];
+  const app=h.mount({onMapReady:value=>ready.push(value)}); await h.flush();
+  for(let i=0;i<2;i++){
+    h.emit('mapError',{sessionId:h.state.sessionId,code:'map_loading_failed',retryable:true}); await h.flush();
+  }
+  assert.equal(h.calls.filter(c=>c.method==='show').length,2);
+  assert.equal(h.state,null); assert.deepEqual(ready,[false]); assert.ok(text(app.tree).includes(labels.tilesUnavailable));
+  nodes(app.tree).find(node=>node.type==='button').props.onClick(); await h.flush();
+  assert.ok(h.state); assert.equal(h.calls.filter(c=>c.method==='show').length,3);
+  app.unmount(); await h.flush();
 });
 
 test('Native failure removes the overlay, shows a localized retry and retries using a fresh session', async () => {

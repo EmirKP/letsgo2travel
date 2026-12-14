@@ -54,6 +54,10 @@ function viewportEvent(value: Record<string, unknown>): JourneyMapViewport | nul
   return { center: { ...value.center }, bounds: { north: bounds.north, south: bounds.south, east: bounds.east, west: bounds.west }, zoom: value.zoom };
 }
 
+function panelShift(panel: HTMLElement) {
+  return parseFloat(panel.style?.getPropertyValue('--mj-drag-y')) || 0;
+}
+
 function measuredLayout(canvas: HTMLElement, props: JourneyMapProps) {
   const viewport = window.visualViewport;
   const offsetX = viewport?.offsetLeft ?? 0, offsetY = viewport?.offsetTop ?? 0;
@@ -63,7 +67,8 @@ function measuredLayout(canvas: HTMLElement, props: JourneyMapProps) {
   };
   const frame = measure(canvas);
   const workspace = canvas.closest('.mj-workspace');
-  const panel = workspace?.querySelector('.mj-panel');
+  const panel = workspace?.querySelector<HTMLElement>('.mj-panel');
+  const dragging = !props.tour && !!panel?.classList?.contains('is-dragging');
   const panelRect = panel ? measure(panel) : null;
   const intersects = (a: Rectangle, b: Rectangle) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
   const shortened = !!panelRect && panelRect.width > frame.width * 0.7 && intersects(frame, panelRect);
@@ -85,6 +90,7 @@ function measuredLayout(canvas: HTMLElement, props: JourneyMapProps) {
   let visibleSearch = false;
   const occlusions = elements.flatMap(element => {
     const rect = measure(element);
+    if (dragging && element === panel) rect.height -= panelShift(panel);
     if (!intersects(frame, rect) || rect.width <= 0 || rect.height <= 0) return [];
     const style = window.getComputedStyle(element);
     if (style.visibility === 'hidden' || style.display === 'none') return [];
@@ -97,7 +103,8 @@ function measuredLayout(canvas: HTMLElement, props: JourneyMapProps) {
   return {
     frame: { ...frame, viewportWidth: viewport?.width || document.documentElement.clientWidth || window.innerWidth },
     occlusions,
-    dragging: !props.tour && !!panel?.classList?.contains('is-dragging'),
+    dragging,
+    movingEdge: dragging && shortened && !confirmation && !guides.length ? panel : undefined,
     detailVisible: !props.tour && !panel?.classList?.contains('is-collapsed') && !!panel?.querySelector?.('.mj-place-detail'),
     // The mobile panel has already been removed from the native frame. Applying
     // its bottom padding again would push every route into the top toolbar.
@@ -119,6 +126,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
   useLayoutEffect(() => { current.current = props; });
   const schedule = useRef<() => void>(() => {});
   const [attempt, setAttempt] = useState(0);
+  const retriedOwner = useRef<string | null>(null);
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const owner = props.ownerId ? `user:${props.ownerId}` : 'guest';
@@ -161,6 +169,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     let supportsWalkers = false, lastWalkers = '';
     let previewLayout: ReturnType<typeof measuredLayout> | undefined;
     let previewInsets = '';
+    let dragLayout: { panel: HTMLElement; origin: number; props: JourneyMapProps; layout: ReturnType<typeof measuredLayout> } | undefined;
     let sentEditor: { props: JourneyMapProps; locale: string; theme: string } | undefined;
     let previousRoutes: JourneyMapProps['routes'], routeKey = '', sentRouteKey = '', lastProgress = -1;
     let previousDay: number | null = null, routes: NonNullable<JourneyMapProps['routes']> = [];
@@ -183,7 +192,13 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     // AppGuide can mount or move independently of this React subtree. Observe
     // its containing sheet so the native hit-test holes follow every lesson.
     const sheet = canvas.current?.closest('.sheet[role="dialog"]');
-    const overlays = typeof MutationObserver !== 'undefined' ? new MutationObserver(() => requestUpdate()) : null;
+    const overlays = typeof MutationObserver !== 'undefined' ? new MutationObserver((changes = []) => {
+      // An editor drag has already sampled the pointer in this animation frame.
+      // Send its edge now instead of scheduling a second frame behind the finger.
+      if (dragLayout && changes.length && changes.every(change =>
+        change.target === dragLayout?.panel && change.attributeName === 'style')) refresh();
+      else requestUpdate();
+    }) : null;
     if (sheet) overlays?.observe(sheet, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'hidden', 'aria-hidden', 'inert'] });
     const observe = (elements: Element[]) => {
       const next = new Set(elements);
@@ -202,11 +217,22 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         // Static playback controls rarely move. Resize, zoom, scroll and sheet
         // mutations invalidate these measurements, not each progress tick.
         const insets = latest.tour?.mode === 'preview' ? JSON.stringify(latest.contentInsets ?? {}) : '';
-        const measurement = insets && insets === previewInsets && previewLayout
-          ? previewLayout : measuredLayout(canvas.current, latest);
+        // On phones the sheet clips the bottom of the map; moving it cannot
+        // change toolbar holes. Any resize, guide, tab or viewport invalidates
+        // the geometry. Side panels still use the full occlusion measurement.
+        let measurement: ReturnType<typeof measuredLayout>;
+        if (dragLayout?.props === latest) {
+          const { panel, origin, layout } = dragLayout;
+          measurement = { ...layout, frame: { ...layout.frame, height: Math.max(0, origin + panelShift(panel)) } };
+        } else {
+          measurement = insets && insets === previewInsets && previewLayout
+            ? previewLayout : measuredLayout(canvas.current, latest);
+          const panel = measurement.movingEdge;
+          dragLayout = panel ? { panel, props: latest, layout: measurement, origin: measurement.frame.height - panelShift(panel) } : undefined;
+        }
         previewLayout = insets ? measurement : undefined;
         previewInsets = insets;
-        const { observed: elements, ...layout } = measurement;
+        const { observed: elements, movingEdge: _edge, ...layout } = measurement;
         observe(elements);
         const layoutKey = JSON.stringify(layout);
         const locale = language.current, theme = getThemeSnapshot().resolved;
@@ -270,6 +296,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
           discoveredPlaces: (tour ? [] : latest.discoveredPlaces ?? []).map(point => annotated(point, latest.labels.place(point.name || journeyMapCategory(point.category, language.current).label))),
           activeDay: latest.activeDay ?? null,
           tour: tour ? { mode: tour.mode, tilt: tour.tilt, completedIds: tour.completedIds, nextId: tour.nextId, focusKey: tour.focusKey, location,
+            approaching: location && tour.approaching === true ? true : undefined,
             heading, friends, cinematic: tour.mode === 'preview' && tour.cinematic && tour.tilt ? true : undefined,
             landmarkSelection: latest.onSelectLandmark ? true : undefined } : undefined,
           theme, searchEnabled: !tour && latest.searchEnabled !== false, showSearchArea: false,
@@ -339,6 +366,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     };
     function requestUpdate() {
       previewLayout = undefined;
+      dragLayout = undefined;
       requestProps();
     }
     function requestProps() {
@@ -374,8 +402,21 @@ export function NativeJourneyMap(props: JourneyMapProps) {
       addPluginListener('AppleJourneyMap', 'searchArea', event(() => {
         if (!current.current.tour && current.current.searchEnabled !== false) current.current.onSearchArea?.();
       })),
-      addPluginListener('AppleJourneyMap', 'mapError', event(fail)),
-      addPluginListener('AppleJourneyMap', 'mapReady', event(() => current.current.onMapReady?.(true))),
+      addPluginListener('AppleJourneyMap', 'mapError', event(value => {
+        // Only a confirmed initial MapKit tile failure qualifies. A fresh
+        // session replays the current day, even if it changed during loading.
+        if (value.code === 'map_loading_failed' && value.retryable === true && retriedOwner.current !== owner) {
+          retriedOwner.current = owner;
+          failed = true;
+          setAttempt(value => value + 1);
+          return;
+        }
+        fail();
+      })),
+      addPluginListener('AppleJourneyMap', 'mapReady', event(() => {
+        retriedOwner.current = null;
+        current.current.onMapReady?.(true);
+      })),
     ];
     for (const registration of registrations) void registration.then(listener => {
       if (!listener) return;
@@ -423,7 +464,10 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     {visible && status !== 'ready' && <div className="journey-map-tile-error" role="status"
       style={{ top: Math.max(12, inset(props.contentInsets?.top) + 12), right: 12 }}>
       <span>{status === 'failed' ? props.labels.tilesUnavailable : copy('Apple Haritalar açılıyor…', 'Opening Apple Maps…', 'Po hapet Apple Maps…')}</span>
-      {status === 'failed' && <button type="button" onClick={() => setAttempt(value => value + 1)}>{props.labels.retryTiles}</button>}
+      {status === 'failed' && <button type="button" onClick={() => {
+        retriedOwner.current = null;
+        setAttempt(value => value + 1);
+      }}>{props.labels.retryTiles}</button>}
     </div>}
   </div>;
 }

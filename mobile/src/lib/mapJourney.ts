@@ -331,7 +331,7 @@ export function generateJourneyDays(journey: MapJourney, places: JourneyPlace[],
 }
 
 /** Conservative subset of OSM hours. Complex/public-holiday expressions stay unknown. */
-function openingWindows(hours: string | null, date: string | null): Array<[number, number]> | null {
+export function openingWindows(hours: string | null, date: string | null): Array<[number, number]> | null {
   if (hours === '24/7') return [[0, 1440]];
   if (!hours || !date) return null;
   const weekdays = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];

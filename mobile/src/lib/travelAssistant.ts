@@ -72,7 +72,11 @@ export function loadQuote(base: string, quote: string): Promise<FxQuote> {
         const raw = await requestJson<unknown>(`${host}${path}`, { timeoutMs: 8000 });
         const value = validateQuote(raw, base, quote);
         if (!value || Date.now() - Date.parse(value.date) > 7 * 86400000) throw new Error('Invalid or stale exchange rate');
-        try { localStorage.setItem(FX_KEY, JSON.stringify([value, ...readQuotes().filter(q => q.base !== base || q.quote !== quote)].slice(0,32))); } catch { /* A full device must not hide an online quote. */ }
+        const previous = readQuotes();
+        const saved = previous.find(q => q.base === base && q.quote === quote);
+        if (saved && (saved.date > value.date || (saved.date === value.date
+          && Date.parse(saved.fetchedAt) > Date.parse(value.fetchedAt)))) throw new Error('Older exchange rate');
+        try { localStorage.setItem(FX_KEY, JSON.stringify([value, ...previous.filter(q => q.base !== base || q.quote !== quote)].slice(0,32))); } catch { /* A full device must not hide an online quote. */ }
         return value;
       } catch (error) { failure = error; }
     }

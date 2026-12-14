@@ -94,7 +94,7 @@ function date(value: string, locale = "tr-TR") {
   }
 }
 
-export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, sectionRequestId = 0, guideRequest = 0, initialRouteId, onInitialRouteHandled, onOpenDestination, onOpenEvent, onOpenOfflineMap, onOpenCountryMap, onEditVisitedCountries, user, ownerId, accessToken, inviteCode, onInviteHandled, onOpenAccount, onNavigate, onNotice, onPrepareCockpit }: {
+export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, sectionRequestId = 0, guideRequest = 0, initialRouteId, onInitialRouteHandled, onOpenDestination, onOpenEvent, onOpenOfflineMap, onOpenTravelPack, onOpenCountryMap, onEditVisitedCountries, user, ownerId, accessToken, inviteCode, onInviteHandled, onOpenAccount, onNavigate, onNotice, onPrepareCockpit }: {
   onPrepareCockpit?: (intent: RouteCockpitIntent) => void;
   initialTool?: JourneyToolId;
   toolRequestId?: number;
@@ -107,6 +107,7 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
   onOpenCountryMap?: (alpha2: string) => void;
   onOpenEvent?: (id: string) => void;
   onOpenOfflineMap?: () => void;
+  onOpenTravelPack?: () => void;
   onEditVisitedCountries?: () => void;
   user: AuthUser | null;
   ownerId?: string | null;
@@ -421,7 +422,7 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
             </button>;
           })}</div>
         </section>
-        <TravelReadinessCard maps={{ count: offlineStatus?.count ?? null, loading: !offlineStatus, unavailable: offlineStatus?.status === "unavailable" }} onMaps={onOpenOfflineMap || (() => onNavigate("companion"))}/>
+        <TravelReadinessCard onPack={onOpenTravelPack} maps={{ count: offlineStatus?.count ?? null, loading: !offlineStatus, unavailable: offlineStatus?.status === "unavailable" }} onMaps={onOpenOfflineMap || (() => onNavigate("companion"))}/>
         <section className="plans-essentials" aria-labelledby="plans-essentials-title">
           <div className="plans-section-heading"><div><h2 id="plans-essentials-title">{copy("Yolculukta yanında", "Ready for the journey")}</h2><p>{copy("Küçük hazırlıklar, daha rahat bir seyahat.", "A little preparation goes a long way.")}</p></div></div>
           <div className="plans-tool-list">

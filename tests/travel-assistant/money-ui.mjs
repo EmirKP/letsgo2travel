@@ -312,6 +312,20 @@ test('FX uses the main public API when the optional host is down; concurrent req
   assert.equal(app.calls.every(call => call.options.timeoutMs === 8000), true);
 });
 
+test('Reconnection cannot replace the saved quote with a lagging provider response', async () => {
+  let value = quote();
+  const app = fxLoader(async () => value);
+  await app.loadQuote('EUR', 'TRY');
+  for (const older of [
+    quote({ date:'2026-09-27', rate:41 }),
+    quote({ fetchedAt:'2026-09-28T12:00:00.000Z', rate:42 }),
+  ]) {
+    value = older;
+    await assert.rejects(app.loadQuote('EUR', 'TRY'));
+    assert.equal(app.storedQuote('EUR', 'TRY').rate, 44);
+  }
+});
+
 test('FX rejects malformed, wrong-pair and stale host data before fallback; failed retries leave the saved rate intact', async () => {
   for (const bad of [{ ...quote(), quote: 'USD' }, { ...quote(), rate: Infinity }, { ...quote(), date: '2026-09-01', previousDate: '2026-08-31' }]) {
     const app = fxLoader(async url => url.startsWith('https://assistant') ? bad : quote());

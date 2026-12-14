@@ -2,14 +2,14 @@ import type { Coordinates } from '../../../lib/travel-assistant/types';
 import { distanceKm } from '../../../lib/travel-assistant/places';
 import {
   addJourneyStop, formatJourneyTime, journeyDayStops, journeyStopNoteLocale, moveJourneyStop, removeJourneyStop,
-  MAX_JOURNEY_STOPS, scheduleJourneyDay, updateJourneyStop, type JourneyPlace, type JourneyStop, type MapJourney,
+  MAX_JOURNEY_STOPS, scheduleJourneyDay, updateJourneyStop, type JourneyLeg, type JourneyPlace, type JourneyStop, type MapJourney,
 } from './mapJourney';
 import type { DiscoveryGroup } from './mapJourneyClient';
 import type { EditIntent } from './journeyRequests';
 import { normalizeSearchText } from './searchText';
 
-export type ChangeKind = 'rain' | 'break' | 'swap' | 'sunset' | 'shopping' | 'dinner';
-export type DayContext = { journey: MapJourney; day: number; completedIds: string[]; nextId?: string };
+export type ChangeKind = 'rain' | 'break' | 'swap' | 'sunset' | 'shopping' | 'dinner' | 'free';
+export type DayContext = { journey: MapJourney; day: number; completedIds: string[]; nextId?: string; scheduleLegs?:JourneyLeg[] };
 
 export function remainingDay({ journey, day, completedIds, nextId }: DayContext) {
   const stops = journeyDayStops(journey, day);
@@ -27,6 +27,7 @@ export function discoveryGroup(kind: ChangeKind, target?: JourneyStop, request?:
   if (kind === 'sunset' || request?.preferred==='park') return 'nature';
   if (request?.preferred==='museum') return 'culture';
   const group = target?.place.group;
+  if (kind === 'free' || request?.freeOnly) return group==='nature'?'nature':'culture';
   if (kind === 'swap' && (group === 'food' || group === 'shopping' || group === 'nature')) return group;
   return 'culture';
 }
@@ -37,9 +38,11 @@ const allowed: Record<Exclude<ChangeKind,'swap'>, string[]> = {
   sunset: ['viewpoint', 'beach', 'park', 'garden'],
   shopping: ['boutique','store','craft','gift','market'],
   dinner: ['restaurant'],
+  free: ['museum','historic','palace','attraction','park','garden','viewpoint','monument','square','statue','beach'],
 };
 
 function suitsRequest(place: JourneyPlace, request?: EditIntent) {
+  if (request?.freeOnly && (place.free!==true || !allowed.free.includes(place.category))) return false;
   if (request?.avoid===place.category) return false;
   switch (request?.preferred) {
     case 'shopping': return allowed.shopping.includes(place.category);
@@ -62,10 +65,11 @@ export function rankedAlternatives(kind: ChangeKind, places: JourneyPlace[], cen
   const names = new Set(journey.stops.map(stop => stop.place.name.trim().toLowerCase()));
   return places.flatMap(place => {
     if (!place.name.trim() || ids.has(place.id) || names.has(place.name.trim().toLowerCase()) || !suitsRequest(place,request)) return [];
+    if (kind==='free' && place.free!==true) return [];
     const rank = kind === 'swap' ? 0 : allowed[kind].indexOf(place.category);
     const km = distanceKm(center, place);
     if (rank < 0 || !Number.isFinite(km) || km > (kind === 'break' ? 1.5 : 3)) return [];
-    const score = km + rank * (kind === 'sunset' ? 0.85 : 0.2) - (request?.romantic ? dinnerPreference(place) : 0);
+    const score = km + rank * (kind === 'sunset' ? 0.85 : kind==='free'?0:0.2) - (request?.romantic ? dinnerPreference(place) : 0);
     return [{ place, km, score }];
   }).sort((a, b) => a.score - b.score);
 }
@@ -145,7 +149,7 @@ export function shorterVisits(context: DayContext, requested: number) {
 
 export function dinnerSlot(context: DayContext, timeZone?: string, requested?: number, now=Date.now()) {
   const {journey,day} = context;
-  const schedule = scheduleJourneyDay(journey,day).stops;
+  const schedule = scheduleJourneyDay(journey,day,context.scheduleLegs).stops;
   const last = schedule.at(-1)?.endMinutes ?? 0;
   const local = timeZone ? localMinute(timeZone,now) : null;
   const date = journey.startDate && new Date(Date.parse(journey.startDate)+(day-1)*86400000).toISOString().slice(0,10);
@@ -160,10 +164,11 @@ export function adaptPlace(context: DayContext, kind: ChangeKind, place: Journey
   const { journey, day, completedIds } = context;
   const { flexible, next, stops } = remainingDay(context);
   if (journey.stops.some(s => s.place.id === place.id) || !suitsRequest(place,request)) return;
-  const before = scheduleJourneyDay(journey, day);
-  const replace = kind === 'swap' || kind === 'rain';
+  const before = scheduleJourneyDay(journey, day, context.scheduleLegs);
+  const replace = kind === 'swap' || kind === 'rain' || kind === 'free';
   const target = replace ? flexible.find(s => s.place.id === targetId) : undefined;
   if (replace && (!target || (kind === 'rain' && !rainTarget(target)))) return;
+  if (kind==='free' && place.free!==true) return;
   if (kind !== 'swap' && !allowed[kind].includes(place.category)) return;
   let order = target?.order ?? next?.order ?? stops.length;
   let fixedTime: string | null = null;
@@ -190,10 +195,11 @@ export function adaptPlace(context: DayContext, kind: ChangeKind, place: Journey
   });
   const created = added.stops.find(s => s.place.id === place.id)!;
   const preview = order === created.order ? added : moveJourneyStop(added, created.id, day, order);
-  const after = scheduleJourneyDay(preview, day);
+  const after = scheduleJourneyDay(preview, day, context.scheduleLegs);
   if (after.stops.some(item=>item.endMinutes>1440)) return;
   if (after.stops.some(item => item.issues.some(issue =>
     (issue === 'closed' || issue === 'reservation-conflict' || (issue==='outside-day' && kind!=='dinner' && kind!=='sunset')) &&
     !before.stops.find(s => s.stopId === item.stopId)?.issues.includes(issue)))) return;
-  return { preview, target, order, fixedTime, duration: created.durationMinutes };
+  const inserted=preview.stops.find(s=>s.id===created.id)!;
+  return { preview, target, order, fixedTime, duration: created.durationMinutes, inserted };
 }

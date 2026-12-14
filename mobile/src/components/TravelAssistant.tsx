@@ -169,7 +169,7 @@ export function TravelAssistant({initialCountry='',initialTool,toolRequestId=0,o
       {tool==='safety' && country && <TravelSafety country={country} onNotice={onNotice} onOpen={t => t==='phrases' ? onPhrases(country) : chooseTool(t)}/>}
       {travelMapSectionForTool(tool) && <TravelMap key={ownerId || 'guest'} ownerId={ownerId} destinationCountry={country} initialSection={travelMapSectionForTool(tool)!} nearbySearch={nearbySearch} onNearbySearchHandled={onNearbySearchHandled}/>}
       {tool==='money' && <TravelMoney key={country} initialBaseCurrency={moneyInitialCurrency || destinationCurrency} destinationCountry={country}/>}
-      {tool==='translate' && <TravelTranslation onPhrases={()=>onPhrases(country)}/>}
+      {tool==='translate' && <TravelTranslation destinationCountry={country} onPhrases={()=>onPhrases(country)}/>}
       {tool==='photo' && <TravelPhotoGuide key={ownerId || (accessToken ? 'signed-in' : 'guest')} ownerId={ownerId} accessToken={accessToken} onSignIn={onSignIn}/>}
       {tool==='guide' && country && <><CountryQuickFacts key={country} country={country} includeLocalAdvice={false} countryLabel={options.find(option => option.code === country)?.name} onOpenMoney={currency => {
         if (CURRENCIES.includes(currency)) chooseTool('money', currency);

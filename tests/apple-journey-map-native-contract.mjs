@@ -22,6 +22,31 @@ test('Walking fixes are scoped to the visible owner, day, progress and revision 
   assert.doesNotMatch(patch,/self\.apply\(|frameTour|MKMapCamera|setRegion|updateRoutes|setCamera/);
 });
 
+test('A tap leaves walking assistance on, and a late route or first fix respects manual zoom',()=>{
+  const tap=native.split('mapTouch.touch = {')[1].split('let tap =')[0];
+  assert.doesNotMatch(tap,/userFramedWalk/);
+  assert.match(native,/func manualFraming[\s\S]*?gesture\.state == \.began[\s\S]*?userFramedWalk = true/);
+  assert.match(native,/func zoom\(by[\s\S]*?userFramedWalk = true/);
+  assert.ok(native.includes('!userFramedWalk && (firstFix || routesChanged)'));
+  assert.match(native,/number\.backgroundColor = completed[^\n]*\s*leader\.strokeColor = number\.backgroundColor/);
+});
+
+test('An active approach respects manual framing, and completion feedback is scoped to one day and reused views',()=>{
+  assert.match(native,/self\.state\?\.tour\?\.mode == "active"\s*\{ self\.userFramedWalk = true/);
+  assert.match(native,/if focus \{ userFramedWalk = false \}/);
+  assert.match(native,/tour\.approaching, old\?\.approaching == false,[\s\S]*?!userFramedWalk,[\s\S]*?!UIAccessibility\.isReduceMotionEnabled,[\s\S]*?distance\(to: MKMapPoint\(target\.coordinate\)\) <= 100/);
+  assert.match(native,/previous\?\.activeDay == next\.activeDay, tour\.completedIds\.contains[\s\S]*?== false \{\s*view\.celebrateCompletion\(\)/);
+  assert.match(native,/number\.layer\.removeAnimation\(forKey: "stop-complete"\)\s*offsetPin\(\.zero\)/);
+  assert.match(native,/visible\.contains\(candidate\), !controls\.contains[\s\S]*?!pins\.contains/);
+});
+
+test('Map power returns only the conservation preference and restores battery monitoring state',()=>{
+  const power=native.split('@objc func mapPower(')[1].split('@objc func show(')[0];
+  assert.match(power,/if !monitoring \{ device\.isBatteryMonitoringEnabled = false \}/);
+  assert.match(power,/level >= 0 && level <= 0\.2 && device\.batteryState == \.unplugged/);
+  assert.match(power,/call\.resolve\(\["conserve": low \|\| ProcessInfo\.processInfo\.isLowPowerModeEnabled\]\)/);
+});
+
 test('Apple map bridge is registered on the actual Capacitor controller and included in the iOS app build', () => {
   assert.match(native, /import MapKit/);
   assert.match(native, /jsName = "AppleJourneyMap"/);
@@ -118,6 +143,18 @@ test('Bridge rejects coerced and oversized data; callbacks retain the originatin
     assert.match(native, new RegExp(`notifyListeners\\("${event}", data: \\["sessionId": state.sessionId`));
   }
   assert.match(native, /notifyListeners\("viewportChanged", data: \[\s*"sessionId": state\.sessionId/);
+});
+
+test('Zoom and tile cancellations preserve the rendered map; only a still-empty matching session can fail', () => {
+  const failure = native.split('public func mapViewDidFailLoadingMap(')[1].split('public func mapViewDidFinishLoadingMap')[0];
+  assert.match(failure,/guard mapView === map, !rendered, firstLoadFailure == nil/);
+  assert.match(failure,/NSURLErrorDomain && failure.code == NSURLErrorCancelled \{ return \}/);
+  assert.doesNotMatch(failure.split('let work = DispatchWorkItem')[0],/removeSurface|notifyListeners/);
+  assert.match(failure,/mapView === self.map,[\s\S]*state.sessionId == session, !self.rendered[\s\S]*"retryable": true/);
+  assert.match(failure,/DispatchQueue.main.asyncAfter/);
+  for(const name of ['mapViewDidFinishLoadingMap','mapViewDidFinishRenderingMap','removeSurface']){
+    assert.ok(native.split('func '+name+'(')[1].split('\n    }')[0].includes('cancelInitialFailure()'),name);
+  }
 });
 
 test('Native photo circles only load bounded verified Commons rasters and preserve stop badges through image reuse', () => {
@@ -225,6 +262,22 @@ test('MapKit flight follows retained provider samples and yields to motion prefe
   assert.match(camera,/link\?\.invalidate\(\)/);
   assert.match(camera,/while high - low > 1/);
   assert.doesNotMatch(camera,/notifyListeners|MKDirections|addOverlay|addAnnotation/);
+});
+
+test('Flight adapts to 30–60 Hz without accelerating or replaying paused frames',()=>{
+  const camera=native.split('private final class JourneyFlight:')[1].split('private final class JourneyPeerView:')[0];
+  assert.match(camera,/preferredFrameRateRange = CAFrameRateRange\(minimum: 30, maximum: 60, preferred: 60\)/);
+  assert.match(camera,/var available: Bool .* !ProcessInfo\.processInfo\.isLowPowerModeEnabled/);
+  assert.match(camera,/func step\([\s\S]*?guard available,[\s\S]*?!UIAccessibility\.isReduceMotionEnabled else \{ pause\(\); return \}/);
+  assert.match(camera,/link = nil\s+previousTargetTime = nil/);
+  assert.match(camera,/frame\.targetTimestamp - \(previousTargetTime \?\? frame\.timestamp\)\s+previousTargetTime = frame\.targetTimestamp/);
+  const [,decay,limit,base] = camera.match(/weight = 1 - pow\(([\d.]+), min\(1.0 \/ ([\d.]+), max\(0, elapsed\)\) \* (\d+)\)/);
+  const step = seconds => 1 - Number(decay)**(Math.min(1/limit, Math.max(0, seconds))*base);
+  assert.equal(step(1/30),0.38);
+  assert.ok(Math.abs(1-(1-step(1/60))**2-step(1/30))<1e-9);
+  assert.equal(step(2),step(1/15));
+  assert.equal(step(-1),0);
+  assert.match(camera,/current \+ remaining \* weight/);
 });
 
 test('MapKit landmark selection is session-scoped and friends and GPS headings are transient',()=>{

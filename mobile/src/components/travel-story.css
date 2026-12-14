@@ -3,3 +3,11 @@
 .mt-story canvas[hidden] {display:none}
 .mt-story p {margin:0;color:var(--theme-muted);font-size:14px;line-height:1.5}
 .mt-story p[role=alert] {font-weight:700;color:var(--theme-ink)}
+.mt-themes {display:flex;gap:5px;width:100%;flex-wrap:wrap}
+.mt-themes button {flex:1 1 70px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:6px;
+  min-height:50px;border:2px solid transparent;border-radius:13px;font-size:13px;font-weight:710;color:var(--theme-ink);background:var(--theme-soft)}
+.mt-themes button::before {content:'';display:block;height:9px;width:30px;border-radius:9px;background:linear-gradient(100deg,#1354ce,#289def)}
+.mt-themes button[data-tone=dusk]::before {background:linear-gradient(100deg,#913b65,#ff9364)}
+.mt-themes button[data-tone=night]::before {background:linear-gradient(100deg,#052d51,#24c2bb)}
+.mt-themes button[aria-pressed=true] {border-color:#2580ff}
+.mt-themes button:focus-visible {outline:2px solid currentColor;outline-offset:-5px}

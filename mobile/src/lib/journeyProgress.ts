@@ -6,6 +6,8 @@ export type JourneyProgress = {
   stopIds: string[]; completedStopIds: string[];
   /** Incomplete stops moved to the end of today’s queue, without rewriting the saved plan. */
   deferredStopIds?: string[];
+  /** Explicit itinerary closure, distinct from pausing or finishing a single day. */
+  tripFinishedAt?: string;
   startedAt: string | null; expiresAt: string | null; endedAt: string | null; updatedAt: string;
 };
 const eventName = "l2t:journey-progress";
@@ -21,7 +23,8 @@ export function validJourneyProgress(value: unknown, ownerId?: string | null): v
     || !Array.isArray(p.stopIds) || p.stopIds.length > 120 || p.stopIds.some(id => !identifier(id)) || new Set(p.stopIds).size !== p.stopIds.length
     || !Array.isArray(p.completedStopIds) || p.completedStopIds.some(id => !p.stopIds.includes(id)) || new Set(p.completedStopIds).size !== p.completedStopIds.length
     || (p.deferredStopIds !== undefined && (!Array.isArray(p.deferredStopIds) || p.deferredStopIds.some(id => !p.stopIds.includes(id) || p.completedStopIds.includes(id)) || new Set(p.deferredStopIds).size !== p.deferredStopIds.length))
-    || !iso(p.updatedAt) || !(p.endedAt === null || iso(p.endedAt))) return false;
+    || !iso(p.updatedAt) || !(p.endedAt === null || iso(p.endedAt))
+    || (p.tripFinishedAt !== undefined && (!iso(p.tripFinishedAt) || !p.endedAt || Date.parse(p.tripFinishedAt)<Date.parse(p.endedAt)))) return false;
   if (p.startedAt === null || p.expiresAt === null) return p.startedAt === null && p.expiresAt === null && p.endedAt === null && !p.completedStopIds.length && !p.deferredStopIds?.length;
   return iso(p.startedAt) && iso(p.expiresAt) && Date.parse(p.expiresAt) - Date.parse(p.startedAt) === JOURNEY_GUIDE_TTL_MS
     && (p.endedAt === null || Date.parse(p.endedAt) >= Date.parse(p.startedAt));
@@ -35,6 +38,7 @@ function readAll(ownerId?: string | null): JourneyProgress[] {
     || data.entries.some((item: unknown) => !validJourneyProgress(item, ownerId))
     || new Set(data.entries.map((item:JourneyProgress)=>`${item.journeyId}:${item.day}`)).size!==data.entries.length) throw new Error("invalid-progress-storage");
   return data.entries.map((item: JourneyProgress) => ({ version: 1, ownerId: item.ownerId, journeyId: item.journeyId, day: item.day,
+    ...(item.tripFinishedAt ? {tripFinishedAt:item.tripFinishedAt} : {}),
     stopIds: [...item.stopIds], completedStopIds: [...item.completedStopIds], ...(item.deferredStopIds?.length ? {deferredStopIds:[...item.deferredStopIds]} : {}), startedAt: item.startedAt, expiresAt: item.expiresAt, endedAt: item.endedAt, updatedAt: item.updatedAt }));
 }
 /** A fresh, validated snapshot. Never persist reconciled data just to render a summary. */
@@ -63,7 +67,10 @@ export function readJourneyProgress(ownerId: string | null | undefined, journey:
 }
 function storeProgress(ownerId: string | null | undefined, progress: JourneyProgress, endOther = false) {
   const entries=readAll(ownerId).filter(item=>item.journeyId!==progress.journeyId||item.day!==progress.day);
-  const next = endOther ? entries.map(item=>journeyProgressIsActive(item,Date.parse(progress.updatedAt)) ? {...item,endedAt:progress.updatedAt,updatedAt:progress.updatedAt} : item) : entries;
+  const next = endOther ? entries.map(item=>{
+    if(journeyProgressIsActive(item,Date.parse(progress.updatedAt))) return {...item,endedAt:progress.updatedAt,updatedAt:progress.updatedAt};
+    return item.journeyId===progress.journeyId && item.tripFinishedAt ? {...item,tripFinishedAt:undefined} : item;
+  }) : entries;
   writeAll(ownerId,[progress,...next]);return progress;
 }
 export function startJourneyProgress(ownerId: string | null | undefined, journey: MapJourney, day: number, now = Date.now()) {
@@ -71,7 +78,15 @@ export function startJourneyProgress(ownerId: string | null | undefined, journey
   if (!previous.stopIds.length) throw new Error("empty-journey-day");
   if (journeyProgressIsActive(previous,now)) return previous;
   const startedAt=new Date(now).toISOString();
-  return storeProgress(ownerId,{...previous,completedStopIds:previous.completedStopIds.length===previous.stopIds.length?[]:previous.completedStopIds,startedAt,expiresAt:new Date(now+JOURNEY_GUIDE_TTL_MS).toISOString(),endedAt:null,updatedAt:startedAt},true);
+  return storeProgress(ownerId,{...previous,tripFinishedAt:undefined,completedStopIds:previous.completedStopIds.length===previous.stopIds.length?[]:previous.completedStopIds,startedAt,expiresAt:new Date(now+JOURNEY_GUIDE_TTL_MS).toISOString(),endedAt:null,updatedAt:startedAt},true);
+}
+/** Keep the saved route and completed stops, including when the user starts another trip. */
+export function finishJourney(ownerId:string|null|undefined,plan:MapJourney,expectedStart:string,now=Date.now()){
+  const previous=readJourneyProgress(ownerId,plan,plan.dayCount,now);
+  if(!previous.startedAt || previous.startedAt!==expectedStart || !previous.endedAt || now<Date.parse(previous.endedAt)
+    || !previous.stopIds.length || previous.completedStopIds.length!==previous.stopIds.length)throw new Error('journey-not-complete');
+  if(previous.tripFinishedAt)return previous;
+  return storeProgress(ownerId,{...previous,tripFinishedAt:new Date(now).toISOString()});
 }
 export function completeJourneyStop(ownerId: string | null | undefined, journey: MapJourney, day: number, stopId: string, completed: boolean, now = Date.now()) {
   const previous=readJourneyProgress(ownerId,journey,day,now);

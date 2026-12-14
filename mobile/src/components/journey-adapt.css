@@ -16,7 +16,7 @@
 .jt-adapt :is(svg,b) { flex:none }
 .jt-adapt .ja-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
 .ja-grid button { min-height:54px; justify-content:flex-start; text-align:left; padding:10px }
-.ja-grid button:last-child { grid-column:1/-1 }
+.ja-grid button:has(small) {flex-wrap:wrap}
 .ja-grid button small { margin-left:auto; color:var(--mj-blue) }
 .ja-grid button svg,.jt-adapt .ja-retry { color:var(--mj-blue) }
 .jt-adapt button.ja-best,.ja-chips button[aria-pressed="true"] {background:var(--jt-blue,#0962ed);border-color:transparent;color:white}
@@ -57,3 +57,17 @@
 .jt-adapt p.ja-said {justify-self:end;max-width:90%;background:var(--jt-blue,#0962ed);color:white;border-radius:16px 16px 4px 16px;padding:9px 13px;font-size:14px}
 .jt-adapt p.ja-clarify {color:var(--mj-ink);font-size:14px}
 .jt-adapt .ja-apply:disabled {opacity:.6}
+.jt-inner .ja-tip {
+  width:100%;min-width:0;min-height:44px;padding:9px 12px;display:flex;align-items:center;gap:9px;
+  background:var(--mj-tint);color:var(--mj-ink);font:inherit;font-size:14px;line-height:1.38;
+  text-align:left;font-weight:540;border:0;border-radius:15px;overflow-wrap:anywhere;margin:0;
+}
+.jt-inner .ja-tip svg {color:var(--mj-blue);flex:none}
+.jt-inner .ja-tip span {flex:1}
+.jt-inner .ja-tip b {font-weight:730}
+.jt-adapt p.ja-delta {display:flex;flex-wrap:wrap;gap:4px 10px;justify-content:space-between}
+.jt-adapt .ja-delta b {color:var(--mj-ink);font-variant-numeric:tabular-nums}
+.jt-adapt .ja-place :is(p,small) {overflow-wrap:anywhere}
+.jt-adapt .ja-place strong {margin-top:3px}
+.jt-adapt .ja-short li {flex-wrap:wrap}
+.jt-adapt .ja-short b {margin-left:auto}

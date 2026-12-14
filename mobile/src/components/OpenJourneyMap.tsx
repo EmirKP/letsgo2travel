@@ -67,7 +67,7 @@ function subscribeMotion(listener: () => void) {
 export function OpenJourneyMap(props: JourneyMapProps) {
   const { locale, copy } = useI18n();
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot);
-  const reduce = useSyncExternalStore(subscribeMotion, reduced);
+  const reduce = useSyncExternalStore(subscribeMotion, reduced) || !!props.tour?.conserve;
   const host = useRef<HTMLDivElement>(null);
   const current = useRef(props);
   useLayoutEffect(() => { current.current = props; });
@@ -108,6 +108,7 @@ export function OpenJourneyMap(props: JourneyMapProps) {
     let instance: GLMap | undefined;
     let observer: ResizeObserver | undefined;
     const failed = new Set<string>();
+    let contextLost=false;
     setMap(null); setError(false);
     let announced: boolean | undefined;
     const announce = (ready: boolean) => {
@@ -122,7 +123,7 @@ export function OpenJourneyMap(props: JourneyMapProps) {
       announce(false);
     };
     const recovered = () => {
-      if (!live || !loaded || failed.size) return;
+      if (!live || !loaded || contextLost || failed.size) return;
       setError(false); announce(true);
     };
     const timeout = window.setTimeout(() => { if (!loaded) { controller.abort(); fail(); } }, 15000);
@@ -138,7 +139,7 @@ export function OpenJourneyMap(props: JourneyMapProps) {
         zoom: usablePoint(center) ? 13 : 2, minZoom: 2, maxZoom: 19,
         // Keep overlay text and controls at full resolution, limit GPU work
         // for the full-screen street and building pass on high-density phones.
-        pixelRatio:Math.min(window.devicePixelRatio||1,2),
+        pixelRatio:Math.min(window.devicePixelRatio||1,current.current.tour?.conserve?1.25:2),
         canvasContextAttributes:{antialias:window.devicePixelRatio <= 1.5},
         dragRotate: false, pitchWithRotate: false, touchPitch: false,
         locale: {'NavigationControl.ZoomIn':labels.zoomIn,'NavigationControl.ZoomOut':labels.zoomOut,
@@ -157,11 +158,14 @@ export function OpenJourneyMap(props: JourneyMapProps) {
         window.clearTimeout(timeout); loaded = true;
         recovered();
       });
-      gl.on('webglcontextlost', fail);
-      gl.on('webglcontextrestored', recovered);
+      gl.on('webglcontextlost', () => {contextLost=true;fail();});
+      gl.on('webglcontextrestored', () => {contextLost=false;recovered();});
       gl.on('error', event => {
         const tile = 'tile' in event ? event.tile as { tileID?:{key?:unknown} } : null;
         const key = tile?.tileID?.key;
+        // MapLibre can cancel a superseded tile during a pinch. Keep a
+        // working canvas and itinerary alive when a single tile misses.
+        if ((event.error instanceof Error && event.error.name==='AbortError') || (loaded && tile))return;
         failed.add('sourceId' in event && key !== undefined ? event.sourceId + ':' + key : 'unknown');
         fail();
       });
@@ -188,6 +192,11 @@ export function OpenJourneyMap(props: JourneyMapProps) {
     };
   },[retry,locale,props.ownerId]);
 
+  useEffect(()=>{
+    const ratio=Math.min(window.devicePixelRatio||1,tour?.conserve?1.25:2);
+    if(map && Math.abs(map.getPixelRatio()-ratio)>.01)map.setPixelRatio(ratio);
+  },[map,tour?.conserve]);
+
   useEffect(() => {
     if (!map || !original.current) return;
     applyOpenMapAppearance(map, original.current, theme.resolved);
@@ -205,13 +214,18 @@ export function OpenJourneyMap(props: JourneyMapProps) {
 
   useEffect(()=>{
     interrupted.current=false;
-    if(!map || !preview)return;
+    if(!map || (!preview && tour?.mode!=='active'))return;
+    if(tour?.mode==='active'){
+      const moved=({originalEvent}:{originalEvent?:unknown})=>{if(originalEvent)interrupted.current=true;};
+      map.on('movestart',moved);
+      return ()=>{map.off('movestart',moved);};
+    }
     const target=map.getContainer();
     const stop=()=>{if(!interrupted.current){interrupted.current=true;map.stop();}};
     const events=['pointerdown','wheel','keydown'];
     events.forEach(type=>target.addEventListener(type,stop,true));
     return ()=>events.forEach(type=>target.removeEventListener(type,stop,true));
-  },[map,preview,activeDay]);
+  },[map,preview,activeDay,tour?.mode,tour?.focusKey]);
 
   useEffect(()=>{
     if(!map || !host.current || !track || !cinematicTrack || interrupted.current || selected)return;
@@ -227,18 +241,23 @@ export function OpenJourneyMap(props: JourneyMapProps) {
   },[map,cinematicTrack,following,track,progress,selected?.id,contentInsets,revision]);
 
   // Long polling, a new photo, GPS fixes or a frame tick must not undo a manual pan.
-  const cameraKey = JSON.stringify([bounds, activeDay, tour?.mode, tour?.focusKey, tilt, reduce, intro, cinematicTrack,
+  const frameKey = JSON.stringify([activeDay, tour?.mode, tour?.focusKey, tilt, reduce, intro, cinematicTrack,
     contentInsets, revision, selected?.id, selected?.longitude, selected?.latitude, next?.id]);
+  const cameraKey = JSON.stringify([frameKey,bounds]);
   const centerKey = JSON.stringify([props.center.latitude, props.center.longitude]);
-  const previous = useRef<{camera:string;center:string} | null>(null);
+  const previous = useRef<{camera:string;center:string;frame:string} | null>(null);
   useEffect(() => {
     if (!map || !host.current) return;
     if (cinematicTrack && !selected) { previous.current=null; return; }
     const width = host.current.clientWidth, height = host.current.clientHeight;
     if (!width || !height) return;
     const padding = cameraPadding(contentInsets,width,height,editing);
-    const explicit = previous.current?.camera === cameraKey && previous.current.center !== centerKey;
-    previous.current = {camera:cameraKey,center:centerKey};
+    const last=previous.current;
+    const explicit = last?.camera === cameraKey && last.center !== centerKey;
+    previous.current = {camera:cameraKey,center:centerKey,frame:frameKey};
+    // Late route geometry can extend the bounds after a pinch. Keep the user's
+    // viewport until the focus, selection, day or walking target changes.
+    if(tour?.mode==='active' && interrupted.current && last?.frame===frameKey && last.center===centerKey)return;
     const target = selected ?? (intro ? stops[0] : explicit ? props.center : tour?.mode === 'active'
       ? (usablePoint(tour.location) ? tour.location : next) : undefined);
     const pitch = tilt ? (intro || tour?.mode === 'active' ? 45 : 33) : 0;
@@ -264,6 +283,16 @@ export function OpenJourneyMap(props: JourneyMapProps) {
     }
   },[map,cameraKey,centerKey]);
 
+  // The geolocation watch emits one approach edge per destination. Honour
+  // any manual pan, zoom or selection, even if a later fix is more precise.
+  const approach = tour?.mode==='active' && tour.approaching ? next?.id : undefined;
+  useEffect(()=>{
+    if(!map || !approach || !next || interrupted.current || selected || reduce || tour?.conserve || !host.current)return;
+    const {clientWidth,clientHeight}=host.current;
+    map.easeTo({center:lngLat(next),padding:cameraPadding(contentInsets,clientWidth,clientHeight,false),
+      zoom:Math.max(16.7,map.getZoom()),pitch:tilt?42:0,duration:650});
+  },[map,approach]);
+
   // Keep the same DOM buttons while the line is drawing or a guide is advancing.
   const markerKey = useMemo(()=>JSON.stringify([stops,places,editing,locale]),[stops,places,editing,locale]);
   useEffect(() => {
@@ -285,15 +314,35 @@ export function OpenJourneyMap(props: JourneyMapProps) {
   },[map,markerKey]);
 
   useEffect(() => {
-    const visible = new Set(stops.filter((_,i) => reveals[i] <= progress).map(s => s.id));
+    if(editing)return;
+    stops.forEach((stop,index)=>{
+      const button=elements.current.get(stop.id);
+      const hidden=reveals[index]>progress;
+      if(button && button.hidden!==hidden)button.hidden=hidden;
+    });
+  },[map,markerKey,progress,reveals,editing,stops]);
+
+  useEffect(() => {
     const completed = new Set(tour?.completedIds);
+    const numbers = new Map(stops.map(stop=>[stop.id,String(stop.order)]));
     for (const [id,element] of elements.current) {
-      element.toggleAttribute('hidden', !editing && !visible.has(id));
-      element.classList.toggle('oj-complete', completed.has(id));
+      const done=completed.has(id);
+      if(done && !element.classList.contains('oj-complete') && element.dataset.wasPending==='yes'
+        && tour?.mode==='active' && !reduce && !tour.conserve){
+        element.querySelector('.oj-badge')?.animate?.(
+          [{transform:'scale(.85)'},{transform:'scale(1.2)'},{transform:'scale(1)'}],{duration:320,easing:'ease-out'});
+      }
+      element.setAttribute('data-was-pending',!done && tour?.mode==='active'?'yes':'no');
+      element.classList.toggle('oj-complete',done);
+      if(!editing) {
+        const badge=element.querySelector('.oj-badge');
+        const label=done?'✓':numbers.get(id);
+        if(badge && label && badge.textContent!==label)badge.replaceChildren(label);
+      }
       element.classList.toggle('oj-next', id === tour?.nextId);
       element.setAttribute('aria-pressed', String(id === selectedPlaceId));
     }
-  },[map,markerKey,selectedPlaceId,progress,reveals,tour?.nextId,tour?.completedIds]);
+  },[map,markerKey,selectedPlaceId,tour?.mode,tour?.nextId,tour?.completedIds,editing,reduce,stops]);
 
   const location = tour?.mode === 'active' ? tour.location : undefined;
   const position = useRef<{marker:Marker;arrow:HTMLSpanElement;angle:number} | null>(null);

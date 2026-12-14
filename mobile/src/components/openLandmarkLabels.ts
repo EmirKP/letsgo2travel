@@ -5,6 +5,16 @@ import type { JourneyMapProps, JourneyMapStop } from './journeyMapTypes';
 
 type Rect={x:number; y:number; w:number; h:number};
 const intersects=(a:Rect,b:Rect)=>Math.abs(a.x-b.x)<a.w+b.w && Math.abs(a.y-b.y)<a.h+b.h;
+// The original projected point remains the tail of the marker. Only displace
+// collisions, with short leaders and deterministic positions during a pinch.
+export function separatePin(pin:Rect,placed:Rect[],models:Rect[],width:number,top:number,bottom:number){
+  if(pin.x<0 || pin.x>width || pin.y<top || pin.y>bottom || !placed.some(p=>intersects(pin,p)))return;
+  for(const [dx,dy] of [[50,0],[-50,0],[0,-50],[0,50],[50,-50],[-50,-50],[50,50],[-50,50]]){
+    const next={...pin,x:pin.x+dx,y:pin.y+dy};
+    if(next.x<24||next.x>width-24||next.y<top+24||next.y>bottom-24)continue;
+    if(!placed.some(p=>intersects(next,p)) && !models.some(m=>intersects(next,m)))return next;
+  }
+}
 const kinds=['attraction','monument','castle','historic','ruins','palace','museum','archaeological_site'];
 
 // Supplement the offline gazetteer with nearby landmarks already in the visible
@@ -96,11 +106,12 @@ export function attachLandmarks(map:GLMap,locale:string,tilt:boolean,getStops:()
     }
     // Let the number sit beside the miniature with a short leader ending on
     // the original waypoint. The map and hit-target remain independently usable.
+    const placed:Rect[]=[];
     pins.forEach((pin,index)=>{
       const button=buttons.get(stops[index].id);
       if(!button)return;
       const model=occupied.find(m=>Math.hypot(pin.x-m.x,pin.y-m.y-m.h*.32)<modelRadius*1.1);
-      let offset=false;
+      const anchorX=pin.x,anchorY=pin.y;
       if(model) {
         const angle=pin.x===model.x ? Math.PI : Math.atan2(pin.y-model.y-model.h*.32,pin.x-model.x);
         for(const delta of [0,-.65,.65,-1.3,1.3,Math.PI]){
@@ -109,13 +120,21 @@ export function attachLandmarks(map:GLMap,locale:string,tilt:boolean,getStops:()
           const dx=Math.round(x-pin.x),dy=Math.round(y-pin.y),length=Math.hypot(dx,dy);
           if(length>74 || x<24 || x>width-24 || y<top+22 || y>bottom-22 ||
             pins.some(other=>other!==pin && intersects(other,{x,y,w:21,h:21})))continue;
-          button.style.setProperty('--oj-shift',dx+'px '+dy+'px');
-          button.style.setProperty('--oj-tail-length',length+'px');
-          button.style.setProperty('--oj-tail-angle',Math.atan2(-dy,-dx)+'rad');
           pin.x=x;pin.y=y;
-          offset=true;
           break;
         }
+      }
+      if(pin.x===anchorX && pin.y===anchorY) {
+        const next=separatePin(pin,placed,occupied,width,top,bottom);
+        if(next){pin.x=next.x;pin.y=next.y;}
+      }
+      placed.push(pin);
+      const dx=Math.round(pin.x-anchorX),dy=Math.round(pin.y-anchorY);
+      const offset=dx!==0 || dy!==0;
+      if(offset) {
+        button.style.setProperty('--oj-shift',dx+'px '+dy+'px');
+        button.style.setProperty('--oj-tail-length',Math.hypot(dx,dy)+'px');
+        button.style.setProperty('--oj-tail-angle',Math.atan2(-dy,-dx)+'rad');
       }
       button.classList.toggle('oj-clear-model',offset);
     });

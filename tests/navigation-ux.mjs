@@ -61,7 +61,7 @@ function appHarness({ releaseSeen = true, releasePersistence, initialView = 'rou
   // Run the real App event handlers. Native services and effects are excluded;
   // React state/ref slots and JSX keys let this catch an accidental remount.
   const slots = []; let cursor = 0;
-  const calls = { history: [], scroll: [], focus: 0, releaseSeen: [], statusStyle: [], statusBackground: [], statusOverlay: [], identity: [], metadata: [] };
+  const calls = { clearedTrips: [], history: [], scroll: [], focus: 0, releaseSeen: [], statusStyle: [], statusBackground: [], statusOverlay: [], identity: [], metadata: [] };
   const react = {
     useState(initial) {
       const index = cursor++;
@@ -142,6 +142,7 @@ function appHarness({ releaseSeen = true, releasePersistence, initialView = 'rou
     },
     './lib/tripCollaboration': { pendingTripInvite: () => '' },
     './lib/storage': storage,
+    './lib/offlineTrips': { clearOfflineTrips: owner => calls.clearedTrips.push(owner) },
     './lib/inspirationRoutes': inspirationModule.exports,
   };
   const code = ts.transpileModule(readFileSync(new URL('../mobile/src/App.tsx', import.meta.url), 'utf8'), {
@@ -275,6 +276,7 @@ test('Nearby event contexts create a fresh screen for each deliberate request an
   const accountA=h.screen(view,'EventsScreen');assert.notEqual(accountA.key,repeated.key);
   h.auth.accessToken='token-a-rotated';view=h.render();assert.equal(h.screen(view,'EventsScreen').key,accountA.key);
   h.auth.user={id:'b'};view=h.render();assert.notEqual(h.screen(view,'EventsScreen').key,accountA.key);
+  assert.deepEqual(h.calls.clearedTrips, ['a'], 'clear only the previous offline trip owner');
 });
 
 test('Home search, saved routes and the Plans tab clear an old airport-transfer intent before opening the requested destination',()=>{

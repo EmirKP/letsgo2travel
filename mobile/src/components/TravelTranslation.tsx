@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
-import { TRANSLATION_LANGUAGES, translationLanguageOptions, prepareTranslation, translationStatus, translateOffline } from "../lib/offlineTranslation";
+import { TRANSLATION_LANGUAGES, languagePair, translationLanguageOptions, prepareTranslation, translationStatus, translateOffline } from "../lib/offlineTranslation";
 import type { TranslationStatus } from "../lib/offlineTranslation";
 import { isIOSNative } from "../lib/capacitor";
 import { copySupportText } from "../lib/native";
@@ -13,10 +13,14 @@ import "./travel-translation.css";
 
 const languageName = (code: string) => TRANSLATION_LANGUAGES.find(([value]) => value === code)?.[1] || code;
 
-export function TravelTranslation({ onPhrases }: { onPhrases: () => void }) {
+export function TravelTranslation({ onPhrases, destinationCountry = "" }: { onPhrases: () => void; destinationCountry?: string }) {
   const { copy, locale } = useI18n();
-  const [source, setSource] = useState("tr");
-  const [target, setTarget] = useState("en");
+  const languages = translationLanguageOptions();
+  // A suggestion only seeds a new editor. Never replace a typed draft or a
+  // manually selected pair when the parent rerenders.
+  const initialPair = destinationCountry ? languagePair(destinationCountry, locale, languages) : undefined;
+  const [source, setSource] = useState(initialPair?.source ?? "tr");
+  const [target, setTarget] = useState(initialPair?.target ?? "en");
   const [stored, setStored] = useState(readSavedTranslationState);
   const saved = stored.items;
   const [text, setText] = useState("");
@@ -26,8 +30,6 @@ export function TravelTranslation({ onPhrases }: { onPhrases: () => void }) {
   const [notice, setNotice] = useState("");
   const [pendingDelete, setPendingDelete] = useState("");
   const editorRef = useRef<HTMLDivElement>(null);
-  const languages = translationLanguageOptions();
-
   async function save(card: TranslationCard) {
     try {
       setStored({ items: await saveTranslation(card), error: null });

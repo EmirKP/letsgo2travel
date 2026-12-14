@@ -21,6 +21,28 @@ function sample(){
   return {journey,day:1,nextId:'node/2',completedIds:['node/1']};
 }
 
+test('local requests can ask for a late start, free admission or lunch in all four languages',()=>{
+  const context=sample();
+  for(const text of ['20 dakika geç kaldım','20 minutes late','20 minuta vonesë','20 de minute întârziere']){
+    assert.deepEqual(parse(text,context).edit,{mode:'short',minutes:20},text);
+  }
+  for(const text of ['Ücretsiz alternatif bul','Free admission','Hyrje falas','Intrare gratuită','Para harcamak istemiyorum']){
+    const edit=parse(text,context).edit;
+    assert.equal(edit?.mode,'free',text);
+    assert.equal(edit.freeOnly,true,text);
+  }
+  for(const text of ['Öğle yemeği istiyorum','Find lunch nearby','Dua drekë','Vreau prânzul','Yakında restoran bul']){
+    assert.deepEqual(parse(text,context).edit,{mode:'break',minutes:45,preferred:'restaurant'},text);
+  }
+  for(const text of ['free wifi','gluten free restaurant','no free museums','ücretsiz kafe','free dinner']){
+    assert.equal(parse(text,context).clarify,'unknown',text);
+  }
+  const swap=parse('Müze yerine ücretsiz park',context).edit;
+  assert.equal(swap.target.place.id,'node/2');
+  assert.equal(swap.preferred,'park');
+  assert.equal(swap.freeOnly,true);
+});
+
 test('multilingual requests and close paraphrases use localized examples without transmitting user text',()=>{
   const context=sample();
   for (const [mode,phrases] of Object.entries({

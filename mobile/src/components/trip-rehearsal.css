@@ -1,0 +1,28 @@
+.trip-rehearsal .sheet-body {padding:0}
+.rehearsal {
+  --rh-edge:clamp(10px,3vw,22px);--rh-ink:#071b4b;--rh-muted:#53627d;--rh-blue:#075ed2;
+  --rh-surface:#fff;--rh-soft:#edf4ff;--rh-border:#d9e4f3;
+  color:var(--rh-ink);background:var(--rh-surface);padding-bottom:max(32px,env(safe-area-inset-bottom));
+}
+:root[data-theme="dark"] .rehearsal {
+  --rh-ink:#edf4ff;--rh-muted:#b2c1d7;--rh-blue:#8dbbff;
+  --rh-surface:#17283f;--rh-soft:#1b304d;--rh-border:#334c6d
+}
+.rehearsal p.rehearsal-hint {margin:0;padding:12px var(--rh-edge);font-size:14px;line-height:1.35;color:var(--rh-muted)}
+.rehearsal-controls {display:grid;gap:10px;grid-template-columns:1fr 1.2fr;margin:0 var(--rh-edge) 12px}
+.rehearsal-controls select,.rehearsal .rehearsal-choice {color:var(--rh-ink);background:var(--rh-soft);border:1px solid var(--rh-border);border-radius:14px;padding:8px 10px;min-height:46px;min-width:0;max-width:100%;font-size:16px;font-weight:650}
+.rehearsal .rehearsal-choice {display:flex;justify-content:center;align-items:center;gap:8px;color:var(--rh-blue);margin:2px auto 12px;width:calc(100% - 2 * var(--rh-edge));font-size:15px;line-height:1.3}
+.rehearsal .rehearsal-choice:disabled {opacity:.65}
+.rehearsal .td-hero {min-height:200px;gap:17px;padding-top:12px;padding-bottom:50px}
+.rehearsal .td-words h1 {font-size:36px}
+.rehearsal-list ol {display:grid;list-style:none;padding:0;margin:14px var(--rh-edge)}
+.rehearsal-list li {display:flex;align-items:center;gap:10px;line-height:1.35;min-height:44px;padding:8px 9px;overflow-wrap:anywhere;font-size:15px;font-weight:630}
+.rehearsal-list time {margin-left:auto;color:var(--rh-muted);font-size:14px;font-variant-numeric:tabular-nums}
+.rehearsal-list [aria-current] {color:var(--rh-blue);background:var(--rh-soft);border-radius:12px}
+.rehearsal-list li>span {display:grid;place-items:center;width:26px;height:26px;flex:none;border-radius:50%;font-size:14px;background:var(--rh-soft);color:var(--rh-blue)}
+.rehearsal-list [aria-current] span {background:#065ed9;color:#fff}
+.rehearsal-list svg {flex:none}
+.rehearsal-list li svg {color:#168565}
+:root[data-theme="dark"] .rehearsal-list li svg{color:#65dabd}
+.rehearsal :focus-visible {outline:3px solid var(--rh-blue);outline-offset:2px}
+@media(max-width:335px){.rehearsal-controls select{padding-inline:5px}.rehearsal .td-day{--td-pad:13px}}

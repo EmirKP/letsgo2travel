@@ -122,10 +122,11 @@ function loadCityBrowser(host, locale='en') {
     '../data/cityDestinations': cityData, '../lib/searchText': search,
   }).CityDiscoveryScreen;
 }
-function loadHome(host, { locale = 'en', listCockpitTrips = () => { throw Error('Guest Home must not request account trips'); } } = {}) {
+function loadHome(host, { locale = 'en', listCockpitTrips = () => { throw Error('Guest Home must not request account trips'); },useTravelDay=()=>null,readOfflineTrips=()=>[] } = {}) {
   return load('mobile/src/screens/HomeScreen.tsx', {
     ...common(host), ...homeAssets,
-    '../hooks/useTravelDay': {useTravelDay:()=>null}, '../components/TravelDay': {TravelDay:'TravelDay'},
+    '../hooks/useTravelDay': {useTravelDay}, '../components/TravelDay': {TravelDay:'TravelDay'},
+    '../lib/offlineTrips': {cacheTripList:()=>true,readOfflineTrips,forgetOfflineTrip:()=>{}},
     '../lib/i18n': { useI18n: () => ({ locale, dateLocale: locale === 'tr' ? 'tr-TR' : 'en-GB', copy: (tr, en, sq) => locale === 'tr' ? tr : locale === 'sq' ? sq || en : en }) },
     '../components/Icon': { Icon: 'Icon' }, '../components/TravelToolArtwork': { TravelToolArtwork: 'TravelToolArtwork' },
     '../components/CityHeartButton': { CityHeartButton: loadCityHeart(host) },
@@ -161,6 +162,31 @@ test('Home next step uses personal checklist and travel dates without reading pr
   assert.equal(preparing.stage,'preparing');assert.equal(preparing.total,2);assert.equal(preparing.completed,1);assert.equal(preparing.nextItem.id,'packing');
   assert.equal(homeJourney.homeJourneyStep(trip,'2026-10-01').stage,'travelling');
   assert.equal(homeJourney.homeJourneyStep(trip,'2026-10-06').stage,'wrap-up');
+});
+
+test('Offline Home opens the correct read-only day, then returns to normal guidance once reconnected',async()=>{
+  const host=hooks(),actions=[],network=[];
+  const row={userId:'a',id:'trip-a',destinationCity:'Paris',destinationCountry:'France',startDate:'2026-09-27',endDate:'2026-09-30',status:'active',checklistItems:[]};
+  const intent={tripId:row.id,journeyId:'plan-a',day:2};
+  const Home=loadHome(host,{
+    useTravelDay:(_cities,owner,_token,rows)=>rows?.[0]?.userId===owner&&owner?{trip:rows[0],plan:{id:intent.journeyId},day:2}:null,
+    readOfflineTrips:owner=>owner==='a'?[row]:[],
+    listCockpitTrips:async owner=>{network.push(owner);return owner==='a'?[row]:[];},
+  });
+  try{
+    host.start(Home,{...guestHomeProps,user:{id:'a'},ownerId:'a',accessToken:'TEST',online:false,
+      onOpenTravelPack:req=>actions.push(['pack',req]),onOpenDay:req=>actions.push(['guide',req])});
+    await tick();
+    const cached=find(host.render(),'TravelDay').props;
+    assert.equal(cached.cached,true);cached.onOpenDay(intent);
+    assert.deepEqual(actions,[['pack',intent]]);assert.deepEqual(network,[]);
+    host.render({online:true});await tick();
+    const refreshed=find(host.render(),'TravelDay').props;
+    assert.equal(refreshed.cached,false);refreshed.onOpenDay(intent);
+    assert.deepEqual(actions.at(-1),['guide',intent]);assert.deepEqual(network,['a']);
+    host.render({online:false,user:{id:'b'},ownerId:'b'});await tick();
+    assert.equal(find(host.render(),'TravelDay'),undefined);
+  }finally{host.dispose();}
 });
 
 test('Home rejects an old account response and opens the precise current trip from its next step', async () => {

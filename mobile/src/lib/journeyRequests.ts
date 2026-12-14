@@ -8,6 +8,7 @@ export type EditIntent = {
   minutes?: number;
   at?: number;
   romantic?: boolean;
+  freeOnly?: boolean;
   target?: JourneyStop;
   preferred?: 'park' | 'cafe' | 'museum' | 'shopping' | 'restaurant';
   avoid?: string;
@@ -18,6 +19,11 @@ export type RequestResult = { edit: EditIntent } | { clarify: Clarify } | { anot
 // Compact nearest-example classifier. Character trigrams tolerate incomplete words,
 // misspellings and phone keyboards without accents. Prompts stay in this sheet.
 const examples: Record<RequestMode,string[]> = {
+  free: [
+    'ücretsiz bir yer bul','para harcamadan gezelim','bütçem azaldı','bedava bir yer öner',
+    'free admission','something free nearby','my budget is running low',
+    'një vend falas','hyrje falas','mai am puțini bani','intrare gratuită',
+  ],
   break: [
     'yoruldum biraz oturmak istiyorum','dinlenelim','biraz dinlenmek istiyorum','mola verelim','kahve içelim','yakında kafe bul',
     'I am tired','can we sit down','somewhere to sit','take a break','coffee stop','need to rest',
@@ -43,6 +49,8 @@ const examples: Record<RequestMode,string[]> = {
     'înlocuiește muzeul','schimbă oprirea','altceva în locul acesta',
   ],
   short: [
+    'geç kaldım','geciktik','programın gerisindeyiz','running late','behind schedule',
+    'jemi me vonesë','am întârziat',
     'vaktim az','zamanım kalmadı','rotayı kısalt','zaman kazanmak istiyorum','acelem var','daha hızlı gezelim',
     'short on time','shorten the itinerary','save time','in a hurry',
     'kam pak kohë','shkurto vizitat','jam me nxitim',
@@ -97,6 +105,9 @@ const shopping = /\b(alis ?veris\w*|magaza\w*|hediyelik\w*|butik\w*|shopping|sho
 const cafe = /\b(kafe\w*|kahve\w*|coffee|cafe\w*)\b/;
 const restaurant = /\b(restoran\w*|restaurant\w*|lokanta\w*)\b/;
 const dinner = /\b(yeme[kg]\w*|dinner|date night|darke\w*|cina|romanti\w*)\b/;
+const free = /\b(ucretsiz\w*|bedava\w*|parasiz|para harcamadan|butcem az\w*|butcem bitti|free(?: entry| admission| places?)?|no charge|without spending|falas|pa pagese|gratuit\w*|fara plata)\b/;
+const lunch = /\b(og[lu]e\w*|acikt\w*|lunch|hungry|dreke\w*|pranz\w*|foame)\b/;
+const nearby = /\b(yakin\w*|simdi|nearby|near me|right now|afer|tani|aproape|acum)\b/;
 function preference(text: string): EditIntent['preferred'] {
   if (museum.test(text)) return 'museum';
   if (park.test(text)) return 'park';
@@ -106,10 +117,12 @@ function preference(text: string): EditIntent['preferred'] {
 }
 function modeFor(text: string): RequestMode | undefined {
   if (swap.test(text)) return 'swap';
+  if (free.test(text)||text==='para harcamak istemiyorum') return 'free';
   if (/\b(gun ?batim\w*|gunes\w* batis\w*|sunset|perendim\w*|apus\w*)\b/.test(text)) return 'sunset';
   if (/\b(yagmur\w*|kapali yer\w*|rain\w*|indoor\w*|bie shi|ploua)\b/.test(text)) return 'rain';
-  if (/\b(kisalt\w*|acele\w*|vaktim az|(?:zaman|dk|dakika|saat) kazan\w*|shorten|save (?:time|\d+)|hurry|shkurto\w*|scurteaz\w*)\b/.test(text)) return 'short';
+  if (/\b(kisalt\w*|acele\w*|vaktim az|gec kald\w*|gecik\w*|geridey\w*|(?:zaman|dk|dakika|saat) kazan\w*|shorten|save (?:time|\d+)|hurry|running late|behind schedule|minutes? late|shkurto\w*|vones\w*|intarzi\w*|scurteaz\w*)\b/.test(text)) return 'short';
   if (shopping.test(text)) return 'shopping';
+  if (lunch.test(text) || (nearby.test(text) && restaurant.test(text) && !/\b(aksam\w*|dinner|romanti\w*|darke\w*|cina)\b/.test(text))) return 'break';
   if (/\b(yorul\w*|mola\w*|otur\w*|dinlen\w*|tired|rest|break|lodhur|pushim\w*|pauz\w*|obosit\w*)\b/.test(text) || cafe.test(text)) return 'break';
   if (restaurant.test(text) || dinner.test(text)) return 'dinner';
   const inferred = infer(text);
@@ -145,11 +158,13 @@ function namedStop(context: DayContext, text: string) {
 export function understandRequest(raw: string, context: DayContext, prior?: EditIntent, alternatives=0): RequestResult {
   if (!raw.trim() || raw.length>240) return {clarify:'unknown'};
   const text = clean(raw);
+  if (/\b(free time|free wifi|gluten free|sugar free|tax free)\b/.test(text)
+    || free.test(text)&&(lunch.test(text)||dinner.test(text))) return {clarify:'unknown'};
   const dayNumber = text.match(/\b(\d+)\s+(?:gun\w*|dite\w*)\b|\b(?:day|dita|ziua)\s+(\d+)\b/);
   if (/\b(yarin\w*|tomorrow|neser|maine|yesterday|dun|haftaya)\b/.test(text) ||
       dayNumber && Number(dayNumber[1] ?? dayNumber[2])!==context.day) return {clarify:'day'};
   if (/\b(istemiyor\w*|istemem|yapma|degistirme|ekleme|silme|yagmiyor|olmasin|dont|don t|do not|no|not|never|mos|nuk dua|nu vreau|nu schimba)\b/.test(text)
-      && !text.includes('islanmak istemiyorum')) return {clarify:'unknown'};
+      && !text.includes('islanmak istemiyorum') && !/^(?:no charge|para harcamak istemiyorum)$/.test(text)) return {clarify:'unknown'};
   if (alternatives>1 && /^(baska( bir)?( oneri| yer| tane| secenek| sey)?|digeri|siradaki|another( one)?|next( option)?|tjeter|nje tjeter|altceva|alta|inca una)$/.test(text)) return {another:true};
   const clock = normalizeSearchText(raw).match(/\b(\d{1,2})[:.](\d{2})\s*(am|pm)?\b/);
   const hourOnly = !clock && (text.match(/\b(\d{1,2})\s*(am|pm)\b/) ??
@@ -180,6 +195,15 @@ export function understandRequest(raw: string, context: DayContext, prior?: Edit
   }
   if (edit.mode==='dinner') edit.romantic = /\bromanti\w*/.test(text) || edit.romantic;
   if (edit.mode==='break' && cafe.test(text)) edit.preferred = 'cafe';
+  if (edit.mode==='break' && !cafe.test(text) && (restaurant.test(text)||lunch.test(text))) {
+    edit.preferred='restaurant';edit.minutes??=45;
+  }
+  if (edit.mode==='free') {
+    const venue=preference(text);
+    if (venue && venue!=='museum' && venue!=='park') return {clarify:'unknown'};
+    edit.preferred=venue??edit.preferred;
+    edit.freeOnly=true;
+  }
   if (edit.mode==='swap') {
     const named = namedStop(context,text);
     const separator = text.match(/\b(yerine|with|me|cu|instead of|ne vend te|in locul)\b/);
@@ -192,6 +216,7 @@ export function understandRequest(raw: string, context: DayContext, prior?: Edit
     if (!remainingDay(context).flexible.some(stop=>stop.id===target.id)) return {clarify:'protected'};
     edit.target = target;
     edit.preferred = preference(reverse?before:after) ?? edit.preferred;
+    if (free.test(text)) edit.freeOnly=true;
     if (!edit.preferred && /\b(baska|farkli|different|tjeter|altceva)\b/.test(text)) edit.avoid = target.place.category;
   }
   return {edit};

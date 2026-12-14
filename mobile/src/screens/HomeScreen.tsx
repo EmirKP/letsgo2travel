@@ -19,7 +19,8 @@ import coastal from "../assets/home-reference/coastal-banner.webp";
 import communityTravelers from "../assets/home-reference/community-travelers.webp";
 import "./reference-home.css";
 import { useTravelDay } from "../hooks/useTravelDay";
-import { TravelDay } from "../components/TravelDay";
+import { cacheTripList, readOfflineTrips, forgetOfflineTrip } from "../lib/offlineTrips";
+import { TravelDay, TripFinishSheet } from "../components/TravelDay";
 import type { JourneyGuideIntent } from "../lib/journeyGuideIntent";
 import type { AuthUser, RouteSuggestion, ViewId } from "../types";
 
@@ -94,11 +95,13 @@ function HeadingArtwork({ kind }: { kind: "city" | "shortcuts" }) {
   </svg>;
 }
 
-export function HomeScreen({ onOpenDay, user, ownerId, accessToken, refreshToken, onRefreshSettled, onNavigate, onOpenTool, onOpenJourneyTool, onOpenGuide, onOpenGlobalSearch, onOpenCountry, onOpenTrip, onOpenCommunity, onSearchDestination, onOpenCity, onOpenAllCities, savedCityCodes, onToggleCitySaved, initialSearchQuery }: {
+export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId, accessToken, refreshToken, onRefreshSettled, onNavigate, onOpenTool, onOpenJourneyTool, onOpenGuide, onOpenGlobalSearch, onOpenCountry, onOpenTrip, onOpenCommunity, onSearchDestination, onOpenCity, onOpenAllCities, savedCityCodes, onToggleCitySaved, initialSearchQuery }: {
   user: AuthUser | null; ownerId?: string | null; accessToken?: string; refreshToken?: number;
   onRefreshSettled?: (token: number) => void;
   onNavigate: (view: ViewId) => void; onOpenCommunity: (countryCode?: string) => void;
   onOpenDay?: (intent: JourneyGuideIntent) => void;
+  online?: boolean;
+  onOpenTravelPack?: (request: { journeyId?: string; tripId?: string; day?: number }) => void;
   onOpenTrip?: (id: string, section?: "today") => void; onOpenSaved?: (section: "routes" | "places" | "events") => void;
   onSurprise: (route: RouteSuggestion) => void; onBuildRoute: (route: RouteSuggestion) => void; onNotice: (message: string) => void;
   onSearchDestination?: (query: string) => void; onToggleSaved?: (route: RouteSuggestion) => void;
@@ -147,24 +150,60 @@ export function HomeScreen({ onOpenDay, user, ownerId, accessToken, refreshToken
   const showSuggestions = searchFocused && query.trim().length >= 2;
   const [trip, setTrip] = useState<{ owner: string; value: CockpitTrip | null; rows: CockpitTrip[] } | null>(null);
   const [tripRequest, setTripRequest] = useState<{ owner: string; state: "ready" | "error" } | null>(null);
+  const offline=online===false||(online===undefined&&typeof navigator!=="undefined"&&navigator.onLine===false);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true;
     const settled = () => { if (active && refreshToken) onRefreshSettled?.(refreshToken); };
-    if (ownerId && accessToken) void listCockpitTrips(ownerId, accessToken).then(items => {
+    if(ownerId&&accessToken&&offline){
+      const rows=readOfflineTrips(ownerId);
+      void Promise.resolve().then(()=>{
+        if(!active)return;
+        setTrip(previous=>previous?.owner===ownerId?previous:{owner:ownerId,rows,value:nextHomeJourney(rows,localIsoDate(0))});
+        setTripRequest({owner:ownerId,state:"ready"});
+        settled();
+      });
+    }else if (ownerId && accessToken) void listCockpitTrips(ownerId, accessToken).then(items => {
       if (!active) return;
+      cacheTripList(ownerId,items);
       const upcoming = nextHomeJourney(items, localIsoDate(0));
       setTrip({ owner: ownerId, value: upcoming, rows: items });
       setTripRequest({ owner: ownerId, state: "ready" });
-    }).catch(() => { if (active) setTripRequest({ owner: ownerId, state: "error" }); }).finally(settled);
+    }).catch(error => {
+      if (!active) return;
+      if (error?.status===0 && error.code!=="aborted" || error?.status>=500 || error instanceof TypeError) {
+        const rows=readOfflineTrips(ownerId);
+        if(rows.length)setTrip(previous=>previous?.owner===ownerId?previous:{owner:ownerId,rows,value:nextHomeJourney(rows,localIsoDate(0))});
+      }else if(error?.status===401||error?.status===403)setTrip(null);
+      setTripRequest({owner:ownerId,state:"error"});
+    }).finally(settled);
     else settled();
     return () => { active = false; };
-  }, [ownerId, accessToken, refreshToken, retry, onRefreshSettled]);
+  }, [ownerId, accessToken, refreshToken, retry, onRefreshSettled, offline]);
+  useEffect(()=>{
+    if(!ownerId||!accessToken||online!==undefined)return;
+    const retryOnline=()=>setRetry(attempt=>attempt+1);
+    window.addEventListener("online",retryOnline);
+    return ()=>window.removeEventListener("online",retryOnline);
+  },[ownerId,accessToken,online]);
   const nextTrip = trip && trip.owner === ownerId && user ? trip.value : null;
-  const dayView = useTravelDay(cities,ownerId,accessToken,trip?.owner===ownerId && user ? trip?.rows : undefined,refreshToken);
+  const dayView = useTravelDay(cities,ownerId,accessToken,trip?.owner===ownerId && user ? trip?.rows : undefined,refreshToken,offline);
   const today = (user?.id||null)===(ownerId||null) ? dayView : null;
+  const saved = !today && !nextTrip && onOpenCity && savedCityCodes?.length
+    ? cities.filter(city => savedCityCodes.includes(city.code) && !!(city.heroPhoto || city.photo)) : [];
+  const featured = saved.length ? saved[Math.floor(Date.parse(localIsoDate(0)) / 86400000) % saved.length] : undefined;
+  const [closing,setClosing]=useState<{owner?:string|null;view:NonNullable<typeof dayView>}>();
+  const closeTrip=(id:string)=>{
+    if(ownerId)forgetOfflineTrip(ownerId,id);
+    setTrip(snapshot=>{
+      if(!snapshot||snapshot.owner!==ownerId)return snapshot;
+      const rows=snapshot.rows.filter(item=>item.id!==id);
+      return {...snapshot,rows,value:nextHomeJourney(rows,localIsoDate(0))};
+    });
+  };
   const loading = Boolean(ownerId && accessToken && tripRequest?.owner !== ownerId);
   const failed = Boolean(ownerId && tripRequest?.owner === ownerId && tripRequest.state === "error");
+  const cached=!!(today?.trip && onOpenTravelPack && (offline||failed||today.cached));
   const step = nextTrip ? homeJourneyStep(nextTrip, localIsoDate(0)) : null;
   const openTrip = (section?: "today") => nextTrip && onOpenTrip ? onOpenTrip(nextTrip.id, section) : onNavigate("cockpit");
   const search = (value: string) => onSearchDestination ? onSearchDestination(value.trim()) : onNavigate("explore");
@@ -197,12 +236,21 @@ export function HomeScreen({ onOpenDay, user, ownerId, accessToken, refreshToken
     companion: copy("Araçlar", "Tools", "Mjete"), costs: copy("Bütçe", "Budget", "Buxheti"),
   };
   return <div className="screen home-screen reference-home">
-    <section className={today ? "td-home" : "rh-hero"} aria-labelledby="rh-title">
-      {today ? <TravelDay view={today} user={user} owner={ownerId} onOpenDay={onOpenDay}
-        onTrip={id=>onOpenTrip?onOpenTrip(id,"today"):onNavigate("cockpit")}
+    {closing&&closing.owner===ownerId&&(user?.id||null)===(ownerId||null)&&
+      <TripFinishSheet key={closing.view.finalStart} owner={ownerId} token={accessToken} view={closing.view} offline={offline}
+        onTripClosed={closeTrip} onClose={()=>setClosing(undefined)}/>}
+    <section className={today ? "td-home" : featured ? "rh-hero rh-picked" : "rh-hero"} aria-labelledby="rh-title">
+      {today ? <TravelDay view={today} user={user} owner={ownerId} cached={cached} onOpenDay={cached ? intent=>onOpenTravelPack?.(intent) : onOpenDay} onFinish={()=>setClosing({owner:ownerId,view:today})}
+        onTrip={id=>cached?onOpenTravelPack?.({tripId:id,journeyId:today.plan?.id,day:today.day||undefined}):onOpenTrip?onOpenTrip(id,today.upcoming!==undefined||today.departure||id!==today.trip?.id?undefined:"today"):onNavigate("cockpit")}
+        onPack={onOpenTravelPack ? ()=>onOpenTravelPack({journeyId:today.plan?.id,tripId:today.trip?.id,day:today.day||undefined}) : undefined}
         onPlans={()=>onNavigate("trips")} refresh={refreshToken}/> : <>
-      <img className="rh-hero-photo" src={daylight} alt="" fetchPriority="high" width={1536} height={1024}/>
-      <div className="rh-hero-copy"><h1 id="rh-title">{copy("Sıradaki hikâyen", "Your next story", "Historia jote e radhës")}<span>{copy("nerede?", "starts where?", "ku fillon?")}</span></h1><p className="rh-hero-subtitle">{copy("Hayal et, planla, keşfet.", "Dream, plan, explore.", "Ëndërro, planifiko, zbulo.")}</p></div>
+      <img className="rh-hero-photo" src={featured?.heroPhoto || featured?.photo || daylight} alt="" fetchPriority="high" width={1536} height={1024}/>
+      {featured ? <div className="rh-hero-copy">
+        <h1 id="rh-title">{locale==="ro"?"Din favoritele tale":copy("Favorilerinden","From your favorites","Nga të preferuarat")}<span>{featured.name}</span></h1>
+        <button type="button" className="rh-saved-link" onClick={()=>onOpenCity?.(featured.code)}>
+          {locale==="ro"?"Descoperă orașul":copy("Şehri keşfet","Explore the city","Zbulo qytetin")}<Arrow/>
+        </button>
+      </div> : <div className="rh-hero-copy"><h1 id="rh-title">{copy("Sıradaki hikâyen", "Your next story", "Historia jote e radhës")}<span>{copy("nerede?", "starts where?", "ku fillon?")}</span></h1><p className="rh-hero-subtitle">{copy("Hayal et, planla, keşfet.", "Dream, plan, explore.", "Ëndërro, planifiko, zbulo.")}</p></div>}
       </>}
       <div className="rh-search-shell" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setSearchFocused(false); setActiveSuggestion(-1); } }}>
         <form className="rh-search" role="search" onSubmit={event => { event.preventDefault(); submitSearch(); }}>
@@ -251,7 +299,7 @@ export function HomeScreen({ onOpenDay, user, ownerId, accessToken, refreshToken
         <p>{labelDate(nextTrip.startDate)} – {labelDate(nextTrip.endDate)}{step.stage === "preparing" && step.total > 0 ? ` · ${step.completed}/${step.total} ${copy("hazırlık tamam", "tasks ready")}` : ""}</p><button type="button" className="rh-yellow-button" onClick={() => openTrip(step.stage === "travelling" ? "today" : undefined)}>{step.stage === "travelling" ? copy("Bugünün Programı", "Today's Itinerary", "Programi i sotëm") : step.stage === "wrap-up" ? copy("Seyahati Tamamla", "Finish Trip") : copy("Seyahatimi Aç", "Open My Trip")}<Arrow/></button>
       </div><p className="rh-banner-handwritten" aria-hidden="true">{copy("İyi yolculuklar", "Happy travels")}<br/><span>{copy("her zaman…", "always…")}</span></p></section>}
       {loading && <p className="rh-trip-feedback" role="status">{copy("Seyahatin hazırlanıyor…", "Getting your trip ready…")}</p>}
-      {failed && <div className="rh-trip-feedback" role="status"><span>{copy(nextTrip ? "Seyahat bilgileri yenilenemedi." : "Kayıtlı seyahatin şu an yüklenemedi.", "Your trip details couldn't be refreshed.")}</span><button type="button" onClick={() => { setTripRequest(null); setRetry(value => value + 1); }}>{copy("Yeniden dene", "Try again")}</button></div>}
+      {failed && !offline && <div className="rh-trip-feedback" role="status"><span>{copy(nextTrip ? "Seyahat bilgileri yenilenemedi." : "Kayıtlı seyahatin şu an yüklenemedi.", "Your trip details couldn't be refreshed.")}</span><button type="button" onClick={() => { setTripRequest(null); setRetry(value => value + 1); }}>{copy("Yeniden dene", "Try again")}</button></div>}
       <section className="rh-community"><div className="rh-community-avatars" aria-hidden="true">{[0, 1, 2].map(index => <span key={index}><img src={communityTravelers} alt="" loading="lazy" style={{ objectPosition: `${index * 50}% center` }}/></span>)}</div><div><h2>{copy("Gezgin Topluluğu", "Traveller Community")}</h2><p>{copy("Deneyimlerini paylaş, ilham al,", "Share experiences, find inspiration,")}<br/>{copy("yeni arkadaşlar edin.", "make new friends.")}</p></div><button type="button" onClick={() => onOpenCommunity()}>{copy("Topluluğa Katıl", "Join the Community")}<Arrow/></button></section>
       <CityPhotoCredits destinations={cities} compact/>
     </div>

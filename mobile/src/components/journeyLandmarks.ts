@@ -3,13 +3,14 @@ import { LandmarkBuilder } from './landmarkMesh';
 import { buildIstanbulLandmark } from './istanbulLandmarkModels';
 import { worldModels } from './worldLandmarkModels';
 import { additionalModels } from './additionalLandmarkModels';
+import { cityModels } from './cityLandmarkModels';
 
 type Coordinate = { latitude:number; longitude:number };
 type Entry = Coordinate & { id:string; rank:number; en:string; tr?:string; sq?:string; ro?:string };
 export type JourneyLandmark = Coordinate & { id:string; name:string; rank:number; model?:string };
 const entries:readonly Entry[] = catalog;
 const istanbul = ['sultanahmet','topkapi','ayasofya','galata','kizkulesi','dolmabahce','suleymaniye'];
-const models={...worldModels,...additionalModels};
+const models={...worldModels,...additionalModels,...cityModels};
 export const modelIds: ReadonlySet<string> = new Set([...istanbul,...Object.keys(models)]);
 
 export function landmarkMesh(id:string) {

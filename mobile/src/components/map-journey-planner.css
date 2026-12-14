@@ -100,8 +100,16 @@
 
 /* The editor has one scroll owner. Keep the live guide's separate panel intact. */
 .mj-map-stage:not(.jt-stage)>.mj-panel { contain:layout paint; box-sizing:border-box }
-.mj-panel.is-dragging { height:var(--mj-drag-height)!important; min-height:88px; box-shadow:none; user-select:none; -webkit-user-select:none }
+@property --mj-drag-y { syntax:'<length>'; inherits:false; initial-value:0px }
+.mj-panel.is-dragging {
+  height:86%!important; min-height:88px; box-shadow:none; user-select:none; -webkit-user-select:none;
+  transform:translate3d(0,var(--mj-drag-y,0px),0); will-change:transform;
+  clip-path:inset(0 0 var(--mj-drag-y,0px) 0 round 24px);
+}
+.mj-panel-tabs,.mj-back-row { touch-action:none }
 .mj-panel.is-dragging .mj-panel-scroll { display:block; pointer-events:none; overflow:hidden }
+/* Keep the previous scroll position valid when the drag layer temporarily expands. */
+.mj-panel.is-dragging .mj-panel-scroll::after { content:''; display:block; height:100% }
 .mj-map-stage:has(>.mj-panel.is-dragging)>.mj-area-search { visibility:hidden }
 .mj-map-stage:has(>.mj-panel:not(.is-collapsed) .mj-place-detail) .journey-marker-label { display:none }
 :is([data-theme="dark"],html.dark) .mj-stop-editor button.mj-remove { color:#ffaca5!important }

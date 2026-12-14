@@ -133,3 +133,158 @@ test('Daily personal totals are owner, day and route specific and never overwrit
     assert.deepEqual(readStoredJourneyProgress('other'),[]);
   } finally {delete globalThis.localStorage;}
 });
+
+const progress=require('../mobile/src/lib/journeyProgress.ts');
+const {closeTravelPlan,tripSummary}=require('../mobile/src/lib/journeyCompletion.ts');
+const {createMapJourney,addJourneyStop}=require('../mobile/src/lib/mapJourney.ts');
+
+function walkTest(title,fn){
+  test(title,async()=>{
+    const store=new Map();
+    globalThis.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)};
+    globalThis.window=new EventTarget();
+    const point=city.center;
+    let route=createMapJourney({city:city.name,center:point,dayCount:3});
+    for(let day=1;day<=3;day++)route=addJourneyStop(route,{
+      id:'node/'+day,name:'Musée '+day,category:'museum',hours:null,address:null,free:null,accessible:null,
+      website:null,description:null,representedCountry:null,sourceUrl:'https://www.openstreetmap.org/node/'+day,
+      fetchedAt:new Date().toISOString(),...point,latitude:point.latitude+.005*day,
+    },day,{durationMinutes:45});
+    const t=Date.now()-10000;
+    const visit=day=>{
+      const start=progress.startJourneyProgress(owner,route,day,t+day*100);
+      const id=route.stops.find(s=>s.day===day).id;
+      return progress.completeJourneyStop(owner,route,day,id,true,Date.parse(start.startedAt)+30);
+    };
+    const home=()=>travelDay({owner,cities:[city],routes:[route],entries:readStoredJourneyProgress(owner),now:Date.now()});
+    try{await fn({store,route,home,visit});}finally{delete globalThis.localStorage;delete globalThis.window;}
+  });
+}
+walkTest('Finishing the final day is explicit, keeps history and cannot resurface until a real restart',async({route,home,visit})=>{
+  visit(1);
+  assert.equal(home().done,true);
+  assert.ok(!home().finalStart);
+  visit(2);const last=visit(3);
+  assert.equal(home().finalStart,last.startedAt);
+  assert.equal(tripSummary(owner,route).visits,3);
+  const args={owner,started:last.startedAt,plan:route,inScope:()=>true};
+  await closeTravelPlan(args);
+  assert.equal(home(),undefined);
+  assert.equal(readStoredJourneyProgress(owner).length,3);
+  assert.equal(tripSummary(owner,route).visits,3);
+  assert.equal(tripSummary('other',route).visits,0);
+  progress.startJourneyProgress(owner,route,1);
+  assert.equal(home().active,true);
+  assert.equal(home().day,1);
+  assert.equal(tripSummary(owner,route).visits,2);
+});
+walkTest('Reusing an itinerary keeps earlier visits in history but outside the new trip summary',({route,visit})=>{
+  const last=visit(1);
+  const end=Date.parse(last.endedAt);
+  const zone='Europe/Istanbul';
+  assert.equal(tripSummary(owner,route,tripClock(end,zone).date,zone).visits,1);
+  assert.equal(tripSummary(owner,route,tripClock(end+86400000,zone).date,zone).visits,0);
+  assert.equal(tripSummary(owner,route).visits,1);
+});
+walkTest('No false completion when account, remote confirmation or the guide changes',async({route,home,visit})=>{
+  const last=visit(3);
+  const record={...trip,updatedAt:stamp()};
+  const args={owner,trip:record,started:last.startedAt,plan:route,inScope:()=>true};
+  let calls=0;
+  const save=async()=>{calls++;return {...record,status:'completed'};};
+  await assert.rejects(closeTravelPlan({...args,trip:{...record,userId:'stranger'},persist:save}));
+  await assert.rejects(closeTravelPlan({...args,started:'stale',persist:save}));
+  await assert.rejects(closeTravelPlan({...args,inScope:()=>false,persist:save}));
+  assert.equal(calls,0);
+  await assert.rejects(closeTravelPlan({...args,persist:async()=>record}));
+  await assert.rejects(closeTravelPlan({...args,persist:async()=>{throw Error('conflict');}}));
+  assert.equal(home().finalStart,last.startedAt);
+  let current=true;
+  await assert.rejects(closeTravelPlan({...args,inScope:()=>current,persist:async()=>{current=false;return save();}}));
+  assert.equal(home().finalStart,last.startedAt);
+  assert.deepEqual(await closeTravelPlan({...args,persist:save}),{deviceSaved:true});
+  assert.equal(home(),undefined);
+});
+walkTest('Storage failure keeps local trip visible and reports partial remote completion',async({route,home,visit})=>{
+  const last=visit(3),record={...trip,updatedAt:stamp()};
+  const args={owner,started:last.startedAt,plan:route,inScope:()=>true};
+  globalThis.localStorage.setItem=()=>{throw Error('full');};
+  await assert.rejects(closeTravelPlan(args));
+  assert.equal(home().finalStart,last.startedAt);
+  assert.deepEqual(await closeTravelPlan({...args,trip:record,persist:async()=>({...record,status:'completed'})}),{deviceSaved:false});
+});
+
+const {imminentTrip,departureInfo,leaveForAirport,tomorrowPreview}=require('../mobile/src/lib/travelDay.ts');
+test('preparation counts in local calendar days and excludes foreign, closed and distant trips',()=>{
+  const future={...trip,startDate:'2026-12-16',status:'upcoming'};
+  const preview=(list,routes=[],entries=[])=>imminentTrip(list,owner,[city],routes,entries,now);
+  assert.equal(preview([future]).until,2);
+  assert.equal(preview([{...future,userId:'other'},{...future,status:'completed'},{...future,status:'cancelled'},
+    {...future,startDate:'2026-12-22',endDate:'2026-12-26'},trip]),undefined);
+  const upcomingPlan={...plan,startDate:'2026-12-15'};
+  const selected=preview([future],[upcomingPlan]);
+  assert.equal(selected.until,1);
+  assert.equal(selected.next.id,'a');
+  assert.equal(selected.intent.day,2);
+  assert.equal(preview([],[upcomingPlan],[{...entry,tripFinishedAt:stamp()}]),undefined);
+  assert.equal(preview([future],[{...upcomingPlan,startDate:future.startDate}]).trip.id,future.id);
+});
+test('airport timing crosses midnight in the origin time zone and ignores incomplete flight data',()=>{
+  const row={...trip,originIata:'IST',startDate:'2026-12-15',departureAt:'2026-12-14T22:10:00.000Z'};
+  const dep=departureInfo(row,now);
+  assert.equal(dep.minutes,595);
+  assert.equal(dep.local.time.slice(0,5),'01:10');
+  const leave=leaveForAirport(dep,45,120,now);
+  assert.equal(leave.time.slice(0,5),'22:25');
+  assert.equal(leave.date,'2026-12-14');
+  assert.equal(leave.minutes,430);
+  assert.equal(leaveForAirport(dep,45,120,leave.at+60000).minutes,-1);
+  assert.equal(leaveForAirport(dep,-1,60,now),undefined);
+  assert.equal(leaveForAirport(dep,35,800,now),undefined);
+  assert.equal(leaveForAirport(dep,0,0,now),undefined);
+  for(const patch of [{flightLookupManaged:true},{departureAt:null},{departureAt:'invalid'},{startDate:date},
+    {status:'cancelled'},{originIata:'XXX'},{destinationIata:'IST'}])assert.equal(departureInfo({...row,...patch},now),undefined);
+  assert.equal(departureInfo(row,dep.at),undefined);
+  assert.equal(imminentTrip([row],owner,[city],[],[],Date.parse('2026-12-14T21:05Z')).until,0);
+  const west={...row,destinationIata:'JFK',destinationCity:'New York',destinationCode:'US'};
+  assert.equal(imminentTrip([west],owner,[],[],[],dep.at-60000).until,0);
+  for(const minutes of [0,1,360,420]){
+    assert.equal(imminentTrip([west],owner,[],[],[],dep.at+minutes*60000),undefined);
+  }
+});
+test('the next day is offered in the evening or after finishing, without skipping an empty day',()=>{
+  const next={...stops[0],id:'tomorrow',day:3,durationMinutes:60};
+  const route={...plan,stops:[...stops,next]};
+  const day=select({routes:[route],entries:[entry]});
+  assert.equal(tomorrowPreview(day),undefined);
+  const tomorrow=tomorrowPreview({...day,done:true});
+  assert.equal(tomorrow.intent.day,3);
+  assert.equal(tomorrow.visit,60);
+  assert.equal(tomorrowPreview({...day,local:{...day.local,time:'18:02'}}).first.id,next.id);
+  assert.equal(tomorrowPreview({...day,day:4,done:true}),undefined);
+  assert.equal(tomorrowPreview({...day,plan,done:true}),undefined);
+  assert.equal(tomorrowPreview({...day,unreadable:true,done:true}),undefined);
+});
+
+test('reusing a saved plan on a later linked trip starts with clean stops without deleting old visits',()=>{
+  const oldStamp='2026-11-13T12:00:00.000Z';
+  const closed={...entry,startedAt:'2026-11-13T09:00:00.000Z',endedAt:oldStamp,updatedAt:oldStamp,
+    expiresAt:'2026-11-13T17:00:00.000Z',completedStopIds:['a','b','c']};
+  const entries=[closed,{...closed,day:4,tripFinishedAt:oldStamp}];
+  const projection=select({trip,details,routes:[plan],entries});
+  assert.equal(projection.next.id,'a');
+  assert.equal(projection.day,2);
+  assert.equal(projection.complete,0);
+  assert.equal(entries[1].tripFinishedAt,oldStamp);
+  assert.equal(select({trip,details,entries:[entry]}).complete,1);
+});
+
+test('shortening a linked trip never suggests stops after its last day',()=>{
+  const short={...trip,endDate:date};
+  const mapJourney={...plan,stops:[...stops,{...stops[0],id:'future',day:3,durationMinutes:20}]};
+  const agenda={...details,route:{...details.route,route:{mapJourney}}};
+  const result=select({trip:short,details:agenda,now:stamp(7)});
+  assert.ok(result);
+  assert.equal(tomorrowPreview(result),undefined);
+  assert.equal(tomorrowPreview({...result,trip}).first.id,'future');
+});

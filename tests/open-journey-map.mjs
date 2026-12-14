@@ -27,11 +27,22 @@ const landmarks=compile('journeyLandmarks',{
   './landmarkMesh':compile('landmarkMesh'),
   './istanbulLandmarkModels':compile('istanbulLandmarkModels'),
   './additionalLandmarkModels':compile('additionalLandmarkModels'),
+  './cityLandmarkModels':compile('cityLandmarkModels'),
   './worldLandmarkModels':compile('worldLandmarkModels',{'./eiffelMesh':eiffel}),
 });
 const scenery=compile('openLandmarkLayer',{'maplibre-gl':maplibre,'./openLandmarkFootprints':footprints,'./journeyLandmarks':landmarks});
+const labelLayout=compile('openLandmarkLabels',{'./openLandmarkLayer':scenery,'./journeyLandmarks':landmarks});
 const stop = (id, order, longitude, day=1) => ({id,order,longitude,latitude:0,name:id,day});
 const route = (day, coordinates) => ({day,coordinates,id:String(day)});
+
+test('Coincident Android stop badges avoid occupied models and never change their route anchors',()=>{
+  const own={x:40,y:58,w:24,h:24},obstacle={x:90,y:58,w:24,h:24};
+  const placed=labelLayout.separatePin(own,[own],[obstacle],320,30,340);
+  assert.deepEqual(placed,{...own,y:108});
+  assert.deepEqual(own,{x:40,y:58,w:24,h:24});
+  assert.equal(labelLayout.separatePin(own,[obstacle],[],320,30,340),undefined);
+  assert.equal(labelLayout.separatePin(own,[own],[],68,30,100),undefined);
+});
 
 test('Android map filters duplicate, off-day and provider-incompatible points while keeping the editor list intact',()=>{
   const stops = [stop('node/2',2,1),stop('node/1',1,0),stop('node/3',1,4,2),stop('apple/secret',3,2),stop('bad',4,300)];
@@ -179,6 +190,32 @@ test('New architectural landmarks preserve distinctive real-world elevations in 
   for(const [id,meters] of Object.entries({q160659:135,q83125:65,q9188:443,q2027162:192,q64436:50,q28657490:369,q550576:33.9,q99309:43.3})){
     assert.ok(Math.abs(landmarks.landmarkMesh(id).height-meters)<.5,id);
   }
+});
+
+test('New city miniatures have unique meshes, four local titles and a matching attributed guide',()=>{
+  const guides=JSON.parse(readFileSync(new URL('../mobile/src/data/journeyGuides.json',import.meta.url),'utf8'));
+  const city=compile('cityLandmarkModels').cityModels;
+  const shapes=new Set();
+  assert.ok(Object.keys(city).length>=20);
+  for(const id of Object.keys(city)){
+    const site=catalog.find(item=>item.id===id);
+    assert.equal(site.rank,1,id);
+    const {bytes}=landmarks.landmarkMesh(id);
+    const fingerprint=Buffer.from(bytes).toString('base64');
+    assert.ok(!shapes.has(fingerprint),id);
+    shapes.add(fingerprint);
+    const scene=landmarks.nativeLandmarkPayload(site,'tr');
+    assert.equal(scene.landmarkModels[id],fingerprint,id);
+    const guide=guides[id];
+    assert.equal(guide.qid,id.toUpperCase(),id);
+    assert.match(guide.image.source,/^https:\/\/commons\.wikimedia\.org\/wiki\/File:/);
+    assert.ok(guide.image.credit && guide.image.terms && guide.image.license);
+    for(const locale of ['tr','sq','ro','en'])assert.equal(landmarks.landmarkById(id,locale).name,site[locale]);
+  }
+  assert.equal(landmarks.landmarkMesh('q83101').height,508);
+  assert.equal(landmarks.landmarkMesh('q722125').height,328);
+  assert.equal(landmarks.landmarkMesh('q1818013').height,27);
+  assert.equal(landmarks.landmarkMesh('q579331').height,44);
 });
 
 test('Every bespoke landmark resolves to one bounded, opaque, portable mesh in all four languages',()=>{

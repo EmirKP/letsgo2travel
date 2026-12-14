@@ -150,6 +150,7 @@ workflows:
         # Only the new travel-assistant endpoints use this isolated test backend.
         # Existing API, Supabase and login settings still come from the group.
         VITE_TRAVEL_ASSISTANT_API_BASE_URL: https://testflight.letsgo2travel.com.tr
+        L2T_TRIP_REHEARSAL: "testflight"
     publishing:
       app_store_connect:
         auth: integration

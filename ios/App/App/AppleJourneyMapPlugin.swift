@@ -1,6 +1,7 @@
 import Capacitor
 import CoreFoundation
 import MapKit
+import QuartzCore
 import UIKit
 import WebKit
 
@@ -12,6 +13,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     public let jsName = "AppleJourneyMap"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "show", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "mapPower", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "updateWalkers", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "updateLayout", returnType: CAPPluginReturnPromise),
@@ -43,8 +45,9 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     private var suspended = false
     private var applyingState = false
     private var lastViewport = ""
-    private var lastMapError = false
+    private var firstLoadFailure: DispatchWorkItem?
     private var rendered = false
+    private var userFramedWalk = false
     private var highestGeneration = -1
     private var retiredSessions: [String] = []
     private var photos: JourneyMapPhotoLoader?
@@ -78,6 +81,19 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             DispatchQueue.main.async { [weak self] in self?.removeSurface() }
         }
         return nil
+    }
+
+    /// Return only the rendering preference. Do not stream battery readings.
+    @objc func mapPower(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let device = UIDevice.current
+            let monitoring = device.isBatteryMonitoringEnabled
+            if !monitoring { device.isBatteryMonitoringEnabled = true }
+            let level = device.batteryLevel
+            let low = level >= 0 && level <= 0.2 && device.batteryState == .unplugged
+            if !monitoring { device.isBatteryMonitoringEnabled = false }
+            call.resolve(["conserve": low || ProcessInfo.processInfo.isLowPowerModeEnabled])
+        }
     }
 
     @objc func show(_ call: CAPPluginCall) {
@@ -145,6 +161,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
                   revision > current.revision, let fields = values["tour"] as? [String: Any],
                   let next = JourneyTour(fields), next.mode == previous.mode,
                   next.focusKey == previous.focusKey, next.tilt == previous.tilt,
+                  next.approaching == previous.approaching,
                   next.landmarkSelection == previous.landmarkSelection,
                   next.nextId == previous.nextId, next.completedIds == previous.completedIds,
                   previous.location != nil, next.location != nil else {
@@ -258,7 +275,8 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         let nativeMap = MKMapView(frame: .zero)
         nativeMap.delegate = self
         mapTouch.touch = { [weak self] in
-            guard let self = self, self.state?.tour?.mode == "preview" else { return }
+            guard let self = self else { return }
+            guard self.state?.tour?.mode == "preview" else { return }
             self.previewInterrupted = true
             self.flight.pause()
         }
@@ -266,6 +284,15 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         tap.cancelsTouchesInView = false
         tap.delegate = mapTouch
         nativeMap.addGestureRecognizer(tap)
+        // A tap selects a stop. Only actual camera gestures take over framing.
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(manualFraming(_:)))
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(manualFraming(_:)))
+        for observer: UIGestureRecognizer in [pan, pinch] {
+            observer.cancelsTouchesInView = false
+            observer.delaysTouchesEnded = false
+            observer.delegate = mapTouch
+            nativeMap.addGestureRecognizer(observer)
+        }
         nativeMap.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         nativeMap.mapType = .mutedStandard
         nativeMap.showsUserLocation = false
@@ -338,6 +365,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         progress = UIAccessibility.isReduceMotionEnabled ? 1 : next.progress
         if previous?.tour?.mode != next.tour?.mode || previous?.activeDay != next.activeDay {
             previewInterrupted = false
+            userFramedWalk = false
             flight.pause()
         }
         if next.tour?.cinematic != true { flight.pause() }
@@ -392,7 +420,13 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         if let tour = next.tour {
             if tour.nextId != previous?.tour?.nextId || tour.completedIds != previous?.tour?.completedIds {
                 for annotation in annotations {
-                    if let view = map.view(for: annotation) as? JourneyPhotoAnnotationView { configure(view, for: annotation) }
+                    guard let view = map.view(for: annotation) as? JourneyPhotoAnnotationView else { continue }
+                    configure(view, for: annotation)
+                    if tour.mode == "active", previous?.tour?.mode == "active",
+                       previous?.activeDay == next.activeDay, tour.completedIds.contains(annotation.point.id),
+                       previous?.tour?.completedIds.contains(annotation.point.id) == false {
+                        view.celebrateCompletion()
+                    }
                 }
             }
             reveal(progress)
@@ -408,8 +442,18 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
                 || previous?.insets.top != next.insets.top || previous?.insets.bottom != next.insets.bottom
             let focus = old?.focusKey != tour.focusKey
             let firstFix = old?.location == nil && tour.location != nil
-            if stopsChanged || controlsChanged || old?.mode != tour.mode || old?.tilt != tour.tilt
-                || focus || firstFix || old?.nextId != tour.nextId || routesChanged {
+            if focus { userFramedWalk = false }
+            // A single, accurate outer-to-inner crossing can tighten the view.
+            // A manual pan or zoom keeps ownership until explicit recenter.
+            if tour.approaching, old?.approaching == false, old?.nextId == tour.nextId,
+               !userFramedWalk, !focus, next.selectedPlaceId == nil,
+               !UIAccessibility.isReduceMotionEnabled, !ProcessInfo.processInfo.isLowPowerModeEnabled,
+               let fix = tour.location, let target = annotations.first(where: { $0.point.id == tour.nextId }),
+               MKMapPoint(fix).distance(to: MKMapPoint(target.coordinate)) <= 100 {
+                map.setCamera(MKMapCamera(lookingAtCenter: target.coordinate, fromDistance: 350,
+                                          pitch: tour.tilt ? 42 : 0, heading: map.camera.heading), animated: true)
+            } else if stopsChanged || controlsChanged || old?.mode != tour.mode || old?.tilt != tour.tilt
+                || focus || old?.nextId != tour.nextId || (!userFramedWalk && (firstFix || routesChanged)) {
                 frameTour(tour, recenter: focus, animate: !controlsChanged || tour.mode == "preview")
             }
         } else if tourChanged {
@@ -667,6 +711,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     }
 
     private func removeSurface() {
+        cancelInitialFailure()
         flight.reset()
         peers.removeAll()
         photos?.cancelAll()
@@ -691,7 +736,6 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         state = nil
         rendered = false
         lastViewport = ""
-        lastMapError = false
     }
 
     private func setCenter(_ coordinate: CLLocationCoordinate2D, span: Double) {
@@ -731,11 +775,16 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         notifyListeners("searchArea", data: ["sessionId": state.sessionId])
     }
 
+    @objc private func manualFraming(_ gesture: UIGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        if self.state?.tour?.mode == "active" { self.userFramedWalk = true }
+    }
     @objc private func zoomInTapped() { zoom(by: 0.5) }
     @objc private func zoomOutTapped() { zoom(by: 2) }
     private func zoom(by factor: Double) {
         guard let map = map else { return }
         mapTouch.touch?()
+        if state?.tour?.mode == "active" { userFramedWalk = true }
         var region = map.region
         region.span.latitudeDelta = min(170, max(0.0005, region.span.latitudeDelta * factor))
         region.span.longitudeDelta = min(360, max(0.0005, region.span.longitudeDelta * factor))
@@ -754,11 +803,11 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     }
 
     public func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
-        if mapView === map && views.contains(where: { $0 is JourneyLandmarkView }) { requestLandmarkLayout() }
+        if mapView === map && views.contains(where: { $0 is JourneyLandmarkView || $0 is JourneyPhotoAnnotationView }) { requestLandmarkLayout() }
     }
 
     private func requestLandmarkLayout() {
-        guard !landmarks.isEmpty, !landmarkLayoutPending else { return }
+        guard state?.tour != nil, (!landmarks.isEmpty || annotations.count > 1), !landmarkLayoutPending else { return }
         landmarkLayoutPending = true
         DispatchQueue.main.async { [weak self] in
             self?.landmarkLayoutPending = false
@@ -798,10 +847,28 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         let tilted = tour.tilt && !UIAccessibility.isReduceMotionEnabled
         let side = CGFloat(min(166, max(36, 42 * pow(2, (zoom - 13) / 3))))
         let visible = map.bounds.inset(by: UIEdgeInsets(top: 8, left: 0, bottom: 28, right: 0))
-        let pins = annotations.map { marker -> CGRect in
-            // Reserve even the next pins that have not appeared during reveal yet.
+        // Reserve all numbered stops, including upcoming stops in a reveal.
+        // Move the view only. The coordinate, route and selectable ID stay put.
+        var pins: [CGRect] = []
+        let controls = surface?.controlBounds ?? []
+        for marker in annotations {
             let center = map.convert(marker.coordinate, toPointTo: map)
-            return CGRect(x: center.x - 23, y: center.y - 23, width: 46, height: 46)
+            let original = CGRect(x: center.x - 23, y: center.y - 23, width: 46, height: 46)
+            var pin = original
+            if visible.contains(center), pins.contains(where: { $0.intersects(original) }) {
+                for shift in Self.pinShifts {
+                    let candidate = original.offsetBy(dx: shift.x, dy: shift.y)
+                    if visible.contains(candidate), !controls.contains(where: { $0.intersects(candidate) }),
+                       !pins.contains(where: { $0.intersects(candidate) }) {
+                        pin = candidate
+                        break
+                    }
+                }
+            }
+            if let view = map.view(for: marker) as? JourneyPhotoAnnotationView {
+                view.offsetPin(CGPoint(x: pin.minX - original.minX, y: pin.minY - original.minY))
+            }
+            pins.append(pin)
         }
         var reserved = pins + (surface?.controlBounds ?? [])
         for marker in peers.values {
@@ -866,6 +933,11 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             if activateScenery(item) { return }
         }
     }
+
+    private static let pinShifts: [CGPoint] = [
+        CGPoint(x: 50, y: 0), CGPoint(x: -50, y: 0), CGPoint(x: 0, y: -50), CGPoint(x: 0, y: 50),
+        CGPoint(x: 50, y: -50), CGPoint(x: -50, y: -50), CGPoint(x: 50, y: 50), CGPoint(x: -50, y: 50)
+    ]
 
     private func reportViewport() {
         guard let map = map, let state = state, !state.layout.dragging, surface?.isHidden == false else { return }
@@ -976,20 +1048,38 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         return renderer
     }
 
+    private func cancelInitialFailure() {
+        firstLoadFailure?.cancel()
+        firstLoadFailure = nil
+    }
+
     public func mapViewDidFailLoadingMap(_ mapView: MKMapView, withError error: Error) {
-        guard mapView === map, let state = state, !lastMapError else { return }
-        lastMapError = true
-        notifyListeners("mapError", data: ["sessionId": state.sessionId, "code": "map_loading_failed"])
-        // Reveal the web retry immediately, even if a JS bridge call is stalled.
-        removeSurface()
+        // A tile request can be superseded when zooming. Once the map is on
+        // screen, keep the camera, annotations and overlays and let MapKit
+        // fetch the new region. A missing tile must never retire the session.
+        guard mapView === map, !rendered, firstLoadFailure == nil, let session = state?.sessionId else { return }
+        let failure = error as NSError
+        if failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled { return }
+        // The first camera fit can fail while the new viewport is already
+        // loading. Give its render pass a chance before requesting a retry.
+        let work = DispatchWorkItem { [weak self, weak mapView] in
+            guard let self = self, let mapView = mapView, mapView === self.map,
+                  let state = self.state, state.sessionId == session, !self.rendered else { return }
+            self.firstLoadFailure = nil
+            self.notifyListeners("mapError", data: ["sessionId": state.sessionId, "code": "map_loading_failed", "retryable": true])
+            self.removeSurface()
+        }
+        firstLoadFailure = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
     }
 
     public func mapViewDidFinishLoadingMap(_ mapView: MKMapView) {
-        if mapView === map { lastMapError = false }
+        if mapView === map { cancelInitialFailure() }
     }
 
     public func mapViewDidFinishRenderingMap(_ mapView: MKMapView, fullyRendered: Bool) {
         guard mapView === map, fullyRendered, !rendered, let state = state else { return }
+        cancelInitialFailure()
         rendered = true
         notifyListeners("mapReady", data: ["sessionId": state.sessionId])
     }
@@ -1215,6 +1305,7 @@ private struct LandmarkAngle: Equatable {
 }
 
 private final class JourneyPhotoAnnotationView: MKAnnotationView {
+    private let leader = CAShapeLayer()
     private let photo = UIImageView()
     private let symbol = UIImageView(image: UIImage(systemName: "mappin"))
     private let categoryBadge = UIImageView()
@@ -1262,6 +1353,9 @@ private final class JourneyPhotoAnnotationView: MKAnnotationView {
         placeLabel.layer.cornerRadius = 9
         placeLabel.clipsToBounds = true
         placeLabel.isUserInteractionEnabled = false
+        leader.lineWidth = 2.5
+        leader.lineCap = .round
+        layer.addSublayer(leader)
         addSubview(photo); addSubview(symbol); addSubview(number); addSubview(categoryBadge); addSubview(placeLabel)
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.22
@@ -1305,6 +1399,7 @@ private final class JourneyPhotoAnnotationView: MKAnnotationView {
         number.isHidden = false
         number.text = completed ? "✓" : String(point.order)
         number.backgroundColor = completed ? .systemGreen : dayColor(point.day)
+        leader.strokeColor = number.backgroundColor?.cgColor
         let size: CGFloat = next ? 42 : 34
         number.frame = CGRect(x: bounds.midX - size / 2, y: bounds.midY - size / 2, width: size, height: size)
         number.font = .systemFont(ofSize: next ? 20 : 16, weight: .bold)
@@ -1320,6 +1415,28 @@ private final class JourneyPhotoAnnotationView: MKAnnotationView {
         number.layer.cornerRadius = hasPhoto ? 11 : 19
         number.layer.borderWidth = hasPhoto ? 2 : 0
     }
+    func offsetPin(_ offset: CGPoint) {
+        guard centerOffset != offset else { return }
+        centerOffset = offset
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if offset == .zero { leader.path = nil }
+        else {
+            let line = UIBezierPath()
+            line.move(to: CGPoint(x: bounds.midX, y: bounds.midY))
+            line.addLine(to: CGPoint(x: bounds.midX - offset.x, y: bounds.midY - offset.y))
+            leader.strokeColor = number.backgroundColor?.cgColor
+            leader.path = line.cgPath
+        }
+        CATransaction.commit()
+    }
+    func celebrateCompletion() {
+        guard !UIAccessibility.isReduceMotionEnabled, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        let pulse = CAKeyframeAnimation(keyPath: "transform.scale")
+        pulse.values = [0.85, 1.2, 1]
+        pulse.duration = 0.32
+        number.layer.add(pulse, forKey: "stop-complete")
+    }
     func applyImage(_ image: UIImage, url: String) {
         guard boundURL == url else { return }
         photo.image = image
@@ -1330,6 +1447,8 @@ private final class JourneyPhotoAnnotationView: MKAnnotationView {
     }
     override func prepareForReuse() {
         super.prepareForReuse()
+        number.layer.removeAnimation(forKey: "stop-complete")
+        offsetPin(.zero)
         isHidden = false
         boundURL = nil; photo.image = nil; symbol.isHidden = false; number.isHidden = true
         categoryBadge.isHidden = true; placeLabel.isHidden = true; placeLabel.text = nil
@@ -1340,7 +1459,7 @@ private final class JourneyPhotoAnnotationView: MKAnnotationView {
 private final class JourneyMapTouch: NSObject, UIGestureRecognizerDelegate {
     var touch: (() -> Void)?
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        self.touch?()
+        if gestureRecognizer is UITapGestureRecognizer { self.touch?() }
         return true
     }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -1353,9 +1472,10 @@ private final class JourneyFlight: NSObject {
     private var samples: [(point: MKMapPoint, distance: Double)] = []
     private weak var map: MKMapView?
     private var link: CADisplayLink?
+    private var previousTargetTime: CFTimeInterval?
     private var target = 0.0
     private var shown: Double?
-    var available: Bool { !samples.isEmpty }
+    var available: Bool { !samples.isEmpty && !ProcessInfo.processInfo.isLowPowerModeEnabled }
 
     func prepare(_ points: [(point: MKMapPoint, distance: Double)]) {
         reset()
@@ -1375,9 +1495,10 @@ private final class JourneyFlight: NSObject {
     func pause() {
         link?.invalidate()
         link = nil
+        previousTargetTime = nil
     }
     func follow(_ map: MKMapView, fraction: Double) {
-        guard available else { return }
+        guard available else { pause(); return }
         self.map = map
         target = fraction
         guard let current = shown, fraction >= current else {
@@ -1387,16 +1508,21 @@ private final class JourneyFlight: NSObject {
         }
         guard fraction != current, link == nil else { return }
         let frames = CADisplayLink(target: self, selector: #selector(step(_:)))
-        frames.preferredFramesPerSecond = 30
+        frames.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
         frames.add(to: .main, forMode: .common)
         link = frames
     }
     @objc private func step(_ frame: CADisplayLink) {
-        guard let map = map, map.window != nil, let current = shown,
+        guard available, let map = map, map.window != nil, let current = shown,
               !UIAccessibility.isReduceMotionEnabled else { pause(); return }
+        // Match the original 38% step at 30 Hz, even as refresh rates change.
+        // Discard time lost to a stall instead of jumping ahead on recovery.
+        let elapsed = frame.targetTimestamp - (previousTargetTime ?? frame.timestamp)
+        previousTargetTime = frame.targetTimestamp
+        let weight = 1 - pow(0.62, min(1.0 / 15.0, max(0, elapsed)) * 30)
         let remaining = target - current
         let finished = abs(remaining) < 0.00015
-        draw(map, finished ? target : current + remaining * 0.38)
+        draw(map, finished ? target : current + remaining * weight)
         if finished { pause() }
     }
     private func draw(_ map: MKMapView, _ fraction: Double) {
@@ -1672,6 +1798,7 @@ private struct JourneyFriend {
 }
 private struct JourneyTour {
     let mode: String, tilt: Bool, completedIds: Set<String>, nextId: String?
+    let approaching: Bool
     let cinematic: Bool, landmarkSelection: Bool
     let heading: Double?, friends: [JourneyFriend]
     let location: CLLocationCoordinate2D?
@@ -1685,6 +1812,7 @@ private struct JourneyTour {
               let focus = mapInteger(object["focusKey"], minimum: 0, maximum: 9007199254740991) else { return nil }
         self.mode = mode
         self.tilt = tilt.boolValue
+        approaching = mode == "active" && object["approaching"] as? Bool == true
         cinematic = mode == "preview" && tilt.boolValue && object["cinematic"] as? Bool == true
         landmarkSelection = object["landmarkSelection"] as? Bool == true
         self.completedIds = Set(ids)

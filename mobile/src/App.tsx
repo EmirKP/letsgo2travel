@@ -17,13 +17,16 @@ import "./shared-shell.css";
 import "./dark-theme.css";
 import { NavigationPane } from "./components/NavigationPane";
 import { LazyOverlay } from "./components/LazyOverlay";
+import { clearOfflineTrips } from "./lib/offlineTrips";
+import type { TravelPackRequest } from "./components/TravelPack";
 import { Sheet } from "./components/Sheet";
 import { readMapJourneys } from "./lib/mapJourneyStorage";
 import type { MapJourney } from "./lib/mapJourney";
 import { isJourneyGuideUrl, journeyGuideIntentFromUrl, type JourneyGuideIntent, type JourneyGuideRequest } from "./lib/journeyGuideIntent";
 import { AnimatedSplash } from "./components/AnimatedSplash";
 import { Icon, type IconName } from "./components/Icon";
-import { PullRefreshIndicator } from "./components/PullRefreshIndicator";
+import { PullRefreshIndicator, type PullControl } from "./components/PullRefreshIndicator";
+import { beginBackDrag, type BackDrag } from "./lib/edgeNavigation";
 import { PULL_REFRESH_THRESHOLD, pullRefreshDistance, pullRefreshFinishDelay } from "./lib/pullRefresh";
 import { NotificationCenter } from "./components/NotificationCenter";
 import { SocialRoutePicker } from "./components/SocialRoutePicker";
@@ -109,6 +112,7 @@ const TripsScreen = lazy(() => import("./screens/PlansScreen").then((module) => 
 const TravelCompanionScreen = lazy(() => import("./screens/TravelCompanionScreen").then((module) => ({ default: module.TravelCompanionScreen })));
 const AirportGuideScreen = lazy(() => import("./screens/AirportGuideScreen").then((module) => ({ default: module.AirportGuideScreen })));
 const AccountSheet = lazy(() => import("./components/AccountSheet").then(module => ({ default: module.AccountSheet })));
+const TravelPack = lazy(() => import("./components/TravelPack").then(module => ({ default: module.TravelPack })));
 const RouteExampleLesson = lazy(() => import("./components/RouteExampleLesson").then(module => ({ default: module.RouteExampleLesson })));
 const GuestDataImportSheet = lazy(() => import("./components/GuestDataImportSheet").then(module => ({ default: module.GuestDataImportSheet })));
 const ReleaseNotesSheet = lazy(() => import("./components/ReleaseNotesSheet").then(module => ({ default: module.ReleaseNotesSheet })));
@@ -260,7 +264,15 @@ export default function App() {
   const [routePlaceName,setRoutePlaceName] = useState('');
   const [routeArea,setRouteArea] = useState<JourneyArea | undefined>();
   const [refreshTick, setRefreshTick] = useState(0);
-  const [pullDistance, setPullDistance] = useState(0);
+  // Keep touch samples off the app's render path. Only the small aircraft
+  // indicator needs the changing distance, not the whole feed and its panels.
+  const pullDistance = useRef(0);
+  const pullIndicator = useRef<PullControl>(null);
+  const setPullDistance = (value: number) => {
+    if (pullDistance.current === value) return;
+    pullDistance.current = value;
+    pullIndicator.current?.update(value);
+  };
   const [refreshing, setRefreshing] = useState(false);
   const [adminOverview, setAdminOverview] = useState<MobileAdminOverview | null>(null);
   const [adminAllowed, setAdminAllowed] = useState(false);
@@ -272,16 +284,24 @@ export default function App() {
   const pullStart = useRef<number | null>(null);
   const pendingPull = useRef<{ token: number; owner: string | null; startedAt: number } | null>(null);
   const pullFinishTimer = useRef<number | null>(null);
-  const edgeSwipeStart = useRef<{ x: number; y: number } | null>(null);
+  const edgeSwipeStart = useRef<{ x: number; y: number; drag?: BackDrag } | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   const activeViewRef = useRef(activeView);
   const historyDepth = useRef(0);
   const auth = useAuth();
   const ownerId = auth.user?.id || null;
+  const [travelPack, setTravelPack] = useState<{owner:string|null; request:TravelPackRequest} | null>(null);
+  const openTravelPack = (request: TravelPackRequest) => setTravelPack({owner:ownerId, request});
   const profileOwnerRef = useRef(ownerId);
   const profileOwnerRevision = useRef(0);
   useLayoutEffect(() => {
-    if (profileOwnerRef.current !== ownerId) { profileOwnerRevision.current++; eventProfileResume.current = null; setEventProfileReturn(null); }
+    if (profileOwnerRef.current !== ownerId) {
+      if (profileOwnerRef.current) clearOfflineTrips(profileOwnerRef.current);
+      setTravelPack(null);
+      profileOwnerRevision.current++;
+      eventProfileResume.current = null;
+      setEventProfileReturn(null);
+    }
     profileOwnerRef.current = ownerId;
   }, [ownerId]);
   const activeTrip = useActiveTripContext(ownerId);
@@ -346,7 +366,11 @@ export default function App() {
 
   useEffect(() => {
     const refresh = () => {
-      try { setHomeSavedRoutes({ owner: ownerId, codes: inspirationRouteCodes(ownerId) }); }
+      try {
+        const codes = inspirationRouteCodes(ownerId);
+        setHomeSavedRoutes(previous => previous?.owner === ownerId && previous.codes.length === codes.length
+          && codes.every((code, index) => previous.codes[index] === code) ? previous : {owner:ownerId, codes});
+      }
       catch { setHomeSavedRoutes(null); }
     };
     refresh();
@@ -365,7 +389,9 @@ export default function App() {
         setSavedCities(previous => ({ owner: ownerId, codes: previous.owner === ownerId ? previous.codes : [], error: true }));
         return;
       }
-      setSavedCities({ owner: ownerId, codes: state.items.flatMap(item => item.destinationCode ? [item.destinationCode] : []), error: false });
+      const codes = state.items.flatMap(item => item.destinationCode ? [item.destinationCode] : []);
+      setSavedCities(previous => previous.owner === ownerId && previous.error === false && previous.codes.length === codes.length
+        && codes.every((code, index) => previous.codes[index] === code) ? previous : {owner:ownerId, codes, error:false});
     };
     refresh();
     return subscribePersonalMapPins(refresh, ownerId);
@@ -377,6 +403,7 @@ export default function App() {
     try {
       const saved = !toggleInspirationRoute(route, ownerId, passport);
       setHomeSavedRoutes({ owner: ownerId, codes: inspirationRouteCodes(ownerId) });
+      void impact();
       showNotice(saved ? copy("Rota kayıtlarından çıkarıldı.", "Route removed from your saved items.") : copy("Rota cihazına kaydedildi. Planlar bölümünden açabilirsin.", "Route saved on this device. Open it from Plans."));
     } catch {
       // The account outbox may have persisted before the device list failed.
@@ -464,7 +491,9 @@ export default function App() {
     const top = window.scrollY || 0;
     setScrollPositions(positions => ({ ...positions, [current]: top }));
     setVisitedViews(views => views.includes(view) ? views : [...views, view]);
-    setNavigationDirection("forward");
+    const fromTab = tabDefinitions.findIndex(item => item.id === current);
+    const toTab = tabDefinitions.findIndex(item => item.id === view);
+    setNavigationDirection(toTab >= 0 && (toTab < fromTab || Boolean(options?.replace && fromTab < 0)) ? "back" : "forward");
     if (view === "community") setCommunityCountryCode(options?.communityCountryCode || "");
     const nextDepth = options?.replace ? historyDepth.current : historyDepth.current + 1;
     historyDepth.current = nextDepth;
@@ -556,6 +585,7 @@ export default function App() {
     if (!destination) return;
     try {
       const saved = toggleCityMapPin(destination, ownerId);
+      void impact();
       showNotice(locale === "ro" ? saved ? "Oraș salvat pe acest dispozitiv. Îl găsești în Planuri → Locurile mele." : "Orașul a fost eliminat din locurile salvate."
         : saved ? copy("Şehir cihazına kaydedildi. Planlar → Yerlerim’den açabilirsin.", "City saved on this device. Open it from Plans → My places.", "Qyteti u ruajt në këtë pajisje. Hape te Planet → Vendet e mia.")
           : copy("Şehir kaydedilenlerden çıkarıldı.", "City removed from saved places.", "Qyteti u hoq nga vendet e ruajtura."));
@@ -1045,6 +1075,8 @@ export default function App() {
     let urlListener: { remove: () => Promise<void> } | null = null;
 
     void addPluginListener("App", "backButton", () => {
+      edgeSwipeStart.current?.drag?.dispose();
+      edgeSwipeStart.current = null;
       const state = nativeUiRef.current;
       if (state.onboardingOpen) return;
       if (closeTopSheet()) return;
@@ -1288,19 +1320,29 @@ export default function App() {
       setRefreshing(false);
     }, pullRefreshFinishDelay(request.startedAt, Date.now()));
   }, []);
+  useLayoutEffect(() => () => {
+    edgeSwipeStart.current?.drag?.dispose();
+    edgeSwipeStart.current = null;
+  }, [activeView, cityCode, cityDiscoveryCountry, cityBudgetRequest, ownerId, interactionBlocked, keyboardOpen, guideActive]);
   const startPull = (event: React.TouchEvent) => {
+    edgeSwipeStart.current?.drag?.dispose();
     edgeSwipeStart.current = null;
     pullStart.current = null;
     setPullDistance(0);
     const touch = event.touches[0];
-    if (!touch || onboardingOpen || releaseOpen || notificationsOpen || accountOpen || hasOpenSheet()) return;
+    if (!touch || event.touches.length !== 1 || onboardingOpen || releaseOpen || notificationsOpen || accountOpen || hasOpenSheet()) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("input, textarea, select, button, a, [role='dialog'], [data-no-gesture], .chip-scroll")) return;
-    if (touch.clientX <= 24) edgeSwipeStart.current = { x: touch.clientX, y: touch.clientY };
+    if (touch.clientX <= 24) {
+      const canGoBack = historyDepth.current > 0 || nestedView || activeView !== "home";
+      const drag = canGoBack && target && !keyboardOpen && !interactionBlocked && !guideActive
+        ? beginBackDrag(target, touch, event.timeStamp, hasOpenSheet) : undefined;
+      edgeSwipeStart.current = { x: touch.clientX, y: touch.clientY, drag };
+    }
     if (activeView === "home" && !pendingPull.current && window.scrollY <= 0) pullStart.current = touch.clientY;
   };
   const movePull = (event: React.TouchEvent) => {
-    if (window.scrollY > 0) {
+    if (window.scrollY > 0 || edgeSwipeStart.current?.drag?.claimed()) {
       pullStart.current = null;
       setPullDistance(0);
       return;
@@ -1310,10 +1352,8 @@ export default function App() {
     setPullDistance(distance);
   };
   const endPull = (event: React.TouchEvent) => {
-    const end = event.changedTouches[0];
     const edge = edgeSwipeStart.current;
-    edgeSwipeStart.current = null;
-    if (end && edge && end.clientX - edge.x > 76 && Math.abs(end.clientY - edge.y) < 55) {
+    if (edge?.drag?.end(event.nativeEvent)) {
       setPullDistance(0);
       pullStart.current = null;
       if (historyDepth.current > 0 || nestedView) goBack();
@@ -1321,7 +1361,7 @@ export default function App() {
       return;
     }
     pullStart.current = null;
-    if (pullDistance >= PULL_REFRESH_THRESHOLD && !pendingPull.current && activeView === 'home') {
+    if (pullDistance.current >= PULL_REFRESH_THRESHOLD && !pendingPull.current && activeView === 'home') {
       const token = refreshTick + 1;
       pendingPull.current = { token, owner: ownerId, startedAt: Date.now() };
       setRefreshing(true);
@@ -1330,6 +1370,7 @@ export default function App() {
     setPullDistance(0);
   };
   const cancelPull = () => {
+    edgeSwipeStart.current?.drag?.dispose();
     edgeSwipeStart.current = null;
     pullStart.current = null;
     setPullDistance(0);
@@ -1357,7 +1398,7 @@ export default function App() {
           startDate: localIsoDate(0), endDate: localIsoDate(7) })} onBack={goBack}
         onOpenReadyRoute={() => { if (destination.route) openSeededRoute(destination.route, "explore"); }}/>
     }
-    if (view === "home") return <HomeScreen onOpenDay={intent=>setPendingJourneyGuideLink({intent,requestId:++journeyGuideLinkCounter.current,replace:false})} onOpenCity={openCity} onOpenAllCities={() => { setCityDiscoveryQuery(""); setCityDiscoverySavedOnly(false); setScrollPositions(previous => ({ ...previous, cities: 0 })); navigate("cities"); }} onToggleCitySaved={toggleCitySaved} savedCityCodes={savedCities.owner === ownerId ? savedCities.codes : []} onOpenGuide={reopenGuide} onOpenJourneyTool={openJourneyTool} onOpenGlobalSearch={openGlobalSearch} onOpenTool={openTool} initialSearchQuery={exploreSearch.query} onSearchDestination={searchDestinations} onToggleSaved={toggleHomeRoute} savedRouteIds={homeSavedRoutes?.owner === ownerId ? homeSavedRoutes.codes : []} onOpenCountry={code => { setNewsCountryCode(alpha2FromAlpha3(code)); navigate("country-news"); }} onOpenTrip={(id, section) => { setCockpitFocusTripId(id); setTodayTripId(section === "today" ? id : ""); navigate("cockpit"); }} onOpenSaved={section => {setJourneyToolRequest(null); setSavedSectionRequest(value => value + 1); navigate("trips"); setSavedSection(section); }} user={auth.user} ownerId={ownerId} accessToken={auth.accessToken} refreshToken={refreshTick} onRefreshSettled={finishPull} onNavigate={openNavigationView} onOpenCommunity={(countryCode) => navigate("community", { communityCountryCode: countryCode })} onSurprise={(route) => { setRouteSeedKind("surprise"); setSurpriseRoute(route); navigate("surprise"); }} onBuildRoute={route => openSeededRoute(route, "explore")} onNotice={showNotice} />;
+    if (view === "home") return <HomeScreen online={online} onOpenTravelPack={openTravelPack} onOpenDay={intent=>setPendingJourneyGuideLink({intent,requestId:++journeyGuideLinkCounter.current,replace:false})} onOpenCity={openCity} onOpenAllCities={() => { setCityDiscoveryQuery(""); setCityDiscoverySavedOnly(false); setScrollPositions(previous => ({ ...previous, cities: 0 })); navigate("cities"); }} onToggleCitySaved={toggleCitySaved} savedCityCodes={savedCities.owner === ownerId ? savedCities.codes : []} onOpenGuide={reopenGuide} onOpenJourneyTool={openJourneyTool} onOpenGlobalSearch={openGlobalSearch} onOpenTool={openTool} initialSearchQuery={exploreSearch.query} onSearchDestination={searchDestinations} onToggleSaved={toggleHomeRoute} savedRouteIds={homeSavedRoutes?.owner === ownerId ? homeSavedRoutes.codes : []} onOpenCountry={code => { setNewsCountryCode(alpha2FromAlpha3(code)); navigate("country-news"); }} onOpenTrip={(id, section) => { setCockpitFocusTripId(id); setTodayTripId(section === "today" ? id : ""); navigate("cockpit"); }} onOpenSaved={section => {setJourneyToolRequest(null); setSavedSectionRequest(value => value + 1); navigate("trips"); setSavedSection(section); }} user={auth.user} ownerId={ownerId} accessToken={auth.accessToken} refreshToken={refreshTick} onRefreshSettled={finishPull} onNavigate={openNavigationView} onOpenCommunity={(countryCode) => navigate("community", { communityCountryCode: countryCode })} onSurprise={(route) => { setRouteSeedKind("surprise"); setSurpriseRoute(route); navigate("surprise"); }} onBuildRoute={route => openSeededRoute(route, "explore")} onNotice={showNotice} />;
     if (view === "explore") return <ExploreScreen initialSearchQuery={exploreSearch.query} searchRequestId={exploreSearch.requestId} initialDestinationCode={exploreCode} ownerId={ownerId} accessToken={auth.accessToken} onNavigate={navigate} onSurprise={(route) => { setRouteSeedKind("surprise"); setSurpriseRoute(route); navigate("surprise"); }} onBuildRoute={route => openSeededRoute(route, "explore")}
       savedRouteIds={homeSavedRoutes?.owner === ownerId ? homeSavedRoutes.codes : []} onToggleSaved={toggleHomeRoute}
       onOpenSavedRoute={code => { const saved = savedInspirationRoute(code, ownerId); if (!saved) return showNotice(copy('Bu rota artık kayıtlı değil.', 'This route is no longer saved.', 'Ky itinerar nuk është më i ruajtur.')); setSavedRouteId(saved.id); openSavedRoutes(); }}
@@ -1372,7 +1413,7 @@ export default function App() {
     if (view === "passport") return <PassportScreen ownerId={ownerId} onOpenCountryNews={code => { setNewsCountryCode(code); navigate("country-news"); }}/>;
     if (view === "surprise") return <SurpriseScreen initialRoute={surpriseRoute} onSelect={(route) => { setRouteSeedKind("surprise"); setSurpriseRoute(route); }} onBuildRoute={route => openSeededRoute(route, "surprise")} onNotice={showNotice} />;
     if (view === "route") return <RouteAssistantScreen onOpenSavedRoutes={openSavedRoutes} onOpenAccount={() => setAccountOpen(true)} key={`planner-${ownerId || "guest"}-${routeResetToken}`} placeName={routePlaceName} placeArea={routeArea} mapRequestId={mapRequestId} surpriseRoute={surpriseRoute} routeSeedKind={routeSeedKind} ownerId={ownerId} accessToken={auth.accessToken} onNavigate={navigate} onNotice={showNotice} />;
-    if (view === "trips") return <TripsScreen onOpenCountryMap={code => openTool("map", code)} onEditVisitedCountries={() => { setVisitedCountriesRequest(value => value + 1); navigate("profile"); }} onOpenOfflineMap={() => openTool("offline")} sectionRequestId={savedSectionRequest} toolRequestId={journeyToolRequest?.id || 0} guideRequest={guideLibraryRequest} initialRouteId={savedRouteId} onInitialRouteHandled={() => setSavedRouteId("")} onPrepareCockpit={prepareCockpitJourney} initialSection={savedSection} onOpenEvent={id => { setFocusEventId(id); navigate("events"); }} key={ownerId || "guest"} initialTool={openTransfer ? "airport" : journeyToolRequest?.tool} onOpenDestination={(code) => { navigate("explore"); setExploreCode(code); }} user={auth.user} ownerId={ownerId} accessToken={auth.accessToken} inviteCode={cockpitInviteCode || undefined} onInviteHandled={() => { rememberTripInvite(""); setCockpitInviteCode(""); }} onOpenAccount={() => setAccountOpen(true)} onNavigate={openNavigationView} onNotice={showNotice} />;
+    if (view === "trips") return <TripsScreen onOpenTravelPack={() => openTravelPack({})} onOpenCountryMap={code => openTool("map", code)} onEditVisitedCountries={() => { setVisitedCountriesRequest(value => value + 1); navigate("profile"); }} onOpenOfflineMap={() => openTool("offline")} sectionRequestId={savedSectionRequest} toolRequestId={journeyToolRequest?.id || 0} guideRequest={guideLibraryRequest} initialRouteId={savedRouteId} onInitialRouteHandled={() => setSavedRouteId("")} onPrepareCockpit={prepareCockpitJourney} initialSection={savedSection} onOpenEvent={id => { setFocusEventId(id); navigate("events"); }} key={ownerId || "guest"} initialTool={openTransfer ? "airport" : journeyToolRequest?.tool} onOpenDestination={(code) => { navigate("explore"); setExploreCode(code); }} user={auth.user} ownerId={ownerId} accessToken={auth.accessToken} inviteCode={cockpitInviteCode || undefined} onInviteHandled={() => { rememberTripInvite(""); setCockpitInviteCode(""); }} onOpenAccount={() => setAccountOpen(true)} onNavigate={openNavigationView} onNotice={showNotice} />;
     if (view === "cockpit") return <CockpitScreen onOpenPlans={() => { setSavedSection("all"); setSavedSectionRequest(value => value + 1); navigate("trips"); setScrollPositions(previous => ({...previous, trips: 0})); }} journeyGuideRequest={journeyGuideTripRequest?.owner===ownerId?journeyGuideTripRequest.request:null} onJourneyGuideHandled={()=>setJourneyGuideTripRequest(null)} todayTripId={todayTripId} onTodayHandled={() => setTodayTripId("")} eventIntent={eventTripIntent?.ownerId === ownerId ? eventTripIntent : null} onEventHandled={() => setEventTripIntent(null)} journeyIntent={cockpitJourneyIntent?.ownerId === ownerId ? cockpitJourneyIntent : null} onJourneyHandled={() => setCockpitJourneyIntent(null)} user={auth.user} accessToken={auth.accessToken} focusTripId={cockpitFocusTripId || undefined} onFocusHandled={() => setCockpitFocusTripId("")} onOpenAccount={() => setAccountOpen(true)} onNotice={showNotice} />;
     if (view === "community") return <CommunityScreen profileChat={eventProfileReturn?.owner === ownerId && eventProfileReturn.context.kind === "chat" ? eventProfileReturn.context.chat : null} onProfileChatHandled={() => setEventProfileReturn(previous => previous?.context.kind === "chat" ? null : previous)} onCompleteProfile={chat => completeProfileForEvent({ kind: "chat", chat })} initialLeagueRequest={communityLeagueRequest} onLeagueRequestHandled={() => setCommunityLeagueRequest(0)} user={auth.user} accessToken={auth.accessToken} initialCountryCode={communityCountryCode} initialSocialPostId={socialIntent.postId} initialSocialCommentId={socialIntent.commentId} initialSocialProfileKey={socialIntent.profileKey} onSocialIntentHandled={()=>setSocialIntent({})} initialQuestionId={socialIntent.questionId} onQuestionIntentHandled={()=>setSocialIntent({})} onAddSocialPlace={place=>setSocialPlace({owner:ownerId,place})} onOpenAccount={() => setAccountOpen(true)} onNavigate={navigate} onSearchDestination={searchDestinations} onNotice={showNotice} />;
     if (view === "alerts") return <PriceAlertsScreen user={auth.user} accessToken={auth.accessToken} onOpenAccount={() => setAccountOpen(true)} onNotice={showNotice} />;
@@ -1380,6 +1421,10 @@ export default function App() {
     return <ProfileScreen onProfileEditingChange={reportProfileEditing} onSaveProfileIdentity={saveProfileIdentity} profileEditRequest={profileEditRequest?.owner === ownerId ? profileEditRequest.id : 0} onProfileEditHandled={() => setProfileEditRequest(previous => previous?.owner === ownerId ? null : previous)} visitedCountriesRequest={visitedCountriesRequest} onVisitedCountriesHandled={() => setVisitedCountriesRequest(0)} onOpenLeague={() => { setCommunityLeagueRequest(value => value + 1); navigate("community"); }} user={auth.user} ownerId={ownerId} accessToken={auth.accessToken} isAdmin={adminAllowed} onOpenAccount={() => setAccountOpen(true)} onNavigate={navigate} onOpenRelease={() => setReleaseOpen(true)} onOpenOnboarding={reopenGuide} onOpenCommunityQuestion={questionId => { setSocialIntent({questionId}); navigate("community"); }} onAddSocialPlace={place => setSocialPlace({owner:ownerId,place})} onNotice={showNotice} />;
   };
 
+  const loadingScreen = <div className="screen screen-module-loading" role="status">
+    <p><Icon name="plane" size={20}/>{copy("Ekran hazırlanıyor…", "Getting things ready…")}</p>
+    <div className="skeleton-list" aria-hidden="true"><div/><div/></div>
+  </div>;
   const tabs = tabDefinitions.map((tab) => ({
     ...tab,
     label: tab.id === "home" ? copy("Keşfet", "Explore") : tab.id === "trips" ? copy("Planlar", "Plans") : tab.id === "community" ? copy("Topluluk", "Community") : tab.id === "companion" ? copy("Araçlar", "Tools") : copy("Profil", "Profile"),
@@ -1400,20 +1445,21 @@ export default function App() {
     </header>
 
     {!online && <div className="offline-banner"><Icon name="offline" size={16} /> {copy("Çevrimdışısın. Kayıtlı planların ve yerel keşif araçların çalışmaya devam eder.", "You're offline. Saved plans and offline travel tools remain available.")}</div>}
-    <PullRefreshIndicator distance={activeView === 'home' ? pullDistance : 0} refreshing={activeView === 'home' && refreshing}/>
+    <PullRefreshIndicator ref={pullIndicator} refreshing={activeView === 'home' && refreshing}/>
+    <div className="back-drag-rail" aria-hidden="true"><span><Icon name="chevron" size={21}/></span></div>
     <main ref={mainRef} className="app-content" tabIndex={-1} inert={interactionBlocked} aria-hidden={interactionBlocked || undefined}>
       <div key={authUiKey}>
         {/* Keep only the two draft-heavy root screens. Provider flight screens
             unmount so expiring flight data never lives in a hidden tree. */}
         {(["explore", "route"] as const).map(view => (visitedViews.includes(view) || activeView === view) &&
           <Activity key={view} mode={activeView === view ? "visible" : "hidden"}>
-            <Suspense fallback={<div className="screen screen-module-loading" role="status"><p>{copy("Ekran hazırlanıyor…", "Getting things ready…")}</p><div className="skeleton-list"><div /><div /></div></div>}>
+            <Suspense fallback={loadingScreen}>
               <NavigationPane restoreTop={scrollPositions[view] || 0} direction={navigationDirection}>{renderView(view)}</NavigationPane>
             </Suspense>
           </Activity>
         )}
         {activeView !== "explore" && activeView !== "route" &&
-          <Suspense key={activeView} fallback={<div className="screen screen-module-loading" role="status"><p>{copy("Ekran hazırlanıyor…", "Getting things ready…")}</p><div className="skeleton-list"><div /><div /></div></div>}>
+          <Suspense key={activeView} fallback={loadingScreen}>
             <NavigationPane key={activeView === "cities" ? cityDiscoveryCountry || "countries" : activeView} restoreTop={scrollPositions[activeView] || 0} direction={navigationDirection}>{renderView(activeView)}</NavigationPane>
           </Suspense>
         }
@@ -1427,6 +1473,9 @@ export default function App() {
     {notice && createPortal(<div className="toast" role="status"><Icon name="info" size={18} /><span>{notice}</span>{noticeAction?.owner === ownerId && <button type="button" className="notice-action" onClick={() => { const action = noticeAction.onClick; setNotice(''); setNoticeAction(null); action(); }}>{noticeAction.label}</button>}<button onClick={() => {setNotice('');setNoticeAction(null);}} aria-label={copy("Bildirimi kapat", "Dismiss notification")}><Icon name="close" size={15} /></button></div>, document.body)}
     <NotificationCenter open={notificationsOpen} ownerId={ownerId} accessToken={auth.accessToken} online={online} onClose={() => setNotificationsOpen(false)} onNavigate={navigate} onOpenSocial={intent=>{setSocialIntent(intent);navigate('community');}} onOpenRelease={() => setReleaseOpen(true)} onUnreadChange={setUnreadCount} />
     {socialPlace&&socialPlace.owner===ownerId&&<SocialRoutePicker key={ownerId||'guest'} place={socialPlace.place} ownerId={ownerId} onClose={()=>setSocialPlace(null)} onNotice={showNotice} onCreate={place=>{setRoutePlaceName(place.name);setRouteArea(undefined);setSurpriseRoute(null);setRouteResetToken(value=>value+1);navigate('route');}}/>}
+    {travelPack && travelPack.owner === ownerId && <LazyOverlay title={copy("İnternetsiz seyahat", "Offline travel", "Udhëtim pa internet")} loadingMessage={copy("Plan açılıyor…", "Opening itinerary…", "Po hapet itinerari…")} onClose={() => setTravelPack(null)}>
+      <TravelPack request={travelPack.request} owner={ownerId} onClose={() => setTravelPack(null)} onTool={(tool, country) => { setTravelPack(null); openTool(tool, country); }} />
+    </LazyOverlay>}
     {journeyGuideMap&&journeyGuideMap.owner===ownerId&&<LazyOverlay title={copy("Gezi planın","Your itinerary","Itinerari yt")} loadingMessage={copy("Plan açılıyor…","Opening itinerary…","Po hapet itinerari…")} onClose={()=>setJourneyGuideMap(null)}><Sheet open size="large" className="mj-sheet" title={copy("Gezi planın","Your itinerary","Itinerari yt")} onClose={()=>setJourneyGuideMap(null)}><MapJourneyPlanner key={`${ownerId||'guest'}:${journeyGuideMap.journey.id}`} ownerId={ownerId} accessToken={auth.accessToken} initialJourney={journeyGuideMap.journey} initialDay={journeyGuideMap.day} initialDayRequestId={journeyGuideMap.requestId} onClose={()=>setJourneyGuideMap(null)} onOpenAccount={()=>setAccountOpen(true)} onNotice={showNotice} onOpenSaved={id=>{setJourneyGuideMap(null);setSavedRouteId(id||'');openSavedRoutes();}}/></Sheet></LazyOverlay>}
     {accountOpen && <LazyOverlay title={copy("Hesap", "Account")} loadingMessage={copy("Hesap hazırlanıyor…", "Opening your account…")} onClose={() => closeAccount()}>
       <AccountSheet open onEditProfile={openProfileEditor} onClose={() => closeAccount()} onAuthenticated={() => closeAccount(true)} auth={auth} onNotice={showNotice} />

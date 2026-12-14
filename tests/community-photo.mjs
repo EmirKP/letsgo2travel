@@ -123,6 +123,43 @@ test('Social and admin photos use only exact protected routes, with no token in 
   assert.equal(h.calls.length, 2);
 });
 
+test('Concurrent photos share only the exact live request, never another token, a guest or a later read', async () => {
+  const h = setup();
+  const first = h.api.loadCommunityPhoto(path, 'anna');
+  const same = h.api.loadCommunityPhoto(path, 'anna');
+  const other = h.api.loadCommunityPhoto(path, 'mira');
+  const guest = h.api.loadCommunityPhoto(path, '');
+  const anotherPhoto = h.api.loadCommunityPhoto(path.replace('questions', 'social'), 'anna');
+  const [a, b, c, d] = await Promise.all([first, same, other, guest, anotherPhoto]);
+  assert.equal(h.calls.length, 4);
+  assert.equal(a, b);
+  assert.notEqual(c, a);
+  assert.notEqual(d, a);
+  await h.api.loadCommunityPhoto(path, 'anna');
+  assert.equal(h.calls.length, 5);
+  assert.ok(h.calls.every(([,options]) => options.cache === 'no-store'));
+});
+
+test('Cancelling a reader preserves a sibling; cancelling all permits a fresh request immediately', async () => {
+  const h = setup();
+  const first = new AbortController(), second = new AbortController();
+  const one = h.api.loadCommunityPhoto(path, 'anna', first.signal);
+  const two = h.api.loadCommunityPhoto(path, 'anna', second.signal);
+  first.abort();
+  await assert.rejects(one, { name: 'AbortError' });
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0][1].signal.aborted, false);
+  assert.deepEqual(new Uint8Array(await (await two).arrayBuffer()), bytes);
+  const last = new AbortController();
+  const abandoned = h.api.loadCommunityPhoto(path, 'anna', last.signal);
+  last.abort();
+  assert.equal(h.calls[1][1].signal.aborted, true);
+  const retry = h.api.loadCommunityPhoto(path, 'anna');
+  await assert.rejects(abandoned, { name:'AbortError' });
+  await retry;
+  assert.equal(h.calls.length, 3);
+});
+
 test('Native binary requests decode Capacitor base64 and disable redirects', async () => {
   const h = setup({ native: true });
   const photo = await h.api.loadCommunityPhoto(path, 'account-token');

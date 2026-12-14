@@ -53,9 +53,10 @@ function bridgeHarness(view = 'events') {
     ts.forEachChild(node, visit);
   }
   visit(source); assert.equal(callbacks.size, 4); assert.ok(ownerEffect);
-  const state = { editingOwner: null, accountOpen: true, requests: [], focus: 'ticketmaster:fixture-event', reopened: null, navigation: [], identity: [], metadata: [] };
+  const state = { clearedTrips: [], editingOwner: null, accountOpen: true, requests: [], focus: 'ticketmaster:fixture-event', reopened: null, navigation: [], identity: [], metadata: [] };
   const profileOwnerRef = { current: 'owner-a' }, profileOwnerRevision = { current: 0 }, eventProfileResume = { current: null }, activeViewRef = { current: view };
   const context = {
+    clearOfflineTrips: owner => state.clearedTrips.push(owner), setTravelPack: value => { state.pack = value; },
     Error, useCallback: fn => fn, profileOwnerRef, profileOwnerRevision, eventProfileResume, activeViewRef, profileEditCounter: { current: 0 },
     setAccountOpen: value => { state.accountOpen = value; }, setProfileEditingOwner: next => { state.editingOwner = typeof next === 'function' ? next(state.editingOwner) : next; },
     setProfileEditRequest: value => state.requests.push(value), setFocusEventId: value => { state.focus = value; },
@@ -99,6 +100,7 @@ test('App restores the exact unsaved event or selected chat even after its origi
     assert.deepEqual(plain(h.state.reopened), { owner: 'owner-a', context: h.context }); assert.equal(h.state.navigation.at(-1), view);
     assert.equal(h.state.identity.length, 1); assert.equal(h.state.metadata.length, 1);
     h.changeOwner('owner-b'); h.changeOwner('owner-a'); assert.equal(h.state.reopened, null, 'An account round trip clears a pending event snapshot');
+    assert.deepEqual(h.state.clearedTrips, ['owner-a', 'owner-b']); assert.equal(h.state.pack, null);
   }
 });
 

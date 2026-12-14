@@ -8,11 +8,11 @@ import { Icon } from './Icon';
 
 const currencies=['TRY','EUR','USD','GBP','ALL','RON','JPY','CHF','AED','CAD','AUD','CZK','PLN','HUF','BGN','RSD','BAM','GEL','THB','CNY','INR','KRW'];
 const symbols:Record<string,string>={TR:'TRY',RO:'RON',AL:'ALL',GB:'GBP',US:'USD',JP:'JPY',CH:'CHF',CA:'CAD',CZ:'CZK',PL:'PLN',TH:'THB',BA:'BAM',AE:'AED',RS:'RSD',HU:'HUF',GE:'GEL',AU:'AUD',KR:'KRW'};
-export function TravelDayBudget({view,owner,scope}:{view:TravelDayView;owner?:string|null;scope:string}){
+export function TravelDayBudget({view,owner,scope,preview}:{view:TravelDayView;owner?:string|null;scope:string;preview?:{currency:string;limit:number;spent:number}}){
   const {copy,locale,dateLocale}=useI18n();
   const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
   const [open,setOpen]=useState(false);
-  const [manual,setManual]=useState(()=>dayPocket(owner,scope,view.local.date));
+  const [manual,setManual]=useState(()=>preview||dayPocket(owner,scope,view.local.date));
   const [limit,setLimit]=useState(''),[spent,setSpent]=useState(''),[currency,setCurrency]=useState('');
   const [error,setError]=useState(false);
   const title=t('Günlük bütçe','Daily budget','Buxheti ditor','Buget zilnic');
@@ -23,6 +23,7 @@ export function TravelDayBudget({view,owner,scope}:{view:TravelDayView;owner?:st
   const left=budget?budget.limit-budget.spent:0;
   const money=(amount:number,unit:string)=>new Intl.NumberFormat(dateLocale,{style:'currency',currency:unit,minimumFractionDigits:0,maximumFractionDigits:2}).format(amount/100);
   const label=!budget?title:estimate?t('Günlük tahmin','Daily estimate','Parashikimi ditor','Estimare zilnică')
+    :group&&left<0?t('Grup · Aşım','Group · Over','Grupi · Tejkalim','Grup · Depășire')
     :group?t('Grup · Kalan','Group · Left','Grupi · Mbetur','Grup · Rămas')
     :left<0?t('Bütçe aşımı','Over budget','Mbi buxhet','Buget depășit')
     :t('Bugün kalan','Left today','Mbetur sot','Disponibil azi');
@@ -35,6 +36,7 @@ export function TravelDayBudget({view,owner,scope}:{view:TravelDayView;owner?:st
   function save(clear=false){
     const target=readAmount(limit),used=readAmount(spent.trim()||'0');
     if(!clear&&(!target||used===undefined)){setError(true);return;}
+    if(preview){setManual(clear?undefined:{currency,limit:target!,spent:used!});setOpen(false);return;}
     const ok=saveDayPocket(owner,scope,view.local.date,clear?undefined:{currency,limit:target!,spent:used!});
     if(!ok){setError(true);return;}
     setManual(dayPocket(owner,scope,view.local.date));setOpen(false);
@@ -42,14 +44,18 @@ export function TravelDayBudget({view,owner,scope}:{view:TravelDayView;owner?:st
   return <>
     <button className="td-metric" type="button" onClick={edit} aria-haspopup="dialog">
       <span><Icon name="wallet" size={17}/>{label}</span>
-      <strong className={left<0?'td-over':''}>{budget?money(group?left:Math.abs(left),budget.currency):t('Belirle','Set budget','Vendos','Setează')}</strong>
+      <strong className={left<0?'td-over':''}>{budget?money(Math.abs(left),budget.currency):t('Belirle','Set budget','Vendos','Setează')}</strong>
+      {budget&&!estimate&&budget.limit>0&&<>
+        <progress max={budget.limit} value={Math.min(budget.spent,budget.limit)} aria-label={t('Harcanan pay','Share spent','Pjesa e shpenzuar','Proporție cheltuită')}/>
+        <small>{t('Harcanan','Spent','Shpenzuar','Cheltuit')} {money(budget.spent,budget.currency)}</small>
+      </>}
     </button>
     {open&&<Sheet open title={title} onClose={()=>setOpen(false)}>
       <form className="td-budget-form" onSubmit={event=>{event.preventDefault();save();}}>
         {auto&&<p>{auto.kind==='group'?t('Grup hedefinin günlük payı','Daily share of the group target','Pjesa ditore e synimit të grupit','Cota zilnică din bugetul grupului')
           :t('Tahmini günlük tutar','Estimated daily amount','Vlera ditore e vlerësuar','Valoare zilnică estimată')} · {money(auto.limit,auto.currency)}
           {auto.kind==='group'&&<> · {t('Bugün harcanan','Spent today','Shpenzuar sot','Cheltuit azi')} {money(auto.spent,auto.currency)}</>}</p>}
-        <p>{t('Bugün için kişisel bütçeni ve şu ana kadar harcadığın toplamı gir. Sadece bu cihazda saklanır, ortak masraflar değişmez.',
+        <p>{preview?t('Bu örnek tutarlar yalnızca simülasyonda kullanılır.','Sample amounts stay in the simulation.','Shumat vlejnë vetëm për simulimin.','Sumele sunt valabile doar în simulare.'):t('Bugün için kişisel bütçeni ve şu ana kadar harcadığın toplamı gir. Sadece bu cihazda saklanır, ortak masraflar değişmez.',
           'Enter your personal limit and total spent so far today. Saved only on this device. Shared expenses stay unchanged.',
           'Vendos kufirin personal dhe totalin e shpenzuar sot. Ruhet vetëm në këtë pajisje. Shpenzimet e grupit nuk ndryshojnë.',
           'Introdu limita personală și totalul cheltuit azi. Se salvează doar pe acest dispozitiv. Cheltuielile comune rămân neschimbate.')}</p>

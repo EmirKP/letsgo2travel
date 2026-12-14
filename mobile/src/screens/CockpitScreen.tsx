@@ -3,6 +3,7 @@ import { formatAppDate, formatCalendarDate, localTimeZoneLabel } from "../lib/lo
 import { eventDateLabel, eventTimeLabel, eventLocalDate } from "../../../lib/event-time";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { activeTripContextFromTrip, clearActiveTripContext, readActiveTripContext, writeActiveTripContext } from "../lib/activeTripContext";
+import { cacheTripList, forgetOfflineTrip } from "../lib/offlineTrips";
 import type { JourneyGuideRequest } from "../lib/journeyGuideIntent";
 import { onAccountResume } from "../lib/accountResume";
 import { AirportField } from "../components/AirportField";
@@ -429,6 +430,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       // "Yaklaşan" yapabilmeli ve geçmiş kararları kaybolmamalıdır.
       const next = await listCockpitTrips(session.userId, session.accessToken, true, true);
       if (generation !== loadGeneration.current || !isCurrentSession(session)) return;
+      cacheTripList(session.userId,next);
       setTrips(next);
       setLoadedOwner(session.userId);
       // Yaklaşan uçuşlar için hatırlatma/Live Activity eşitle (izin istemez).
@@ -601,6 +603,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       const next = [...trips, created].sort((left, right) => left.startDate.localeCompare(right.startDate));
       setTrips(next);
       syncRemindersForSession(session, next);
+      cacheTripList(session.userId,next);
       setSelectedTripId(created.id);
       const context = activeTripContextFromTrip(created);
       if (context) writeActiveTripContext(session.userId, context);
@@ -630,6 +633,8 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       const updated = await updateCockpitTrip(session.userId, trip.id, { status }, session.accessToken, trip.updatedAt);
       if (!isCurrentSession(session)) return;
       const next = replaceTrip(trips, updated);
+      if(updated.status==="cancelled"||updated.status==="completed")forgetOfflineTrip(session.userId,trip.id);
+      else cacheTripList(session.userId,next);
       setTrips(next);
       // İptal/tamamlandı seçildiği anda bekleyen yerel bildirimleri iptal et
       // ve varsa Live Activity'yi sonlandır; ekranın yeniden açılmasını bekleme.
@@ -755,6 +760,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
     setError("");
     try {
       await deleteCockpitTrip(session.userId, trip.id, session.accessToken, trip.updatedAt);
+      forgetOfflineTrip(session.userId,trip.id);
       if (!isCurrentSession(session)) return;
       const next = trips.filter((item) => item.id !== trip.id);
       clearActiveTripContext(session.userId, trip.id);
@@ -784,6 +790,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       const updated = await updateCockpitTrip(session.userId, trip.id, update, session.accessToken, trip.updatedAt);
       if (!isCurrentSession(session)) return false;
       const next = replaceTrip(trips, updated);
+      cacheTripList(session.userId,next);
       setTrips(next); syncRemindersForSession(session, next);
       onNotice(copy("Seyahat güncellendi.", "Trip updated.", "Udhëtimi u përditësua."));
       return true;
@@ -807,6 +814,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
         setEditError(copy("Bu seyahat artık bulunamıyor. Taslağın burada duruyor; silinen kaydın üzerine yazılmayacak.", "This trip no longer exists. Your draft is kept here; the deleted record will not be recreated.", "Ky udhëtim nuk ekziston më. Shkrimi yt ruhet këtu; regjistrimi i fshirë nuk do të rikrijohet."));
         return null;
       }
+      cacheTripList(session.userId,current);
       setTrips(current); syncRemindersForSession(session, current);
       setEditingTrip(latest); setEditConflict(false);
       return latest;

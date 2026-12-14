@@ -43,6 +43,7 @@ function fixture(detail = snapshot(), saveResult) {
   const api = { readCockpitJourney: () => new Promise(resolve => reads.push(resolve)), saveCockpitJourney: async (...args) => { saves.push(args); return saveResult ? saveResult(...args) : { ...detail, route: args[3], updatedAt: new Date(Date.parse(detail.updatedAt)+saves.length).toISOString() }; },
     validJourneyIntent: (intent, owner) => handoff.validateRouteCockpitIntent(intent) && intent.ownerId === owner };
   const imports = { './TodayTripProgram': { TodayTripProgram: 'TodayTripProgram' }, react: host.react, 'react/jsx-runtime': { jsx, jsxs: jsx }, './Icon': { Icon: 'Icon' },
+    '../lib/offlineTrips':{cacheTripDetails:()=>true},
     './RouteTranslation': { RouteTranslation: 'RouteTranslation' }, '../lib/savedRouteDisplay': require('../mobile/src/lib/savedRouteDisplay.ts'),
     './Sheet': { Sheet: 'Sheet' }, './LazyOverlay': { LazyOverlay: 'LazyOverlay' }, '../lib/id': { createId: () => 'new-map-copy' },
     '../lib/routeCockpitIntent': handoff, '../lib/mapJourney': model, '../lib/api': { ApiError: class ApiError extends Error {} }, '../lib/cockpitJourney': api,

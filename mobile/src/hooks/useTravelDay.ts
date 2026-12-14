@@ -5,12 +5,13 @@ import { readStoredJourneyProgress, subscribeJourneyProgress } from '../lib/jour
 import type { CockpitTrip } from '../lib/supabaseData';
 import { readCockpitJourney, type CockpitJourneyDetails } from '../lib/cockpitJourney';
 import { getTripCollaboration } from '../lib/tripCollaboration';
+import { cacheTripDetails, readOfflineTripDetails } from '../lib/offlineTrips';
 import { useActiveTripContext } from '../lib/activeTripContext';
 import { onAccountResume } from '../lib/accountResume';
 import { destinationArtwork } from '../data/artwork';
-import { currentTrip, dayBudget, returnLeg, travelDay, type LocalDayData } from '../lib/travelDay';
+import { currentTrip, dayBudget, departureInfo, imminentTrip, returnLeg, tomorrowPreview, travelDay, type LocalDayData } from '../lib/travelDay';
 
-type Remote={trip:CockpitTrip;details?:CockpitJourneyDetails|null;budget?:ReturnType<typeof dayBudget>;date:string};
+type Remote={trip:CockpitTrip;details?:CockpitJourneyDetails|null;cached?:boolean;budget?:ReturnType<typeof dayBudget>;date:string};
 const empty:CockpitTrip[]=[];
 function snapshot(owner?:string|null):LocalDayData{
   const routes=readMapJourneys(owner).items;
@@ -19,7 +20,7 @@ function snapshot(owner?:string|null):LocalDayData{
 }
 
 export function useTravelDay(catalog:CityDestination[],owner:string|null|undefined,token:string|undefined,
-  rows:CockpitTrip[]=empty,refresh?:number){
+  rows:CockpitTrip[]=empty,refresh?:number,offline=false){
   const cities=useMemo(()=>[...catalog,
     {name:'İstanbul',code:'IST',countryCode:'TR',alpha3:'TUR',center:{latitude:41.01,longitude:28.98},photo:destinationArtwork('IST')},
   ],[catalog]);
@@ -49,7 +50,25 @@ export function useTravelDay(catalog:CityDestination[],owner:string|null|undefin
     const abort=new AbortController();
     const {signal}=abort;
     const load=async()=>{
-      const saved=await readCockpitJourney(owner,trip.id,token,signal).catch(()=>null);
+      let saved:CockpitJourneyDetails|null;
+      const fromDisk=()=>{
+        const details=readOfflineTripDetails(owner,trip.id);
+        setRecord({trip,details,date,cached:true});
+      };
+      if(offline){
+        await Promise.resolve();
+        if(!signal.aborted)fromDisk();
+        return;
+      }
+      try{
+        saved=await readCockpitJourney(owner,trip.id,token,signal);
+        if(!signal.aborted)cacheTripDetails(owner,trip.id,saved);
+      }catch(error){
+        const status=(error as {status?:number}|null)?.status;
+        if(signal.aborted)return;
+        if(status===0||Number(status)>=500||error instanceof TypeError){fromDisk();return;}
+        saved=null;
+      }
       if(signal.aborted)return;
       setRecord({trip,details:saved,date,budget:dayBudget(trip,date,null,saved)});
       try{
@@ -59,11 +78,17 @@ export function useTravelDay(catalog:CityDestination[],owner:string|null|undefin
     };
     void load();
     return ()=>abort.abort();
-  },[trip,owner,token,date,resumed]);
-  return data?{...data,now,
-    budget:data.trip&&record?.trip===data.trip&&record.date===date?record.budget:undefined,
-    flight:data.trip?returnLeg(data.trip,rows,now):undefined,
-    loading:!!data.trip&&!!token&&details===undefined,
-  }:null;
+  },[trip,owner,token,date,resumed,offline]);
+  const upcoming=useMemo(()=>!data?imminentTrip(rows,owner,cities,local.routes,local.entries,now):undefined,[data,rows,owner,cities,local,now]);
+  const view=data||upcoming;
+  if(!view)return null;
+  const departure=!view.started?departureInfo(view.trip,now):undefined;
+  const flight=data?.trip?returnLeg(data.trip,rows,now):undefined;
+  const returning=flight&&flight.minutes<=24*60?departureInfo(rows.find(row=>row.id===flight.id),now):undefined;
+  return {...view,now,upcoming:upcoming?.until,departure,returning,cached:!!(trip&&record?.trip===trip&&record.cached),
+    tomorrow:data?tomorrowPreview(data):undefined,
+    budget:data?.trip&&record?.trip===data.trip&&record.date===date?record.budget:undefined,
+    flight,loading:!!data?.trip&&!!token&&details===undefined,
+  };
 }
 export type TravelDayView=NonNullable<ReturnType<typeof useTravelDay>>;

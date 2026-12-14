@@ -1,50 +1,59 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { CATEGORY_LABELS, coarseLocation, distanceKm } from '../../../lib/travel-assistant/places';
 import type { Coordinates } from '../../../lib/travel-assistant/types';
-import { getTravelNow } from '../lib/api';
+import { canVisit, planDelta, raining, type WalkContext } from '../lib/journeyAdvice';
+import { useJourneyAdvice } from '../lib/useJourneyAdvice';
 import { useI18n } from '../lib/i18n';
 import { DATE_LOCALES, translateTuple } from '../lib/locale';
 import { formatAppDate } from '../lib/localeFormatting';
 import { formatJourneyTime, type JourneyStop, type MapJourney } from '../lib/mapJourney';
 import { discoverJourneyPlaces } from '../lib/mapJourneyClient';
 import {
-  adaptPlace, dinnerSlot, discoveryGroup, localMinute, rainTarget, rankedAlternatives, remainingDay,
-  shorterVisits, sunsetSlot, type ChangeKind, type DayContext,
+  adaptPlace, dinnerSlot, discoveryGroup, rainTarget, rankedAlternatives, remainingDay,
+  shorterVisits, sunsetSlot, type ChangeKind,
 } from '../lib/journeyAdapt';
 import { understandRequest, type EditIntent, type RequestMode } from '../lib/journeyRequests';
-import type { TravelNowResult } from '../types';
 import { Icon, type IconName } from './Icon';
 import './journey-adapt.css';
 
-type Props = DayContext & { location?: Coordinates; onClose: () => void; onApply: (journey: MapJourney) => void };
+type Props = WalkContext & { initial?:EditIntent; location?: Coordinates; onClose: () => void; onApply: (journey: MapJourney) => void };
 type Mode = RequestMode;
 type Candidate = NonNullable<ReturnType<typeof adaptPlace>> & { km: number; place: JourneyStop['place'] };
 type Options = { kind: ChangeKind; target?: JourneyStop; from: string; sunset?: ReturnType<typeof sunsetSlot>; dinner?: number;
   candidates?: Candidate[]; source?: string; stale?: boolean; error?: boolean; };
-type Weather = TravelNowResult['weather'];
+type Advice=ReturnType<typeof useJourneyAdvice>['advice'];
 
-function useDestinationWeather(center: Coordinates) {
-  const { locale } = useI18n();
-  const [reading, setReading] = useState<Weather | null>();
-  const {latitude, longitude} = coarseLocation(center);
-  useEffect(() => {
-    let active = true;
-    async function update() {
-      try {
-        const response = await getTravelNow({latitude, longitude, interest:'culture', budget:'flexible', locale});
-        const weather = response.data.weather;
-        const local = localMinute(weather.timeZone, Date.now());
-        const timestamp = Date.parse(weather.localTime + 'Z');
-        const age = local ? Date.parse(local.date) + local.minute * 60_000 - timestamp : NaN;
-        if (active) setReading([weather.precipitation, weather.weatherCode, weather.temperature, age].every(Number.isFinite)
-          && age >= -5 * 60_000 && age <= 60 * 60_000 ? weather : null);
-      } catch { if (active) setReading(null); }
-    }
-    void update();
-    const timer = setInterval(() => { if(!document.hidden) void update(); }, 15 * 60_000);
-    return () => { active = false; clearInterval(timer); };
-  }, [latitude, longitude, locale]);
-  return reading;
+function Tip({item,onPreview}:{item:Advice;onPreview:(edit:EditIntent)=>void}) {
+  const {locale}=useI18n();
+  const t=(tr:string,en:string,sq:string,ro:string)=>({tr,en,sq,ro})[locale];
+  if (!item) return null;
+  const {time,minutes,edit,reason}=item;
+  const alternative=edit?t('Alternatif bul','Find another stop','Gjej alternativë','Caută alternative'):t('Gitmeden doğrula','Check before visiting','Verifiko para vizitës','Verifică înainte');
+  const hint:Record<typeof reason,[IconName,string,string]>={
+    closing:['clock',t('Kayıtlı kapanış','Listed closing time','Mbyllja e listuar','Închidere afișată')+' '+time,alternative],
+    closed:['clock',t('Kapalı görünüyor','Listed as closed','Duket mbyllur','Apare închis'),alternative],
+    rain:['cloud',t('Şehirde yağış var','Rain in town','Reshje në qytet','Precipitații în oraș'),
+      t('Kapalı yer bul','Find an indoor stop','Gjej një vend të mbuluar','Caută la interior')],
+    delay:['clock',t('Plandan '+minutes+' dk geridesin',minutes+' min behind schedule',minutes+' min me vonesë',minutes+' min întârziere'),
+      t('Zaman kazan','Save time','Kurse kohë','Economisește timp')],
+    walk:['smile',minutes+' '+t('dk yürüyüş','min walk','min ecje','min pe jos'),
+      t('Kahve molası ekle','Add a coffee break','Shto pushim për kafe','Adaugă o pauză de cafea')],
+    lunch:['smile',t('Öğle vakti','Lunchtime','Koha e drekës','Ora prânzului'),
+      t('Yakında restoran bul','Find lunch nearby','Gjej restorant afër','Caută un restaurant')],
+    budget:['wallet',t('Bütçeni koru','Save money','Kurse para','Economisește bani'),
+      t('Ücretsiz alternatif bul','Find free entry','Gjej hyrje falas','Caută intrare gratuită')],
+    sunset:['sun',t('Gün batımı','Sunset','Perëndimi','Apus')+' ≈ '+time,
+      t('Manzara bul','Find a view','Gjej një pamje','Caută o priveliște')],
+  };
+  const [icon,headline,action]=hint[reason];
+  const body=<><Icon name={icon} size={19}/><span><b>{headline}</b> · {action}</span></>;
+  return edit?<button type="button" className="ja-tip" onClick={()=>onPreview(edit)}>{body}<Icon name="chevron" size={16}/></button>
+    :<p className="ja-tip" role="status">{body}</p>;
+}
+
+export function JourneyTip(props:WalkContext & {onPreview:(edit:EditIntent)=>void}) {
+  const {advice}=useJourneyAdvice(props);
+  return <Tip item={advice} onPreview={props.onPreview}/>;
 }
 
 export default function JourneyAdapt(props: Props) {
@@ -80,13 +89,13 @@ function AdaptPanel(props: Props) {
     }
   }, [mode,heard,clarify]);
   const { stops, next, flexible } = remainingDay(props);
-  const weather = useDestinationWeather(journey.center);
-  const isRaining = weather && (weather.precipitation > 0 || (weather.weatherCode >= 51 && weather.weatherCode <= 67)
-    || (weather.weatherCode >= 80 && weather.weatherCode <= 82) || weather.weatherCode >= 95);
+  const {weather,local,now,advice}=useJourneyAdvice(props);
+  const isRaining = weather && raining(weather);
   const outdoor = flexible.filter(rainTarget);
   const targets = mode === 'rain' ? outdoor : flexible;
   const minutes = t('dk','min','min','min');
   const labels: Record<Mode, [IconName, string]> = {
+    free:['wallet',t('Ücretsiz alternatif','Free entry','Hyrje falas','Intrare gratuită')],
     rain:['cloud',t('Kapalı yer bul','Find indoor stops','Gjej vende të mbyllura','Găsește locuri acoperite')],
     break:['smile',t('Mola ver','Take a break','Bëj një pushim','Ia o pauză')],
     swap:['swap',t('Durağı değiştir','Swap a stop','Ndrysho ndalesën','Schimbă o oprire')],
@@ -96,8 +105,10 @@ function AdaptPanel(props: Props) {
     dinner:['heart',t('Akşam yemeği','Dinner','Darka','Cină')],
   };
   const title = mode ? labels[mode][1] : t('Planı uyarla','Adjust your day','Përshtat ditën','Adaptează ziua');
-  const slot = weather ? sunsetSlot(props, weather.timeZone) : undefined;
-  const time = mode === 'short' ? shorterVisits(props, cut) : undefined;
+  const {day,completedIds,nextId,scheduleLegs}=props;
+  const slot = weather ? sunsetSlot(props, weather.timeZone,now) : undefined;
+  const time = useMemo(()=>mode==='short'?shorterVisits({journey,day,completedIds,nextId},cut):undefined,
+    [mode,journey,day,completedIds,nextId,cut]);
   const back = () => {
     controller.current?.abort();
     if (!mode) { onClose(); return; }
@@ -114,15 +125,16 @@ function AdaptPanel(props: Props) {
     setChoice(0);
     if (kind === 'short') {setOptions(undefined);setCut(edit?.minutes ?? 30);return;}
     const eligible = kind === 'rain' ? outdoor : flexible;
-    const target = kind === 'swap' || kind === 'rain'
-      ? selected ?? eligible.find(s => s.id === next?.id) ?? eligible[0] : undefined;
+    const target = kind === 'swap' || kind === 'rain' || kind==='free'
+      ? selected ?? eligible.find(s => s.id === next?.id&&(kind!=='free'||s.place.free!==true))
+        ?? (kind==='free'?eligible.find(s=>s.place.free!==true):undefined) ?? eligible[0] : undefined;
     const anchor = target ?? (kind === 'sunset' || kind === 'dinner' ? stops.at(-1) : next);
     const here = (kind === 'break' || kind==='shopping') && location && distanceKm(location, anchor?.place ?? journey.center) <= 5;
     const from = here ? t('Konumun','Your location','Vendndodhja jote','Locația ta') : anchor?.place.name || journey.city;
     const center = here ? location : anchor?.place ?? journey.center;
     const pending: Options = { kind, target, from, sunset: kind === 'sunset' ? slot : undefined,
       dinner: kind==='dinner' ? dinnerSlot(props,weather?.timeZone,edit?.at) : undefined };
-    if ((kind === 'swap' || kind === 'rain') && !target || kind === 'sunset' && !slot || kind==='dinner' && !pending.dinner) {
+    if ((kind === 'swap' || kind === 'rain' || kind==='free') && !target || kind === 'sunset' && !slot || kind==='dinner' && !pending.dinner) {
       setOptions({...pending,candidates:[]}); return;
     }
     const search = new AbortController();
@@ -137,7 +149,7 @@ function AdaptPanel(props: Props) {
           const ranked = rankedAlternatives(kind, data.places, center, journey, edit);
           for (const {place,km} of ranked.slice(0, 10)) {
             const draft = adaptPlace(props, kind, place, target?.place.id, pending.sunset?.start ?? pending.dinner, edit);
-            if (draft) candidates.push({...draft,place,km});
+            if (draft && canVisit(props,draft.preview,draft.inserted,local)) candidates.push({...draft,place,km});
             if (candidates.length === 3) break;
           }
         }
@@ -145,7 +157,8 @@ function AdaptPanel(props: Props) {
       };
       let result = await nearby(group);
       if (!search.signal.aborted && !result.candidates.length && kind === 'rain') result = await nearby('food');
-      if (!search.signal.aborted && !result.candidates.length && kind==='swap' && edit?.avoid && !edit.preferred)
+      if (!search.signal.aborted && !result.candidates.length && !edit?.preferred
+        && (kind==='free'||kind==='swap'&&(edit?.avoid||edit?.freeOnly)))
         result = await nearby(group==='nature'?'culture':'nature');
       if (!search.signal.aborted) setOptions(result);
     } catch {
@@ -153,8 +166,23 @@ function AdaptPanel(props: Props) {
     }
   }
 
+  const startPreview = useEffectEvent((edit:EditIntent)=>{void suggest(edit.mode,edit.target,edit);});
+  const initial=useRef(props.initial);
+  useEffect(()=>{
+    const seed=initial.current;
+    let cancelled=false;
+    // Only a tap on the active guide's suggestion can seed this preview.
+    if(seed)queueMicrotask(()=>{if(!cancelled)startPreview(seed);});
+    return ()=>{cancelled=true;};
+  },[]);
   const current = options?.candidates?.[choice];
-  const alt = mode === 'swap' || mode === 'rain';
+  const alt = mode === 'swap' || mode === 'rain'||mode==='free';
+  const change=current&&planDelta(props,current.preview);
+  const context=useMemo(()=>({journey,day,completedIds,nextId,scheduleLegs,active:props.active}),[journey,day,completedIds,nextId,scheduleLegs,props.active]);
+  const expired=useMemo(()=>!!current&&(!canVisit(context,current.preview,current.inserted,local)
+    || (options?.kind==='sunset'&&options.sunset?.start!==slot?.start)
+    || (options?.kind==='dinner'&&options.dinner!==dinnerSlot(context,weather?.timeZone,options.dinner,now))),
+    [context,current,local,options,slot?.start,weather?.timeZone,now]);
   const locked = t('Tamamlanan, saati sabit veya öncelikli duraklar korunur.',
     'Completed, fixed-time and priority stops stay intact.',
     'Ndalesat e përfunduara, me orar fiks dhe me përparësi ruhen.',
@@ -178,7 +206,7 @@ function AdaptPanel(props: Props) {
       unknown:t('Bunu anlayamadım. “20 dakika mola” ya da “Müzeyi değiştir” yazabilirsin.','Try “Take a 20 minute break” or “Swap the museum”.','Provo “Pushim 20 minuta” ose “Ndrysho muzeun”.','Încearcă „Pauză 20 de minute” sau „Schimbă muzeul”.'),
     }[response.clarify]);
   };
-  const apply = (plan: MapJourney) => <button type="button" className="ja-apply" disabled={!!draft.trim()} onClick={() => onApply(plan)}>
+  const apply = (plan: MapJourney) => <button type="button" className="ja-apply" disabled={!!draft.trim()||expired} onClick={() => onApply(plan)}>
     <Icon name="check" size={18}/>{t('Plana uygula','Apply to plan','Zbato në plan','Aplică în plan')}
   </button>;
 
@@ -209,9 +237,10 @@ function AdaptPanel(props: Props) {
         </span>
       </p>}
       {weather === null && <p>{t('Anlık hava alınamadı.','Live weather unavailable.','Moti aktual nuk është i disponueshëm.','Vremea curentă nu este disponibilă.')}</p>}
-      <div className="ja-grid">{(['rain','break','swap','short','shopping','dinner','sunset'] as const).map(kind =>
+      {!draft.trim()&&!clarify&&<Tip item={advice} onPreview={edit=>void suggest(edit.mode,edit.target,edit)}/>}
+      <div className="ja-grid">{(['rain','break','swap','short','shopping','dinner','sunset','free'] as const).map(kind =>
         <button key={kind} type="button" onClick={()=>void suggest(kind)}
-          className={kind==='rain' && isRaining && outdoor.length ? 'ja-best' : ''}>
+          className={kind==='rain' && isRaining && outdoor.length && advice?.reason==='rain' ? 'ja-best' : ''}>
           <Icon name={labels[kind][0]} size={20}/><span>{labels[kind][1]}</span>
           {kind==='sunset' && slot && <small>≈ {formatJourneyTime(slot.sunset)}</small>}
         </button>)}</div>
@@ -253,16 +282,22 @@ function AdaptPanel(props: Props) {
           <button type="button" className="ja-retry" onClick={()=>void suggest(mode,options.target,request)}><Icon name="refresh" size={17}/>{t('Tekrar dene','Retry','Riprovo','Reîncearcă')}</button>
         </>
       : !options?.candidates ? <p role="status">{t('Yakındaki yerler aranıyor…','Looking nearby…','Po kërkohet pranë…','Se caută în apropiere…')}</p>
-      : !current ? <p role="status">{t('Bu programa uygun bir yer bulunamadı.','No nearby place fits this itinerary.','Nuk u gjet vend i përshtatshëm për këtë program.','Nu s-a găsit un loc potrivit pentru acest program.')}</p>
+      : !current ? <p role="status">{mode==='free'||request?.freeOnly?
+          t('Yakında ücretsiz girişi doğrulanan uygun bir yer bulunamadı.','No suitable place with confirmed free entry was found nearby.','Nuk u gjet një vend i përshtatshëm me hyrje falas.','Nu s-a găsit un loc potrivit cu intrare gratuită confirmată.'):
+          t('Bu programa uygun bir yer bulunamadı.','No nearby place fits this itinerary.','Nuk u gjet vend i përshtatshëm për këtë program.','Nu s-a găsit un loc potrivit pentru acest program.')}</p>
       : <>
           <article className="ja-place" aria-live="polite">
-            <div><strong>{current.place.name}</strong>
+            <div>
+              {current.target&&<small>{current.target.place.name} →</small>}
+              <strong>{current.place.name}</strong>
               <p>{translateTuple(locale,CATEGORY_LABELS[current.place.category])} · {current.fixedTime && current.fixedTime+' · '}{current.duration} {minutes}</p>
+              {current.place.free===true&&<p>{t('Ücretsiz giriş','Free admission','Hyrje falas','Intrare gratuită')}</p>}
             </div>
             {options.candidates.length>1 && <button type="button" aria-label={t('Başka öneri','Another suggestion','Sugjerim tjetër','Altă sugestie')}
               onClick={()=>setChoice((choice+1)%options.candidates!.length)}>{choice+1}/{options.candidates.length}<Icon name="refresh" size={17}/></button>}
             <small>{options.from} · {Math.round(current.km*1000)} m {t('kuş uçuşu','straight line','në vijë të drejtë','în linie dreaptă')}</small>
           </article>
+          {change&&<p className="ja-delta">{t('Toplam ziyaret süresi','Total visit time','Koha e vizitave','Durata vizitelor')} <b>{change.before} → {change.after} {minutes}</b></p>}
           {mode==='break' && next && <p>{t('Öncesinde mola','Break before','Pushim para','Pauză înainte de')} · {next.place.name}</p>}
           {mode==='shopping' && next && <p>{t('Öncesinde alışveriş','Shopping before','Blerje para','Cumpărături înainte de')} · {next.place.name}</p>}
           {mode==='dinner' && <p>{t('Günün sonuna eklenir. Rezervasyon yapılmaz.','Added at the end of your day. No booking is made.','Shtohet në fund të ditës. Nuk bëhet rezervim.','Se adaugă la finalul zilei. Nu se face rezervare.')}
@@ -270,7 +305,9 @@ function AdaptPanel(props: Props) {
           {mode==='sunset' && <p>{t('Manzarayı ve erişimi gitmeden kontrol et.','Check the view and access before leaving.','Kontrollo pamjen dhe hyrjen para nisjes.','Verifică priveliștea și accesul înainte să pleci.')}</p>}
           <small>{options.source} · {options.stale && t('Önbellek · ','Cached · ','Në kujtesë · ','Din cache · ')}
             {t('Saatleri ve yol süresini kontrol et.','Check opening hours and travel time.','Kontrollo oraret dhe kohën e udhëtimit.','Verifică programul și durata drumului.')}</small>
-          {apply(current.preview)}
+          {expired?<button type="button" className="ja-retry" onClick={()=>void suggest(mode,options.target,request)}>
+            <Icon name="refresh" size={17}/>{t('Saatler değişti. Yeniden ara','Timing changed. Search again','Orari ndryshoi. Kërko sërish','Orarul s-a schimbat. Caută din nou')}
+          </button>:apply(current.preview)}
         </>}
     </>}
   </section>;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { countApprovedCountries } from "../../../lib/leaderboard/verified";
 import { Icon } from "../components/Icon";
 import { TravelToolArtwork } from "../components/TravelToolArtwork";
@@ -82,6 +82,10 @@ type ProfileScreenProps = {
   onAddSocialPlace?: (place: SocialPlace) => void;
 };
 
+declare const __TRIP_REHEARSAL__: boolean;
+const TripRehearsal = typeof __TRIP_REHEARSAL__ !== "undefined" && __TRIP_REHEARSAL__
+  ? lazy(() => import("../components/TripRehearsal")) : null;
+
 export function ProfileScreen(props: ProfileScreenProps) {
   // Every account gets a separate editor instance. Token rotation within the
   // same account keeps its existing write barrier and optimistic draft.
@@ -101,6 +105,7 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
   const [blocksOpen, setBlocksOpen] = useState(false);
   const [legalSlug, setLegalSlug] = useState<LegalSlug | null>(null);
   const [supportOpen, setSupportOpen] = useState(false);
+  const [rehearsal,setRehearsal] = useState(false);
   const [query, setQuery] = useState("");
   const [visibleCountryCount, setVisibleCountryCount] = useState(60);
   const [preferences, setPreferences] = useState<MobilePreferences>(() => getMobilePreferences());
@@ -453,6 +458,10 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
       <details className="profile-preference-group">
         <summary><span className="profile-preference-icon profile-feature-artwork"><TravelToolArtwork kind="settings" size={56}/></span><span><strong>{copy("Uygulama ve yardım", "App & help", "Aplikacioni dhe ndihma")}</strong><small>{copy("Eğitim, destek ve uygulama ayarları", "Lessons, support and app settings", "Udhëzime, ndihmë dhe cilësimet e aplikacionit")}</small></span><Icon name="chevron" size={18}/></summary>
         <div className="settings-card">
+          {TripRehearsal&&<button type="button" aria-haspopup="dialog" onClick={()=>setRehearsal(true)}><span><Icon name="plane" size={19}/><em>
+            <strong>{locale==="ro"?"Simulează o călătorie":copy("Seyahat simülasyonu","Trip simulator","Simulimi i udhëtimit")}</strong>
+            <small>TestFlight · İstanbul · Paris</small>
+          </em></span><Icon name="chevron" size={17}/></button>}
           <button type="button" onClick={onOpenOnboarding}><span><Icon name="compass" size={19}/><em><strong>{copy("Nasıl kullanılır?", "How to use the app", "Si përdoret aplikacioni?")}</strong><small>{copy("Gerçek düğmeler üzerinde kısa ipuçları", "Short tips on the real controls", "Këshilla të shkurtra mbi kontrollet reale")}</small></em></span><Icon name="chevron" size={17}/></button>
           <button type="button" onClick={() => setSupportOpen(true)}><span><Icon name="message" size={19}/><em><strong>{copy("Destek ve sorun bildir", "Support & report a problem", "Ndihmë dhe raporto një problem")}</strong><small>{copy("Sorununu anlat, istersen ekran görüntüsü ekle", "Describe a problem and optionally add a screenshot", "Përshkruaj problemin dhe shto pamje ekrani nëse dëshiron")}</small></em></span><Icon name="chevron" size={17}/></button>
           <label><span><Icon name="sparkles" size={19} /><em><strong>{copy("Dokunma titreşimi", "Touch feedback")}</strong><small>{copy("Desteklenen cihazlarda hafif geri bildirim", "Gentle feedback on supported devices")}</small></em></span><input type="checkbox" checked={preferences.haptics} onChange={(event) => updatePreference("haptics", event.target.checked)} /></label>
@@ -464,6 +473,9 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
 
     {blocksOpen && user && accessToken && <CommunityBlocksSheet key={user.id} accessToken={accessToken} onClose={() => setBlocksOpen(false)} onChanged={() => { if (active.current) { setProfileReload(value => value + 1); onNotice(copy("Kullanıcının engeli kaldırıldı.", "User unblocked.")); } }} />}
     {legalSlug && <LegalSheet open slug={legalSlug} onClose={() => setLegalSlug(null)} />}
+    {TripRehearsal&&rehearsal&&<Suspense fallback={<Sheet open title="TestFlight" onClose={()=>setRehearsal(false)}><progress/></Sheet>}>
+      <TripRehearsal onClose={()=>setRehearsal(false)}/>
+    </Suspense>}
     {supportOpen && <SupportSheet key={ownerId || "guest"} open onClose={() => setSupportOpen(false)} accessToken={accessToken} ownerId={ownerId} screen="profile" />}
 
     {visitedOpen && <Sheet open title={copy("Ziyaret ettiğim ülkeler", "Countries I've visited")} onClose={() => setVisitedOpen(false)} size="large">
