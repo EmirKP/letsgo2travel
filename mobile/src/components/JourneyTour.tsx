@@ -56,6 +56,13 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
   const hasPath=!!map.routes?.some(r=>r.day===day);
   const playback=useTourPlayback(autoPlay && stops.length>1 && !restricted,hasPath,suspended,active||unavailable||restricted);
   const preview=playback.running && !active && !unavailable && !restricted;
+  const meter=useRef<HTMLProgressElement>(null);
+  useEffect(()=>{
+    if(!preview)return;
+    const update=()=>{if(meter.current)meter.current.value=playback.clock.read();};
+    update();
+    return playback.clock.subscribe(update);
+  },[preview,playback.clock]);
   const [tilt, setTilt]=useState(true);
   const gps=useTourLocation(active && !restricted && !suspended,playback.visible,scope,guide.progress?.startedAt,playback.conserve,next?.place);
   const leg=useWalkToStop(scope+':'+(next?.id??''),active?next?.place:undefined,gps.location,locale);
@@ -142,10 +149,10 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
     void voice.speak(t('Sesli rehber açık. Yaklaştığında durakları anlatacağım.','Audio guide on. I’ll introduce places as you approach.','Udhërrëfyesi u aktivizua. Do të flas kur të afrohesh.','Ghid activ. Îți voi prezenta locurile pe măsură ce te apropii.'));
   }
   return <div className="mj-map-stage jt-stage" data-tour={mode} inert={suspended||undefined}>
-    <JourneyMap {...map} onMapReady={playback.setMapReady} routes={paths}
+    <JourneyMap {...map} onMapLoading={()=>playback.setMapReady(undefined)} onMapReady={playback.setMapReady} routes={paths}
       labels={{...map.labels,tilesUnavailable:t('Harita açılamadı. Geziye programından devam edebilirsin.','Map unavailable. You can continue using your itinerary.','Harta nuk u hap. Vazhdo me programin tënd.','Harta nu s-a deschis. Poți continua din program.')}}
       onSelectLandmark={id=>{if(preview)playback.skip();openPin();setLandmark(id);}}
-      tour={{mode,tilt:tilt&&!playback.reduced,progress:preview?playback.progress:1,completedIds,
+      tour={{mode,tilt:tilt&&!playback.reduced,progress:preview?playback.progress:1,clock:preview?playback.clock:undefined,completedIds,
         approaching:gps.approaching&&!playback.reduced,conserve:playback.conserve,
         cinematic:preview&&!playback.reduced&&!suspended&&!playback.paused,heading:gps.heading,friends:party.points,
         nextId:active?next?.place.id:undefined,location:gps.location,focusKey:gps.focusKey}}
@@ -178,7 +185,7 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
           {playback.waiting?<Icon name="route"/>:<span className={playback.paused?'jt-play':'jt-pause'}/>}
         </button>
         <div><strong>{journey.city}</strong><span>{playback.waiting?t('Harita hazırlanıyor…','Preparing map…','Po përgatitet harta…','Se pregătește harta…'):t('Rota önizlemesi','Route preview','Pamja e rrugës','Previzualizare traseu')}</span></div>
-        <progress aria-label={visibleDay} max={1} value={playback.progress}/>
+        <progress ref={meter} aria-label={visibleDay} max={1} value={playback.progress}/>
       </div>:<>
         {!inPanel&&<button className="jt-handle" disabled={busy} aria-label={t('Programı aç','Open itinerary','Hap programin','Deschide programul')}
           onClick={e=>{if(!openedByDrag.current||e.detail===0)onEdit();openedByDrag.current=false;}}

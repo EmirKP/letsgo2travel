@@ -92,7 +92,12 @@ export function beginBackDrag(target: Element, touch: StartTouch, time: number, 
       if (axis === 'pending') return;
       if (axis === 'native') return dispose();
       claimed = true;
-      if (!reduced) shell!.dataset.edgeDrag = 'moving';
+      if (!reduced) {
+        // A quick reversal can catch the incoming screen mid-slide. Stop
+        // its independent offset once the finger owns horizontal movement.
+        delete pane!.dataset.sliding;
+        shell!.dataset.edgeDrag = 'moving';
+      }
     }
     event.preventDefault();
     update(point.clientX, event.timeStamp);

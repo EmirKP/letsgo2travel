@@ -28,6 +28,10 @@ type CityStripPosition = { code: string | undefined; offset: number; left: numbe
 // Only public catalog position lives here, never saved-city/account records.
 // Memory survives a detail/back navigation without writing browser storage.
 const cityStripPositions = new Map<string, CityStripPosition>();
+// The strip uses fixed grid tracks at a given width. Keep its measured edges
+// local to the mounted element so a swipe doesn't scan the DOM on every tick.
+type CityStripLayout = { width: number; cards: { code: string | undefined; left: number; right: number }[] };
+const cityStripLayouts = new WeakMap<HTMLElement, CityStripLayout>();
 const countryCatalogLabels = {
   tr: { label: "Ülkeler", action: "Ülkelere göre şehirleri keşfet" },
   en: { label: "Countries", action: "Explore cities by country" },
@@ -36,12 +40,23 @@ const countryCatalogLabels = {
 };
 
 function rememberCityStrip(element: HTMLElement | null, scope: string) {
-  if (!element || element.clientWidth <= 0 || !Number.isFinite(element.scrollLeft)) return;
+  if (!element) return;
+  const width = element.clientWidth;
+  if (width <= 0) return;
   const left = Math.max(0, element.scrollLeft);
-  const cards = Array.from(element.querySelectorAll<HTMLElement>("[data-home-city-code]"));
-  const anchor = cards.find(card => card.offsetLeft + card.offsetWidth > left + 6) || cards.at(-1);
+  if (!Number.isFinite(left)) return;
+  let layout = cityStripLayouts.get(element);
+  if (layout?.width !== width) {
+    const cards = Array.from(element.querySelectorAll<HTMLElement>("[data-home-city-code]"), card => {
+      const start = card.offsetLeft;
+      return { code: card.dataset.homeCityCode, left: start, right: start + card.offsetWidth };
+    });
+    layout = { width, cards };
+    cityStripLayouts.set(element, layout);
+  }
+  const anchor = layout.cards.find(card => card.right > left + 6) ?? layout.cards.at(-1);
   cityStripPositions.delete(scope);
-  cityStripPositions.set(scope, { code: anchor?.dataset.homeCityCode, offset: anchor ? left - anchor.offsetLeft : 0, left });
+  cityStripPositions.set(scope, { code: anchor?.code, offset: anchor ? left - anchor.left : 0, left });
   if (cityStripPositions.size > 12) {
     const oldest = cityStripPositions.keys().next().value;
     if (oldest !== undefined) cityStripPositions.delete(oldest);
@@ -60,8 +75,18 @@ function Arrow() {
 }
 
 function HeadingArtwork({ kind }: { kind: "city" | "shortcuts" }) {
+  const art = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    const icon = art.current;
+    if (!icon || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry) icon.classList.toggle("is-visible", entry.isIntersecting);
+    });
+    observer.observe(icon);
+    return () => observer.disconnect();
+  }, []);
   const id = `home-heading-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  return <svg className={`rh-heading-art rh-heading-art-${kind}`} width={40} height={40} viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false">
+  return <svg ref={art} className={`rh-heading-art rh-heading-art-${kind}`} width={40} height={40} viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false">
     <defs>
       <linearGradient id={`${id}-blue`} x1="12" y1="20" x2="48" y2="55" gradientUnits="userSpaceOnUse"><stop stopColor="#3EACFF"/><stop offset="1" stopColor="#0865E5"/></linearGradient>
       <linearGradient id={`${id}-gold`} x1="30" y1="8" x2="45" y2="30" gradientUnits="userSpaceOnUse"><stop stopColor="#FFE47B"/><stop offset="1" stopColor="#FFBE29"/></linearGradient>
@@ -121,6 +146,7 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
   const bindCityStrip = useCallback((element: HTMLElement | null) => {
     if (cityStrip.current === element) return;
     rememberCityStrip(cityStrip.current, cityScope);
+    if (cityStrip.current) cityStripLayouts.delete(cityStrip.current);
     cityVisibility.current?.disconnect();
     cityVisibility.current = null;
     cityStrip.current = element;
@@ -206,7 +232,8 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
   const cached=!!(today?.trip && onOpenTravelPack && (offline||failed||today.cached));
   const step = nextTrip ? homeJourneyStep(nextTrip, localIsoDate(0)) : null;
   const openTrip = (section?: "today") => nextTrip && onOpenTrip ? onOpenTrip(nextTrip.id, section) : onNavigate("cockpit");
-  const search = (value: string) => onSearchDestination ? onSearchDestination(value.trim()) : onNavigate("explore");
+  const search = useCallback((value: string) => onSearchDestination ? onSearchDestination(value.trim()) : onNavigate("explore"),
+    [onSearchDestination, onNavigate]);
   const selectSuggestion = (result: GlobalSearchResult) => {
     setSearchFocused(false); setActiveSuggestion(-1); setQuery(result.title);
     if (result.kind === "tool") {
@@ -235,6 +262,20 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
     passport: copy("Vize", "Visa", "Viza"), trips: copy("Planlar", "Plans", "Planet"),
     companion: copy("Araçlar", "Tools", "Mjete"), costs: copy("Bütçe", "Budget", "Buxheti"),
   };
+  const cityTiles = useMemo(() => cities.map((city, index) => {
+    const saved = savedCityCodes?.includes(city.code) ?? false;
+    const saveLabel = saved
+      ? locale === "ro" ? "Elimină din salvate" : copy("Kaydedilenlerden çıkar", "Remove from saved", "Hiqe nga të ruajturat")
+      : locale === "ro" ? "Salvează orașul" : copy("Şehri kaydet", "Save city", "Ruaj qytetin");
+    return <article className="rh-city-tile" key={city.code} data-home-city-code={city.code} data-home-long-name={city.name.split(/\s+/u).some(word => Array.from(word).length >= (locale === "en" ? 6 : 7)) ? "true" : undefined}>
+      <button type="button" className={`rh-city-card rh-city-card-v2 rh-city-${city.code.toLowerCase()}`} aria-label={city.name} aria-describedby={`home-city-${city.code}-country`} onClick={() => { rememberCityStrip(cityStrip.current, cityScope); if (onOpenCity) onOpenCity(city.code); else search(city.name); }}>
+        <img src={city.photo} alt="" width={400} height={600} loading={index < 4 ? "eager" : "lazy"} decoding="async"/>
+        <span className="rh-city-caption rh-city-caption-v2"><span className="rh-city-name-line"><strong>{city.name}</strong></span><small id={`home-city-${city.code}-country`}>{city.country}</small></span>
+      </button>
+      {onToggleCitySaved && <CityHeartButton className="rh-city-heart" label={`${city.name}: ${saveLabel}`} saved={saved} onToggle={() => onToggleCitySaved(city.code)}/>}
+    </article>;
+  }), [cities, cityScope, copy, locale, onOpenCity, onToggleCitySaved, savedCityCodes, search]);
+
   return <div className="screen home-screen reference-home">
     {closing&&closing.owner===ownerId&&(user?.id||null)===(ownerId||null)&&
       <TripFinishSheet key={closing.view.finalStart} owner={ownerId} token={accessToken} view={closing.view} offline={offline}
@@ -278,19 +319,7 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
           <div className="rh-city-heading"><HeadingArtwork kind="city"/><h2 id="rh-city-title">{copy("Bir şehirle başla", "Start with a city", "Fillo me një qytet")}</h2></div>
           <button type="button" className="rh-city-view-all" aria-label={countryCatalogLabels[locale].action} onClick={() => { rememberCityStrip(cityStrip.current, cityScope); if (onOpenAllCities) onOpenAllCities(); else onNavigate("explore"); }}>{countryCatalogLabels[locale].label}<Arrow/></button>
         </div>
-        <nav className="rh-city-chips" ref={bindCityStrip} onScroll={event => rememberCityStrip(event.currentTarget, cityScope)} aria-label={copy("Hızlı keşfet", "Quick discoveries", "Zbulime të shpejta")}>{cities.map((city, index) => {
-          const saved = savedCityCodes?.includes(city.code) ?? false;
-          const saveLabel = saved
-            ? locale === "ro" ? "Elimină din salvate" : copy("Kaydedilenlerden çıkar", "Remove from saved", "Hiqe nga të ruajturat")
-            : locale === "ro" ? "Salvează orașul" : copy("Şehri kaydet", "Save city", "Ruaj qytetin");
-          return <article className="rh-city-tile" key={city.code} data-home-city-code={city.code} data-home-long-name={city.name.split(/\s+/u).some(word => Array.from(word).length >= (locale === "en" ? 6 : 7)) ? "true" : undefined}>
-            <button type="button" className={`rh-city-card rh-city-card-v2 rh-city-${city.code.toLowerCase()}`} aria-label={city.name} aria-describedby={`home-city-${city.code}-country`} onClick={() => { rememberCityStrip(cityStrip.current, cityScope); if (onOpenCity) onOpenCity(city.code); else search(city.name); }}>
-              <span className="rh-city-image"><img src={city.photo} alt="" width={400} height={600} loading={index < 4 ? "eager" : "lazy"} decoding="async"/></span>
-              <span className="rh-city-caption rh-city-caption-v2"><span className="rh-city-name-line"><svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true"><path d="M6 0a6 6 0 0 0-6 6c0 4 6 10 6 10s6-6 6-10a6 6 0 0 0-6-6Zm0 8a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z"/></svg><strong>{city.name}</strong></span><small id={`home-city-${city.code}-country`}>{city.country}</small></span>
-            </button>
-            {onToggleCitySaved && <CityHeartButton className="rh-city-heart" label={`${city.name}: ${saveLabel}`} saved={saved} onToggle={() => onToggleCitySaved(city.code)}/>}
-          </article>;
-        })}</nav>
+        <nav className="rh-city-chips" ref={bindCityStrip} onScroll={event => rememberCityStrip(event.currentTarget, cityScope)} aria-label={copy("Hızlı keşfet", "Quick discoveries", "Zbulime të shpejta")}>{cityTiles}</nav>
       </section>
       <div className="rh-shortcuts-heading"><div className="rh-shortcuts-title"><HeadingArtwork kind="shortcuts"/><h2>{copy("Kısayollarım", "My shortcuts", "Shkurtoret e mia")}</h2></div><button type="button" onClick={() => setEditingShortcuts(true)}><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 15l-1 6Z"/></svg>{copy("Düzenle", "Edit", "Ndrysho")}</button></div>
       <nav className="rh-features" style={{ "--shortcut-count": features.length } as CSSProperties} aria-label={copy("Seyahatini planla", "Plan your journey", "Planifiko udhëtimin")}>{features.map(feature => <button key={feature.id} data-guide={feature.id === "route" ? "home-route" : undefined} type="button" aria-label={`${feature.label} — ${feature.text}`} onClick={() => feature.tool && onOpenTool ? onOpenTool(feature.tool) : onNavigate(feature.view)}><TravelToolArtwork kind={feature.icon} size={68}/><strong><span className="rh-shortcut-full">{feature.label}</span><span className="rh-shortcut-compact">{compactShortcutLabels[feature.id] || feature.label}</span></strong><small>{feature.text}</small></button>)}</nav>

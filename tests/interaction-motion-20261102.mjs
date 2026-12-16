@@ -40,6 +40,37 @@ test('Shared motion remains finite, short and limited to compositor properties w
   assert.ok(rules.filter(rule=>properties(rule)['animation-delay']).every(rule=>parseInt(properties(rule)['animation-delay'])<=40));
 });
 
+test('Native horizontal scrolling is the only source of city tile movement and home artwork settles',()=>{
+  const home=postcss.parse(readFileSync('mobile/src/screens/reference-home.css','utf8'));
+  const timeline=new Map();
+  home.walkAtRules('keyframes',rule=>timeline.set(rule.params,rule));
+  const reveal=timeline.get('rh-city-reveal');
+  assert.ok(reveal);
+  const opacity=[];
+  reveal.walkDecls(decl=>{
+    assert.equal(decl.prop,'opacity','Do not slide a second layer under the finger');
+    opacity.push(Number(decl.value));
+  });
+  assert.ok(opacity[0]<1 && opacity.at(-1)===1);
+  home.walkDecls('animation',decl=>{
+    if(/^rh-(?:city-reveal|heading-)/.test(decl.value)){
+      assert.doesNotMatch(decl.value,/\b(?:infinite|forwards|both)\b/);
+      assert.ok(media(decl,/prefers-reduced-motion:no-preference/));
+    }
+  });
+});
+
+test('A page and a pending sheet each avoid competing entrance animations',()=>{
+  const stopped=selector=>rules.some(rule=>rule.selector.includes(selector)&&properties(rule).animation==='none'&&!media(rule,/prefers-reduced-motion:reduce/));
+  assert.ok(stopped('.navigation-pane:has(> .screen)'), 'A sliding screen has no simultaneous parent fade');
+  assert.ok(stopped('.screen-module-loading'), 'Loading placeholder must not slide in front of the arriving page');
+  assert.ok(stopped('.sheet-layer > .sheet.sheet-pending'), 'Suspense placeholder must not replay the sheet entry');
+  assert.ok(rules.some(rule=>rule.selector.split(',').some(s=>s.trim()==='body:has(.editorial-app) .sheet-layer')&&properties(rule).animation==='none'&&!media(rule,/prefers-reduced-motion/)), 'The stationary scrim also respects reduced motion');
+  for(const selector of ['.profile-section','.plans-category-grid','.profile-travel-shortcuts']) {
+    assert.equal(rules.some(rule=>rule.selector.includes(selector)&&properties(rule).animation?.startsWith('interaction-')),false);
+  }
+});
+
 test('Interactive map/camera ancestors and map controls are explicitly exempt rather than transforming canvases or map markers',()=>{
   const exemption=rules.find(rule=>rule.selector.includes('.navigation-pane:has(')&&properties(rule).animation==='none');
   assert.ok(exemption);

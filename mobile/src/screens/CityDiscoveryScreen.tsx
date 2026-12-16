@@ -41,14 +41,15 @@ export function CityDiscoveryScreen({ onBack, onOpenCity, onOpenCountry, onSearc
     }
     return [...groups.values()].sort((first, second) => first.name.localeCompare(second.name, locale));
   }, [destinations, locale]);
-  const aliases = useMemo(() => {
+  const terms = useMemo(() => {
     const names = new Map<string, string[]>();
     for (const language of ['tr', 'en', 'sq', 'ro'] as const) for (const city of cityDestinations(language)) names.set(city.code, [...(names.get(city.code) || []), city.name, city.country]);
-    return names;
-  }, []);
+    return new Map(destinations.map(city => [city.code, normalizeSearchText([city.name, city.country, ...(names.get(city.code) || [])].join(' '))]));
+  }, [destinations]);
   const savedCodes = new Set(savedCityCodes);
   const needle = normalizeSearchText(query);
-  const matching = destinations.filter(city => (!savedOnly || savedCodes.has(city.code)) && normalizeSearchText([city.name, city.country, ...(aliases.get(city.code) || [])].join(' ')).includes(needle));
+  const matching = !savedOnly && !needle ? destinations
+    : destinations.filter(city => (!savedOnly || savedCodes.has(city.code)) && (!needle || terms.get(city.code)?.includes(needle)));
   const matchingCodes = new Set(matching.map(city => city.code));
   const visibleCountries = countries.filter(country => country.cities.some(city => matchingCodes.has(city.code)));
   const selectedCode = countryCode?.trim().toUpperCase() || '';

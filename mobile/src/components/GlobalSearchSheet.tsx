@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
 import { getSavedRoutePlans } from "../lib/storage";
-import { searchApp, type GlobalSearchKind, type GlobalSearchResult, type SearchableTrip } from "../lib/globalSearch";
+import { createAppSearch, type GlobalSearchKind, type GlobalSearchResult, type SearchableTrip } from "../lib/globalSearch";
 import { listCockpitTrips } from "../lib/supabaseData";
 import type { JourneyToolId, TravelAssistantTool } from "../lib/appTools";
 import type { SavedRoutePlan, ViewId } from "../types";
@@ -74,16 +74,17 @@ export function GlobalSearchSheet({ open, onClose, ownerId, accessToken, initial
     }).catch(() => { if (active) setTripState({ ...request, status: "error", trips: [] }); });
     return () => { active = false; };
   }, [open, owner, accessToken, tripAttempt]);
-  const routes = saved.owner === owner ? saved.routes : [];
+  const routes = open && saved.owner === owner ? saved.routes : undefined;
   const savedFailed = saved.owner === owner && saved.failed;
   const currentTrips = open && tripState?.owner === owner && tripState.token === accessToken && tripState.attempt === tripAttempt ? tripState : null;
   const tripsLoading = Boolean(open && owner && accessToken && (!currentTrips || currentTrips.status === "loading"));
   const tripsFailed = currentTrips?.status === "error";
-  const results = useMemo(() => searchApp(query, locale, routes, filter, currentTrips?.trips), [query, locale, routes, filter, currentTrips]);
+  const search = useMemo(() => createAppSearch(locale, routes, currentTrips?.trips), [locale, routes, currentTrips]);
+  const matches = useMemo(() => search(open ? query : "", filter), [search, open, query, filter]);
+  const { results } = matches;
   // Only the data already in memory is checked; trips that are loading, failed or need sign-in are never treated as "no result".
   const tripScopeUnavailable = (filter === "saved-trip" && (!owner || !accessToken || tripsLoading || tripsFailed)) || (filter === "saved-route" && savedFailed);
-  const otherCategoryMatches = useMemo(() => filter && query.trim() && !results.length && !tripScopeUnavailable
-    ? searchApp(query, locale, routes, undefined, currentTrips?.trips).some(result => result.kind !== filter) : false, [filter, query, results, tripScopeUnavailable, locale, routes, currentTrips]);
+  const otherCategoryMatches = !results.length && !tripScopeUnavailable && matches.otherCategoryMatches;
   const showPlaceFallback = open && query.trim().length >= 3 && !results.length && !otherCategoryMatches && (!filter || filter === 'city' || filter === 'country');
   const planPlace = (name: string, area?: JourneyArea) => {
     onClose();

@@ -58,7 +58,6 @@
 .app-shell.shared-shell .screen.reference-home .rh-city-chips { position:relative; inset:auto; display:grid; grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:max-content; gap:7px; box-sizing:border-box; width:calc(100% + var(--rh-edge) + var(--rh-edge)); min-width:0; margin:1px calc(0px - var(--rh-edge)) 0; padding:6px calc(var(--rh-edge) + 6px) 10px; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scroll-snap-type:x proximity; scroll-padding-inline:calc(var(--rh-edge) + 6px); scrollbar-width:thin; scrollbar-color:var(--rh-border) transparent; -webkit-mask-image:linear-gradient(90deg,transparent,#000 12px,#000 calc(100% - 12px),transparent); mask-image:linear-gradient(90deg,transparent,#000 12px,#000 calc(100% - 12px),transparent); }
 .reference-home .rh-city-card { position:relative; isolation:isolate; display:block; height:clamp(105px,calc(var(--rh-unit)*31),240px); min-width:0; overflow:hidden; padding:0; border:1px solid rgb(255 255 255 / 35%); border-radius:clamp(12px,calc(var(--rh-unit)*2),18px); background:#14557a; color:#fff; text-align:left; box-shadow:0 3px 8px rgb(5 27 60 / 7%); }
 .reference-home .rh-city-card:focus-visible { outline-offset:3px; }
-.reference-home .rh-city-image { position:absolute; inset:0; z-index:-2; display:block; width:100%; height:100%; }
 .reference-home .rh-city-card img { display:block; width:100%; height:100%; object-fit:cover; }
 .reference-home .rh-city-card::after { content:""; position:absolute; inset:0; z-index:-1; pointer-events:none; background:linear-gradient(180deg,transparent 44%,rgb(4 14 24 / 12%) 64%,rgb(4 14 24 / 88%) 100%); }
 .reference-home .rh-city-paris img { object-position:65% center; }
@@ -74,16 +73,19 @@
 .reference-home .rh-city-tile { position:relative; width:clamp(104px,calc(var(--rh-unit)*28),148px); min-width:0; scroll-snap-align:start; }
 .reference-home .rh-city-card.rh-city-card-v2 { width:100%; height:auto; aspect-ratio:2 / 3; min-height:44px; border:0; border-radius:15px; box-shadow:0 3px 10px #092a4512; }
 .reference-home .rh-city-card-v2::after { background:linear-gradient(180deg,#071a2e00 24%,#071a2e0a 40%,#071a2e80 70%,#071a2eea 100%); }
-.reference-home .rh-city-card-v2 img { position:absolute; inset:0; object-position:center; border-radius:inherit; }
+.reference-home .rh-city-card-v2 img { position:absolute; inset:0; z-index:-2; object-position:center; border-radius:inherit; }
 .reference-home .rh-city-card-v2.rh-city-cdg img { object-position:65% center; }
 .reference-home .rh-city-card-v2.rh-city-fco img { object-position:30% center; }
 .reference-home .rh-city-caption.rh-city-caption-v2 { display:grid; gap:3px; inset:auto 7px 9px; }
 .reference-home .rh-city-name-line { display:flex; align-items:flex-end; gap:4px; min-width:0; min-height:2.3em; font-size:clamp(13px,calc(var(--rh-unit)*3.5),17px); line-height:1.15; }
-.reference-home .rh-city-name-line > svg { width:11px; height:14px; margin-bottom:1px; flex:none; }
+.reference-home .rh-city-name-line::before { content:""; width:11px; height:14px; margin-bottom:1px; flex:none; background:center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 16' fill='white'%3E%3Cpath d='M6 0a6 6 0 0 0-6 6c0 4 6 10 6 10s6-6 6-10a6 6 0 0 0-6-6Zm0 8a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z'/%3E%3C/svg%3E"); }
 .reference-home .rh-city-caption-v2 strong { display:block; min-width:0; font-size:inherit; line-height:inherit; letter-spacing:-.4px; overflow-wrap:normal; word-break:normal; hyphens:none; }
 .reference-home .rh-city-tile[data-home-long-name="true"] .rh-city-name-line { font-size:clamp(12px,calc(var(--rh-unit)*3),15px); }
 .reference-home .rh-city-caption-v2 small { display:block; min-width:0; padding-left:0; overflow:hidden; color:#e4edf8; font-size:clamp(10px,calc(var(--rh-unit)*2.5),12px); font-weight:450; line-height:1.25; white-space:nowrap; text-overflow:ellipsis; }
 .reference-home .rh-city-heart { position:absolute; top:0; right:0; z-index:2; }
+/* Avoid filtering the scrolling photograph under each heart. */
+.reference-home .rh-city-heart::before { backdrop-filter:none; }
+.reference-home .rh-city-heart[aria-pressed="false"]::before { background:#0b2338b8; }
 .reference-home .rh-content > .city-photo-credits { margin-top:-4px; color:var(--rh-muted); }
 :root[data-theme="dark"] .reference-home .rh-city-card.rh-city-card-v2 { box-shadow:0 3px 12px #00000026; }
 :root[data-theme="dark"] .reference-home .rh-city-card-v2::after { background:linear-gradient(180deg,#071a2e00 24%,#071a2e0a 40%,#071a2e80 70%,#081728f2 100%); }
@@ -92,7 +94,7 @@
   .reference-home .rh-city-section-bar .rh-city-heading { gap:5px; }
   .reference-home .rh-city-caption.rh-city-caption-v2 { left:6px; right:5px; gap:3px; }
   .reference-home .rh-city-name-line { gap:3px; }
-  .reference-home .rh-city-name-line > svg { width:9px; height:12px; }
+  .reference-home .rh-city-name-line::before { width:9px; height:12px; }
   .reference-home .rh-city-caption-v2 small { padding-left:0; }
 }
 .reference-home .rh-shortcuts-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0; min-height:44px; margin:0; }
@@ -154,17 +156,18 @@
   .reference-home .rh-community > button { margin-left:auto; }
 }
 @media (prefers-reduced-motion:no-preference) {
-  .reference-home .rh-city-tile[data-home-city-visible="true"] { animation:rh-city-reveal .28s ease-out both; }
-  .reference-home .rh-heading-sun { animation:rh-heading-sunrise 6s ease-in-out infinite; }
-  .reference-home .rh-heading-cloud { animation:rh-heading-cloud-drift 6s ease-in-out infinite; }
-  .reference-home .rh-heading-city-route { animation:rh-heading-route-travel 3s linear infinite; }
-  .reference-home .rh-heading-compass-needle { animation:rh-heading-compass-find 6s ease-in-out infinite; }
+  .reference-home .rh-city-tile[data-home-city-visible="true"] { animation:rh-city-reveal .28s ease-out; }
+  .reference-home .rh-heading-art.is-visible .rh-heading-sun { animation:rh-heading-sunrise 2.1s ease-in-out; }
+  .reference-home .rh-heading-art.is-visible .rh-heading-cloud { animation:rh-heading-cloud-drift 2.4s ease-in-out; }
+  .reference-home .rh-heading-art.is-visible .rh-heading-city-route { animation:rh-heading-route-travel 1.6s ease-out; }
+  .reference-home .rh-heading-art.is-visible .rh-heading-compass-needle { animation:rh-heading-compass-find 1.85s ease-in-out; }
   .reference-home .rh-features > button { transition:transform .15s,box-shadow .15s; }
   .reference-home .rh-features > button:hover { transform:translateY(-2px); box-shadow:0 5px 15px #0066ff12; }
 }
-@keyframes rh-city-reveal { from { opacity:.8; transform:translate3d(6px,0,0); } to { opacity:1; transform:translate3d(0,0,0); } }
-@keyframes rh-heading-sunrise { 0%,100% { transform:translateY(2px) rotate(-12deg); } 50% { transform:translateY(-4px) rotate(12deg); } }
-@keyframes rh-heading-cloud-drift { 0%,100% { transform:translateX(-2px); } 50% { transform:translateX(6px); } }
-@keyframes rh-heading-route-travel { to { stroke-dashoffset:-20; } }
+/* The strip owns horizontal movement. Keep new photos fixed to the finger. */
+@keyframes rh-city-reveal { from { opacity:.76; } to { opacity:1; } }
+@keyframes rh-heading-sunrise { 50% { transform:translateY(-4px) rotate(12deg); } }
+@keyframes rh-heading-cloud-drift { 50% { transform:translateX(6px); } }
+@keyframes rh-heading-route-travel { from { transform:translateX(-6px); } to { transform:translateX(0); } }
 @keyframes rh-heading-compass-find { 0%,100% { transform:rotate(28deg); } 25% { transform:rotate(-35deg); } 60% { transform:rotate(48deg); } 82% { transform:rotate(18deg); } }
 @media (prefers-reduced-motion:reduce) { .reference-home *, .editorial-app .screen.reference-home { animation:none; transition:none; scroll-behavior:auto; } }

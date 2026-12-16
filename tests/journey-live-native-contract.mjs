@@ -2,6 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 const read=path=>readFileSync(path,'utf8');
+test('Flight activity startup serializes duplicate observers, buffer updates and Capacitor listener delivery', () => {
+  const observer = read('ios/App/App/LiveActivityTokenObserver.swift');
+  const plugin = read('ios/App/App/FlightLiveActivityPlugin.swift').split('@objc(JourneyLiveActivityPlugin)')[0];
+  assert.match(observer, /stateQueue = DispatchQueue\(label: "[^"]+"\)/);
+  assert.match(observer, /stateQueue\.sync \{ observedActivityIds\.insert\(id\)\.inserted \}\s*guard isNew else \{ return \}\s*Task/);
+  const delivery = observer.slice(observer.indexOf('static func buffer('), observer.indexOf('static func bufferedEntries('));
+  assert.match(delivery.replace(/\/\/[^\n]*/g, ''), /stateQueue\.sync \{\s*var list = bufferedEntries\(\)[\s\S]*list\.count > 40[\s\S]*set\(list, forKey: bufferKey\)\s*\}\s*\}\s*NotificationCenter\.default\.post/);
+  assert.match(observer, /static func acknowledge[^{]+\{\s*stateQueue\.sync \{\s*let list = bufferedEntries\(\)\.filter[^\n]*\s*UserDefaults\.standard\.set\(list, forKey: bufferKey\)/);
+  assert.equal(plugin.match(/enqueueToken\(entry\)/g)?.length, 2, 'Buffered and live tokens use the same delivery path');
+  assert.equal(plugin.match(/notifyListeners\("liveActivityToken"/g)?.length, 1);
+  assert.match(plugin, /bridge\.dispatchQueue\.async \{ \[weak self\] in\s*self\?\.notifyListeners\("liveActivityToken", data: entry, retainUntilConsumed: true\)/);
+});
 test('Journey ActivityKit has distinct compiled attributes, plugin and widget without changing the flight activity lifecycle',()=>{
   const attributes=read('ios/App/FlightActivityWidget/FlightActivityAttributes.swift'),bridge=read('ios/App/App/FlightLiveActivityPlugin.swift'),controller=read('ios/App/App/MainViewController.swift'),widget=read('ios/App/FlightActivityWidget/FlightActivityWidget.swift'),project=read('ios/App/App.xcodeproj/project.pbxproj');
   assert.match(attributes,/struct FlightActivityAttributes: ActivityAttributes/);assert.match(attributes,/struct JourneyActivityAttributes: ActivityAttributes/);

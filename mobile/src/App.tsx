@@ -60,7 +60,7 @@ import { tripInviteFromUrl, pendingTripInvite, rememberTripInvite } from "./lib/
 import { initFlightReminderTapListener } from "./lib/liveActivity";
 import { initEventReminderTapListener, startEventReminderMaintenance } from "./lib/eventReminders";
 import { useI18n } from "./lib/i18n";
-import { useTheme } from "./lib/useTheme";
+import { getThemeSnapshot, subscribeTheme, THEME_COLORS, type ResolvedTheme } from "./lib/theme";
 import { initLiveActivityRetry, initLiveActivityTokenSync, syncTokensAfterLogin } from "./lib/liveActivityPush";
 import {
   hasPendingPushDetach,
@@ -186,7 +186,6 @@ function navigationTabFor(view: ViewId, from: TabId): TabId {
 
 export default function App() {
   const { locale, copy } = useI18n();
-  const { resolved: resolvedTheme } = useTheme();
   const [launching, setLaunching] = useState(() => isNativePlatform());
   const [openTransfer, setOpenTransfer] = useState(false);
   const [exploreCode, setExploreCode] = useState("");
@@ -984,36 +983,54 @@ export default function App() {
     if (!isNativePlatform()) return;
     const statusBar = plugin("StatusBar");
     void statusBar?.setOverlaysWebView?.({ overlay: true }).catch(() => undefined);
-  }, []);
-
-  useEffect(() => {
-    if (!isNativePlatform()) return;
-    const statusBar = plugin("StatusBar");
-    // Both header palettes need white status icons; only their background changes.
+    // The bar always uses white icons. Follow the palette directly so a theme
+    // change doesn't rebuild every screen and its event handlers.
     void statusBar?.setStyle?.({ style: "DARK" }).catch(() => undefined);
-    void statusBar?.setBackgroundColor?.({ color: resolvedTheme === "dark" ? "#101b2d" : "#0877b8" }).catch(() => undefined);
-  }, [resolvedTheme]);
+    let applied: ResolvedTheme | undefined;
+    const updateColor = () => {
+      const { resolved } = getThemeSnapshot();
+      if (resolved === applied) return;
+      applied = resolved;
+      void statusBar?.setBackgroundColor?.({ color: THEME_COLORS[resolved] }).catch(() => undefined);
+    };
+    updateColor();
+    return subscribeTheme(updateColor);
+  }, []);
 
   useEffect(() => {
     let active = true;
     let listener: { remove: () => Promise<void> } | null = null;
+    let receivedChange = false;
+    const onChange = (connected: boolean) => {
+      if (!active) return;
+      receivedChange = true;
+      setOnline(connected);
+    };
     const network = plugin("Network");
     if (network?.getStatus) {
       void network.getStatus().then((value) => {
-        const connected = value && typeof value === "object" && "connected" in value ? Boolean((value as { connected?: boolean }).connected) : navigator.onLine;
-        if (active) setOnline(connected);
+        if (active && !receivedChange && value && typeof value === "object" && "connected" in value && typeof value.connected === "boolean") {
+          setOnline(value.connected);
+        }
+      }, () => {
+        // Keep navigator.onLine and subsequent events if the initial native read fails.
       });
-      void addPluginListener("Network", "networkStatusChange", (value) => setOnline(Boolean(value.connected))).then((handle) => { listener = handle; });
+      void addPluginListener("Network", "networkStatusChange", (value) => {
+        if (typeof value.connected === "boolean") onChange(value.connected);
+      }).then((handle) => {
+        if (active) listener = handle;
+        else void handle?.remove().catch(() => undefined);
+      });
     }
-    const onOnline = () => setOnline(true);
-    const onOffline = () => setOnline(false);
+    const onOnline = () => onChange(true);
+    const onOffline = () => onChange(false);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     return () => {
       active = false;
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
-      void listener?.remove();
+      void listener?.remove().catch(() => undefined);
     };
   }, []);
 
@@ -1071,6 +1088,7 @@ export default function App() {
   useEffect(() => {
     if (!isNativePlatform()) return;
     let active = true;
+    let handledOpen = false;
     let backListener: { remove: () => Promise<void> } | null = null;
     let urlListener: { remove: () => Promise<void> } | null = null;
 
@@ -1098,16 +1116,22 @@ export default function App() {
     });
 
     void addPluginListener("App", "appUrlOpen", (event) => {
+      if (!active) return;
       const url = typeof event.url === "string" ? event.url : "";
       if (/\/auth\/callback|auth\/callback/i.test(url)) return;
       if(isJourneyGuideUrl(url)){
         const intent=journeyGuideIntentFromUrl(url);
-        if(intent)setPendingJourneyGuideLink({intent,requestId:++journeyGuideLinkCounter.current,replace:false});
+        if (intent) {
+          handledOpen = true;
+          setPendingJourneyGuideLink({intent,requestId:++journeyGuideLinkCounter.current,replace:false});
+        }
         return;
       }
       const target = url ? viewFromUrl(url) : null;
       const tripId = url ? tripIdFromUrl(url) : null;
       const inviteCode = url ? tripInviteFromUrl(url) : "";
+      if (!target && !tripId && !inviteCode) return;
+      handledOpen = true;
       if (tripId) setCockpitFocusTripId(tripId);
       if (inviteCode) setCockpitInviteCode(rememberTripInvite(inviteCode));
       if (inviteCode) navigate("trips");
@@ -1122,7 +1146,7 @@ export default function App() {
     const app = plugin("App");
     if (app?.getLaunchUrl) {
       void app.getLaunchUrl().then((value) => {
-        if (!active) return;
+        if (!active || handledOpen) return;
         const url = value && typeof value === "object" && "url" in value ? String((value as { url?: string }).url || "") : "";
         if (url && !/\/auth\/callback|auth\/callback/i.test(url)) {
           if(isJourneyGuideUrl(url)){
@@ -1139,6 +1163,8 @@ export default function App() {
           else if (target) navigate(target, { replace: true, ...(target === "city" ? { cityCode: cityCodeFromUrl(url) || undefined } : {}), ...(target === "cities" ? { cityCountryCode: cityCountryFromUrl(url) } : {}) });
           else if (tripId || inviteCode) navigate("cockpit", { replace: true });
         }
+      }, () => {
+        // A launch URL is optional. Keep appUrlOpen active for later links.
       });
     }
 
@@ -1560,6 +1586,6 @@ export default function App() {
       openNavigationView(destination);
     }} />
     {routeExampleOpen && <LazyOverlay title={copy("Örnekle öğren", "Learn with an example", "Mëso me një shembull")} loadingMessage={copy("Örnek hazırlanıyor…", "Preparing the example…", "Po përgatitet shembulli…")} onClose={() => {setRouteExampleOpen(false); stopGuide();}}><RouteExampleLesson open ownerId={ownerId} key={authUiKey} onClose={() => {setRouteExampleOpen(false); stopGuide();}} onPlanOwn={() => {setRouteExampleOpen(false); stopGuide(); openNavigationView('route');}} onOpenSaved={id => {setRouteExampleOpen(false); stopGuide(); setSavedRouteId(id); openSavedRoutes();}} /></LazyOverlay>}
-    <AppGuide view={activeView} task={guideTask} intent={readWelcomePreferences().intent || 'explore'} active={guideActive} revision={guideRevision} paused={interactionBlocked || routeExampleOpen || guideMenuOpen || accountOpen || releaseOpen || notificationsOpen || searchOpen || guestImportOpen} keyboardOpen={keyboardOpen} onStop={stopGuide} onComplete={() => setGuideActive(false)} onOpenExample={() => { startGuide('routeExample'); setRouteExampleOpen(true); }} />
+    {guideActive && <AppGuide view={activeView} task={guideTask} intent={readWelcomePreferences().intent || 'explore'} active={guideActive} revision={guideRevision} paused={interactionBlocked || routeExampleOpen || guideMenuOpen || accountOpen || releaseOpen || notificationsOpen || searchOpen || guestImportOpen} keyboardOpen={keyboardOpen} onStop={stopGuide} onComplete={() => setGuideActive(false)} onOpenExample={() => { startGuide('routeExample'); setRouteExampleOpen(true); }} />}
   </div>;
 }

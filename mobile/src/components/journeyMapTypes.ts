@@ -48,6 +48,8 @@ export interface JourneyMapTour {
   approaching?: boolean;
   conserve?: boolean;
   progress: number;
+  /** Read-only preview samples, local to the mounted journey. Never serialized. */
+  clock?: { read: () => number; subscribe: (listener: () => void) => () => void };
   completedIds: string[];
   nextId?: string;
   location?: { latitude: number; longitude: number };
@@ -60,6 +62,8 @@ export interface JourneyMapTour {
 
 export interface JourneyMapProps {
   tour?: JourneyMapTour;
+  /** A replacement renderer must load its own tiles before preview resumes. */
+  onMapLoading?: () => void;
   onMapReady?: (ready: boolean) => void;
   ownerId?: string | null;
   onSearchArea?: () => void;

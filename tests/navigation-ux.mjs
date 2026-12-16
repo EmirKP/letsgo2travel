@@ -83,7 +83,8 @@ function appHarness({ releaseSeen = true, releasePersistence, initialView = 'rou
   };
   const auth = { user: null, accessToken: '', updateProfile: async (name, username) => { calls.metadata.push({name, username}); } };
   const identityApi = { completeUserProfile: async (owner, username, token) => { calls.identity.push({owner, username, token}); }, getSupabaseDataErrorMessage: (failure, fallback) => failure?.message || fallback };
-  const theme = { resolved: 'light', preference: 'system' };
+  const themeListeners = new Set();
+  const theme = { resolved: 'light', preference: 'system', notify: () => themeListeners.forEach(update => update()) };
   const savedByOwner = new Map();
   const storage = {
     getMobilePreferences: () => ({ inAppNotifications }), getGuestDataSummary: () => ({ total: 0 }), hasCompletedOnboarding: () => onboardingDone, completeOnboarding: () => { onboardingDone = true; }, hasSeenRelease: () => releaseSeen,
@@ -129,7 +130,11 @@ function appHarness({ releaseSeen = true, releasePersistence, initialView = 'rou
     // The authenticated budget lifecycle has its own hook/component tests.
     './hooks/useBudgetSignInResume': { useBudgetSignInResume: options => { calls.budgetResume = options; } },
     './lib/budgetSignInResume': { clearBudgetSignInResume: () => {}, hasBudgetSignInResume: () => false, prepareBudgetSignInResume: () => true },
-    './lib/useTheme': { useTheme: () => theme },
+    './lib/theme': {
+      getThemeSnapshot: () => theme,
+      subscribeTheme: update => { themeListeners.add(update); return () => themeListeners.delete(update); },
+      THEME_COLORS: { dark: '#101b2d', light: '#0877b8' },
+    },
     './lib/i18n': { useI18n: () => ({ locale, copy: (tr, en) => locale === 'tr' ? tr : en, setLocale: () => {} }) },
     './lib/native': { impact: async () => {} },
     './lib/capacitor': {
@@ -384,13 +389,15 @@ test('Native status-bar text and blue background remain stable across navigation
 
 test('Native status-bar follows resolved appearance with white icons and no repeated overlay setup', () => {
   const { render, calls, theme } = appHarness({ initialView: 'home', nativeStatus: true });
-  render();theme.resolved = 'dark';render();
+  render();theme.resolved = 'dark';theme.notify();
   assert.equal(calls.statusBackground.at(-1).color, '#101b2d');
   assert.equal(calls.statusStyle.at(-1).style, 'DARK');
-  theme.preference = 'dark';render();
+  theme.preference = 'dark';theme.notify();
   assert.equal(calls.statusBackground.length, 2, 'Changing preference without changing appearance does not repeat bridge calls');
-  theme.resolved = 'light';render();
+  theme.resolved = 'light';theme.notify();
   assert.equal(calls.statusBackground.at(-1).color, '#0877b8');
+  assert.equal(calls.statusBackground.length, 3, 'All appearance changes reach native without an app render');
+  assert.equal(calls.statusStyle.length, 1, 'The icon contrast stays constant across both palettes');
   assert.equal(calls.statusStyle.at(-1).style, 'DARK');
   assert.equal(calls.statusOverlay.length, 1, 'A theme change must not disturb safe-area layout');
 });
@@ -570,6 +577,9 @@ test('Lazy overlay failure and loading offer the same close action without expos
   const loading = boundary.render().props.fallback;
   assert.equal(loading.type, 'Sheet');
   assert.equal(loading.props.open, true);
+  assert.equal(loading.props.className, 'sheet-pending');
+  assert.equal(loading.props.title, 'Hesap');
+  assert.equal(nodes(loading).some(node => node.props?.role === 'status'), true);
   loading.props.onClose();
   // React calls this transition for either a rejected lazy import or a child render error.
   boundary.state = wrapper.type.getDerivedStateFromError(new Error('private failure detail'));

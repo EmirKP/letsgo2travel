@@ -44,12 +44,31 @@ function useMapPower(visible:boolean) {
   return conserve;
 }
 
+// Only the map and the small progress bar need every sample. Keep pause,
+// visibility and start/end transitions in React, outside the frame loop.
+function createPreviewClock() {
+  let progress=0;
+  const listeners=new Set<()=>void>();
+  return {
+    read:()=>progress,
+    subscribe(listener:()=>void){
+      listeners.add(listener);
+      return ()=>{listeners.delete(listener);};
+    },
+    set(value:number){
+      if(value===progress)return;
+      progress=value;
+      listeners.forEach(listener=>listener());
+    },
+  };
+}
+
 export function useTourPlayback(autoPlay:boolean, hasPath:boolean, suspended:boolean, disabled:boolean) {
   const [reduced,setReduced]=useState(reduceMotion);
   const [mapReady,setMapReady]=useState<boolean>();
   const [playing,setPlaying]=useState(()=>autoPlay && !reduced && isNativePlatform());
   const [paused,setPaused]=useState(false);
-  const [progress,setProgress]=useState(0);
+  const [clock]=useState(createPreviewClock);
   const elapsed=useRef(0);
   const [visible,setVisible]=useState(()=>document.visibilityState!=='hidden');
   const conserve=useMapPower(visible&&!suspended);
@@ -79,17 +98,17 @@ export function useTourPlayback(autoPlay:boolean, hasPath:boolean, suspended:boo
       // geometry stays in the native layer throughout playback.
       if(now-last>=32){
         elapsed.current+=Math.min(150,now-last);last=now;
-        setProgress(Math.min(1,elapsed.current/10000));
+        clock.set(Math.min(1,elapsed.current/10000));
         if(elapsed.current>=10400){setPlaying(false);return;}
       }
       raf=requestAnimationFrame(tick);
     };
     raf=requestAnimationFrame(tick);
     return ()=>cancelAnimationFrame(raf);
-  },[running,paused,suspended,visible,waiting]);
-  return {running,paused,progress,reduced:reduced||conserve,conserve,visible,waiting,mapReady,setMapReady,
+  },[running,paused,suspended,visible,waiting,clock]);
+  return {running,paused,clock,progress:clock.read(),reduced:reduced||conserve,conserve,visible,waiting,mapReady,setMapReady,
     pause:()=>setPaused(v=>!v), skip:()=>setPlaying(false),
-    replay:()=>{elapsed.current=0;setProgress(0);setPaused(false);setPlaying(true);}};
+    replay:()=>{elapsed.current=0;clock.set(0);setPaused(false);setPlaying(true);}};
 }
 
 // Only the foreground guide watches position, after a deliberate tap. Never write

@@ -111,6 +111,12 @@ workflows:
         script: |
           npm run mobile:prepare:ios
 
+      - name: Check iOS scene on first launch and relaunch
+        script: |
+          if [ "${L2T_IOS_SCENE_SMOKE:-0}" = "1" ]; then
+            python3 scripts/ios-scene-smoke.py
+          fi
+
       - name: Apply App Store signing
         script: |
           xcode-project use-profiles --project "$XCODE_PROJECT"
@@ -124,6 +130,7 @@ workflows:
 
     artifacts:
       - ios/App/build/ios/ipa/*.ipa
+      - ios-scene-*.png
       - /tmp/xcodebuild_logs/*.log
       - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
 
@@ -151,6 +158,7 @@ workflows:
         # Existing API, Supabase and login settings still come from the group.
         VITE_TRAVEL_ASSISTANT_API_BASE_URL: https://testflight.letsgo2travel.com.tr
         L2T_TRIP_REHEARSAL: "testflight"
+        L2T_IOS_SCENE_SMOKE: "1"
     publishing:
       app_store_connect:
         auth: integration

@@ -25,24 +25,42 @@ export function appCurrencyName(code: string, locale: AppLocale): string {
   try { return new Intl.DisplayNames(locale, { type: 'currency' }).of(code) || code; } catch { return code; }
 }
 
+// A formatter contains no user data and works for every region in this language.
+const regionFormatters = new Map<AppLocale, Intl.DisplayNames>();
 export function appRegionName(code: string, locale: AppLocale, fallback = code): string {
   if (locale === 'sq') return SQ_REGIONS[code.toUpperCase()] || fallback;
   if (code.toUpperCase() === 'XK') return locale === 'tr' ? 'Kosova' : 'Kosovo';
-  try { return new Intl.DisplayNames(locale, { type: 'region' }).of(code) || fallback; } catch { return fallback; }
+  try {
+    let names = regionFormatters.get(locale);
+    if (!names) {
+      names = new Intl.DisplayNames(locale, { type: 'region' });
+      if (locale === 'en' || locale === 'ro' || locale === 'tr') regionFormatters.set(locale, names);
+    }
+    return names.of(code) || fallback;
+  } catch { return fallback; }
 }
 
 export function formatAppDate(date: Date, locale = 'tr-TR', options: Intl.DateTimeFormatOptions = {}): string {
+  return createAppDateFormatter(locale, options)(date);
+}
+
+// Reuse the formatter within a single list, never across time zone changes.
+export function createAppDateFormatter(locale: string, options: Intl.DateTimeFormatOptions): (date: Date) => string {
   const identifier = locale === 'sq' ? 'sq-AL' : locale;
-  if (!/^sq(?:-|$)/i.test(identifier)) return new Intl.DateTimeFormat(identifier, options).format(date);
+  if (!/^sq(?:-|$)/i.test(identifier)) {
+    const formatter = new Intl.DateTimeFormat(identifier, options);
+    return date => formatter.format(date);
+  }
   try {
     const formatter = new Intl.DateTimeFormat(identifier, options);
     if (Intl.DateTimeFormat.supportedLocalesOf(['sq-AL']).length && formatter.resolvedOptions().locale.toLowerCase().startsWith('sq')) {
-      return formatter.format(date);
+      return date => formatter.format(date);
     }
   } catch { /* Use bundled labels on older or reduced-locale WebViews. */ }
   // en-GB preserves day/month/year order and the caller's timezone and clock
   // options. Replace only textual date parts; never shift the actual instant.
-  return new Intl.DateTimeFormat('en-GB', options).formatToParts(date).map(part => {
+  const formatter = new Intl.DateTimeFormat('en-GB', options);
+  return date => formatter.formatToParts(date).map(part => {
     if (part.type === 'month') {
       const index = EN_MONTHS.indexOf(part.value.slice(0, 3).toLowerCase());
       if (index >= 0) return options.month === 'long' || options.dateStyle === 'full' || options.dateStyle === 'long' ? MONTHS[index] : SHORT_MONTHS[index];

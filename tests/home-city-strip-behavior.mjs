@@ -86,6 +86,31 @@ test('Account and language positions stay separate, and a hidden zero-width node
   assert.equal(f.storageWrites.length, 0);
 });
 
+test('Scrolling through all 50 cards reuses one measurement per width and restores the resized anchor', () => {
+  const f = homeFixture(), row = f.mount('scroll-owner', 'en', 80);
+  let scans = 0, measures = 0, width = 80;
+  row.element.querySelectorAll = () => { scans++; return row.cards; };
+  row.cards.forEach((card, index) => {
+    Object.defineProperties(card, {
+      offsetLeft: { get() { measures++; return 6 + index * (width + 7); } },
+      offsetWidth: { get() { measures++; return width; } },
+    });
+  });
+  for (let step = 0; step <= 80; step++) f.scroll(50 * step);
+  assert.equal(scans, 1);
+  assert.equal(measures, 100);
+  width = 100;
+  row.element.clientWidth = 364;
+  f.scroll(6 + 20 * 107 + 5);
+  f.scroll(6 + 20 * 107 + 14);
+  assert.equal(scans, 2);
+  assert.equal(measures, 200);
+  f.unmount();
+  const restored = f.mount('scroll-owner', 'en', 90);
+  assert.equal(restored.element.scrollLeft, 6 + 20 * 97 + 14);
+  f.unmount();
+});
+
 test('Visible cards get one reveal only; offscreen or disconnected callbacks do not animate them', () => {
   const f = homeFixture(), row = f.mount();
   const observer = f.observers[0];

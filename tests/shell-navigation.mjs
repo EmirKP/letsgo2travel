@@ -27,7 +27,7 @@ function harness({ reduced = false, protectedView = false, control = false, scro
   const style = () => ({ removeProperty(key) { delete this[key]; } });
   const rail = { style: style() };
   const shell = { dataset: {}, querySelector: () => rail };
-  const pane = { style: style(), closest: () => shell, querySelector: selector => protectedView || (editor && selector.split(',').includes(editor)) ? {} : null };
+  const pane = { dataset: {}, style: style(), closest: () => shell, querySelector: selector => protectedView || (editor && selector.split(',').includes(editor)) ? {} : null };
   const target = {
     closest: selector => selector === '.navigation-pane' ? pane : control || (form && selector.includes('form:not([role=search])')) ? {} : null,
     parentElement: pane, clientWidth: 390, scrollWidth: scroller ? 500 : 390,
@@ -65,6 +65,22 @@ test('Edge back coalesces touch samples into one transform and waits for history
   assert.equal(h.rail.style.transform, undefined);
   assert.equal(h.shell.dataset.edgeDrag, undefined);
   assert.equal(h.queue.size, 0);
+});
+
+test('A fast return interrupts entry only when the horizontal gesture has been claimed', () => {
+  const h = harness();
+  h.pane.dataset.sliding = '';
+  assert.equal(h.move(12,252,12),false);
+  assert.equal(h.pane.dataset.sliding,'');
+  assert.equal(h.move(62,251,30),true);
+  assert.equal(h.pane.dataset.sliding,undefined);
+  h.runFrame();
+  assert.equal(h.pane.style.transform,'translate3d(52px,0,0)');
+  h.drag.dispose();
+  const vertical = harness();
+  vertical.pane.dataset.sliding = '';
+  assert.equal(vertical.move(13,263,22),false);
+  assert.equal(vertical.pane.dataset.sliding,'');
 });
 
 test('Unanswered history changes time out without leaving the page displaced', () => {

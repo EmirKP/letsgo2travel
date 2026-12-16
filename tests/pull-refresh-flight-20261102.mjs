@@ -72,3 +72,24 @@ test('Airplane is decorative, reflects only busy/drag state and reduced motion r
  assert.match(css,/color:var\(--theme-ink,#17304d\)/,'Label uses the actual light/dark text token');
  assert.doesNotMatch(appSource,/showNotice\(online \? copy\("Yenileme istendi/,'Request acknowledgement no longer creates a duplicate toast');
 });
+
+test('The indicator tracks the finger without restarting a transform transition or queuing the same phase',()=>{
+ const output=ts.transpileModule(readFileSync('mobile/src/components/PullRefreshIndicator.tsx','utf8'),{
+   fileName:'PullRefreshIndicator.tsx',compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},
+ }).outputText;
+ const phases=[],writes=[],ref={},exports={};
+ const jsx=(type,props)=>({type,props});
+ const imports={
+   react:{useRef:current=>({current}),useState:init=>[init(),v=>phases.push(v)],useImperativeHandle:(ref,get)=>{ref.current=get();}},
+   'react/jsx-runtime':{jsx,jsxs:jsx},'../lib/i18n':{useI18n:()=>({copy:(_,en)=>en})},'../lib/pullRefresh':helpers,'./pull-refresh.css':{},
+ };
+ vm.runInNewContext(output,{exports,require:name=>imports[name]});
+ const tree=exports.PullRefreshIndicator({ref,refreshing:false});
+ tree.props.ref.current={style:{setProperty:(name,value)=>{assert.equal(name,'--pull-progress');writes.push(Number(value));}}};
+ for(const value of [0,12,21,21,32,62,75,96,96,19,0])ref.current.update(value);
+ assert.deepEqual(writes,[12/62,21/62,32/62,1,19/62,0]);
+ assert.deepEqual(phases,['pulling','ready','pulling','idle']);
+ const css=readFileSync('mobile/src/components/pull-refresh.css','utf8');
+ assert.match(css,/\.pull-flight\[data-visible\]\{[^}]*transition:opacity [^,}]+\}/);
+ assert.doesNotMatch(css,/\.pull-flight-plane\{[^}]*transition:transform/);
+});

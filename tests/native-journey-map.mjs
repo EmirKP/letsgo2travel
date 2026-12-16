@@ -216,6 +216,29 @@ test('A translating mobile editor sends the edge in the same frame, remeasuring 
   app.unmount();await h.flush();
 });
 
+test('A slow bridge coalesces drag samples without remeasuring until an actual layout change', async () => {
+  const gate=deferred(), h=fixture({editorLayout:true,layout:()=>gate.promise});
+  const app=h.mount();await h.flush();
+  let offset=180, reads=0;
+  h.panel.style={getPropertyValue:name=>name==='--mj-drag-y'?offset+'px':''};
+  h.panel.getBoundingClientRect=()=>{reads++;return {...h.panel.box,top:200+offset,height:600};};
+  h.panel.classes.add('is-dragging');
+  h.mutations[0].callback();await h.flush();
+  const initialReads=reads;
+  for (offset of [160,134,100,82]){
+    h.mutations[0].callback([{target:h.panel,attributeName:'style'}]);
+    await tick();
+  }
+  assert.equal(h.calls.length,2);
+  gate.resolve();await h.flush();
+  assert.equal(reads,initialReads);
+  assert.equal(h.state.frame.height,282);
+  assert.equal(h.calls.length,3);
+  h.observers[0].callback();await h.flush();
+  assert.ok(reads>initialReads);
+  app.unmount();await h.flush();
+});
+
 test('A delayed layout packet coalesces to the latest geometry and never loses React changes', async () => {
   const gate=deferred(), h=fixture({editorLayout:true,layout:()=>gate.promise});
   const app=h.mount();await h.flush();
@@ -381,6 +404,36 @@ test('Preview ticks do not force synchronous toolbar measurement, but layout eve
   h.window.emit('resize',{});await h.flush();
   assert.ok(layouts>0);
   app.unmount();await h.flush();
+});
+
+test('Clock-only updates reuse the active native scene, coalesce backpressure and invalidate on resize',async()=>{
+  const gate=deferred(),listeners=new Set();
+  let progress=0,labelsBuilt=0;
+  const clock={read:()=>progress,subscribe:fn=>{listeners.add(fn);return ()=>listeners.delete(fn);}};
+  const send=fraction=>{progress=fraction;listeners.forEach(fn=>fn());};
+  const h=fixture({preview:()=>gate.promise});
+  const tour={mode:'preview',tilt:true,focusKey:0,progress:0,completedIds:[],clock};
+  const app=h.mount({tour,labels:{...labels,stop:(...args)=>{labelsBuilt++;return labels.stop(...args);}}});
+  await h.flush();
+  assert.equal(listeners.size,1);
+  assert.equal('clock' in h.state.tour,false);
+  labelsBuilt=0;
+  send(.1);await h.flush();send(.2);send(.3);
+  assert.deepEqual(h.calls.map(c=>c.method),['show','preview']);
+  gate.resolve();await h.flush();
+  assert.equal(h.state.progress,.3);
+  assert.equal(labelsBuilt,0,'no stop array or localised labels are rebuilt for an animation sample');
+  h.window.emit('resize',{});send(.4);await h.flush();
+  assert.ok(labelsBuilt>0);
+  assert.equal(h.state.progress,.4);
+  app.render({tour:{...tour,mode:'ready'}});await h.flush();
+  assert.equal(listeners.size,0);
+  const count=h.calls.length;
+  send(.7);await h.flush();
+  assert.equal(h.calls.length,count);
+  assert.equal(h.state.progress,1);
+  app.render({tour});await h.flush();assert.equal(h.state.progress,.7);
+  app.unmount();await h.flush();assert.equal(listeners.size,0);
 });
 
 test('Tour sends nearby scenery once per area and locale without promoting landmarks to stops', async () => {
@@ -588,6 +641,30 @@ test('In-flight updates coalesce to the latest props and theme without duplicate
   assert.equal(h.calls.filter(call => call.method === 'update').length, 2);
   assert.equal(h.state.activeDay, null); assert.equal(h.state.selectedPlaceId, 'node/2'); assert.equal(h.state.theme, 'dark');
   assert.equal(h.calls.filter(call => call.method === 'show').length, 1);
+});
+
+test('Resuming a preview waits for tiles from its new session and ignores a retired ready event', async () => {
+  const h = fixture({ waitForTiles: true }), events = [];
+  const tour = { mode:'preview', tilt:true, progress:.25, completedIds:[], focusKey:0 };
+  const app = h.mount({ tour, onMapLoading: () => events.push('waiting'), onMapReady: ready => events.push(ready) });
+  await h.flush();
+  const first = h.state.sessionId;
+  h.emit('mapReady', { sessionId:first });
+  app.render({ tour:{...tour,progress:.3} });
+  await h.flush();
+  assert.deepEqual(events, ['waiting', true], 'ordinary progress does not reset readiness');
+  h.document.visibilityState = 'hidden'; h.document.emit('visibilitychange'); await h.flush();
+  h.document.visibilityState = 'visible'; h.document.emit('visibilitychange'); await h.flush();
+  const second = h.state.sessionId;
+  assert.notEqual(second, first);
+  assert.equal(h.state.progress, .3);
+  h.emit('mapReady', { sessionId:first }, true);
+  assert.deepEqual(events, ['waiting', true, 'waiting']);
+  h.emit('mapReady', { sessionId:second });
+  assert.deepEqual(events, ['waiting', true, 'waiting', true]);
+  app.unmount(); await h.flush();
+  h.emit('mapReady', { sessionId:second }, true);
+  assert.equal(events.length, 4);
 });
 
 test('Deferred first-tile failure restores the completed tour once with its exact day and geometry', async () => {

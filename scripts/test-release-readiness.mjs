@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 const checks = [
   ["--test", "tests/pull-refresh-flight-20261102.mjs", "tests/interaction-motion-20261102.mjs", "tests/forum-metadata-polish.mjs"],
   ["--test", "tests/route-feedback-20261102.mjs", "tests/event-chat-inbox.mjs"],
-  ["--test", "tests/short-trip-invites-20261101.mjs", "tests/shared-trip-phone-20261101.mjs", "tests/phone-flight-dates-20261101.mjs", "tests/global-search-first-use-20261101.mjs"],
+  ["--test", "tests/short-trip-invites-20261101.mjs", "tests/shared-trip-phone-20261101.mjs", "tests/phone-flight-dates-20261101.mjs", "tests/global-search-first-use-20261101.mjs", "tests/search-performance.mjs"],
   ["--test", "tests/airport-search-recovery-20261101.mjs", "tests/airport-lifecycle-20261101.mjs", "tests/airport-lifecycle-web-ui-20261102.mjs"],
   ["--test", "tests/home-city-strip-behavior.mjs", "tests/city-discovery-20261031.mjs", "tests/city-essentials-20261031.mjs", "tests/city-route-intent-20261101.mjs", "tests/city-map-recovery-intent-20261101.mjs", "tests/city-events-intent-20261101.mjs", "tests/city-map-entry-20261101.mjs", "tests/event-midnight-actions-20261101.mjs"],
   ["--test", "tests/saved-city-entry-copy-20261101.mjs"],
@@ -89,7 +89,7 @@ const checks = [
   ["--test", "tests/journey-guide-deeplink.mjs"],
   ["--test", "tests/17-visa-money-profile.mjs"],
   ["--test", "tests/albanian-locale.mjs"],
-  ["--test", "tests/mobile-startup.mjs"],
+  ["--test", "tests/mobile-startup.mjs", "tests/ios-scene-startup.mjs"],
   ["--test", "tests/events-featured.mjs"],
   ["--test", "tests/event-community-api.mjs"],
   ["--test", "tests/event-preview-relay.mjs"],

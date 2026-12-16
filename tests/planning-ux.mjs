@@ -106,6 +106,39 @@ const homeAssets = Object.fromEntries([
   '../assets/home-reference/santorini-daylight-v3.webp', '../assets/home-reference/event-festival-v3.webp',
   '../assets/home-reference/paris-eiffel-v3.webp', '../assets/home-reference/tokyo-temple-v5.webp',
 ].map(path => [path, { default: path }]));
+test('City photo attribution mounts on demand and keeps each original source and licence after reopening', () => {
+  const host = hooks(), opened = [];
+  const { CityPhotoCredits } = load('mobile/src/components/CityPhotoCredits.tsx', {
+    ...common(host), './Icon': { Icon: 'Icon' }, '../lib/native': { openExternal: url => opened.push(url) },
+  });
+  const destinations = cityData.cityDestinations('en');
+  const credits = destinations.filter(city => city.photoCredit);
+  assert.ok(credits.length > 0);
+  let view = host.start(CityPhotoCredits, { destinations, compact: true });
+  assert.ok(find(view, 'summary'));
+  assert.equal(find(view, 'ul'), undefined);
+  for (let pass = 0; pass < 2; pass++) {
+    view.props.onToggle({ currentTarget: { open: true } });
+    view = host.render();
+    const rows = nodes(view).filter(node => node.type === 'li');
+    assert.equal(rows.length, credits.length);
+    rows.forEach((row, i) => {
+      const { name, photoCredit } = credits[i];
+      assert.equal(text(find(row, 'strong')), name);
+      assert.ok(text(row).includes(photoCredit.author));
+      const buttons = nodes(row).filter(node => node.type === 'button');
+      assert.deepEqual(buttons.map(node => node.props['aria-label']), [name + ': ' + photoCredit.title, name + ': ' + photoCredit.license]);
+      buttons.forEach(node => node.props.onClick());
+      assert.deepEqual(opened.splice(0), [photoCredit.source, photoCredit.licenseUrl]);
+    });
+    view.props.onToggle({ currentTarget: { open: false } });
+    view = host.render();
+    assert.equal(find(view, 'ul'), undefined);
+  }
+  assert.equal(host.render({ destinations: [] }), null);
+  host.dispose();
+});
+
 function loadCityHeart(host, environment = {}) {
   return load('mobile/src/components/CityHeartButton.tsx', {
     ...common(host), './Icon': { Icon: 'Icon' },

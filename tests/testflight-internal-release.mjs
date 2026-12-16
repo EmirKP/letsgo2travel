@@ -24,6 +24,11 @@ test('the tag build retains the full release gate before Apple numbering, iOS pa
  const numbering=scripts.findIndex(script=>script.includes('get-latest-testflight-build-number'));
  const packaging=scripts.findIndex(script=>script.includes('npm run mobile:prepare:ios'));
  assert.ok(gate>=0&&numbering>gate&&packaging>numbering);
+ const launch=scripts.findIndex(script=>script.includes('python3 scripts/ios-scene-smoke.py'));
+ const archive=scripts.findIndex(script=>script.includes('xcode-project build-ipa'));
+ assert.ok(launch>packaging&&archive>launch);
+ assert.equal(target.environment.vars.L2T_IOS_SCENE_SMOKE,'1');
+ assert.equal(workflows['letsgo2travel-ios'].environment.vars.L2T_IOS_SCENE_SMOKE,undefined);
  assert.equal(target.environment.vars.VITE_TRAVEL_ASSISTANT_API_BASE_URL,'https://testflight.letsgo2travel.com.tr');
  assert.equal(target.environment.vars.VITE_API_BASE_URL,undefined);
 });

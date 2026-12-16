@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Icon } from "./Icon";
 import { Sheet } from "./Sheet";
 import { CountryFlag } from "./CountryFlag";
@@ -28,16 +28,23 @@ export function CountryPicker({ value, options, onChange, label, placeholder, se
   const [query, setQuery] = useState("");
   const selected = options.find((option) => option.code === value);
   const normalizedQuery = normalizeSearchText(query);
-  const filtered = useMemo(() => options.filter((option) => {
-    if (!normalizedQuery) return true;
-    return normalizeSearchText(`${option.name} ${option.meta || ""} ${option.code}`).includes(normalizedQuery);
-  }), [normalizedQuery, options]);
-
-  const choose = (code: string) => {
+  const choose = useCallback((code: string) => {
     onChange(code);
     setOpen(false);
     setQuery("");
-  };
+  }, [onChange]);
+
+  // Reuse the rows that remain visible while the query changes. Closed pickers
+  // need only the trigger, even when the parent re-renders on every keystroke.
+  const entries = useMemo(() => open ? options.map(option => ({
+    terms: normalizeSearchText(`${option.name} ${option.meta || ""} ${option.code}`),
+    row: <button type="button" role="option" aria-selected={value === option.code} className={value === option.code ? "selected" : ""} key={option.code} onClick={() => choose(option.code)}>
+      <CountryFlag code={option.flagCode || option.code} label={option.name} />
+      <span><strong>{option.name}</strong>{option.meta && <small>{option.meta}</small>}</span>
+      {value === option.code && <Icon name="check" size={19} />}
+    </button>,
+  })) : [], [open, options, value, choose]);
+  const filtered = normalizedQuery ? entries.filter(item => item.terms.includes(normalizedQuery)) : entries;
 
   return <>
     <label className="country-picker-field">
@@ -59,11 +66,7 @@ export function CountryPicker({ value, options, onChange, label, placeholder, se
         <p className="country-picker-result-count" role="status">{copy(`${filtered.length} ülke`, `${filtered.length} countries`, `${filtered.length} shtete`)}</p>
         <div className="country-picker-options" role="listbox" aria-label={label}>
           {includeWorldwide && !normalizedQuery && <button type="button" role="option" aria-selected={!value} className={!value ? "selected" : ""} onClick={() => choose("")}><span className="country-picker-world"><Icon name="globe" size={20} /></span><span><strong>{copy("Tüm dünya", "Worldwide")}</strong><small>{copy("Ülke filtresi olmadan ara", "Search without a country filter")}</small></span>{!value && <Icon name="check" size={19} />}</button>}
-          {filtered.map((option) => <button type="button" role="option" aria-selected={value === option.code} className={value === option.code ? "selected" : ""} key={option.code} onClick={() => choose(option.code)}>
-            <CountryFlag code={option.flagCode || option.code} label={option.name} />
-            <span><strong>{option.name}</strong>{option.meta && <small>{option.meta}</small>}</span>
-            {value === option.code && <Icon name="check" size={19} />}
-          </button>)}
+          {filtered.map(item => item.row)}
           {!filtered.length && <div className="country-picker-empty"><Icon name="search" size={23} /><strong>{copy("Eşleşen ülke bulunamadı", "No matching country")}</strong><small>{copy("Ülke adını veya ülke kodunu dene.", "Try a country name or country code.")}</small>{query && <button type="button" className="secondary-button" onClick={() => setQuery("")}>{copy("Aramayı temizle", "Clear search")}</button>}</div>}
         </div>
       </div>

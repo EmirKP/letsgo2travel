@@ -28,7 +28,7 @@ export function LazyOverlay({ children, title, loadingMessage, onClose }: {
       <button className="primary-wide" onClick={onClose}>{copy("Kapat ve devam et", "Close and continue")}</button>
     </Sheet>
   }>
-    <Suspense fallback={<Sheet open title={title} onClose={onClose}><p role="status">{loadingMessage}</p></Sheet>}>
+    <Suspense fallback={<Sheet open className="sheet-pending" title={title} onClose={onClose}><p role="status">{loadingMessage}</p></Sheet>}>
       {children}
     </Suspense>
   </OverlayErrorBoundary>;

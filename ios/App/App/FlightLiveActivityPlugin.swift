@@ -42,14 +42,23 @@ public class FlightLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
         // getBufferedTokens ile tamponu kendisi de çeker (çifte güvence;
         // tekrarlar tokenType+tripId+token anahtarıyla idempotenttir).
         for entry in LiveActivityTokenObserver.bufferedEntries() {
-            notifyListeners("liveActivityToken", data: entry, retainUntilConsumed: true)
+            enqueueToken(entry)
         }
     }
 
     @objc private func onObserverToken(_ notification: Notification) {
         guard let entry = notification.userInfo?["entry"] as? [String: String] else { return }
-        // retainUntilConsumed:true — canlı event de dinleyicisiz kaybolmaz.
-        notifyListeners("liveActivityToken", data: entry, retainUntilConsumed: true)
+        enqueueToken(entry)
+    }
+
+    private func enqueueToken(_ entry: [String: String]) {
+        // ActivityKit posts from background tasks. Use the queue Capacitor uses
+        // for addListener/removeListener and draining retained event arguments.
+        // If the bridge has gone away, getBufferedTokens still replays the entry.
+        guard let bridge = bridge as? CapacitorBridge else { return }
+        bridge.dispatchQueue.async { [weak self] in
+            self?.notifyListeners("liveActivityToken", data: entry, retainUntilConsumed: true)
+        }
     }
 
     /**

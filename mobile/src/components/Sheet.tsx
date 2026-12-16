@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isTopSheet, registerSheet, subscribeSheetStack, unregisterSheet } from "../lib/sheetStack";
 import { Icon } from "./Icon";
@@ -7,6 +7,9 @@ import { useI18n } from "../lib/i18n";
 let openSheetCount = 0;
 let rootWasInert = false;
 let rootAriaHidden: string | null = null;
+// A Suspense placeholder can be replaced by the actual sheet in the same
+// commit. Hand the opener to its replacement until the next paint.
+let pendingReturn: HTMLElement | null = null;
 
 function lockBodyScroll() {
   openSheetCount += 1;
@@ -31,30 +34,37 @@ function unlockBodyScroll() {
   else root.setAttribute("aria-hidden", rootAriaHidden);
 }
 
-function sheetTabStops(sheet: HTMLElement) {
-  return Array.from(sheet.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], summary, [tabindex]"))
-    .filter(element => {
-      if (element.tabIndex < 0 || element.matches(':disabled, input[type="hidden"]') || element.closest("[hidden], [inert]")) return false;
-      if (!element.getClientRects().length || ["hidden", "collapse"].includes(window.getComputedStyle(element).visibility)) return false;
-      if (element.tagName === "SUMMARY" && !element.hasAttribute("tabindex")) {
-        const parent = element.parentElement;
-        if (parent?.tagName !== "DETAILS" || Array.from(parent.children).find(child => child.tagName === "SUMMARY") !== element) return false;
-      }
-      // Some browsers report rectangles for closed-details descendants even
-      // though they cannot accept focus. Only the first summary stays active.
-      for (let ancestor: HTMLElement | null = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
-        if (ancestor.tagName === "DETAILS" && !ancestor.hasAttribute("open")) {
-          const summary = Array.from(ancestor.children).find(child => child.tagName === "SUMMARY");
-          if (!summary?.contains(element)) return false;
-        }
-      }
-      return true;
-    })
-    .sort((first, second) => {
+function isTabStop(element: HTMLElement) {
+  if (element.tabIndex < 0 || element.matches(':disabled, input[type="hidden"]') || element.closest("[hidden], [inert]")) return false;
+  if (!element.getClientRects().length || ["hidden", "collapse"].includes(window.getComputedStyle(element).visibility)) return false;
+  if (element.tagName === "SUMMARY" && !element.hasAttribute("tabindex")) {
+    const parent = element.parentElement;
+    if (parent?.tagName !== "DETAILS" || Array.from(parent.children).find(child => child.tagName === "SUMMARY") !== element) return false;
+  }
+  // Some browsers report rectangles for closed-details descendants even
+  // though they cannot accept focus. Only the first summary stays active.
+  for (let ancestor: HTMLElement | null = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+    if (ancestor.tagName === "DETAILS" && !ancestor.hasAttribute("open")) {
+      const summary = Array.from(ancestor.children).find(child => child.tagName === "SUMMARY");
+      if (!summary?.contains(element)) return false;
+    }
+  }
+  return true;
+}
+
+function sheetTabBounds(sheet: HTMLElement) {
+  // Native Tab handles the middle. Only the endpoints need visibility and
+  // geometry reads, even for long country or airport lists.
+  const candidates = Array.from(sheet.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], summary, [tabindex]"));
+  if (candidates.some(element => element.tabIndex > 0)) {
+    candidates.sort((first, second) => {
       const firstOrder = first.tabIndex > 0 ? first.tabIndex : Number.MAX_SAFE_INTEGER;
       const secondOrder = second.tabIndex > 0 ? second.tabIndex : Number.MAX_SAFE_INTEGER;
       return firstOrder - secondOrder;
     });
+  }
+  const first = candidates.find(isTabStop);
+  return first ? { first, last: candidates.reverse().find(isTabStop) ?? first } : null;
 }
 
 export function Sheet({ open, title, onClose, children, size = "normal", dismissible = true, className = "", renderHeader }: {
@@ -81,16 +91,24 @@ export function Sheet({ open, title, onClose, children, size = "normal", dismiss
     if (sheet && !sheet.dispatchEvent(new Event("sheet:before-close", { cancelable: true }))) return;
     onClose();
   }, [onClose, dismissible, titleId]);
-  useEffect(() => { onCloseRef.current = requestClose; }, [requestClose]);
+  useLayoutEffect(() => { onCloseRef.current = requestClose; }, [requestClose]);
 
-  useEffect(() => {
+  // Commit stacking and inert changes before the focus frame runs. Otherwise
+  // an opening or just-uncovered sheet can still be inert when focus is sent.
+  useLayoutEffect(() => {
     if (!open) return;
     const token = sheetToken.current;
+    const container = sheetRef.current;
+    const active = document.activeElement;
+    // React may reconnect this effect with focus already inside the dialog.
+    // Its own close button can never be the opener we should return to.
+    const previousFocus = active instanceof HTMLElement && active !== document.body && active.isConnected && !container?.contains(active)
+      ? active : pendingReturn;
+    pendingReturn = null;
     const updateTopSheet = () => setTopSheet(isTopSheet(token));
     const unsubscribe = subscribeSheetStack(updateTopSheet);
     registerSheet(token, () => onCloseRef.current());
     updateTopSheet();
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onKey = (event: KeyboardEvent) => {
       if (!isTopSheet(token)) return;
       if (event.key === "Escape") {
@@ -99,10 +117,9 @@ export function Sheet({ open, title, onClose, children, size = "normal", dismiss
         return;
       }
       if (event.key !== "Tab" || !sheetRef.current) return;
-      const focusable = sheetTabStops(sheetRef.current);
-      if (!focusable.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
+      const bounds = sheetTabBounds(sheetRef.current);
+      if (!bounds) return;
+      const { first, last } = bounds;
       if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
         last.focus();
@@ -131,7 +148,12 @@ export function Sheet({ open, title, onClose, children, size = "normal", dismiss
       unregisterSheet(token);
       unlockBodyScroll();
       if (wasTopSheet && previousFocus?.isConnected) {
+        pendingReturn = previousFocus;
         window.requestAnimationFrame(() => {
+          if (pendingReturn !== previousFocus) return;
+          pendingReturn = null;
+          const focused = document.activeElement;
+          if (focused && focused !== document.body && focused.isConnected && !container?.contains(focused)) return;
           if (previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
         });
       }

@@ -111,3 +111,88 @@ test('StrictMode effect cleanup/replay still completes exactly once', () => {
   assert.equal(app.finishCount(), 1);
   app.dispose(); assert.equal(app.pending(), 0);
 });
+
+// Run the actual startup effects with the native bridge delayed or unavailable.
+const appSource = ts.createSourceFile('App.tsx', readFileSync('mobile/src/App.tsx', 'utf8'), ts.ScriptTarget.Latest, true);
+function runStartupEffect(marker, globals) {
+  function find(node) {
+    if (ts.isCallExpression(node) && node.expression.getText(appSource) === 'useEffect'
+      && node.arguments[0].getText(appSource).includes(marker)) return node.arguments[0];
+    return ts.forEachChild(node, find);
+  }
+  const effect = find(appSource);
+  assert.ok(effect, marker);
+  const code = ts.transpileModule('(' + effect.getText(appSource) + ')()', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  return vm.runInNewContext(code, globals);
+}
+
+test('Unavailable launch URL and network status leave startup and subsequent events usable', async () => {
+  const events = new Map(), changes = [], calls = [];
+  const unavailable = async name => { calls.push(name); throw Error('Native service unavailable'); };
+  const bridge = {
+    isNativePlatform: () => true,
+    plugin: () => ({ getStatus: () => unavailable('status'), getLaunchUrl: () => unavailable('url') }),
+    addPluginListener: async (_, name, fn) => {
+      events.set(name, fn);
+      return { remove: async () => events.delete(name) };
+    },
+    navigator: { onLine: false },
+    window: { addEventListener: (name, fn) => events.set(name, fn), removeEventListener: name => events.delete(name) },
+    setOnline: value => changes.push(value),
+    isJourneyGuideUrl: () => false, viewFromUrl: () => 'plans', tripIdFromUrl: () => null,
+    tripInviteFromUrl: () => null, navigate: target => changes.push(target),
+  };
+  const stopNetwork = runStartupEffect('network.getStatus()', bridge);
+  const stopLinks = runStartupEffect('app.getLaunchUrl()', bridge);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['status', 'url']);
+  assert.deepEqual(changes, []);
+  events.get('online')();
+  events.get('networkStatusChange')({ connected: false });
+  events.get('appUrlOpen')({ url: 'letsgo2travel://plans' });
+  assert.deepEqual(changes, [true, false, 'plans']);
+  stopNetwork(); stopLinks();
+  assert.equal(events.size, 0);
+});
+
+test('Late initial connectivity and listener setup cannot overwrite newer state or outlive the screen', async () => {
+  let deliver, resolveStatus, resolveListener, removed = 0;
+  const changes = [];
+  const stop = runStartupEffect('network.getStatus()', {
+    plugin: () => ({ getStatus: () => new Promise(resolve => { resolveStatus = resolve; }) }),
+    addPluginListener: (_, name, fn) => { deliver = fn; return new Promise(resolve => { resolveListener = resolve; }); },
+    window: { addEventListener() {}, removeEventListener() {} },
+    setOnline: value => changes.push(value),
+  });
+  deliver({ connected: true });
+  resolveStatus({ connected: false });
+  await Promise.resolve();
+  assert.deepEqual(changes, [true]);
+  stop();
+  resolveListener({ remove: async () => { removed++; } });
+  deliver({ connected: false });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(changes, [true]);
+  assert.equal(removed, 1);
+});
+
+test('A fresh app link wins over a delayed launch URL, but unrecognized input does not cancel it', async () => {
+  for (const destination of ['profile', 'unknown']) {
+    const visited = [];
+    let resolveLaunch, open;
+    const stop = runStartupEffect('app.getLaunchUrl()', {
+      isNativePlatform: () => true,
+      plugin: () => ({ getLaunchUrl: () => new Promise(resolve => { resolveLaunch = resolve; }) }),
+      addPluginListener: async (_, name, fn) => { if (name === 'appUrlOpen') open = fn; },
+      isJourneyGuideUrl: () => false, viewFromUrl: url => url.endsWith('unknown') ? null : url.split('#')[1],
+      tripIdFromUrl: () => null, tripInviteFromUrl: () => null, navigate: target => visited.push(target),
+    });
+    open({ url: 'letsgo2travel://open/#' + destination });
+    resolveLaunch({ url: 'letsgo2travel://open/#home' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(visited, [destination === 'unknown' ? 'home' : 'profile']);
+    stop();
+  }
+});

@@ -124,7 +124,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
   const canvas = useRef<HTMLDivElement>(null);
   const current = useRef(props);
   useLayoutEffect(() => { current.current = props; });
-  const schedule = useRef<() => void>(() => {});
+  const schedule = useRef<(sample?:boolean) => void>(() => {});
   const [attempt, setAttempt] = useState(0);
   const retriedOwner = useRef<string | null>(null);
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
@@ -158,6 +158,9 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     if (!visible) return;
     const bridge = plugin('AppleJourneyMap');
     if (!isIOSNative() || !bridge?.show || !bridge.update || !bridge.hide) { setStatus('failed'); current.current.onMapReady?.(false); return; }
+    // Readiness belongs to this session. A previous map's tile pass does not
+    // cover a new surface after returning from the background or retrying.
+    current.current.onMapLoading?.();
     const sessionId = createId();
     const generation = Math.max(Date.now(), lastGeneration + 1);
     lastGeneration = generation;
@@ -169,6 +172,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     let supportsWalkers = false, lastWalkers = '';
     let previewLayout: ReturnType<typeof measuredLayout> | undefined;
     let previewInsets = '';
+    let previewProps: JourneyMapProps | undefined;
     let dragLayout: { panel: HTMLElement; origin: number; props: JourneyMapProps; layout: ReturnType<typeof measuredLayout> } | undefined;
     let sentEditor: { props: JourneyMapProps; locale: string; theme: string } | undefined;
     let previousRoutes: JourneyMapProps['routes'], routeKey = '', sentRouteKey = '', lastProgress = -1;
@@ -214,6 +218,20 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         if (!active() || !canvas.current) return;
         dirty = false;
         const latest = current.current;
+        const tour = latest.tour;
+        const sample = tour?.clock?.read() ?? tour?.progress;
+        const progress = tour?.mode === 'preview' && numeric(sample) ? Math.min(1, Math.max(0, sample)) : 1;
+        // Only the clock advanced. A React commit, new session or any observed
+        // layout change still takes the full path. Never bypass serialization or
+        // the in-flight gate, even if the bridge is slower than the display.
+        if (previewProps === latest && previewLayout && nativeShown && bridge.preview) {
+          if (progress !== lastProgress) {
+            await bridgeDeadline(bridge.preview({ ...identity, revision, progress }));
+            lastProgress = progress;
+          }
+          return;
+        }
+        previewProps = tour?.mode === 'preview' ? latest : undefined;
         // Static playback controls rarely move. Resize, zoom, scroll and sheet
         // mutations invalidate these measurements, not each progress tick.
         const insets = latest.tour?.mode === 'preview' ? JSON.stringify(latest.contentInsets ?? {}) : '';
@@ -263,7 +281,6 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         };
         // The parent memoizes provider geometry. Keep this outside the per-frame
         // header so a long route is never re-encoded for each preview tick.
-        const tour = latest.tour;
         const day = tour ? latest.activeDay ?? null : null;
         if (latest.routes !== previousRoutes || day !== previousDay) {
           previousRoutes = latest.routes;
@@ -281,7 +298,6 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         if (nextAnchor !== anchorKey) { anchorKey = nextAnchor; viewedCenter = undefined; }
         const area = viewedCenter ?? anchor;
         const refreshArea = tour && (!sentArea || sentArea.locale !== locale || !sameLandmarkArea(sentArea.center, area));
-        const progress = tour?.mode === 'preview' && Number.isFinite(tour.progress) ? Math.min(1, Math.max(0, tour.progress)) : 1;
         const location = tour?.mode === 'active' && coordinate(tour.location) && Math.abs(tour.location.latitude) <= 85.051129
           ? { latitude: tour.location.latitude, longitude: tour.location.longitude } : undefined;
         const heading = location && numeric(tour?.heading) && tour.heading >= 0 && tour.heading < 360 ? tour.heading : undefined;
@@ -361,7 +377,9 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         if (firstShow && !(result as { waitForTiles?: boolean } | undefined)?.waitForTiles) current.current.onMapReady?.(true);
       }).catch(fail).finally(() => {
         busy = false;
-        if (dirty && active()) requestUpdate();
+        // Layout events already invalidated their measurements at the source.
+        // A queued progress or drag sample doesn't need a fresh DOM scan.
+        if (dirty && active()) requestProps();
       });
     };
     function requestUpdate() {
@@ -373,7 +391,9 @@ export function NativeJourneyMap(props: JourneyMapProps) {
       if (!active() || animationFrame) return;
       animationFrame = window.requestAnimationFrame(() => { animationFrame = 0; refresh(); });
     }
-    schedule.current = requestProps;
+    // Clock samples already run on requestAnimationFrame. Let a queued layout
+    // update win if a resize or sheet change is pending for the same frame.
+    schedule.current = sample => sample && !animationFrame ? refresh() : requestProps();
     setStatus('loading');
     const event = (handler: (value: Record<string, unknown>) => void) => (value: Record<string, unknown>) => {
       if (active() && value.sessionId === sessionId) handler(value);
@@ -458,6 +478,8 @@ export function NativeJourneyMap(props: JourneyMapProps) {
   }, [owner, attempt, visible]);
 
   useEffect(() => { schedule.current(); });
+  const clock = props.tour?.mode === 'preview' ? props.tour.clock : undefined;
+  useEffect(() => clock?.subscribe(() => schedule.current(true)), [clock]);
 
   return <div className="journey-map-shell journey-map-native">
     <div className="journey-map-canvas" ref={canvas} role="region" aria-label={props.labels.map} />

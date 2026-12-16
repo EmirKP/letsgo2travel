@@ -58,6 +58,7 @@ function pinButton(point: JourneyMapPoint, stop: JourneyMapStop | undefined, loc
 const motionQuery = '(prefers-reduced-motion: reduce)';
 const reportLabel = {tr:'Harita hatası bildir',en:'Report a map error',sq:'Raporto një gabim në hartë',ro:'Raportează o eroare pe hartă'};
 const reduced = () => window.matchMedia(motionQuery).matches;
+const noSubscription = () => () => {};
 function subscribeMotion(listener: () => void) {
   const media = window.matchMedia(motionQuery);
   media.addEventListener('change',listener);
@@ -91,11 +92,16 @@ export function OpenJourneyMap(props: JourneyMapProps) {
   const selected = [...stops, ...places].find(p => p.id === selectedPlaceId);
   const next = stops.find(p => p.id === tour?.nextId);
   const preview = tour?.mode==='preview';
+  const clock = preview && !reduce ? tour.clock : undefined;
   const interactive=!!props.onSelectLandmark;
   const track = useMemo(()=>walkingTrack(paths),[paths]);
   const cinematicTrack = preview && tilt && tour.cinematic !== undefined && !!track;
   const following = cinematicTrack && tour.cinematic;
-  const intro = tilt && preview && !cinematicTrack && progress < .16 && stops.length > 0;
+  // The fallback camera changes exactly once. The normal flight, stroke and
+  // badges are drawn directly on the map without re-rendering the tour.
+  const hasIntro = tilt && preview && !cinematicTrack && stops.length > 0;
+  const intro = useSyncExternalStore(hasIntro && clock ? clock.subscribe : noSubscription,
+    () => hasIntro && (clock?.read() ?? progress) < .16);
   const interrupted=useRef(false);
   const night=useRef(false);
   useLayoutEffect(()=>{night.current=theme.resolved==='dark';},[theme.resolved]);
@@ -210,7 +216,13 @@ export function OpenJourneyMap(props: JourneyMapProps) {
   },[map,locale,editing,tilt,interactive]);
 
   useEffect(() => { if (map) updateRoute(map,paths); },[map,paths]);
-  useEffect(() => { if (map) revealRoute(map,paths,progress); },[map,paths,progress]);
+  useEffect(() => {
+    if (!map) return;
+    const draw = () => revealRoute(map,paths,clock?.read() ?? progress);
+    draw();
+    // Multiple disconnected provider lines have no single progress gradient.
+    if(paths.length === 1)return clock?.subscribe(draw);
+  },[map,paths,progress,clock]);
 
   useEffect(()=>{
     interrupted.current=false;
@@ -233,12 +245,17 @@ export function OpenJourneyMap(props: JourneyMapProps) {
     const {clientWidth,clientHeight}=host.current;
     const padding=cameraPadding(contentInsets,clientWidth,clientHeight,false);
     const width=Math.max(160,clientWidth-padding.left-padding.right);
-    const center=track.point(progress);
     const metersAcross=Math.min(4200,Math.max(380,track.length*.36));
-    const zoom=Math.max(12.3,Math.min(16.5,Math.log2(Math.cos(center[1]*Math.PI/180)*78271.52*width/metersAcross)));
-    // One easing identifier prevents a fresh moveend/idle/tile scan per frame.
-    map.easeTo({center,zoom,padding,pitch:45,bearing:0,duration:120,easeId:'tour-preview',easing:t=>t});
-  },[map,cinematicTrack,following,track,progress,selected?.id,contentInsets,revision]);
+    const draw=()=>{
+      if(interrupted.current)return;
+      const center=track.point(clock?.read() ?? progress);
+      const zoom=Math.max(12.3,Math.min(16.5,Math.log2(Math.cos(center[1]*Math.PI/180)*78271.52*width/metersAcross)));
+      // One easing identifier prevents a fresh moveend/idle/tile scan per frame.
+      map.easeTo({center,zoom,padding,pitch:45,bearing:0,duration:120,easeId:'tour-preview',easing:t=>t});
+    };
+    draw();
+    return clock?.subscribe(draw);
+  },[map,cinematicTrack,following,track,progress,clock,selected?.id,contentInsets,revision]);
 
   // Long polling, a new photo, GPS fixes or a frame tick must not undo a manual pan.
   const frameKey = JSON.stringify([activeDay, tour?.mode, tour?.focusKey, tilt, reduce, intro, cinematicTrack,
@@ -315,12 +332,17 @@ export function OpenJourneyMap(props: JourneyMapProps) {
 
   useEffect(() => {
     if(editing)return;
-    stops.forEach((stop,index)=>{
-      const button=elements.current.get(stop.id);
-      const hidden=reveals[index]>progress;
-      if(button && button.hidden!==hidden)button.hidden=hidden;
-    });
-  },[map,markerKey,progress,reveals,editing,stops]);
+    const draw=()=>{
+      const fraction=clock?.read() ?? progress;
+      stops.forEach((stop,index)=>{
+        const button=elements.current.get(stop.id);
+        const hidden=reveals[index]>fraction;
+        if(button && button.hidden!==hidden)button.hidden=hidden;
+      });
+    };
+    draw();
+    return clock?.subscribe(draw);
+  },[map,markerKey,progress,clock,reveals,editing,stops]);
 
   useEffect(() => {
     const completed = new Set(tour?.completedIds);

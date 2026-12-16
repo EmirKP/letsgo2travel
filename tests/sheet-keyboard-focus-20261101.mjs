@@ -91,7 +91,7 @@ function harness() {
   const stack = load('mobile/src/lib/sheetStack.ts', {}, globals);
   const jsx = (type, props) => ({ type, props });
   const { Sheet } = load('mobile/src/components/Sheet.tsx', {
-    react: { useCallback: callback => callback, useEffect: callback => rendering.effects.push(callback),
+    react: { useCallback: callback => callback, useLayoutEffect: callback => rendering.effects.push(callback),
       useRef: value => { const ref = { current: value }; rendering.refs.push(ref); return ref; },
       useState: value => [value, () => {}], useId: () => `test-sheet-${++nextTitle}` },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'react-dom': { createPortal: value => value },
@@ -104,8 +104,12 @@ function harness() {
     const close = node('button', dismissible ? {} : { disabled: '' });
     const title = node('h2', { id: section.props['aria-labelledby'] });
     const sheet = body.append(node('section', { class: 'sheet' }, [node('header', { class: 'sheet-header' }, [title, close]), ...contents])); assign(sheet);
-    rendering.refs[0].current = sheet; const cleanup = rendering.effects.map(effect => effect());
-    return { tree, sheet, close, get closed() { return closed; }, dispose() { cleanup.forEach(callback => callback?.()); sheet.parentElement.children = sheet.parentElement.children.filter(item => item !== sheet); sheet.isConnected = false; } };
+    rendering.refs[0].current = sheet;
+    const effects = rendering.effects;
+    let cleanup = effects.map(effect => effect());
+    return { tree, sheet, close, get closed() { return closed; },
+      reconnect() { cleanup.forEach(callback => callback?.()); cleanup = effects.map(effect => effect()); },
+      dispose() { cleanup.forEach(callback => callback?.()); sheet.parentElement.children = sheet.parentElement.children.filter(item => item !== sheet); sheet.isConnected = false; } };
   }
   const flush = () => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(callback => callback()); };
   return { document, root, body, classes, mount, flush,
@@ -204,4 +208,39 @@ test('Only the top nested sheet wraps focus and handles Escape; closing restores
   upper.dispose(); h.flush(); assert.equal(h.document.activeElement, lowerLast); assert.equal(h.root.inert, true);
   h.focus(lowerLast); h.key(); assert.equal(h.document.activeElement, lower.close);
   lower.dispose(); h.flush(); assert.equal(h.document.activeElement, opener); assert.equal(h.root.inert, false); assert.equal(h.classes.has('sheet-open'), false);
+});
+
+test('A Suspense replacement and a replay of its mounted effects preserve the original trigger', () => {
+  const h = harness(), opener = h.root.append(node('button')); h.focus(opener);
+  const pending = h.mount(); h.flush();
+  pending.dispose(); h.document.activeElement = h.body;
+  const content = h.mount(); h.flush();
+  assert.equal(h.document.activeElement, content.close);
+  content.reconnect(); h.flush();
+  assert.equal(h.document.activeElement, content.close);
+  content.dispose(); h.document.activeElement = h.body; h.flush();
+  assert.equal(h.document.activeElement, opener);
+  assert.equal(h.root.inert, false);
+});
+
+test('Restoring focus never steals a new focus chosen before the next frame', () => {
+  const h = harness(), opener = h.root.append(node('button')), another = h.root.append(node('button'));
+  h.focus(opener); const sheet = h.mount(); h.flush(); sheet.dispose();
+  h.focus(another); h.flush();
+  assert.equal(h.document.activeElement, another);
+});
+
+test('Long option lists wrap both ways without measuring every visible row on every key', () => {
+  const h = harness(), rows = Array.from({length:250}, () => node('button'));
+  const sheet = h.mount(rows);
+  let reads = 0;
+  for (const item of [sheet.close, ...rows]) {
+    const rects = item.getClientRects.bind(item);
+    item.getClientRects = () => { reads++; return rects(); };
+  }
+  h.focus(rows[59]); assert.equal(h.key(),false);
+  h.focus(rows[249]); assert.equal(h.key(),true); assert.equal(h.document.activeElement,sheet.close);
+  assert.equal(h.key('Tab',true),true); assert.equal(h.document.activeElement,rows[249]);
+  assert.ok(reads <= 6, 'At most two visible endpoints per key');
+  sheet.dispose();
 });

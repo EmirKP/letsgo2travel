@@ -2,7 +2,7 @@ import { ISO_3166 } from "../data/countries";
 import { DISCOVERY_DESTINATIONS, localizedDiscovery } from "../data/discovery";
 import { homeSearchDestinations } from "../data/homeDestinations";
 import { cityDestinations, type CityDestination } from "../data/cityDestinations";
-import { appRegionName, formatAppDate } from "./localeFormatting";
+import { appRegionName, createAppDateFormatter } from "./localeFormatting";
 import { normalizeSearchText } from "./searchText";
 import { searchableAppTools, travelMapSectionForTool, type JourneyToolId, type TravelAssistantTool } from "./appTools";
 import { translateCopy, type AppLocale } from "./locale";
@@ -29,41 +29,58 @@ const clean = (value: unknown) => typeof value === "string" ? value : "";
 function catalog(locale: AppLocale): Entry[] {
   const cached = catalogs.get(locale);
   if (cached) return cached;
-  const countries: Entry[] = ISO_3166.map(country => ({
-    result: { kind: "country", id: `country:${country.alpha3}`, countryCode: country.alpha3, title: appRegionName(country.alpha2, locale, country.name), subtitle: `${translateCopy(locale, "Ülke gündemi", "Country updates", "Lajme nga shteti")} · ${country.alpha2}` },
-    names: [country.name, ...locales.map(language => appRegionName(country.alpha2, language, country.name))],
-    terms: [country.name, country.alpha2, country.alpha3, ...locales.map(language => appRegionName(country.alpha2, language, country.name))].join(" "),
-  }));
+  const localeIndex = locales.indexOf(locale);
+  const countries: Entry[] = ISO_3166.map(country => {
+    const translations = locales.map(language => appRegionName(country.alpha2, language, country.name));
+    return {
+      result: { kind: "country", id: `country:${country.alpha3}`, countryCode: country.alpha3, title: translations[localeIndex], subtitle: `${translateCopy(locale, "Ülke gündemi", "Country updates", "Lajme nga shteti")} · ${country.alpha2}` },
+      names: [country.name, ...translations],
+      terms: [country.name, country.alpha2, country.alpha3, ...translations].join(" "),
+    };
+  });
   const cities = new Map<string, Entry>();
-  for (const destination of DISCOVERY_DESTINATIONS) {
-    const local = localizedDiscovery(destination, locale);
+  const discovery = DISCOVERY_DESTINATIONS.map(destination => {
+    const translations = locales.map(language => localizedDiscovery(destination, language));
+    const local = translations[localeIndex];
+    const names = translations.map(item => item.name);
     cities.set(destination.code, {
       result: { kind: "city", id: `city:${destination.code}`, title: local.name, subtitle: local.country, query: local.name },
-      names: locales.map(language => localizedDiscovery(destination, language).name),
-      terms: [destination.code, ...locales.flatMap(language => { const item = localizedDiscovery(destination, language); return [item.name, item.country]; })].join(" "),
+      names,
+      terms: [destination.code, ...translations.flatMap(item => [item.name, item.country])].join(" "),
     });
+    return { code: destination.code, alpha3: destination.alpha3, names };
+  });
+  const drafts = locales.map(language => homeSearchDestinations(language));
+  const draftAliases = new Map<string, { names: string[]; terms: string[] }>();
+  for (const items of drafts) for (const item of items) {
+    if (!item.destinationCode) continue;
+    const aliases = draftAliases.get(item.destinationCode) || { names: [], terms: [] };
+    aliases.names.push(item.cityOrRegion);
+    aliases.terms.push(item.cityOrRegion, item.name, item.country);
+    draftAliases.set(item.destinationCode, aliases);
   }
-  for (const route of homeSearchDestinations(locale)) {
+  for (const route of drafts[localeIndex]) {
     if (!route.destinationCode) continue;
-    const aliases = locales.flatMap(language => homeSearchDestinations(language).filter(item => item.destinationCode === route.destinationCode).flatMap(item => [item.cityOrRegion, item.name, item.country]));
+    const aliases = draftAliases.get(route.destinationCode)!;
     const existing = cities.get(route.destinationCode);
-    if (existing) { existing.terms += ` ${aliases.join(" ")}`; continue; }
+    if (existing) { existing.terms += ` ${aliases.terms.join(" ")}`; continue; }
     cities.set(route.destinationCode, {
       result: { kind: "city", id: `city:${route.destinationCode}`, title: route.cityOrRegion, subtitle: route.country, query: route.cityOrRegion },
-      names: locales.flatMap(language => homeSearchDestinations(language).filter(item => item.destinationCode === route.destinationCode).map(item => item.cityOrRegion)),
-      terms: [route.destinationCode, ...aliases].join(" "),
+      names: aliases.names,
+      terms: [route.destinationCode, ...aliases.terms].join(" "),
     });
   }
   const cityAliases = new Map<string, { names: string[]; terms: string[] }>();
-  for (const language of locales) for (const city of cityDestinations(language)) {
+  const destinations = locales.map(language => cityDestinations(language));
+  for (const items of destinations) for (const city of items) {
     const aliases = cityAliases.get(city.code) || { names: [], terms: [] };
     aliases.names.push(city.name); aliases.terms.push(city.name, city.country);
     cityAliases.set(city.code, aliases);
   }
-  for (const destination of cityDestinations(locale)) {
+  for (const destination of destinations[localeIndex]) {
     const aliases = cityAliases.get(destination.code)!;
-    const legacyCodes = DISCOVERY_DESTINATIONS.filter(item => item.alpha3 === destination.alpha3
-      && locales.some(language => aliases.names.includes(localizedDiscovery(item, language).name))).map(item => item.code);
+    const legacyCodes = discovery.filter(item => item.alpha3 === destination.alpha3
+      && item.names.some(name => aliases.names.includes(name))).map(item => item.code);
     const existing = [...new Set([destination.code, ...legacyCodes])].flatMap(code => {
       const entry = cities.get(code); cities.delete(code); return entry ? [entry] : [];
     });
@@ -80,14 +97,14 @@ function catalog(locale: AppLocale): Entry[] {
     terms: [tool.label, tool.text, ...tool.title, ...tool.caption, tool.keywords].join(" "),
   }));
   const entries = [...tools, ...countries, ...cities.values()].map(entry => ({ ...entry, terms: normalizeSearchText(entry.terms), names: entry.names?.map(normalizeSearchText) }));
+  entries.sort((a, b) => a.result.title.localeCompare(b.result.title, locale));
   catalogs.set(locale, entries);
   return entries;
 }
 
-/** Search only the caller's scoped routes and trip summaries; no account reads. */
-export function searchApp(query: string, locale: AppLocale, savedRoutes: readonly SavedRoutePlan[] = [], kind?: GlobalSearchKind, savedTrips: readonly SearchableTrip[] = []): GlobalSearchResult[] {
-  const term = normalizeSearchText(query.slice(0, 120));
-  if (!term) return [];
+function entriesForSearch(locale: AppLocale, savedRoutes: readonly SavedRoutePlan[], savedTrips: readonly SearchableTrip[]): Entry[] {
+  const publicEntries = catalog(locale);
+  if (!savedRoutes.length && !savedTrips.length) return publicEntries;
   const saved = new Map<string, Entry>();
   for (const item of savedRoutes) {
     if (!item || typeof item.id !== "string" || !item.id || !Array.isArray(item.plan?.routes)) continue;
@@ -96,15 +113,18 @@ export function searchApp(query: string, locale: AppLocale, savedRoutes: readonl
     const title = clean(routes[0].cityOrRegion) || clean(routes[0].name);
     const subtitle = routes.map(route => clean(route.country)).filter(Boolean).filter((value, index, all) => all.indexOf(value) === index).join(" · ");
     saved.set(item.id, {
+      names: [normalizeSearchText(title)],
       result: { kind: "saved-route", id: `saved:${item.id}`, routeId: item.id, title, subtitle },
       terms: normalizeSearchText([clean(item.plan.summary), ...routes.flatMap(route => [clean(route.name), clean(route.cityOrRegion), clean(route.country), clean(route.destinationCode)])].join(" ")),
     });
   }
   const trips = new Map<string, Entry>();
+  let formatDate: ((date: Date) => string) | undefined;
   const dateLabel = (value: string) => {
     const date = new Date(`${value}T12:00:00`);
-    return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(date.getTime())
-      ? formatAppDate(date, locale, { day: "numeric", month: "short", year: "numeric" }) : "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(date.getTime())) return "";
+    formatDate ??= createAppDateFormatter(locale, { day: "numeric", month: "short", year: "numeric" });
+    return formatDate(date);
   };
   for (const item of savedTrips) {
     if (!item || typeof item.id !== "string" || !item.id) continue;
@@ -115,24 +135,48 @@ export function searchApp(query: string, locale: AppLocale, savedRoutes: readonl
     const title = clean(item.destinationCity) || country || translateCopy(locale, "Seyahat", "Trip", "Udhëtim");
     const subtitle = [country, dates.map(dateLabel).filter(Boolean).join(" – ")].filter(Boolean).join(" · ");
     trips.set(item.id, {
+      names: [normalizeSearchText(title)],
       result: { kind: "saved-trip", id: `trip:${item.id}`, tripId: item.id, title, subtitle },
       terms: normalizeSearchText([title, clean(item.destinationCountry), code, ...countryNames, ...dates, subtitle].join(" ")),
     });
   }
-  const words = term.split(" ");
-  const score = (entry: Entry) => {
-    const title = normalizeSearchText(entry.result.title);
-    const names = entry.names || [title];
-    return names.some(name => name === term) ? 0 : names.some(name => name.startsWith(term)) ? 1 : names.some(name => name.includes(term)) ? 2 : 3;
+  return [...publicEntries, ...saved.values(), ...trips.values()]
+    .sort((a, b) => a.result.title.localeCompare(b.result.title, locale));
+}
+
+/** Only the public catalog is shared. The sheet owns its private index for one account snapshot. */
+export function createAppSearch(locale: AppLocale, savedRoutes: readonly SavedRoutePlan[] = [], savedTrips: readonly SearchableTrip[] = []) {
+  let entries: Entry[] | undefined;
+  return (query: string, kind?: GlobalSearchKind) => {
+    const term = normalizeSearchText(query.slice(0, 120));
+    const results: GlobalSearchResult[] = [];
+    if (!term) return { results, otherCategoryMatches: false };
+    entries ??= entriesForSearch(locale, savedRoutes, savedTrips);
+    const words = term.split(" ");
+    // Entries are already in localized title order. Rank each match just once.
+    const ranks: GlobalSearchResult[][] = [[], [], [], []];
+    let otherCategoryMatches = false;
+    for (const entry of entries) {
+      const other = kind && entry.result.kind !== kind;
+      if (other && otherCategoryMatches) continue;
+      if (!words.every(word => entry.terms.includes(word))) continue;
+      if (other) { otherCategoryMatches = true; continue; }
+      const names = entry.names || [];
+      const rank = names.includes(term) ? 0 : names.some(name => name.startsWith(term)) ? 1 : names.some(name => name.includes(term)) ? 2 : 3;
+      ranks[rank].push(entry.result);
+    }
+    const counts = new Map<GlobalSearchKind, number>();
+    for (const rank of ranks) for (const result of rank) {
+      const count = counts.get(result.kind) || 0;
+      if (count >= (kind ? 20 : 6)) continue;
+      counts.set(result.kind, count + 1);
+      results.push(result);
+    }
+    return { results, otherCategoryMatches };
   };
-  const matches = [...catalog(locale), ...saved.values(), ...trips.values()]
-    .filter(entry => (!kind || entry.result.kind === kind) && words.every(word => entry.terms.includes(word)))
-    .sort((a, b) => score(a) - score(b) || a.result.title.localeCompare(b.result.title, locale));
-  // Each category retains space even for common queries such as a country name.
-  const counts = new Map<GlobalSearchKind, number>();
-  return matches.filter(entry => {
-    const count = counts.get(entry.result.kind) || 0;
-    counts.set(entry.result.kind, count + 1);
-    return count < (kind ? 20 : 6);
-  }).map(entry => entry.result);
+}
+
+/** One-shot searches use the shared public catalog but never retain the caller's records. */
+export function searchApp(query: string, locale: AppLocale, savedRoutes: readonly SavedRoutePlan[] = [], kind?: GlobalSearchKind, savedTrips: readonly SearchableTrip[] = []): GlobalSearchResult[] {
+  return createAppSearch(locale, savedRoutes, savedTrips)(query, kind).results;
 }

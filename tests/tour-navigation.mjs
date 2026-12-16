@@ -130,6 +130,48 @@ test('Preview updates at display-paced intervals and never accumulates time whil
   }finally{h.dispose();}
 });
 
+test('A replacement map suspends the preview clock until ready, with the same bounded wait as launch',()=>{
+  const h=walkingHarness('ios');
+  try{
+    h.play().setMapReady(true);h.play();h.frame(50);
+    h.play().setMapReady(undefined);
+    const waiting=h.play();
+    assert.equal(waiting.running,true);assert.equal(waiting.waiting,true);
+    assert.equal(h.frames.size,0);assert.equal(h.timers.size,1);
+    h.frame(2000);assert.equal(waiting.clock.read(),.005);
+    waiting.setMapReady(true);h.play();
+    assert.equal(h.timers.size,0);h.frame(50);assert.equal(waiting.clock.read(),.01);
+    waiting.setMapReady(undefined);h.play();
+    assert.equal(h.timers.size,1);
+    [...h.timers.values()][0]();
+    assert.equal(h.play().running,false);
+    waiting.setMapReady(true);assert.equal(h.play().running,false);
+  }finally{h.dispose();}
+});
+
+test('The preview clock publishes samples without a parent render and detaches on skip or unmount',()=>{
+  const h=walkingHarness('ios');
+  try{
+    h.play().setMapReady(true);
+    const player=h.play(), seen=[];
+    const off=player.clock.subscribe(()=>seen.push(player.clock.read()));
+    h.frame(33);h.frame(33);h.frame(33);
+    assert.deepEqual(seen,[.0033,.0066,.0099]);
+    player.pause();h.play();h.frame(600);
+    assert.equal(seen.length,3);
+    player.pause();h.play();h.frame(33);
+    assert.equal(seen.at(-1),.0132);
+    player.skip();h.play();h.frame(600);
+    assert.equal(h.frames.size,0);
+    assert.equal(seen.length,4);
+    player.replay();assert.equal(seen.at(-1),0);
+    assert.equal(h.play().clock,player.clock);
+    off();h.frame(33);
+    assert.equal(player.clock.read(),.0033);assert.equal(seen.at(-1),0);
+  }finally{h.dispose();}
+  assert.equal(h.frames.size,0);
+});
+
 test('Only plausible walks count. Jitter, large gaps, bad accuracy and jumps never accumulate',()=>{
   const fix={latitude:0,longitude:0,accuracy:6,at:1000};
   const east={...fix,longitude:.0001,at:10000};

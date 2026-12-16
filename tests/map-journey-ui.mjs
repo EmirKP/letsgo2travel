@@ -1306,7 +1306,7 @@ test('Every Sheet dismissal path honors its scoped cancellable editor event',()=
   const sheet=new EventTarget();Object.assign(sheet,{contains:()=>false,querySelector:()=>null,querySelectorAll:()=>[]});
   const fakeDocument={activeElement:null,body:{classList:{add(){},remove(){}}},getElementById:id=>id==='sheet-title'?{closest:selector=>selector==='.sheet'?sheet:null}:null};
   const component=load('mobile/src/components/Sheet.tsx',{
-    react:{useCallback:fn=>fn,useEffect:fn=>effects.push(fn),useRef:value=>{const ref={current:value};refs.push(ref);return ref;},useState:value=>[value,()=>{}],useId:()=> 'sheet-title'},
+    react:{useCallback:fn=>fn,useLayoutEffect:fn=>effects.push(fn),useRef:value=>{const ref={current:value};refs.push(ref);return ref;},useState:value=>[value,()=>{}],useId:()=> 'sheet-title'},
     'react/jsx-runtime':{jsx,jsxs:jsx},'react-dom':{createPortal:node=>node},'./Icon':{Icon:'Icon'},'../lib/i18n':{useI18n:()=>({copy:(_tr,en)=>en})},
     '../lib/sheetStack':{isTopSheet:()=>true,registerSheet:(_token,close)=>{registeredClose=close;},unregisterSheet(){},subscribeSheetStack:()=>()=>{}},
   },{document:fakeDocument,Event,HTMLElement:class{},window:{addEventListener:(name,fn)=>keyHandlers.set(name,fn),removeEventListener:name=>keyHandlers.delete(name),requestAnimationFrame:fn=>{fn();return 1;},cancelAnimationFrame(){}}}).Sheet;

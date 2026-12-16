@@ -156,7 +156,7 @@ function countryLinkHandler(h, cold = false) {
   const expression = cold
     ? locate(app, node => ts.isCallExpression(node) && node.expression.getText(app) === 'app.getLaunchUrl().then').arguments[0]
     : locate(app, node => ts.isCallExpression(node) && node.expression.getText(app) === 'addPluginListener' && node.arguments[1]?.text === 'appUrlOpen').arguments[2];
-  return evaluate(expression.getText(app), { ...h.context, active: true, isJourneyGuideUrl: () => false, tripIdFromUrl: () => null, tripInviteFromUrl: () => '' });
+  return evaluate(expression.getText(app), { ...h.context, active: true, handledOpen: false, isJourneyGuideUrl: () => false, tripIdFromUrl: () => null, tripInviteFromUrl: () => '' });
 }
 
 for (const [locale, label] of Object.entries({ tr: 'Tüm ülkeler', en: 'All countries', sq: 'Të gjitha shtetet', ro: 'Toate țările' })) {
