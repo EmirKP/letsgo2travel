@@ -18,18 +18,22 @@ const center = {latitude:48.85, longitude:2.35};
 const iso = '2026-12-15T07:00:00.000Z';
 function fixture() {
   const records = new Map(), api = {};
+  const work = { routes: 0, writes: 0, removes: 0 };
   let blocked = false;
   let now = Date.parse(iso);
   class Clock extends Date { static now() { return now; } }
   const localStorage = {
     getItem: key => records.get(key) ?? null,
-    setItem(key, value) { if (blocked) throw new Error('quota'); records.set(key, value); },
-    removeItem(key) { records.delete(key); },
+    setItem(key, value) { work.writes++; if (blocked) throw new Error('quota'); records.set(key, value); },
+    removeItem(key) { work.removes++; records.delete(key); },
   };
   vm.runInNewContext(source, {
-    exports:api, Date:Clock, localStorage, require(id) { assert.equal(id,'./routeCockpitIntent'); return validation; },
+    exports:api, Date:Clock, localStorage, require(id) {
+      assert.equal(id,'./routeCockpitIntent');
+      return { validateRouteCockpitIntent(value) { work.routes++; return validation.validateRouteCockpitIntent(value); } };
+    },
   });
-  return { ...api, records, expire() { now += 31 * 86400000; }, full() { blocked = true; } };
+  return { ...api, records, work, expire() { now += 31 * 86400000; }, full() { blocked = true; } };
 }
 const trip = (id = 'trip', userId = 'anna') => ({
   id, userId, status:'active', startDate:'2026-12-14', endDate:'2027-02-01', createdAt:iso, updatedAt:iso,
@@ -121,6 +125,78 @@ test('Snapshot stays bounded, prioritizes active itineraries and rejects malform
   assert.equal(rows[0].id,'trip');
   for (const row of rows) assert.ok(h.cacheTripDetails('anna',row.id,detail(row.id)));
   assert.equal(rows.filter(row=>h.readOfflineTripDetails('anna',row.id)).length,3);
+});
+
+test('Offline Home validates only the requested route, while Travel Pack checks every retained route', () => {
+  const h = fixture();
+  const trips = ['a','b','c','d'].map(id=>trip(id));
+  h.cacheTripList('anna',trips);
+  for (const {id} of trips.slice(0,3)) assert.ok(h.cacheTripDetails('anna',id,detail(id)));
+  const before = h.work.routes;
+  assert.equal(h.readOfflineTrips('anna').length,4);
+  assert.equal(h.readOfflineTripDetails('anna','d'),null);
+  assert.equal(h.work.routes,before);
+  assert.equal(h.readOfflineTripDetails('anna','a').tripId,'a');
+  assert.equal(h.work.routes,before+1);
+  assert.equal(h.readOfflineItineraries('anna').filter(info=>info.route).length,3);
+  assert.equal(h.work.routes,before+4);
+  h.cacheTripList('anna',trips.slice(0,1));
+  assert.equal(h.work.routes,before+5);
+  assert.equal(h.readOfflineTripDetails('anna','b'),null);
+});
+
+test('Older or malformed updates cannot drop a new route or force unrelated maps to be checked', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip(),trip('other')]);
+  h.cacheTripDetails('anna','other',detail('other'));
+  h.cacheTripDetails('anna','trip',detail());
+  const before = {...h.work};
+  const late = {...detail(),updatedAt:'2026-12-15T06:59:59.000Z'};
+  assert.equal(h.cacheTripDetails('anna','trip',late),false);
+  assert.equal(h.cacheTripDetails('anna','trip',{...late,route:null}),false);
+  assert.equal(h.cacheTripDetails('anna','trip',{...late,route:null,updatedAt:'invalid'}),false);
+  assert.equal(h.work.writes,before.writes);
+  assert.equal(h.work.routes,before.routes+2);
+  assert.equal(h.readOfflineTripDetails('anna','trip').updatedAt,iso);
+  assert.equal(h.readOfflineItineraries('anna').filter(info=>info.route).length,2);
+});
+
+test('An empty itinerary response or a deletion outside the cache cannot evict other trips on a full device', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip(),trip('unlinked')]);
+  h.cacheTripDetails('anna','trip',detail());
+  const before = {...h.work};
+  h.full();
+  assert.ok(h.cacheTripDetails('anna','unlinked',null));
+  assert.ok(h.cacheTripDetails('anna','unlinked',{...detail('unlinked'),route:null}));
+  h.forgetOfflineTrip('anna','not-cached');
+  assert.deepEqual(h.work,before);
+  assert.equal(h.readOfflineTrips('anna').length,2);
+  assert.equal(h.readOfflineTripDetails('anna','trip').tripId,'trip');
+  // Actual removals still fail closed if the reduced snapshot cannot be written.
+  assert.equal(h.cacheTripDetails('anna','trip',null),false);
+  assert.equal(h.records.size,0);
+});
+
+test('Explicit removals also purge malformed stored details and respect other owners', () => {
+  const h = fixture();
+  for (const owner of ['anna','bob']) {
+    assert.ok(h.cacheTripList(owner,[trip('trip',owner),trip('next',owner)]));
+    assert.ok(h.cacheTripDetails(owner,'trip',detail('trip',owner)));
+  }
+  const [key,other] = h.records.keys();
+  const backup = h.records.get(other);
+  const data = JSON.parse(h.records.get(key));
+  data.details[0].ownerId = 'bob';
+  h.records.set(key,JSON.stringify(data));
+  assert.equal(h.readOfflineTripDetails('anna','trip'),null);
+  assert.ok(h.cacheTripDetails('anna','trip',null));
+  assert.equal(JSON.parse(h.records.get(key)).details.length,0);
+  assert.equal(h.readOfflineTrips('anna').length,2);
+  h.full();
+  h.forgetOfflineTrip('anna','next');
+  assert.equal(h.records.has(key),false);
+  assert.equal(h.records.get(other),backup);
 });
 
 test('Minimal single-region download size and partial coverage are determined by actual stop coordinates', () => {

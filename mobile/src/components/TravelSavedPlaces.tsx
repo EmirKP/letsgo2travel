@@ -17,6 +17,35 @@ import './saved-places.css';
 import './travel-assistant.css';
 const TravelPointMap = lazy(() => import('./TravelPointMap').then(module => ({default:module.TravelPointMap})));
 
+const PAGE_SIZE = 8;
+// Every read produces new records, so a note change invalidates its own key.
+// Keep the displayed category searchable alongside the three bundled labels.
+const searchTerms = new WeakMap<SavedPlace, { category: string; text: string }>();
+function matchesPlace(item: SavedPlace, category: string, term: string) {
+  let entry = searchTerms.get(item);
+  if (!entry || entry.category !== category) {
+    const fields = [item.place.name || category, item.note, ...CATEGORY_LABELS[item.place.category], category];
+    entry = { category, text: normalizeSearchText(fields.join(' ')) };
+    searchTerms.set(item, entry);
+  }
+  return entry.text.includes(term);
+}
+
+// React may move or remove the pressed control. Follow it after the commit,
+// without stealing focus if the user has already gone somewhere else.
+function followAction(find: () => HTMLElement | null | undefined) {
+  const previous = document.activeElement;
+  requestAnimationFrame(() => {
+    if (document.activeElement !== previous && document.activeElement !== document.body) return;
+    const target = find();
+    if (!target?.isConnected) return;
+    target.focus({ preventScroll: true });
+    // Keyboard viewport adjustments can interrupt a smooth scroll back to search.
+    const instant = target.tagName === 'INPUT' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: instant ? 'instant' : 'smooth' });
+  });
+}
+
 export function TravelSavedPlaces({ onExplore, onExploreLabel, ownerId, hideMap = false, onSelectPlace, onDirections }: { onExplore?: () => void; onExploreLabel?: string; ownerId?: string|null; hideMap?: boolean; onSelectPlace?: (place: Place) => void; onDirections?: (place: Place) => void }) {
   const { copy, locale } = useI18n();
   const [state, setState] = useState(() => readSavedPlaces(ownerId));
@@ -26,19 +55,26 @@ export function TravelSavedPlaces({ onExplore, onExploreLabel, ownerId, hideMap 
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
-  const [removed, setRemoved] = useState<RemovedTravelPlace|null>(null);
-  useEffect(() => { setRemoved(null); }, [ownerId]);
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [removed, setRemoved] = useState<{ token: RemovedTravelPlace; index: number; view: string; query: string; category: string } | null>(null);
+  useEffect(() => {
+    setRemoved(null);
+    setLimit(PAGE_SIZE);
+    setQuery('');
+    setCategory('');
+    setError('');
+    setStatus('');
+    setConfirmReset(false);
+  }, [ownerId]);
   useEffect(() => { setState(readSavedPlaces(ownerId)); return subscribeSavedPlaces(() => setState(readSavedPlaces(ownerId)), ownerId); }, [ownerId]);
   const label = (item: SavedPlace) => item.place.name || translateTuple(locale, CATEGORY_LABELS[item.place.category]);
-  const fold = normalizeSearchText;
-  const term = fold(query.trim());
-  const dayItems = state.dayIds.flatMap(id => {
-    const item = state.items.find(item => item.place.id === id);
-    return item ? [item] : [];
-  });
-  const visible = view === 'day' ? dayItems : state.items.filter(item =>
-    (!category || item.place.category === category)
-    && (!term || fold(`${label(item)} ${item.note} ${CATEGORY_LABELS[item.place.category].join(' ')}`).includes(term)));
+  const term = normalizeSearchText(query);
+  const visible = view === 'day'
+    ? state.dayIds.flatMap(id => state.items.find(item => item.place.id === id) ?? [])
+    : state.items.filter(item => (!category || item.place.category === category)
+      && (!term || matchesPlace(item, translateTuple(locale, CATEGORY_LABELS[item.place.category]), term)));
+  // The map still receives every match. Keep the full day order available.
+  const shown = view === 'day' ? visible : visible.slice(0, limit);
 
   function change(action: () => SavedPlacesState, message: string): boolean {
     try {
@@ -61,13 +97,44 @@ export function TravelSavedPlaces({ onExplore, onExploreLabel, ownerId, hideMap 
   async function visit(url: string) {
     if (!await openExternal(url)) setError(copy('Bağlantı açılamadı. İnternetini kontrol edip tekrar dene.', 'Could not open the link. Check your connection and try again.'));
   }
-  function removePlace(id: string) {
-    let token: RemovedTravelPlace | null = null;
-    if (change(() => { const removal = removeTravelPlaceWithUndo(id, ownerId); token = removal.removed; return removal.state; }, copy('Yer, notu ve gezi sırasından kaldırıldı.', 'Place, note and day position removed.', 'Vendi, shënimi dhe rendi i vizitës u hoqën.'))) setRemoved(token);
+  function removePlace(id: string, index: number) {
+    return change(() => {
+      const { state, removed: token } = removeTravelPlaceWithUndo(id, ownerId);
+      setRemoved(token && { token, index, view, query, category });
+      return state;
+    }, copy('Yer, notu ve gezi sırasından kaldırıldı.', 'Place, note and day position removed.', 'Vendi, shënimi dhe rendi i vizitës u hoqën.'));
   }
-  function undoRemoval() {
-    if (removed && change(() => restoreTravelPlace(removed, ownerId), copy('Yer, notun ve gezi sıran geri alındı.', 'Place, note and day position restored.', 'Vendi, shënimi dhe rendi i vizitës u rikthyen.'))) setRemoved(null);
+  function undoRemoval(button?: HTMLButtonElement) {
+    if (!removed) return;
+    const panel = button?.closest('.tsp-panel');
+    if (change(() => restoreTravelPlace(removed.token, ownerId), copy('Yer, notun ve gezi sıran geri alındı.', 'Place, note and day position restored.', 'Vendi, shënimi dhe rendi i vizitës u rikthyen.'))) {
+      setRemoved(null);
+      if (panel) followAction(() => Array.from(panel.querySelectorAll<HTMLElement>('.tsp-card'))
+        .find(row => row.dataset.placeId === removed.token.item.place.id)?.querySelector<HTMLElement>('button'));
+    } else if (panel) {
+      followAction(() => panel.querySelector('.tsp-error'));
+    }
   }
+  const cards = shown.map((item, index) =>
+    <SavedPlaceCard key={item.place.id} item={item} name={label(item)}
+      dayIndex={view === 'day' ? index : null} dayTotal={state.dayIds.length} inDay={state.dayIds.includes(item.place.id)}
+      onVisit={url => void visit(url)}
+      onSelect={onSelectPlace ? () => onSelectPlace(item.place) : undefined} onDirections={onDirections ? () => onDirections(item.place) : undefined}
+      onNote={note => change(() => updateTravelPlaceNote(item.place.id, note, ownerId), copy('Not kaydedildi.', 'Note saved.'))}
+      onDelete={() => removePlace(item.place.id, index)}
+      onDay={() => change(() => setTravelDayStop(item.place.id, !state.dayIds.includes(item.place.id), ownerId), state.dayIds.includes(item.place.id) ? copy('Gezi sırasından çıkarıldı.', 'Removed from day list.') : copy('Gezi sırasına eklendi.', 'Added to day list.'))}
+      onMove={direction => change(() => moveTravelDayStop(item.place.id, direction, ownerId), copy(`${label(item)} ${index + direction + 1}. sıraya taşındı.`, `${label(item)} moved to position ${index + direction + 1}.`))}
+    />);
+  const undo = removed && removed.token.ownerId === (ownerId || null) && <div className="tsp-undo" role="status">
+    <span><strong>{label(removed.token.item)}</strong>{copy('Son kaldırdığın yeri notu ve gezi sırasıyla geri alabilirsin.', 'Restore the last removed place with its note and day position.', 'Rikthe vendin e fundit me shënimin dhe rendin e vizitës.')}</span>
+    <button type="button" onClick={event => undoRemoval(event?.currentTarget)}>{copy('Geri al','Undo','Zhbëj')}</button>
+    <button type="button" onClick={() => setRemoved(null)} aria-label={copy('Geri almayı kapat','Dismiss undo','Mbyll zhbërjen')}><Icon name="close" size={17}/></button>
+  </div>;
+  // Leave the undo action at the removed row. If filters change, keep it
+  // available above the new results, even when there are no matches.
+  const undoIndex = removed && removed.view === view && removed.query === query && removed.category === category && cards.length
+    ? Math.min(removed.index, cards.length) : -1;
+  if (undo && undoIndex >= 0) cards.splice(undoIndex, 0, <li key="undo" role="none">{undo}</li>);
   return <section className="ta-panel tsp-panel">
     <header className="tsp-heading">
       <span className="tsp-heading-icon" aria-hidden="true"><Icon name="bookmark" size={26}/></span>
@@ -83,7 +150,7 @@ export function TravelSavedPlaces({ onExplore, onExploreLabel, ownerId, hideMap 
       `Vetëm vendet ku prek Ruaj dhe shënimet e tua ruhen në këtë pajisje; historiku i kërkimit dhe vendndodhjes nuk ruhet. Nuk ngarkohen në llogarinë tënde dhe mbeten kur hyn ose del. Personat e tjerë që përdorin këtë pajisje mund t'i shohin. Pastrimi i të dhënave të aplikacionit i fshin. Deri në ${MAX_SAVED_PLACES} vende.`,
     )}</p></details>
     {ownerId && <p className="ta-muted" role="status">{state.pending ? copy('Eşitleme bekliyor · Bu cihazdaki kopyan güvende.', 'Waiting to sync · Your copy on this device is safe.', 'Në pritje të sinkronizimit · Kopja në këtë pajisje është e sigurt.') : copy('Hesabındaki kayıtlı yerler', 'Saved places in your account', 'Vendet e ruajtura në llogarinë tënde')}</p>}
-    <div className="tsp-views" role="group" aria-label={copy('Liste görünümü', 'List view')}>
+    <div className="tsp-views" data-view={view} role="group" aria-label={copy('Liste görünümü', 'List view')}>
       <button type="button" aria-pressed={view === 'saved'} onClick={() => setView('saved')}><Icon name="bookmark" size={17}/>{copy('Kaydettiğim yerler', 'Saved places')}<span>{state.items.length}</span></button>
       <button type="button" aria-pressed={view === 'day'} onClick={() => setView('day')}><Icon name="route" size={17}/>{copy('Gezi sıram', 'Day list')}<span>{state.dayIds.length}</span></button>
     </div>
@@ -100,16 +167,16 @@ export function TravelSavedPlaces({ onExplore, onExploreLabel, ownerId, hideMap 
       </div>}
     </div>}
     {view === 'saved' && state.items.length > 0 && <div className="tsp-filters">
-      <label>{copy('Yer veya not ara', 'Search places or notes')}<input type="search" maxLength={100} value={query} onChange={event => setQuery(event.target.value)} placeholder={copy('Müze, kahve molası…', 'Museum, coffee break…')}/></label>
-      <label>{copy('Kategori', 'Category')}<select value={category} onChange={event => setCategory(event.target.value)}><option value="">{copy('Tüm kategoriler', 'All categories')}</option>{[...NEEDS, ...TOURING, ...DISCOVERY].map(key => <option key={key} value={key}>{translateTuple(locale, CATEGORY_LABELS[key])}</option>)}</select></label>
+      <label>{copy('Yer veya not ara', 'Search places or notes')}<input type="search" maxLength={100} value={query} onChange={event => { setLimit(PAGE_SIZE); setQuery(event.target.value); }} placeholder={copy('Müze, kahve molası…', 'Museum, coffee break…')}/></label>
+      <label>{copy('Kategori', 'Category')}<select value={category} onChange={event => { setLimit(PAGE_SIZE); setCategory(event.target.value); }}><option value="">{copy('Tüm kategoriler', 'All categories')}</option>{[...NEEDS, ...TOURING, ...DISCOVERY].map(key => <option key={key} value={key}>{translateTuple(locale, CATEGORY_LABELS[key])}</option>)}</select></label>
     </div>}
     {view === 'day' && <p className="ta-muted">{copy(
       `Kaydettiğin yerlerden ${MAX_DAY_STOPS} durağa kadar seç, oklarla ziyaret sırasını ayarla. Bu kişisel bir sıralamadır; yol süresi hesaplamaz veya rotayı eniyilemez. Sıralaman sen değiştirene kadar kalır.`,
       `Choose up to ${MAX_DAY_STOPS} saved places and arrange them with the arrows. This is your personal sequence; it does not calculate travel time or optimise a route. Your list stays until you change it.`,
     )}</p>}
-    {error && <p className="ta-warning" role="alert">{error}</p>}
+    {error && <p className="ta-warning tsp-error" role="alert" tabIndex={-1}>{error}</p>}
     <p className="tsp-status" role="status" aria-live="polite">{status}</p>
-    {removed && removed.ownerId === (ownerId || null) && <div className="tsp-undo" role="status"><span>{copy('Son kaldırdığın yeri notu ve gezi sırasıyla geri alabilirsin.', 'Restore the last removed place with its note and day position.', 'Rikthe vendin e fundit me shënimin dhe rendin e vizitës.')}</span><button type="button" onClick={undoRemoval}>{copy('Geri al','Undo','Zhbëj')}</button><button type="button" onClick={() => setRemoved(null)} aria-label={copy('Geri almayı kapat','Dismiss undo','Mbyll zhbërjen')}><Icon name="close" size={17}/></button></div>}
+    {undoIndex < 0 && undo}
     {!state.error && visible.length === 0 && <div className="tsp-empty">
       <Icon name={view === 'day' ? 'route' : 'bookmark'} size={32}/>
       <h4>{view === 'day' ? copy('İlk durağını seç', 'Choose your first stop') : state.items.length ? copy('Eşleşen yer bulunamadı', 'No matching places') : copy('Yeni yerler seni bekliyor', 'New places are waiting')}</h4>
@@ -121,65 +188,83 @@ export function TravelSavedPlaces({ onExplore, onExploreLabel, ownerId, hideMap 
             ? copy('Haritada bir yeri açıp Kaydet’e dokun. Burada not ekleyip gezi sıranı oluşturabilirsin.', 'Open a place on the map and tap Save. Add notes and arrange your day here.', 'Hap një vend në hartë dhe prek Ruaj. Shto shënime dhe rendit ditën këtu.')
             : copy('Gezi ya da İhtiyaç haritasında bir noktayı açıp Kaydet’e dokun. Sonra burada not ekleyip gezi sıranı oluşturabilirsin.', 'Open a place on the Sightseeing or Essentials map and tap Save. Then add notes and arrange your day here.')}</p>
       {view === 'day' ? <button type="button" className="secondary-wide" onClick={() => setView('saved')}>{copy('Kaydettiğim yerlere git', 'Go to saved places')}</button>
-        : state.items.length ? <button type="button" className="secondary-wide" onClick={() => { setCategory(''); setQuery(''); }}>{copy('Filtreleri temizle', 'Clear filters')}</button>
+        : state.items.length ? <button type="button" className="secondary-wide" onClick={event => {
+          setLimit(PAGE_SIZE); setCategory(''); setQuery('');
+          const search = event?.currentTarget.closest('.tsp-panel')?.querySelector<HTMLInputElement>('.tsp-filters input');
+          if (search) {
+            search.focus({ preventScroll: true });
+            followAction(() => search);
+          }
+        }}>{copy('Filtreleri temizle', 'Clear filters')}</button>
           : onExplore && <button type="button" className="primary-wide" onClick={onExplore}>{onExploreLabel || copy('Gezi haritasını aç', 'Open sightseeing map')}</button>}
     </div>}
     {!hideMap && visible.some(item => item.place.id.startsWith('apple/')) && <Suspense fallback={<p role="status">{copy('Harita yükleniyor…','Loading map…','Po ngarkohet harta…')}</p>}><TravelPointMap center={visible[0].place} places={visible.map(item => item.place)} ownerId={ownerId} onSelect={place => onSelectPlace ? onSelectPlace(place) : void visit(place.sourceUrl)}/></Suspense>}
     <ol className="tsp-list" aria-label={view === 'day' ? copy('Gezi sırası', 'Day sequence') : copy('Kaydettiğim yerler', 'Saved places')}>
-      {visible.map((item, index) => <SavedPlaceCard key={item.place.id} item={item} name={label(item)}
-        dayIndex={view === 'day' ? index : null} dayTotal={state.dayIds.length} inDay={state.dayIds.includes(item.place.id)}
-        onVisit={url => void visit(url)}
-        onSelect={onSelectPlace ? () => onSelectPlace(item.place) : undefined} onDirections={onDirections ? () => onDirections(item.place) : undefined}
-        onNote={note => change(() => updateTravelPlaceNote(item.place.id, note, ownerId), copy('Not kaydedildi.', 'Note saved.'))}
-        onDelete={() => removePlace(item.place.id)}
-        onDay={() => change(() => setTravelDayStop(item.place.id, !state.dayIds.includes(item.place.id), ownerId), state.dayIds.includes(item.place.id) ? copy('Gezi sırasından çıkarıldı.', 'Removed from day list.') : copy('Gezi sırasına eklendi.', 'Added to day list.'))}
-        onMove={direction => change(() => moveTravelDayStop(item.place.id, direction, ownerId), copy(`${label(item)} ${index + direction + 1}. sıraya taşındı.`, `${label(item)} moved to position ${index + direction + 1}.`))}
-      />)}
+      {cards}
     </ol>
+    {shown.length < visible.length && <button type="button" className="tsp-more secondary-wide" onClick={event => {
+      const panel = event.currentTarget.closest('.tsp-panel');
+      setLimit(limit + PAGE_SIZE);
+      followAction(() => panel?.querySelectorAll('.tsp-card')[shown.length]?.querySelector<HTMLElement>('button'));
+    }}>{copy('Daha fazla göster', 'Show more', 'Shfaq më shumë')} · {shown.length}/{visible.length}</button>}
     {state.items.length > 0 && <p className="ta-muted">{copy('Kayıtlı bilgiler son alındığı hâliyle gösterilir; çalışma saatleri ve erişim değişebilir. Gitmeden önce kaynağı kontrol et. Yol tarifi ve dış bağlantılar internet veya başka bir harita uygulaması gerektirebilir.', 'Saved information is a snapshot; hours and access may change. Check the source before visiting. Directions and external links may need internet or another maps app.')}</p>}
   </section>;
 }
 
 function SavedPlaceCard({ item, name, dayIndex, dayTotal, inDay, onVisit, onNote, onDelete, onDay, onMove, onSelect, onDirections }: {
   item: SavedPlace; name: string; dayIndex: number | null; dayTotal: number; inDay: boolean;
-  onVisit: (url: string) => void; onNote: (note: string) => boolean; onDelete: () => void;
-  onDay: () => void; onMove: (direction: -1 | 1) => void;
+  onVisit: (url: string) => void; onNote: (note: string) => boolean; onDelete: () => boolean;
+  onDay: () => void; onMove: (direction: -1 | 1) => boolean;
   onSelect?: () => void; onDirections?: () => void;
 }) {
   const { copy, locale } = useI18n();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const noteId = useId();
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const p = item.place;
-  return <li className="tsp-card">
+  function move(button: HTMLButtonElement, direction: -1 | 1) {
+    if (onMove(direction)) followAction(() => button.disabled ? button.parentElement : button);
+  }
+  function closeEditor(button: HTMLElement) {
+    const row = button.closest('.tsp-card');
+    setEditing(false);
+    followAction(() => row?.querySelector('.tsp-text-button'));
+  }
+  return <li className="tsp-card" data-place-id={p.id}>
     <div className="tsp-card-heading">
       {dayIndex !== null && <span className="tsp-stop-number" aria-label={copy(`${dayIndex + 1}. durak`, `Stop ${dayIndex + 1}`)}>{dayIndex + 1}</span>}
       <div><h4>{onSelect ? <button type="button" className="tsp-select-place" onClick={onSelect}>{name}<Icon name="map" size={15}/></button> : name}</h4><p>{translateTuple(locale, CATEGORY_LABELS[p.category])}{dayIndex === null && inDay && <span className="tsp-day-tag">{copy('Gezi sırasında', 'In day list')}</span>}</p></div>
     </div>
     {item.note && !editing && <p className="tsp-note">{item.note}</p>}
-    {editing ? <form className="tsp-note-editor" onSubmit={event => { event.preventDefault(); if (onNote(draft)) setEditing(false); }}>
+    {editing ? <form className="tsp-note-editor" onSubmit={event => { event.preventDefault(); if (onNote(draft)) closeEditor(event.currentTarget); }}>
       <label htmlFor={noteId}>{copy('Bu yer için notum', 'My note for this place')}</label>
       <textarea id={noteId} rows={3} value={draft} maxLength={MAX_PLACE_NOTE} onChange={event => setDraft(event.target.value)} autoFocus/>
       <small>{draft.length}/{MAX_PLACE_NOTE}</small>
-      <div className="ta-actions"><button type="submit">{copy('Notu kaydet', 'Save note')}</button><button type="button" onClick={() => setEditing(false)}>{copy('Vazgeç', 'Cancel')}</button></div>
+      <div className="ta-actions"><button type="submit">{copy('Notu kaydet', 'Save note')}</button><button type="button" onClick={event => closeEditor(event.currentTarget)}>{copy('Vazgeç', 'Cancel')}</button></div>
     </form> : <button type="button" className="tsp-text-button" onClick={() => { setDraft(item.note); setEditing(true); }}>{item.note ? copy('Notu düzenle', 'Edit note') : copy('Not ekle', 'Add note')}</button>}
     <div className="ta-actions tsp-main-actions">
       <button type="button" onClick={() => onDirections ? onDirections() : onVisit(directionsUrl(`${p.latitude},${p.longitude}`))}><Icon name="route" size={16}/>{copy('Yol tarifi', 'Directions')}</button>
       <button type="button" onClick={onDay} aria-pressed={inDay}>{inDay ? copy('Gezi sırasından çıkar', 'Remove from day list') : copy('Gezi sırama ekle', 'Add to day list')}</button>
     </div>
-    {dayIndex !== null && <div className="tsp-order" role="group" aria-label={copy(`${name} ziyaret sırası`, `${name} visit order`)}>
-      <button type="button" disabled={dayIndex === 0} onClick={() => onMove(-1)} aria-label={copy(`${name} bir sıra yukarı`, `Move ${name} up one position`)}><span aria-hidden="true">↑</span>{copy('Yukarı', 'Up')}</button>
-      <button type="button" disabled={dayIndex === dayTotal - 1} onClick={() => onMove(1)} aria-label={copy(`${name} bir sıra aşağı`, `Move ${name} down one position`)}><span aria-hidden="true">↓</span>{copy('Aşağı', 'Down')}</button>
+    {dayIndex !== null && <div className="tsp-order" role="group" tabIndex={-1} aria-label={copy(`${name} ziyaret sırası`, `${name} visit order`)}>
+      <button type="button" disabled={dayIndex === 0} onClick={event => move(event.currentTarget, -1)} aria-label={copy(`${name} bir sıra yukarı`, `Move ${name} up one position`)}><span aria-hidden="true">↑</span>{copy('Yukarı', 'Up')}</button>
+      <button type="button" disabled={dayIndex === dayTotal - 1} onClick={event => move(event.currentTarget, 1)} aria-label={copy(`${name} bir sıra aşağı`, `Move ${name} down one position`)}><span aria-hidden="true">↓</span>{copy('Aşağı', 'Down')}</button>
     </div>}
-    <details className="tsp-details"><summary>{copy('Kaynak ve kayıt bilgileri', 'Source and saved information')}</summary>
+    <details className="tsp-details" onToggle={event => setDetailsOpen(event.currentTarget.open)}><summary>{copy('Kaynak ve kayıt bilgileri', 'Source and saved information')}</summary>
       {p.description && <p>{p.description}</p>}
       <p>{copy('Kayıttaki çalışma saatleri', 'Hours in saved record')}: {p.hours || copy('Bilinmiyor', 'Unknown')}</p>
-      <p>{copy('Veri alındı', 'Data retrieved')}: <time dateTime={p.fetchedAt}>{formatAppDate(new Date(p.fetchedAt), locale, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" })}</time></p>
-      <p>{copy('Kaydettin', 'Saved')}: <time dateTime={item.savedAt}>{formatAppDate(new Date(item.savedAt), locale, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" })}</time></p>
+      {detailsOpen && <>
+        <p>{copy('Veri alındı', 'Data retrieved')}: <time dateTime={p.fetchedAt}>{formatAppDate(new Date(p.fetchedAt), locale, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" })}</time></p>
+        <p>{copy('Kaydettin', 'Saved')}: <time dateTime={item.savedAt}>{formatAppDate(new Date(item.savedAt), locale, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" })}</time></p>
+      </>}
       <p>{p.latitude.toFixed(5)}, {p.longitude.toFixed(5)}</p>
       <div className="ta-actions"><button type="button" onClick={() => onVisit(p.sourceUrl)}>{p.id.startsWith('apple/') ? copy('Apple Maps kaynağı', 'Apple Maps source', 'Burimi Apple Maps') : copy('OpenStreetMap kaynağı', 'OpenStreetMap source')}</button>{p.website && <button type="button" onClick={() => onVisit(p.website!)}>{copy('Kayıttaki web sitesi', 'Listed website')}</button>}</div>
       <p className="ta-muted">{p.id.startsWith('apple/') ? 'Apple Maps' : '© OpenStreetMap contributors · ODbL'}</p>
     </details>
-    <button type="button" className="tsp-delete" onClick={onDelete} aria-label={copy(`${name} kayıtlı yerlerden kaldır`, `Remove ${name} from saved places`)}><Icon name="trash" size={16}/>{copy('Kaydı kaldır', 'Remove saved place')}</button>
+    <button type="button" className="tsp-delete" onClick={event => {
+      const panel = event.currentTarget.closest('.tsp-panel');
+      if (onDelete()) followAction(() => panel?.querySelector('.tsp-undo button'));
+    }} aria-label={copy(`${name} kayıtlı yerlerden kaldır`, `Remove ${name} from saved places`)}><Icon name="trash" size={16}/>{copy('Kaydı kaldır', 'Remove saved place')}</button>
   </li>;
 }

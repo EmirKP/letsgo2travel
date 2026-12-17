@@ -1,12 +1,13 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { LazyTravelAssistant as TravelAssistant } from "../components/LazyTravelAssistant";
 import { Icon } from "../components/Icon";
 import { CompanionShortcutArtwork } from "../components/CompanionShortcutArtwork";
-import { CountryPicker } from "../components/CountryPicker";
+import { CountryPicker, type CountryPickerOption } from "../components/CountryPicker";
 import type { Coordinates, PointCategory } from "../../../lib/travel-assistant/types";
 import { COUNTRY_LIST } from "../data/countries";
 import { alpha2FromAlpha3, flagEmoji } from "../data/countryIso";
 import { TRAVEL_ESSENTIALS, essentialProfile, fallbackEssentialProfile } from "../data/travelEssentials";
-import { useI18n } from "../lib/i18n";
+import { useI18n, type AppLocale } from "../lib/i18n";
 import { readTravelCountry, selectTravelCountry } from "../lib/travelSelection";
 import { type EventSearchContext } from "../lib/eventSearchContext";
 import { EvidenceLine } from "../components/TravelSafety";
@@ -14,8 +15,6 @@ import type { ViewId } from "../types";
 import type { TravelAssistantTool } from "../lib/appTools";
 import "./companion-usability.css";
 import "../components/feature-entry-artwork.css";
-
-const TravelAssistant = lazy(() => import("../components/TravelAssistant").then(m => ({ default: m.TravelAssistant })));
 
 type CompanionTab = "assistant" | "now" | "phrases" | "etiquette";
 
@@ -27,6 +26,31 @@ const SPEECH_LANG: Record<string, string> = {
 
 const LANGUAGE_NAMES_SQ: Record<string, string> = {"Albanian": "Shqip", "German": "Gjermanisht", "Italian": "Italisht", "French": "Frëngjisht", "Spanish": "Spanjisht", "Japanese": "Japonisht", "Thai": "Tajlandisht", "English": "Anglisht", "Bosnian": "Boshnjakisht", "Serbian": "Serbisht", "Portuguese": "Portugalisht", "Dutch": "Holandisht", "Greek": "Greqisht", "Korean": "Koreanisht", "Arabic": "Arabisht", "Georgian": "Gjeorgjisht", "Azerbaijani": "Azerbajxhanisht", "English emergency fallback": "Fraza urgjence në anglisht"};
 const PHRASE_MEANINGS_SQ: Record<string, string> = {"help": "Kam nevojë për ndihmë.", "hospital": "Duhet të shkoj në spital.", "allergy": "A ka alergjenë në këtë ushqim?", "airport": "Dua të shkoj në aeroport.", "bill": "A mund ta marr faturën, ju lutem?", "hello": "Përshëndetje.", "police": "Telefononi policinë.", "directions": "Si mund të shkoj këtu?", "price": "Sa kushton kjo?"};
+
+const supportedProfiles = new Map(TRAVEL_ESSENTIALS.map(item => [item.code, item]));
+const phraseLists = new Map<AppLocale, CountryPickerOption[]>();
+
+// Phrases and tips share a supported-first list. The tools directory uses
+// a different order and doesn't need any of these language labels.
+function phraseCountries({ locale, copy, countryName }: ReturnType<typeof useI18n>) {
+  const cached = phraseLists.get(locale);
+  if (cached) return cached;
+  const options = COUNTRY_LIST.map((country) => {
+    const code = alpha2FromAlpha3(country.alpha3);
+    const supported = supportedProfiles.get(code);
+    return {
+      code,
+      flagCode: code,
+      name: countryName(country.alpha3, country.name),
+      meta: supported
+        ? copy(supported.languageTr, supported.languageEn, LANGUAGE_NAMES_SQ[supported.languageEn])
+        : copy("İngilizce acil kart", "English emergency fallback"),
+      supported: Boolean(supported),
+    };
+  }).filter((country) => country.code).sort((a, b) => Number(b.supported) - Number(a.supported) || a.name.localeCompare(b.name, locale));
+  phraseLists.set(locale, options);
+  return options;
+}
 
 export function TravelCompanionScreen({ initialTab = "assistant", initialTool, initialCountry = '', initialMapSearch, onNavigate, onNotice, accessToken, onSignIn, ownerId }: {
   initialTab?: CompanionTab;
@@ -40,30 +64,23 @@ export function TravelCompanionScreen({ initialTab = "assistant", initialTool, i
   onOpenEvents?: (context: EventSearchContext) => void;
   onNotice: (message: string) => void;
 }) {
-  const { locale, copy, countryName } = useI18n();
+  const i18n = useI18n();
+  const { locale, copy } = i18n;
   const [tab, setTab] = useState<CompanionTab>(initialTab);
+  // Phrases and tips unmount the directory. Its filter lives only for this visit.
+  const toolSearch = useState("");
   const [countryCode, setCountryCode] = useState(() => initialCountry || readTravelCountry());
   const [requestedTool,setRequestedTool]=useState<{tool:TravelAssistantTool|undefined;id:number}|null>(null);
   const toolRequestId=useRef(0);
   const [activeTool,setActiveTool]=useState<TravelAssistantTool|null>(initialTool||null);
   const [nearbySearch,setNearbySearch]=useState<{id:number;query:string;center:Coordinates;category?:PointCategory;label?:string} | undefined>(initialMapSearch);
-  const supportedProfiles = useMemo(() => new Map(TRAVEL_ESSENTIALS.map((item) => [item.code, item])), []);
-  const countryOptions = useMemo(() => COUNTRY_LIST.map((country) => {
-    const code = alpha2FromAlpha3(country.alpha3);
-    const supported = supportedProfiles.get(code);
-    return {
-      code,
-      flagCode: code,
-      name: countryName(country.alpha3, country.name),
-      meta: supported
-        ? copy(supported.languageTr, supported.languageEn, LANGUAGE_NAMES_SQ[supported.languageEn])
-        : copy("İngilizce acil kart", "English emergency fallback"),
-      supported: Boolean(supported),
-    };
-  }).filter((country) => country.code).sort((a, b) => Number(b.supported) - Number(a.supported) || a.name.localeCompare(b.name, locale)), [copy, countryName, locale, supportedProfiles]);
-  const selectedCountry = useMemo(() => countryOptions.find((country) => country.code === countryCode), [countryCode, countryOptions]);
-  const profile = useMemo(() => essentialProfile(countryCode)
-    || fallbackEssentialProfile(countryCode, selectedCountry?.name || countryCode, flagEmoji(countryCode)), [countryCode, selectedCountry?.name]);
+  const countryOptions = tab === "phrases" || tab === "etiquette" ? phraseCountries(i18n) : null;
+  const profile = useMemo(() => {
+    if (!countryOptions || !countryCode) return null;
+    return essentialProfile(countryCode) || fallbackEssentialProfile(
+      countryCode, countryOptions.find(country => country.code === countryCode)?.name || countryCode, flagEmoji(countryCode),
+    );
+  }, [countryCode, countryOptions]);
 
   useEffect(() => setTab(initialTab), [initialTab]);
   useEffect(()=>setRequestedTool(null),[initialTool,initialTab]);
@@ -80,8 +97,10 @@ export function TravelCompanionScreen({ initialTab = "assistant", initialTool, i
       const screen = document.querySelector<HTMLElement>(".companion-screen");
       if (screen?.dataset.section !== item) return;
       const heading = screen.querySelector<HTMLElement>(item === "assistant" ? ".ta-directory-title" : "#companion-section-title") || screen;
+      // Align the whole header so the fixed app bar cannot cover its Back button.
+      const anchor = item === "assistant" ? heading : screen.querySelector<HTMLElement>(".companion-section-header") || heading;
       heading.focus({ preventScroll: true });
-      heading.scrollIntoView({ block: "start", behavior: "auto" });
+      anchor.scrollIntoView({ block: "start", behavior: "auto" });
     });
   };
 
@@ -122,6 +141,7 @@ export function TravelCompanionScreen({ initialTab = "assistant", initialTool, i
   };
 
   const speak = (value: string) => {
+    if (!profile) return;
     if (!("speechSynthesis" in window)) {
       onNotice(copy("Sesli okuma bu cihazda desteklenmiyor.", "Speech playback is not supported on this device."));
       return;
@@ -140,13 +160,13 @@ export function TravelCompanionScreen({ initialTab = "assistant", initialTool, i
         <h1 id="companion-section-title" tabIndex={-1}>{tabLabel(tab)}</h1><p>{tabDescription(tab)}</p>
       </header>}
 
-    {(tab === "assistant" || tab === "now") && <Suspense fallback={<p role="status">{copy("Asistan açılıyor…", "Opening assistant…")}</p>}><TravelAssistant initialCountry={countryCode} initialTool={tab === "now" ? "nearby" : requestedTool ? requestedTool.tool : initialTool} toolRequestId={requestedTool?.id||0} onToolChange={setActiveTool} nearbySearch={nearbySearch} onNearbySearchHandled={id=>setNearbySearch(current=>current?.id===id?undefined:current)} ownerId={ownerId} accessToken={accessToken} onSignIn={onSignIn} onNavigate={onNavigate} onNotice={onNotice} onPhrases={code => { if (code) { setCountryCode(code); selectTravelCountry(code); } setTab("phrases"); focusSection("phrases"); }} onLocalTips={code => { if (code) { setCountryCode(code); selectTravelCountry(code); } setTab("etiquette"); focusSection("etiquette"); }} /></Suspense>}
+    {(tab === "assistant" || tab === "now") && <Suspense fallback={<p role="status">{copy("Asistan açılıyor…", "Opening assistant…")}</p>}><TravelAssistant toolSearch={toolSearch} initialCountry={countryCode} initialTool={tab === "now" ? "nearby" : requestedTool ? requestedTool.tool : initialTool} toolRequestId={requestedTool?.id||0} onToolChange={setActiveTool} nearbySearch={nearbySearch} onNearbySearchHandled={id=>setNearbySearch(current=>current?.id===id?undefined:current)} ownerId={ownerId} accessToken={accessToken} onSignIn={onSignIn} onNavigate={onNavigate} onNotice={onNotice} onPhrases={code => { if (code) { setCountryCode(code); selectTravelCountry(code); } setTab("phrases"); focusSection("phrases"); }} onLocalTips={code => { if (code) { setCountryCode(code); selectTravelCountry(code); } setTab("etiquette"); focusSection("etiquette"); }} /></Suspense>}
 
 
-    {(tab === "phrases" || tab === "etiquette") && <section className="companion-panel" aria-label={tabLabel(tab)}>
+    {countryOptions && <section className="companion-panel" aria-label={tabLabel(tab)}>
       <CountryPicker value={countryCode} options={countryOptions} onChange={code => { setCountryCode(code); selectTravelCountry(code); }} label={copy("Gideceğin ülke", "Destination")} placeholder={copy("Ülke seç", "Choose a country")} />
       {!countryCode && <p className="ta-muted">{copy('İfadeleri ve yerel bilgileri görmek için gideceğin ülkeyi seç.', 'Choose your destination to see its phrases and local guidance.', 'Zgjidh destinacionin për të parë shprehjet dhe këshillat vendase.')}</p>}
-      {countryCode && <>
+      {profile && <>
       {supportedProfiles.has(countryCode) && <p className="essential-language-note"><Icon name="offline" size={15} /> {tab === "phrases"
         ? copy(`${profile.languageTr} ifadeler cihazda hazır`, `${profile.languageEn} phrases ready offline`, `Fraza gati pa internet: ${LANGUAGE_NAMES_SQ[profile.languageEn] || profile.languageEn}`)
         : copy("Yerel kurallar cihazda hazır", "Local guidance ready offline")}</p>}

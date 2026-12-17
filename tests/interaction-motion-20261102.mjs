@@ -10,6 +10,32 @@ const media=(node,expression)=>{for(let current=node.parent;current;current=curr
 const properties=rule=>Object.fromEntries(rule.nodes.filter(node=>node.type==='decl').map(node=>[node.prop,node.value]));
 const keyframes=new Map();css.walkAtRules('keyframes',rule=>keyframes.set(rule.params,rule));
 
+test('The five tabs keep a common icon track when switching screens or wrapping a translated label', () => {
+  const geometry = /^(?:(?:max-|min-)?(?:width|height|inline-size|block-size)|(?:margin|padding|gap|grid-template|font-size|line-height|justify-content|align-items|flex)(?:-.+)?)$/;
+  const shared = new Map();
+  for (const file of ['reference-theme.css', 'shared-shell.css']) {
+    const sheet = postcss.parse(readFileSync('mobile/src/' + file, 'utf8'));
+    sheet.walkRules(rule => {
+      for (const selector of rule.selectors) {
+        if (!selector.includes('.bottom-nav') || selector.includes('::')) continue;
+        if (selector.includes('.view-')) {
+          for (const prop of Object.keys(properties(rule))) {
+            assert.doesNotMatch(prop, geometry, selector + ' must not change tab geometry via ' + prop);
+          }
+        }
+        if (selector.startsWith('.app-shell.editorial-app .bottom-nav')) {
+          shared.set(selector, { ...shared.get(selector), ...properties(rule) });
+        }
+      }
+    });
+  }
+  const nav = '.app-shell.editorial-app .bottom-nav';
+  assert.match(shared.get(nav)['grid-template-columns'], /repeat\(5,/);
+  assert.equal(shared.get(nav + ' button')['justify-content'], 'flex-start');
+  assert.equal(shared.get(nav + ' button > span').flex, 'none');
+  assert.equal(shared.get(nav + ' button small')['white-space'], 'normal');
+});
+
 test('Page entry preserves fixed/native containing blocks and cancels the former nested screen slide',()=>{
   const page=rules.find(rule=>rule.selector==='.editorial-app .navigation-pane'&&media(rule,/prefers-reduced-motion:no-preference/));
   assert.ok(page);

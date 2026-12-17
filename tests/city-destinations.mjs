@@ -222,3 +222,54 @@ test('Rome adds four different real places with individual bundled photographs a
   assert.equal(credits['rome-villa-borghese.webp'].credit.license, 'CC BY-SA 4.0');
   assert.equal(credits['rome-villa-borghese.webp'].credit.author, 'ViviBzk');
 });
+
+test('Direct city navigation resolves only the requested route, keeping list parity and independent copies', () => {
+  const routeLookup = routes.routeByDestinationCode;
+  const listLookup = starters.homeSearchDestinations;
+  let calls = 0, lists = 0;
+  routes.routeByDestinationCode = (...args) => { calls++; return routeLookup(...args); };
+  starters.homeSearchDestinations = (...args) => { lists++; return listLookup(...args); };
+  try {
+    for (const locale of ['tr', 'en', 'sq', 'ro']) {
+      const cities = catalog.cityDestinations(locale);
+      calls = lists = 0;
+      assert.equal(catalog.cityDestination('???', locale), null);
+      assert.equal(calls, 0, 'Unknown links do not build any route');
+      for (const entry of cities) {
+        const single = catalog.cityDestination(entry.code.toLowerCase(), locale);
+        assert.deepEqual(plain(single), plain(entry));
+        assert.notEqual(single.center, entry.center);
+        assert.notEqual(single.highlights, entry.highlights);
+        if (entry.route) assert.notEqual(single.route, entry.route);
+        const previousLatitude = entry.center.latitude;
+        single.center.latitude = 0;
+        assert.equal(catalog.cityDestination(entry.code, locale).center.latitude, previousLatitude);
+      }
+      assert.equal(calls, 2 * cities.length);
+      assert.equal(lists, 0, 'A direct lookup never expands the list of starter drafts');
+    }
+  } finally {
+    routes.routeByDestinationCode = routeLookup;
+    starters.homeSearchDestinations = listLookup;
+  }
+});
+
+test('The city directory carries every localized label and attribution without preparing any route', () => {
+  let calls = 0;
+  const lookup = routes.routeByDestinationCode;
+  routes.routeByDestinationCode = (...args) => { calls++; return lookup(...args); };
+  try {
+    for (const locale of ['tr', 'en', 'sq', 'ro']) {
+      const expected = catalog.cityDestinations(locale).map(({ code, name, country, countryCode, photo, photoCredit }) =>
+        ({ code, name, country, countryCode, photo, photoCredit }));
+      calls = 0;
+      const rows = catalog.cityDirectory(locale);
+      assert.deepEqual(plain(rows), plain(expected));
+      assert.equal(calls, 0);
+      const credited = rows.find(row => row.photoCredit);
+      credited.photoCredit.title = 'changed locally';
+      assert.deepEqual(plain(catalog.cityDirectory(locale)), plain(expected));
+      assert.equal(calls, 0);
+    }
+  } finally { routes.routeByDestinationCode = lookup; }
+});

@@ -33,6 +33,12 @@ function hookHost() {
   const react = {
     useState(initial) { const index = cursor++; if (!slots[index]) slots[index] = { value: typeof initial === 'function' ? initial() : initial }; return [slots[index].value, next => { const value = typeof next === 'function' ? next(slots[index].value) : next; if (!Object.is(value, slots[index].value)) { slots[index].value = value; dirty = true; } }]; },
     useRef(initial) { const index = cursor++; if (!slots[index]) slots[index] = { current: initial }; return slots[index]; },
+    useMemo(factory, deps) {
+      const index = cursor++;
+      if (changed(slots[index]?.deps, deps)) slots[index] = { deps, value: factory() };
+      return slots[index].value;
+    },
+    useLayoutEffect(effect, deps) { react.useEffect(effect, deps); },
     useId() { const index = cursor++; return `test-${index}`; },
     useEffect(effect, deps) { const index = cursor++, old = slots[index]; if (changed(old?.deps, deps)) { slots[index] = { ...old, deps }; effects.push(() => { old?.cleanup?.(); slots[index].cleanup = effect(); }); } },
   };
@@ -48,7 +54,7 @@ function harness(initial = {}, { dateLocale = 'en-GB', intl = Intl, inline = fal
   const localeFormatting = load('mobile/src/lib/localeFormatting.ts', {
     './locales/sq-regions': load('mobile/src/lib/locales/sq-regions.ts', {}),
   }, { Intl: intl });
-  const react = Object.fromEntries(['useState', 'useRef', 'useEffect', 'useId'].map(name => [name, (...args) => activeHost.react[name](...args)]));
+  const react = Object.fromEntries(['useState', 'useRef', 'useEffect', 'useLayoutEffect', 'useMemo', 'useId'].map(name => [name, (...args) => activeHost.react[name](...args)]));
   const source = load('mobile/src/components/CommunityProfileSheet.tsx', {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
     '../lib/api': { ApiError }, '../lib/communityProfiles': profiles,
@@ -106,6 +112,84 @@ test('inline account profile displays followers and posts directly without dupli
   h.click('View discussion');
   assert.deepEqual(h.calls.questions, ['thread']);
   h.dispose();
+});
+
+test('Nested traveller back restores each relationship section from fresh reads, including a removed row', async () => {
+  const h = harness();
+  const people = name => ({ key: 'user:' + name, userId: name, username: name, avatarUrl: null });
+  const root = sample(undefined, { followerCount: 2 });
+  const second = sample('user:friend', { followingCount: 1 });
+  try {
+    await h.resolve(0, { profile: root, items: [post('root')], nextOffset: null });
+    h.click('2Followers');
+    await h.resolve(1, { profile: root, items: [people('friend'), people('other')], nextOffset: null });
+    h.click('@friend');
+    await h.resolve(2, { profile: second, items: [], nextOffset: null });
+    h.click('1Following');
+    await h.resolve(3, { profile: second, items: [people('third')], nextOffset: null });
+    h.click('@third');
+    assert.match(h.requests[4].path, /user%3Athird/);
+    h.click('Previous profile');
+    assert.equal(h.requests[4].options.signal.aborted, true);
+    assert.match(h.requests[5].path, /user%3Afriend.*section=following/);
+    await h.resolve(4, { profile: sample('user:third'), items: [], nextOffset: null });
+    await h.resolve(5, { profile: second, items: [people('third')], nextOffset: null });
+    assert.equal(button(h.tree, '1Following').props['aria-pressed'], true);
+    assert.ok(button(h.tree, '@third'));
+    h.click('Previous profile');
+    assert.match(h.requests[6].path, /starter%3Aselin.kaplan.*section=followers/);
+    assert.equal(button(h.tree, '@friend'), undefined, 'No cached member is displayed until access is checked');
+    await h.resolve(6, { profile: { ...root, followerCount: 1 }, items: [people('other')], nextOffset: null });
+    assert.equal(button(h.tree, '1Followers').props['aria-pressed'], true);
+    assert.ok(button(h.tree, '@other'));
+    assert.equal(button(h.tree, '@friend'), undefined);
+    assert.ok(!find(h.tree, 'SocialGallery'));
+    assert.ok(!button(h.navigation, 'Previous profile'));
+    assert.equal(h.requests.length, 7);
+    assert.ok(h.requests.every(request => !request.options.method));
+  } finally { h.dispose(); }
+});
+
+test('A denied relationship list on return cannot expose the earlier profile or reopen another account', async () => {
+  const h = harness();
+  try {
+    const profile = sample(undefined, { followingCount: 1 });
+    await h.resolve(0, { profile, items: [], nextOffset: null });
+    h.click('1Following');
+    await h.resolve(1, { profile, items: [{ key: 'user:friend', username: 'friend' }], nextOffset: 1 });
+    h.click('@friend');
+    await h.resolve(2, { profile: sample('user:friend'), items: [], nextOffset: null });
+    h.click('Previous profile');
+    assert.match(h.requests[3].path, /section=following/);
+    await h.reject(3, new ApiError('blocked', 403));
+    assert.doesNotMatch(text(h.tree), /selin|friend/);
+    assert.match(text(h.tree), /currently unavailable/);
+    h.click('Try again');
+    assert.match(h.requests[4].path, /section=following/);
+    h.render({ userId: 'second', accessToken: 'local-second' });
+    assert.equal(h.requests[4].options.signal.aborted, true);
+    assert.match(h.requests[5].path, /section=posts/);
+    assert.ok(!button(h.navigation, 'Previous profile'));
+    await h.resolve(4, { profile, items: [{ key: 'user:friend', username: 'friend' }], nextOffset: null });
+    assert.doesNotMatch(text(h.tree), /selin|friend/);
+  } finally { h.dispose(); }
+});
+
+test('Inline people, composer and safety buttons declare their dialog openers for WebKit focus return', async () => {
+  const h = harness({ profileKey: 'user:me' }, { inline: true });
+  try {
+    const profile = sample('user:me', { isOwn: true, followerCount: 1 });
+    await h.resolve(0, { profile, items: [], nextOffset: null });
+    assert.equal(button(h.tree, 'Share a post').props['aria-haspopup'], 'dialog');
+    h.click('1Followers');
+    await h.resolve(1, { profile, items: [{ key: 'user:friend', username: 'friend' }], nextOffset: null });
+    assert.equal(button(h.tree, '@friend').props['aria-haspopup'], 'dialog');
+  } finally { h.dispose(); }
+  const other = harness({ onSafety() {} });
+  try {
+    await other.resolve(0, { profile: sample(undefined, { safetyTarget: { targetId: 'local' } }), items: [], nextOffset: null });
+    assert.equal(button(other.tree, 'User options').props['aria-haspopup'], 'dialog');
+  } finally { other.dispose(); }
 });
 
 test('inline follower navigation refreshes authoritative counts and changes account without leaking private drafts', async () => {

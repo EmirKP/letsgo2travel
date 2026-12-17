@@ -45,7 +45,7 @@ const practical = load('lib/travel-assistant/country-practical.ts', {
 
 // Run the real component and event closures. Only child tools and React's host
 // are replaced. Refs attach during a simulated commit, before animation frames.
-function harness({ initialCountry = '', savedCountry = '', locale: initialLocale = 'en', selection, guides = [], locate = async () => {throw Error('unavailable');} } = {}) {
+function harness({ initialCountry = '', savedCountry = '', locale: initialLocale = 'en', countryName = (_, fallback) => fallback, selection, guides = [], locate = async () => {throw Error('unavailable');} } = {}) {
   const slots = [], frames = [], selectedCountries = [], phrases = [], localTips = [], effects = [];
   let cursor = 0, locale = initialLocale, view, focused, focusOptions, scrolled, scrollOptions, oldRefs = [], signIns = 0, guideRequests = 0;
   const react = {
@@ -64,7 +64,7 @@ function harness({ initialCountry = '', savedCountry = '', locale: initialLocale
     '../data/countries': { COUNTRY_LIST: [{ alpha3: 'TUR', name: 'Türkiye' }, { alpha3: 'GBR', name: 'United Kingdom' }] },
     '../data/countryIso': { alpha2FromAlpha3: code => ({ TUR: 'TR', GBR: 'GB' })[code] },
     '../hooks/usePassportPreference': { usePassportPreference: () => ({ country: 'TR' }) },
-    '../lib/i18n': { useI18n: () => ({ locale, copy: (tr, en, sq) => locale === 'tr' ? tr : locale === 'sq' ? sq || en : en, countryName: (_, fallback) => fallback }) },
+    '../lib/i18n': { useI18n: () => ({ locale, copy: (tr, en, sq) => locale === 'tr' ? tr : locale === 'sq' ? sq || en : en, countryName: (code, fallback) => countryName(code, fallback, locale) }) },
     './CountryPicker': { CountryPicker: 'CountryPicker' },
     './CountryQuickFacts': { CountryQuickFacts: 'CountryQuickFacts' },
     '../lib/travelSelection': selection || { readTravelCountry: () => savedCountry, selectTravelCountry: code => selectedCountries.push(code) },
@@ -98,8 +98,9 @@ function harness({ initialCountry = '', savedCountry = '', locale: initialLocale
   h.render(); return h;
 }
 
-function companionHarness(initial = {}) {
+function companionHarness(initial = {}, countryName = (_code, fallback) => fallback) {
   const slots=[],effects=[],selection=load('mobile/src/lib/travelSelection.ts',{});
+  let locale = 'en';
   let cursor=0,dirty=false,view,props={initialCountry:'GB',accessToken:'',onSignIn(){},onNavigate(){},onNotice(){},...initial};
   const react={
     useState(initial){const at=cursor++;slots[at]||={value:typeof initial==='function'?initial():initial};return[slots[at].value,next=>{const value=typeof next==='function'?next(slots[at].value):next;if(!Object.is(value,slots[at].value)){slots[at].value=value;dirty=true;}}];},
@@ -110,6 +111,7 @@ function companionHarness(initial = {}) {
   };
   const profile=code=>({code,languageTr:'Test',languageEn:'Test',phrases:[],etiquette:[]});
   const {TravelCompanionScreen}=load('mobile/src/screens/TravelCompanionScreen.tsx',{
+    '../components/LazyTravelAssistant':{LazyTravelAssistant:'TravelAssistant'},
     react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'fragment'},
     '../components/Icon':{Icon:'Icon'},'../components/TravelToolArtwork':{TravelToolArtwork:'TravelToolArtwork'},
     '../components/CompanionShortcutArtwork':{CompanionShortcutArtwork:'CompanionShortcutArtwork'},
@@ -117,7 +119,7 @@ function companionHarness(initial = {}) {
     '../data/countries':{COUNTRY_LIST:[{alpha3:'TUR',name:'Türkiye'},{alpha3:'GBR',name:'United Kingdom'}]},
     '../data/countryIso':{alpha2FromAlpha3:code=>({TUR:'TR',GBR:'GB'})[code],flagEmoji:code=>code},
     '../data/travelEssentials':{TRAVEL_ESSENTIALS:[profile('TR'),profile('GB')],essentialProfile:profile,fallbackEssentialProfile:profile},
-    '../lib/i18n':{useI18n:()=>({locale:'en',copy:(_tr,en)=>en,countryName:(_code,fallback)=>fallback})},
+    '../lib/i18n':{useI18n:()=>({locale,copy:(_tr,en)=>en,countryName:(code,name)=>countryName(code,name,locale)})},
     '../lib/travelSelection':selection,
   },{window:{requestAnimationFrame:callback=>callback()},document:{querySelector:()=>null}});
   const h={
@@ -126,9 +128,47 @@ function companionHarness(initial = {}) {
     assistant:()=>find(view,'TravelAssistant'),
     footer:()=>find(view,'section',props=>props.className==='companion-sections'),
     country(code){find(view,'CountryPicker').props.onChange(code);return h.render();},
+    language(next){locale=next;return h.render();},
     selection,view:()=>view,
   };h.render();return h;
 }
+
+test('Tools reuses country labels across search edits and changes the list only with the language', () => {
+  const calls = [];
+  const h = harness({ countryName(code, name, locale) { calls.push([locale, code]); return locale + '-' + name; } });
+  const options = view => find(view, 'CountryPicker').props.options;
+  const first = options(h.render());
+  for (const query of ['m', 'mo', 'money', '']) assert.equal(options(h.search(query)), first);
+  assert.deepEqual(calls, [['en', 'TUR'], ['en', 'GBR']]);
+  find(h.render(), 'CountryPicker').props.onChange('GB');
+  for (const lang of ['ro', 'sq', 'tr', 'en']) {
+    const picker = find(h.language(lang), 'CountryPicker');
+    assert.equal(picker.props.value, 'GB');
+    assert.equal(picker.props.options[1].name, lang + '-United Kingdom');
+  }
+  assert.equal(options(h.render()), first);
+  assert.equal(calls.length, 8);
+});
+
+test('Phrases and local tips share one sorted list, built only when the user opens either section', () => {
+  const calls = [];
+  const h = companionHarness({}, (code, name, locale) => { calls.push(code); return locale + '-' + name; });
+  h.render();
+  assert.deepEqual(calls, []);
+  const first = find(h.click('Useful phrases'), 'CountryPicker').props.options;
+  assert.deepEqual(calls, ['TUR', 'GBR']);
+  h.country('TR');
+  h.click('Tools');
+  const tips = find(h.click('Local tips'), 'CountryPicker');
+  assert.equal(tips.props.value, 'TR');
+  assert.equal(tips.props.options, first);
+  assert.deepEqual(calls, ['TUR', 'GBR']);
+  const translated = find(h.language('ro'), 'CountryPicker').props;
+  assert.equal(translated.value, 'TR');
+  assert.equal(translated.options.find(item => item.code === 'TR').name, 'ro-Türkiye');
+  assert.equal(find(h.language('en'), 'CountryPicker').props.options, first);
+  assert.equal(calls.length, 4);
+});
 
 test('Auto country never overrides a manual country or an abandoned tool; denied location leaves manual selection usable',async()=>{
  let finish;const pending=new Promise(resolve=>{finish=resolve;});const h=harness({locate:()=>pending});
@@ -375,6 +415,7 @@ test('Explicit country selections follow the user between phrases, assistant and
   };
   const profile = code => ({ code, languageTr: 'Test', languageEn: 'Test', phrases: [], etiquette: [] });
   const api = load('mobile/src/screens/TravelCompanionScreen.tsx', {
+    '../components/LazyTravelAssistant':{LazyTravelAssistant:'TravelAssistant'},
     '../components/TravelAreaPicker':{TravelAreaPicker:'TravelAreaPicker'},'../lib/capacitor':{isNativePlatform:()=>false},
     react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
     '../components/CompanionShortcutArtwork':{CompanionShortcutArtwork:'CompanionShortcutArtwork'},

@@ -64,9 +64,11 @@ export function ExploreScreen({ initialDestinationCode, initialSearchQuery = "",
   const [passportDraft, setPassportDraft] = useState({ country: preference.country, type: preference.type });
   const [passportError, setPassportError] = useState(false);
   const passportOptions = useMemo(() => {
-    const names = new Intl.DisplayNames([locale], { type: 'region' });
-    return Object.keys(PASSPORTS).map(code => ({ code, name: names.of(code) || code })).sort((a, b) => a.name.localeCompare(b.name, locale));
-  }, [locale]);
+    if (!passportEditorOpen) return [];
+    return Object.keys(PASSPORTS)
+      .map(code => ({ code, name: appRegionName(code, locale) }))
+      .sort((a, b) => a.name.localeCompare(b.name, locale));
+  }, [passportEditorOpen, locale]);
   const activeTrip = useActiveTripContext(ownerId);
   const travelDate = activeTrip?.startDate;
   const entryFor = (destination: DiscoveryDestination) => preferredEntry(preference, alpha2FromAlpha3(destination.alpha3), locale, travelDate);

@@ -24,6 +24,7 @@ import { getSavedTravelEvents, mergeSavedTravelEvents, toggleSavedTravelEvent } 
 import { attachTravelEventToCockpitTrip, getSupabaseDataErrorMessage, listCockpitTrips, type CockpitTrip } from "../lib/supabaseData";
 import type { EventCityOption, TravelEvent, ViewId } from "../types";
 import "./daily-journey.css";
+import "./events-motion.css";
 
 const CATEGORY_IDS = ["all", "concert", "festival", "sport", "culture", "food", "family"] as const;
 
@@ -36,6 +37,13 @@ function canAddEventToTrip(event: TravelEvent, now: number) {
   // another timezone. An announced future end also keeps an ongoing event usable.
   const start = Date.parse(event.startsAt), end = Date.parse(event.endsAt || '');
   return start > now || (Number.isFinite(end) && end > start && end > now);
+}
+
+function eventEligibility(event: TravelEvent, now: number) {
+  return {
+    canAdd: canAddEventToTrip(event, now),
+    canRemind: hasEventTime(event) && event.status === 'scheduled' && Date.parse(event.startsAt) > now + 60_000,
+  };
 }
 
 export function EventsScreen({ initialContext, initialFilters, onFiltersChange, onContextHandled, focusEventId, onFocusHandled, profileEvent, onProfileEventHandled, pendingTripEvent, onTripIntentPending, onTripIntentHandled, ownerId, accessToken, onOpenAccount, onOpenSaved, onOpenProfile, onCompleteProfile, onCreateEventTrip, onNavigate, onNotice }: {
@@ -132,16 +140,18 @@ export function EventsScreen({ initialContext, initialFilters, onFiltersChange, 
     window.addEventListener("l2t:storage-change", update);
     return () => window.removeEventListener("l2t:storage-change", update);
   }, [ownerId]);
-  const [loading, setLoading] = useState(false);
-  const [moreLoading, setMoreLoading] = useState(false);
+  const [pendingSearch, setPendingSearch] = useState<{ signature: string; append: boolean } | null>(null);
+  const loading = pendingSearch?.append === false;
+  const moreLoading = pendingSearch?.append === true;
   const [moreError, setMoreError] = useState('');
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [paginationLimited, setPaginationLimited] = useState(false);
   const [showStarted, setShowStarted] = useState(false);
   const requestSerial = useRef(0);
-  const searchInFlight = useRef(false);
+  const searchInFlight = useRef<string | null>(null);
+  const tripRequest = useRef(0);
   const eventFilters = useRef<HTMLDetailsElement>(null);
-  useEffect(() => () => { requestSerial.current++; searchInFlight.current = false; }, []);
+  useEffect(() => () => { requestSerial.current++; searchInFlight.current = null; tripRequest.current++; }, []);
   const [error, setError] = useState("");
   const [searched, setSearched] = useState(false);
   const [providerConfigured, setProviderConfigured] = useState(true);
@@ -269,12 +279,17 @@ export function EventsScreen({ initialContext, initialFilters, onFiltersChange, 
     setSavedIds(new Set(getSavedTravelEvents(ownerId).map((event) => event.id)));
   }, [ownerId]);
 
-  const categoryLabel = (value: TravelEvent["category"] | "all") => ({
+  const categoryLabels = useMemo(() => ({
     all: copy("Tümü", "All"), concert: copy("Konser", "Concert"), festival: copy("Festival", "Festival"), sport: copy("Spor", "Sport"), culture: copy("Kültür", "Culture"), food: copy("Yeme içme", "Food"), family: copy("Aile", "Family"), other: copy("Diğer", "Other"),
-  })[value];
+  }), [copy]);
+
+  const searchSignature = (nextCategory = category, start = startDate, end = endDate) =>
+    JSON.stringify([countryCode, selectedCity?.placeCode || '', selectedCity?.name || '', start, end, nextCategory, query.trim()]);
+  const currentSignature = searchSignature();
+  const pendingCurrent = pendingSearch?.signature === currentSignature;
 
   const search = async (nextCategory = category, append = false, dates?: { start: string; end: string }) => {
-    if (searchInFlight.current || !contextReady) return;
+    if (!contextReady) return;
     if (contextUnknown) {
       setError(copy("Etkinlik aramak için önce ülkeni seç.", "Choose your country before searching for events.", "Zgjidh shtetin para se të kërkosh aktivitete."));
       return;
@@ -288,13 +303,17 @@ export function EventsScreen({ initialContext, initialFilters, onFiltersChange, 
       setError(copy("Tarihleri bugünden başlayarak en fazla bir yıllık geçerli bir aralıkta seç.", "Choose a valid date range from today through the next year."));
       return;
     }
-    searchInFlight.current = true;
+    // Reject a double tap synchronously. A different explicit query can
+    // supersede a slow first page or "more" request without waiting for it.
+    const requestedSignature = searchSignature(nextCategory, requestedStart, requestedEnd);
+    if (searchInFlight.current === requestedSignature || (append && searchInFlight.current)) return;
+    searchInFlight.current = requestedSignature;
     const serial = ++requestSerial.current;
-    if (append) { setMoreLoading(true); setMoreError(''); }
-    else { setLoading(true); setError(''); setMoreError(''); setCoverageLimited(false); setCoverageStatus(''); setNextCursor(null); }
+    setPendingSearch({ signature: requestedSignature, append });
+    setMoreError('');
+    if (!append) { setError(''); setCoverageLimited(false); setCoverageStatus(''); setNextCursor(null); setPaginationLimited(false); }
     setSearched(true);
-    const requestedSignature = [countryCode, selectedCity?.placeCode || '', selectedCity?.name || '', requestedStart, requestedEnd, nextCategory, query.trim()].join("|");
-    const requestedLabel = [selectedCity?.name || countries.find(country => country.code === countryCode)?.name || copy("Tüm dünya", "Worldwide"), `${requestedStart} – ${requestedEnd}`, categoryLabel(nextCategory), query.trim()].filter(Boolean).join(" · ");
+    const requestedLabel = [selectedCity?.name || countries.find(country => country.code === countryCode)?.name || copy("Tüm dünya", "Worldwide"), `${requestedStart} – ${requestedEnd}`, categoryLabels[nextCategory], query.trim()].filter(Boolean).join(" · ");
     try {
       const result = await listTravelEvents({
         countryCode,
@@ -335,13 +354,15 @@ export function EventsScreen({ initialContext, initialFilters, onFiltersChange, 
       if (serial !== requestSerial.current) return;
       if (append) { setMoreError(copy('Diğer etkinlikler yüklenemedi. Tekrar deneyebilirsin.', 'Could not load more events. Try again.', 'Aktivitetet e tjera nuk u ngarkuan. Provo sërish.')); return; }
       setEvents([]);
+      setAppliedSearch(null);
+      setUpdatedAt("");
       setCoverageLimited(false);
       setCoverageStatus("");
       setError(requestError instanceof Error && requestError.message && !/fetch|network|load failed/i.test(requestError.message)
         ? requestError.message
         : copy("Etkinlikler yüklenemedi. Bağlantını kontrol edip yeniden dene.", "Events could not be loaded. Check your connection and try again."));
     } finally {
-      if (serial === requestSerial.current) { searchInFlight.current = false; setLoading(false); setMoreLoading(false); }
+      if (serial === requestSerial.current) { searchInFlight.current = null; setPendingSearch(null); }
     }
   };
 
@@ -412,17 +433,20 @@ export function EventsScreen({ initialContext, initialFilters, onFiltersChange, 
       onOpenAccount();
       return;
     }
+    const request = ++tripRequest.current;
     setTripEvent(event);
     setTripPickerLoading(true);
     setTripPickerError("");
     try {
       const trips = await listCockpitTrips(ownerId, accessToken);
+      if (request !== tripRequest.current) return;
       setCockpitTrips(trips.filter((trip) => trip.status === "upcoming" || trip.status === "active"));
     } catch (requestError) {
+      if (request !== tripRequest.current) return;
       setCockpitTrips([]);
       setTripPickerError(getSupabaseDataErrorMessage(requestError, copy("Seyahatlerin yüklenemedi.", "Your trips could not be loaded.")));
     } finally {
-      setTripPickerLoading(false);
+      if (request === tripRequest.current) setTripPickerLoading(false);
     }
   }, [ownerId, accessToken, copy, onNotice, onOpenAccount, onTripIntentPending]);
   const resumedTripIntent = useRef<TravelEvent | null>(null);
@@ -454,26 +478,51 @@ export function EventsScreen({ initialContext, initialFilters, onFiltersChange, 
 
   const eventDay = tripEvent ? eventLocalDate(tripEvent) : "";
   const hasCompatibleTrip = cockpitTrips.some((trip) => Boolean(eventDay && eventDay >= trip.startDate && eventDay <= trip.endDate));
-  const filtersChanged = Boolean(appliedSearch && appliedSearch.signature !== [countryCode, selectedCity?.placeCode || '', selectedCity?.name || '', startDate, endDate, category, query.trim()].join("|"));
+  const filtersChanged = Boolean(appliedSearch && appliedSearch.signature !== currentSignature);
   const liveSearchUnavailable = !providerConfigured || coverageStatus === 'not_configured';
   const canConfirmEmpty = providerConfigured && !coverageLimited && !nextCursor && coverageStatus !== 'provider_unavailable' && coverageStatus !== 'not_configured';
-  const alreadyStarted = (event: TravelEvent) => hasEventTime(event) && Number.isFinite(Date.parse(event.startsAt)) && Date.parse(event.startsAt) < now;
-  const upcomingEvents = events.filter(event => !alreadyStarted(event)).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
-  const startedEvents = events.filter(alreadyStarted).sort((a, b) => b.startsAt.localeCompare(a.startsAt));
-  const displayedEvents = showStarted ? [...upcomingEvents, ...startedEvents] : upcomingEvents;
+  // Draft edits and dialog state do not alter the events. Reclassify only
+  // when the list or clock changes, and keep action callbacks live below.
+  const { upcomingEvents, startedEvents } = useMemo(() => {
+    const upcomingEvents: TravelEvent[] = [], startedEvents: TravelEvent[] = [];
+    for (const event of events) {
+      const started = hasEventTime(event) && Date.parse(event.startsAt) < now;
+      (started ? startedEvents : upcomingEvents).push(event);
+    }
+    upcomingEvents.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+    startedEvents.sort((a, b) => b.startsAt.localeCompare(a.startsAt));
+    return { upcomingEvents, startedEvents };
+  }, [events, now]);
+
+  const displayedEvents = useMemo(() => {
+    const visible = showStarted ? [...upcomingEvents, ...startedEvents] : upcomingEvents;
+    return visible.map((event, index) => ({
+      event,
+      eligibility: eventEligibility(event, now),
+      content: <>
+        {event.imageUrl ? <div className="event-card-image" style={{ backgroundImage: `linear-gradient(180deg,rgba(7,27,51,.04),rgba(7,27,51,.78)),url(${event.imageUrl})` }}><span>{categoryLabels[event.category]}</span></div> : <div className="event-card-image event-card-placeholder"><Icon name="calendar" size={31} /><span>{categoryLabels[event.category]}</span></div>}
+        <div className="event-card-body">
+          <div className="event-card-date"><strong>{eventDateLabel(event, dateLocale, { day: "2-digit" }, formatAppDate)}</strong><span>{eventDateLabel(event, dateLocale, { month: "short" }, formatAppDate)}</span></div>
+          <div className="event-card-copy"><small><CountryFlag code={event.countryCode} label={event.countryCode} className="event-inline-flag" /><span>{[event.city, event.venue].filter(Boolean).join(" · ") || copy("Konum kaynağında", "See source for location")}</span></small><h3>{event.title}</h3><p>{eventTimeLabel(event, dateLocale, formatAppDate)}</p></div>
+          {event.status !== "scheduled" && <em className={`event-status ${event.status}`}>{event.status === "cancelled" ? copy("İptal", "Cancelled") : event.status === "postponed" ? copy("Ertelendi", "Postponed") : copy("Tamamlandı", "Ended")}</em>}
+        </div>
+        {event.description && <p className="event-description">{event.description}</p>}
+        {index >= upcomingEvents.length && <p className="event-started-label"><Icon name="clock" size={14}/>{copy('Başlangıç saati geçti', 'Start time has passed', 'Ora e fillimit ka kaluar')}</p>}
+      </>,
+    }));
+  }, [upcomingEvents, startedEvents, showStarted, now, copy, categoryLabels, dateLocale]);
+
   const guideRecovery = searched && !loading && !error
     ? !events.length && canConfirmEmpty ? 'empty'
       : events.length > 0 && events.every(event => savedIds.has(event.id)) ? 'saved' : undefined
     : undefined;
 
-  function eventPlanningActions(event: TravelEvent) {
-    const canAdd = canAddEventToTrip(event, now);
+  function eventPlanningActions(event: TravelEvent, { canAdd, canRemind } = eventEligibility(event, now)) {
     const reminder = ownedReminders.find(item => item.eventId === event.id);
     if (!canAdd && !reminder) return null;
-    const canRemind = hasEventTime(event) && event.status === 'scheduled' && Date.parse(event.startsAt) > now + 60_000;
     return <>
-      {canAdd && <button type="button" className="event-add-to-trip" onClick={() => void openTripPicker(event)}><Icon name="suitcase" size={16} />{copy("Seyahate ekle", "Add to trip", "Shto në udhëtim")}</button>}
-      <button type="button" disabled={Boolean(reminderBusy) || (!reminder && !canRemind)} onClick={() => reminder ? setReminderDialog({ owner: ownerId || null, event, kind: 'manage' }) : void remind(event)}><Icon name="bell" size={16} />{reminderBusy === event.id ? copy('Bekle…', 'Please wait…', 'Prit…') : reminder ? copy('Hatırlatıcıyı yönet', 'Manage reminder', 'Menaxho kujtesën') : copy("Hatırlat", "Remind me", "Më kujto")}</button>
+      {canAdd && <button type="button" className="event-add-to-trip" aria-haspopup="dialog" onClick={() => void openTripPicker(event)}><Icon name="suitcase" size={16} />{copy("Seyahate ekle", "Add to trip", "Shto në udhëtim")}</button>}
+      <button type="button" aria-haspopup={reminder ? "dialog" : undefined} disabled={Boolean(reminderBusy) || (!reminder && !canRemind)} onClick={() => reminder ? setReminderDialog({ owner: ownerId || null, event, kind: 'manage' }) : void remind(event)}><Icon name="bell" size={16} />{reminderBusy === event.id ? copy('Bekle…', 'Please wait…', 'Prit…') : reminder ? copy('Hatırlatıcıyı yönet', 'Manage reminder', 'Menaxho kujtesën') : copy("Hatırlat", "Remind me", "Më kujto")}</button>
     </>;
   }
 
@@ -502,12 +551,41 @@ export function EventsScreen({ initialContext, initialFilters, onFiltersChange, 
     {entryContext && !contextEdited && <p className="info-box" role="status">{contextUnknown ? copy("Yaklaşık konumundan ülke belirlenemedi. Etkinlik aramak istediğin ülkeyi seç.", "Your country could not be determined from your approximate location. Choose where to search for events.", "Shteti nuk u përcaktua nga vendndodhja e përafërt. Zgjidh ku të kërkosh aktivitete.") : entryContext.source === "city" ? (locale === "ro" ? "Am selectat orașul și următoarele 7 zile. Poți schimba locul și datele." : copy("Seçtiğin şehir ve önümüzdeki 7 gün için açıldı. Yer ve tarihleri değiştirebilirsin.", "Opened for your selected city and the next 7 days. You can change the place and dates.", "U hap për qytetin e zgjedhur dhe 7 ditët e ardhshme. Mund të ndryshosh vendin dhe datat.")) : copy("Yaklaşık konumun ve önümüzdeki 7 gün için açıldı. Ülkeyi, şehri ve tarihleri değiştirebilirsin.", "Opened for your approximate location and the next 7 days. You can change the country, city and dates.", "U hap për vendndodhjen tënde të përafërt dhe 7 ditët e ardhshme. Mund të ndryshosh shtetin, qytetin dhe datat.")}</p>}
     <button type="button" className="daily-event-saved" data-guide="event-saved" onClick={() => onOpenSaved ? onOpenSaved() : onNavigate("trips")}><Icon name="bookmark" size={20}/><span>{copy("Kayıtlı etkinliklerim", "My saved events")}<small>{copy(`${savedIds.size} etkinlik`, `${savedIds.size} events`, `${savedIds.size} aktivitete`)}</small></span><Icon name="chevron" size={18}/></button>
 
-    <form className="event-name-search" role="search" onSubmit={event => { event.preventDefault(); void search(); }}><Icon name="search" size={21}/><label className="sr-only" htmlFor="event-name-query">{copy('Etkinlik veya sanatçı ara', 'Search events or artists', 'Kërko aktivitete ose artistë')}</label><input id="event-name-query" type="search" value={query} maxLength={120} autoComplete="off" placeholder={copy('Etkinlik veya sanatçı adı', 'Event or artist name', 'Emri i aktivitetit ose artistit')} onChange={event => setQuery(event.target.value)}/><button type="submit" disabled={loading || moreLoading || !contextReady} aria-label={copy('Etkinlik adıyla ara', 'Search by event name', 'Kërko sipas emrit të aktivitetit')}><Icon name="chevron" size={21}/></button></form>
-    <div className="event-quick-dates" role="group" aria-label={copy('Hızlı tarih seçimi', 'Quick dates', 'Datat e shpejta')}>{[{ days: 0, label: copy('Bugün', 'Today', 'Sot') }, { days: 7, label: copy('7 gün', '7 days', '7 ditë') }, { days: 30, label: copy('30 gün', '30 days', '30 ditë') }].map(option => <button type="button" key={option.days} disabled={loading || moreLoading || !contextReady} aria-pressed={startDate === localIsoDate(0) && endDate === localIsoDate(option.days)} onClick={() => { const dates = { start: localIsoDate(0), end: localIsoDate(option.days) }; setContextEdited(true); setStartDate(dates.start); setEndDate(dates.end); void search(category, false, dates); }}>{option.label}</button>)}</div>
+    <form className="event-name-search" role="search" onSubmit={event => { event.preventDefault(); void search(); }}><Icon name="search" size={21}/><label className="sr-only" htmlFor="event-name-query">{copy('Etkinlik veya sanatçı ara', 'Search events or artists', 'Kërko aktivitete ose artistë')}</label><input id="event-name-query" type="search" value={query} maxLength={120} autoComplete="off" placeholder={copy('Etkinlik veya sanatçı adı', 'Event or artist name', 'Emri i aktivitetit ose artistit')} onChange={event => setQuery(event.target.value)}/><button type="submit" disabled={pendingCurrent || !contextReady} aria-label={copy('Etkinlik adıyla ara', 'Search by event name', 'Kërko sipas emrit të aktivitetit')}><Icon name="chevron" size={21}/></button></form>
+    {/* A pending chip stays focusable so the user can Tab on to another filter. */}
+    <div className="event-quick-dates" role="group" aria-label={copy('Hızlı tarih seçimi', 'Quick dates', 'Datat e shpejta')}>
+      {[
+        { days: 0, label: copy('Bugün', 'Today', 'Sot') },
+        { days: 7, label: copy('7 gün', '7 days', '7 ditë') },
+        { days: 30, label: copy('30 gün', '30 days', '30 ditë') },
+      ].map(option => {
+        const dates = { start: localIsoDate(0), end: localIsoDate(option.days) };
+        const pending = pendingSearch?.signature === searchSignature(category, dates.start, dates.end);
+        return <button type="button" key={option.days} disabled={!contextReady} aria-disabled={pending || undefined}
+          aria-pressed={startDate === dates.start && endDate === dates.end}
+          onClick={() => {
+            if (pending) return;
+            setContextEdited(true);
+            setStartDate(dates.start);
+            setEndDate(dates.end);
+            void search(category, false, dates);
+          }}>{option.label}</button>;
+      })}
+    </div>
 
-          <div className="chip-scroll event-categories" role="group" aria-label={copy("Etkinlik kategorisi", "Event category")}>
-        {CATEGORY_IDS.map((item) => <button key={item} type="button" className={category === item ? "active" : ""} aria-pressed={category === item} disabled={loading || moreLoading || !contextReady} onClick={() => { setContextEdited(true);setCategory(item); void search(item); }}>{categoryLabel(item)}</button>)}
-      </div>
+    <div className="chip-scroll event-categories" role="group" aria-label={copy("Etkinlik kategorisi", "Event category")}>
+      {CATEGORY_IDS.map(item => {
+        const pending = pendingSearch?.signature === searchSignature(item);
+        return <button key={item} type="button" className={category === item ? "active" : ""}
+          aria-pressed={category === item} disabled={!contextReady} aria-disabled={pending || undefined}
+          onClick={() => {
+            if (pending) return;
+            setContextEdited(true);
+            setCategory(item);
+            void search(item);
+          }}>{categoryLabels[item]}</button>;
+      })}
+    </div>
     <details ref={eventFilters} className="event-filter-disclosure" open><summary><Icon name="calendar" size={17} /><span>{copy("Ülke ve tarih seç", "Choose country and dates")}</span><Icon name="chevron" size={15} /></summary>
     <section className="event-search-card" aria-label={copy("Etkinlik araması", "Event search")}>
       <div className="event-search-grid">
@@ -538,11 +616,11 @@ export function EventsScreen({ initialContext, initialFilters, onFiltersChange, 
       {countryCode && !selectedCity && !citiesLoading && !citiesError && <p className="event-city-scope"><Icon name="info" size={14} /> {copy("Şehri boş bırakırsan ülke genelinde aranır.", "Leave the city empty to search the whole country.", "Lëre qytetin bosh për të kërkuar në të gjithë shtetin.")}</p>}
       {citiesError && <div className="event-city-error" role="status"><Icon name="info" size={16} /><span>{copy('Şehir önerileri yüklenemedi. Şehir adını yazarak arayabilirsin; seçimin korundu.', 'City suggestions are unavailable. Type a city to search; your selection is kept.', 'Sugjerimet e qyteteve mungojnë. Shkruaj qytetin për të kërkuar; zgjedhja ruhet.')}</span><button type="button" onClick={() => setCitiesReloadKey((value) => value + 1)}>{copy("Yeniden dene", "Retry")}</button></div>}
 
-      <button data-guide="event-search" data-guide-event-recovery={guideRecovery} data-guide-complete={appliedSearch && !filtersChanged && !loading && !error && (events.length > 0 || canConfirmEmpty) ? "true" : undefined} className="primary-wide" disabled={loading || !startDate || !endDate || !contextReady} onClick={() => void search()}>{loading ? <span className="button-loader" /> : <Icon name="search" size={18} />} {loading ? copy("Aranıyor", "Searching") : copy("Etkinlikleri bul", "Find events")}</button>
+      <button data-guide="event-search" data-guide-event-recovery={guideRecovery} data-guide-complete={appliedSearch && !filtersChanged && !loading && !error && (events.length > 0 || canConfirmEmpty) ? "true" : undefined} className="primary-wide" disabled={pendingCurrent || !startDate || !endDate || !contextReady} onClick={() => void search()}>{pendingCurrent && loading ? <span className="button-loader" /> : <Icon name="search" size={18} />} {pendingCurrent && loading ? copy("Aranıyor", "Searching") : copy("Etkinlikleri bul", "Find events")}</button>
     </section>
 
     </details>
-    {filtersChanged && <div className="daily-event-changed" role="status"><p>{copy("Filtreler değişti. Aşağıdaki liste son aramana ait.", "Filters changed. The list below is from your last search.")}</p><button type="button" disabled={loading} onClick={() => void search()}>{copy("Sonuçları güncelle", "Update results")}</button></div>}
+    {filtersChanged && <div className="daily-event-changed" role="status"><p>{copy("Filtreler değişti. Aşağıdaki liste son aramana ait.", "Filters changed. The list below is from your last search.")}</p><button type="button" disabled={pendingCurrent} onClick={() => void search()}>{copy("Sonuçları güncelle", "Update results")}</button></div>}
 
     <details className="daily-featured-disclosure" onToggle={event => setFeaturedOpen(event.currentTarget.open)}><summary><Icon name="sparkles" size={18}/>{copy("Dünyadan konser fikirleri", "Concert inspiration worldwide")}<Icon name="chevron" size={16}/></summary><section className="featured-events" aria-labelledby="featured-events-title">
       <div className="featured-events-heading"><div><span>{copy("DÜNYA SAHNESİ", "WORLD STAGE")}</span><h2 id="featured-events-title">{copy("Öne çıkan konserler", "Concert highlights")}</h2></div><small>{featuredGlobal ? copy("Dünyadan seçildi", "Selected worldwide") : countryCode ? copy("Seçili ülkede", "In selected country") : copy("Tüm dünyada", "Worldwide")}</small></div>
@@ -561,33 +639,26 @@ export function EventsScreen({ initialContext, initialFilters, onFiltersChange, 
       : copy("Canlı etkinlik araması şu anda kullanılamıyor.", "Live event search is unavailable right now.", "Kërkimi i drejtpërdrejtë i aktiviteteve nuk është i disponueshëm tani.")}</p></div>}
     {providerConfigured && coverageStatus === "provider_unavailable" && <div className="info-box event-provider-note event-provider-unavailable" role="status"><Icon name="alert" size={18} /><p>{events.length
       ? copy("Canlı etkinlik kaynağına şu anda ulaşılamıyor. Biraz sonra yeniden dene; doğrulanmış duyurular gösterilmeye devam ediyor.", "The live event source is temporarily unavailable. Try again shortly; verified listings remain visible.", "Burimi i aktiviteteve nuk është i disponueshëm. Provo përsëri më vonë; njoftimet e verifikuara mbeten të dukshme.")
-      : copy("Canlı etkinlik kaynağına şu anda ulaşılamıyor; sonuçları doğrulayamadık. Seçimlerin korundu, yeniden deneyebilirsin.", "The live event source is unavailable, so we could not check the results. Your choices are kept; try again.", "Burimi i aktiviteteve nuk është i disponueshëm, ndaj rezultatet nuk u verifikuan. Zgjedhjet ruhen; provo sërish.")}</p><button type="button" disabled={loading} onClick={() => void search()}>{copy("Yeniden dene", "Retry", "Provo sërish")}</button></div>}
+      : copy("Canlı etkinlik kaynağına şu anda ulaşılamıyor; sonuçları doğrulayamadık. Seçimlerin korundu, yeniden deneyebilirsin.", "The live event source is unavailable, so we could not check the results. Your choices are kept; try again.", "Burimi i aktiviteteve nuk është i disponueshëm, ndaj rezultatet nuk u verifikuan. Zgjedhjet ruhen; provo sërish.")}</p><button type="button" disabled={pendingCurrent} onClick={() => void search()}>{copy("Yeniden dene", "Retry", "Provo sërish")}</button></div>}
     {!liveSearchUnavailable && coverageLimited && coverageStatus !== "provider_unavailable" && <div className="info-box event-provider-note" role="status"><Icon name="info" size={18} /><p>{events.length
       ? copy("Bu ülke için canlı etkinlik kapsamı şu anda sınırlı. Doğrulanmış etkinlik duyuruları gösteriliyor.", "Live event coverage is currently limited for this country. Verified event listings are shown.", "Mbulimi i aktiviteteve për këtë shtet është i kufizuar. Shfaqen njoftime të verifikuara.")
-      : copy("Bu seçimin sonuçlarını tam olarak kontrol edemedik. Bu, etkinlik olmadığı anlamına gelmez. Seçimlerin korundu; yeniden dene.", "We could not fully check this selection. This does not mean there are no events. Your choices are kept; try again.", "Nuk mund ta kontrollonim plotësisht këtë zgjedhje. Kjo nuk do të thotë se nuk ka aktivitete. Zgjedhjet ruhen; provo sërish.")}</p>{!events.length && <button type="button" disabled={loading || moreLoading} onClick={() => void search()}>{copy("Yeniden dene", "Retry", "Provo sërish")}</button>}</div>}
+      : copy("Bu seçimin sonuçlarını tam olarak kontrol edemedik. Bu, etkinlik olmadığı anlamına gelmez. Seçimlerin korundu; yeniden dene.", "We could not fully check this selection. This does not mean there are no events. Your choices are kept; try again.", "Nuk mund ta kontrollonim plotësisht këtë zgjedhje. Kjo nuk do të thotë se nuk ka aktivitete. Zgjedhjet ruhen; provo sërish.")}</p>{!events.length && <button type="button" disabled={pendingCurrent} onClick={() => void search()}>{copy("Yeniden dene", "Retry", "Provo sërish")}</button>}</div>}
     {error && <div className="info-box error" role="alert"><Icon name="alert" size={18} /><p>{error}</p><button onClick={() => void search()}>{copy("Tekrar dene", "Try again")}</button></div>}
 
-    <section className="section-block event-results">
+    <section className="section-block event-results" aria-busy={loading || moreLoading}>
       {appliedSearch && <p className="daily-event-result-scope">{appliedSearch.label}</p>}
       <div className="section-heading"><div><span>{copy("TARİHİNE UYGUN", "MATCHING YOUR DATES")}</span><h2>{copy("Yaklaşan etkinlikler", "Upcoming events")}</h2></div>{updatedAt && <small>{copy("Güncellendi", "Updated")} {formatAppDate(new Date(updatedAt), dateLocale, { hour: "2-digit", minute: "2-digit" })}</small>}</div>
       {loading && !events.length ? <div className="skeleton-list"><div /><div /><div /></div> : <div className="event-list">
-        {displayedEvents.map((event) => {
+        {displayedEvents.map(({ event, content, eligibility }) => {
           const saved = savedIds.has(event.id);
           const cancelled = event.status === "cancelled";
           return <article className={`event-card ${cancelled ? "cancelled" : ""}`} key={event.id}>
-            {event.imageUrl ? <div className="event-card-image" style={{ backgroundImage: `linear-gradient(180deg,rgba(7,27,51,.04),rgba(7,27,51,.78)),url(${event.imageUrl})` }}><span>{categoryLabel(event.category)}</span></div> : <div className="event-card-image event-card-placeholder"><Icon name="calendar" size={31} /><span>{categoryLabel(event.category)}</span></div>}
-            <div className="event-card-body">
-              <div className="event-card-date"><strong>{eventDateLabel(event, dateLocale, { day: "2-digit" }, formatAppDate)}</strong><span>{eventDateLabel(event, dateLocale, { month: "short" }, formatAppDate)}</span></div>
-              <div className="event-card-copy"><small><CountryFlag code={event.countryCode} label={event.countryCode} className="event-inline-flag" /><span>{[event.city, event.venue].filter(Boolean).join(" · ") || copy("Konum kaynağında", "See source for location")}</span></small><h3>{event.title}</h3><p>{eventTimeLabel(event, dateLocale, formatAppDate)}</p></div>
-              {event.status !== "scheduled" && <em className={`event-status ${event.status}`}>{event.status === "cancelled" ? copy("İptal", "Cancelled") : event.status === "postponed" ? copy("Ertelendi", "Postponed") : copy("Tamamlandı", "Ended")}</em>}
-            </div>
-            {event.description && <p className="event-description">{event.description}</p>}
-            {alreadyStarted(event) && <p className="event-started-label"><Icon name="clock" size={14}/>{copy('Başlangıç saati geçti', 'Start time has passed', 'Ora e fillimit ka kaluar')}</p>}
+            {content}
             <div className={`event-card-actions with-trip-action ${cancelled ? "two-actions" : ""}`}>
               <button data-guide="event-save" data-guide-save-success={guideSaveSuccess.id === event.id ? String(guideSaveSuccess.revision) : undefined} aria-pressed={saved} className={saved ? "saved" : ""} onClick={() => save(event)}><Icon name={saved ? "check" : "bookmark"} size={16} />{saved ? copy("Kaydedildi", "Saved") : copy("Kaydet", "Save")}</button>
-              {eventPlanningActions(event)}
+              {eventPlanningActions(event, eligibility)}
               <button onClick={() => void openExternal(event.ticketUrl || event.sourceUrl)}><Icon name="external" size={16} />{event.ticketUrl ? copy("Bilet / kaynak", "Tickets / source") : copy("Kaynağı doğrula", "Verify source")}</button>
-              <button type="button" className="event-companions-open" onClick={() => setFocusedEntry({ owner: ownerId || null, event })}><Icon name="users" size={16}/>{copy('Kimler gidiyor? · Sohbet','Who’s going? · Chat','Kush po shkon? · Bisedo')}</button>
+              <button type="button" className="event-companions-open" aria-haspopup="dialog" onClick={() => setFocusedEntry({ owner: ownerId || null, event })}><Icon name="users" size={16}/>{copy('Kimler gidiyor? · Sohbet','Who’s going? · Chat','Kush po shkon? · Bisedo')}</button>
             </div>
           </article>;
         })}
@@ -601,7 +672,7 @@ export function EventsScreen({ initialContext, initialFilters, onFiltersChange, 
       {paginationLimited && <p className="event-page-note" role="status">{copy('Kaynağın sonuç sınırına ulaşıldı. Daha fazla etkinlik için şehri veya tarih aralığını daralt.', 'The source result limit was reached. Narrow the city or dates to find more events.', 'U arrit kufiri i rezultateve të burimit. Kufizo qytetin ose datat për të gjetur më shumë aktivitete.')}</p>}
     </section>
     <p className="event-disclaimer"><Icon name="shield" size={15} /> {copy("Saat, mekân, bilet ve iptal durumunu satın almadan önce bağlantılı kaynaktan ve etkinliğin resmî sitesinden doğrula.", "Before purchase, verify the time, venue, tickets and cancellation status through the linked source and the event's official site.")}</p>
-    <Sheet open={Boolean(tripEvent)} title={copy("Etkinliği seyahate ekle", "Add event to trip")} onClose={() => { if (!tripPickerBusy) setTripEvent(null); }}>
+    <Sheet open={Boolean(tripEvent)} title={copy("Etkinliği seyahate ekle", "Add event to trip")} onClose={() => { if (!tripPickerBusy) { tripRequest.current++; setTripEvent(null); } }}>
       {tripEvent && <div className="event-trip-picker">
         <header><span><Icon name="calendar" size={21} /></span><div><small>{`${eventDateLabel(tripEvent, dateLocale, undefined, formatAppDate)} · ${eventTimeLabel(tripEvent, dateLocale, formatAppDate)}`}</small><strong>{tripEvent.title}</strong><p>{[tripEvent.city, tripEvent.venue].filter(Boolean).join(" · ")}</p></div></header>
         <p>{copy("Etkinlik tarihiyle örtüşen seyahatlerden birini seç.", "Choose a trip that covers the event date.")}</p>

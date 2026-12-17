@@ -22,6 +22,12 @@ import './travel-map.css';
 const UnifiedMapCanvas=lazy(()=>import('./UnifiedMapCanvas').then(m=>({default:m.UnifiedMapCanvas})));
 export type TravelMapSection='map'|'saved'|'offline'|'nearby'|'needs'|'embassies';
 const categories:Array<[string,string,string,string]>=[['all','Tümü','All','Të gjitha'],['embassy','Konsolosluk','Consulates','Konsullatat'],['museum','Müzeler','Museums','Muzetë'],['restaurant','Restoran','Restaurants','Restorante'],['cafe','Kafe','Cafes','Kafene'],['store','Mağazalar','Shops','Dyqane'],['market','Market','Markets','Tregje'],['pharmacy','Eczane','Pharmacies','Farmaci'],['atm','ATM','ATMs','Bankomate'],['hospital','Hastane','Hospitals','Spitale'],['park','Parklar','Parks','Parqe'],['transit','Ulaşım','Transport','Transport']];
+const listPageSize=12;
+function revealMapControl(target:HTMLElement|undefined|null,block:ScrollLogicalPosition='center'){
+  if(!target?.isConnected)return;
+  const instant=window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches||Math.abs(target.getBoundingClientRect().top)>window.innerHeight*1.5;
+  target.scrollIntoView({block,behavior:instant?'instant':'smooth'});
+}
 const pointOf=(p:Coordinates)=>({latitude:p.latitude,longitude:p.longitude});
 const inRegion=(point:Coordinates,bounds:OpenMapPack['bounds'])=>point.latitude>=bounds.south&&point.latitude<=bounds.north&&point.longitude>=bounds.west&&point.longitude<=bounds.east;
 export function TravelMap({ownerId,destinationCountry='',initialSection='map',nearbySearch,onNearbySearchHandled}:{ownerId?:string|null;destinationCountry?:string;initialSection?:TravelMapSection;nearbySearch?:{id:number;query:string;center:Coordinates;category?:Place['category'];label?:string};onNearbySearchHandled?:(id:number)=>void}){
@@ -52,6 +58,9 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
   const searchController=useRef<AbortController|null>(null),routeController=useRef<AbortController|null>(null),serial=useRef(0),manualArea=useRef(false);
   const [selectedOrigin,setSelectedOrigin]=useState<Coordinates|null>(null),detailRef=useRef<HTMLElement|null>(null);
   const [pickingOrigin,setPickingOrigin]=useState(false),[routeFromLocation,setRouteFromLocation]=useState(false);
+  const [listLimit,setListLimit]=useState(listPageSize);
+  const listRef=useRef<HTMLDivElement>(null),stageRef=useRef<HTMLDivElement>(null);
+  const returnRow=useRef<{id:string;top:number;center:Coordinates}|null>(null);
   const lastNearbySearch=useRef<number|null>(null);
   useEffect(()=>{
     const search=nearbySearch;
@@ -75,7 +84,21 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
   useEffect(()=>{setSection(initialSection);if(initialSection==='needs')setCategory('pharmacy');if(initialSection==='embassies'){setCategory('embassy');setEmbassyContactsOpen(true);}},[initialSection]);
   useEffect(()=>{if(destinationCountry&&!embassyCountryEdited.current)setEmbassyCountry(destinationCountry);},[destinationCountry]);
   useEffect(()=>{const update=()=>{setSaved(readSavedPlaces(ownerId));setPins(readPersonalMapPins(ownerId));};update();const a=subscribeSavedPlaces(update,ownerId),b=subscribePersonalMapPins(update,ownerId);return()=>{a();b();};},[ownerId]);
-  useEffect(()=>{const update=()=>setOnline(navigator.onLine);window.addEventListener('online',update);window.addEventListener('offline',update);return()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};},[]);
+  useEffect(()=>{
+    const update=()=>setOnline(navigator.onLine);
+    // The webview may miss connectivity events while the app is backgrounded.
+    const resume=()=>{if(!window.document?.hidden)update();};
+    window.addEventListener('online',update);
+    window.addEventListener('offline',update);
+    window.addEventListener('pageshow',resume);
+    window.document?.addEventListener('visibilitychange',resume);
+    return()=>{
+      window.removeEventListener('online',update);
+      window.removeEventListener('offline',update);
+      window.removeEventListener('pageshow',resume);
+      window.document?.removeEventListener('visibilitychange',resume);
+    };
+  },[]);
   useEffect(()=>()=>{searchController.current?.abort();routeController.current?.abort();serial.current++;},[]);
   useEffect(()=>{if(!destinationCountry||TRAVEL_CENTRES.some(c=>c.country===destinationCountry)||manualArea.current)return;let active=true;void countryMapBounds(destinationCountry).then(b=>{if(active&&b&&!manualArea.current){const c={latitude:(b[0][0]+b[1][0])/2,longitude:(b[0][1]+b[1][1])/2};setCenter(c);setMapCenter(c);setAreaLabel(destinationCountry);}}).catch(()=>{});return()=>{active=false;};},[destinationCountry]);
   useEffect(()=>{
@@ -90,11 +113,55 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
     const source=pack?.places||legacy?.places||(primary.length?primary:tilePlaces.filter(p=>distanceKm(mapCenter,p)<=3));const nearbySaved=allSaved.filter(p=>pack?inRegion(p,pack.bounds):distanceKm(mapCenter,p)<=5);const list=[...source,...nearbySaved,...(selected?[selected]:[])];const seen=new Set<string>();
     return list.filter(p=>{if(seen.has(p.id))return false;seen.add(p.id);return(category==='all'||p.category===category||category==='store'&&['boutique','craft','gift'].includes(p.category))&&(section!=='saved'||allSaved.some(s=>s.id===p.id));});
   },[pack,legacy,places,tilePlaces,allSaved,selected,category,section,mapCenter]);
+  const rows=useMemo(()=>view==='list' ? shown.slice(0,listLimit).map(p=>({
+    p,distance:distanceKm(location||mapCenter,p).toFixed(1),
+  })) : [],[view,shown,listLimit,location,mapCenter]);
+  function morePlaces(){
+    const firstNew=listLimit;
+    setListLimit(firstNew+listPageSize);
+    requestAnimationFrame(()=>{
+      const row=listRef.current?.querySelectorAll('button')[firstNew];
+      row?.focus({preventScroll:true});
+      revealMapControl(row);
+    });
+  }
+  function showDetail(){
+    requestAnimationFrame(()=>{
+      const card=detailRef.current;
+      card?.querySelector('button')?.focus({preventScroll:true});
+      revealMapControl(card,'start');
+    });
+  }
+  function closeDetail(){
+    const previous=returnRow.current;
+    returnRow.current=null;
+    resetRoute();setSelected(null);setPickingOrigin(false);setOutsidePlace(null);
+    if(!previous||previous.id!==selected?.id)return;
+    // The route may have panned the map far enough to filter out the original row.
+    setMapCenter(previous.center);setCenter(previous.center);setView('list');
+    requestAnimationFrame(()=>{
+      const row=Array.from(listRef.current?.querySelectorAll('button')||[]).find(el=>el.dataset.placeId===previous.id);
+      if(!row?.isConnected)return;
+      row.focus({preventScroll:true});
+      window.scrollBy({top:row.getBoundingClientRect().top-previous.top,behavior:'instant'});
+    });
+  }
+  useEffect(()=>{
+    if(!route&&!routeError)return;
+    const card=detailRef.current;
+    if(!card)return;
+    // Do not pull someone back from the map when directions arrive late.
+    const action=card.querySelector('.um-route-button')?.getBoundingClientRect();
+    if(action&&action.bottom>0&&action.top<window.innerHeight){
+      revealMapControl(card.querySelector<HTMLElement>('.um-route-result summary, .um-notice[role=alert]'),'nearest');
+    }
+  },[route,routeError]);
   const nameOf=(p:Place)=>p.name||translateTuple(locale, CATEGORY_LABELS[p.category])||copy('İşaret','Pin','Shenjë');
   const outsideOpenRegion=(p:Coordinates)=>Boolean(pack&&!inRegion(p,pack.bounds)||legacy&&distanceKm(legacy.center,p)>1.5);
   const saveErrorText=copy('Kaydedilemedi. Depolamayı ve kayıt sınırını kontrol et; önceki kayıtların korunuyor.','Could not save. Check storage and the saved-place limit; previous records are intact.','Nuk u ruajt. Kontrollo ruajtjen dhe kufirin; regjistrimet e mëparshme mbeten.');
   async function searchArea(target=mapCenter,nextCategory=category,text=''){
     if(!online){setSearchError(copy('Yeni yer aramak için internet gerekir. İndirilen bölgeyi veya kayıtlarını açabilirsin.','Searching for new places needs internet. Open a downloaded region or your saved places.','Kërkimi i vendeve të reja kërkon internet. Hap zonën e shkarkuar ose vendet e ruajtura.'));return;}
+    setListLimit(listPageSize);returnRow.current=null;
     searchController.current?.abort();const controller=new AbortController();searchController.current=controller;const request=++serial.current;setBusy(true);setSearchError('');setAreaResults([]);setLastSearch({center:pointOf(target),category:nextCategory,text});
     try{
       const areaSearch=text.length>=2?searchMapAreas(text,target,locale,controller.signal).then(results=>{if(request===serial.current&&!controller.signal.aborted)setAreaResults(results);return results;}):null;
@@ -111,7 +178,7 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
   }
   // A newer tab, place or download choice owns the view, even when a provider
   // finishes an earlier search after that choice.
-  function cancelSearch(){searchController.current?.abort();searchController.current=null;serial.current++;setBusy(false);setAreaResults([]);setSearchError('');setLimited(false);setStale(false);}
+  function cancelSearch(keepResults=false){searchController.current?.abort();searchController.current=null;serial.current++;setBusy(false);setAreaResults([]);setSearchError('');if(!keepResults){setLimited(false);setStale(false);}}
   function resetRoute(){routeController.current?.abort();setRouteBusy(false);setRoute(null);setRouteError('');}
   async function searchEmbassyAddress(address:string,forDirections=false){
     const addressQuery=address.normalize('NFC').replace(/\s+/g,' ').replace(/\p{Cc}/gu,'').trim().slice(0,80).trimEnd();
@@ -122,10 +189,40 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
       ? copy('Adrese uyan temsilciliği seç, ardından yol tarifini aç.','Select the mission matching the address, then open directions.','Zgjidh përfaqësinë që përputhet me adresën, pastaj hap udhëzimet.')
       : copy('Haritada göstermek için adrese uyan sonucu seç.','Select the result matching the address to show it on the map.','Zgjidh rezultatin që përputhet me adresën për ta shfaqur në hartë.'));
   }
-  function chooseArea(a:MapAreaResult){cancelSearch();resetRoute();setPickingOrigin(false);manualArea.current=true;setSelectedOrigin(pointOf(a.kind==='place'?mapCenter:a));setQuery('');setCenter(pointOf(a));setMapCenter(pointOf(a));setAreaLabel(a.name);setAreaSource(a.source||'openstreetmap');setFocusRequest(v=>v+1);setPack(null);setLegacy(null);setOutsidePlace(null);setRouteOrigin(null);setPlaces([]);setTilePlaces([]);if(a.kind==='place'){const p:MapPlace={...pointOf(a),id:a.id||a.osmId!,category:a.category||'attraction',name:a.name,address:a.address,description:null,hours:null,free:null,accessible:null,website:null,representedCountry:null,sourceUrl:a.sourceUrl,fetchedAt:new Date().toISOString()};setCategory('all');setSelected(p);setPlaces([p]);requestAnimationFrame(()=>detailRef.current?.scrollIntoView({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches?'auto':'smooth',block:'nearest'}));}else{setSelected(null);void searchArea(pointOf(a),category);}}
-  function choosePlace(p:Place){manualArea.current=true;cancelSearch();setPickingOrigin(false);setSelectedOrigin(pointOf(mapCenter));routeController.current?.abort();setRouteBusy(false);setSelected(p);setCategory('all');setNotice('');setRoute(null);setRouteError('');setSection('map');if(outsideOpenRegion(p)){setOutsidePlace(p);setView('list');return;}setOutsidePlace(null);setCenter(pointOf(p));setFocusRequest(v=>v+1);requestAnimationFrame(()=>detailRef.current?.scrollIntoView({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches?'auto':'smooth',block:'nearest'}));}
+  function chooseArea(a:MapAreaResult){
+    returnRow.current=null;manualArea.current=true;
+    cancelSearch();resetRoute();setPickingOrigin(false);setPinMode(false);setNotice('');
+    setSection('map');setView('map');setSelectedOrigin(pointOf(a.kind==='place'?mapCenter:a));
+    setQuery('');setCenter(pointOf(a));setMapCenter(pointOf(a));setAreaLabel(a.name);
+    setAreaSource(a.source||'openstreetmap');setFocusRequest(v=>v+1);
+    setPack(null);setLegacy(null);setOutsidePlace(null);setRouteOrigin(null);setTilePlaces([]);
+    if(a.kind==='place'){
+      const p:MapPlace={...pointOf(a),id:a.id||a.osmId!,category:a.category||'attraction',name:a.name,
+        address:a.address,description:null,hours:null,free:null,accessible:null,website:null,
+        representedCountry:null,sourceUrl:a.sourceUrl,fetchedAt:new Date().toISOString()};
+      setCategory('all');setSelected(p);setPlaces([p]);showDetail();
+    }else{
+      setPlaces([]);setSelected(null);void searchArea(pointOf(a),category);
+    }
+  }
+  function choosePlace(p:Place){
+    returnRow.current=null;manualArea.current=true;
+    cancelSearch();resetRoute();setPickingOrigin(false);setPinMode(false);setNotice('');
+    setSelectedOrigin(pointOf(mapCenter));setSelected(p);setSection('map');
+    if(view!=='list'||section==='saved')setCategory('all');
+    if(outsideOpenRegion(p)){setOutsidePlace(p);setView('list');return;}
+    setOutsidePlace(null);setCenter(pointOf(p));setFocusRequest(v=>v+1);showDetail();
+  }
   function savePlace(p:Place){try{if(p.id.startsWith('personal/'))return;saveTravelPlace(p,ownerId);setNotice(copy('Kaydedildi. Notlarını Kaydettiklerim’den düzenleyebilirsin.','Saved. Edit notes in Saved places.','U ruajt. Ndrysho shënimet te vendet e ruajtura.'));}catch{setNotice(saveErrorText);}}
   function addDay(p:Place){try{if(p.id.startsWith('personal/'))updatePersonalMapPin(p.id,{inDay:true},ownerId);else{saveTravelPlace(p,ownerId);setTravelDayStop(p.id,true,ownerId);}setNotice(p.id.startsWith('personal/')?copy('Gezi için işaretlendi.','Marked for your trip.','U shënua për udhëtim.'):copy('Gezi sırana eklendi.','Added to your day list.','U shtua në rendin e vizitave.'));}catch{setNotice(saveErrorText);}}
+  function changeMode(mode:typeof routeMode){
+    if(mode===routeMode)return;
+    if(selected&&online&&!pickingOrigin&&(routeBusy||route)&&distanceKm(location||selectedOrigin||mapCenter,selected)>=0.005){
+      void directions(selected,mode);
+      return;
+    }
+    resetRoute();setRouteMode(mode);
+  }
   async function directions(p:Place,mode=routeMode){
     // The saved-place Directions shortcut must respect the same explicit
     // download-boundary choice as selecting that place from the library.
@@ -137,42 +234,57 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
   }
   function locate(){setLocationError('');if(!watching)setWatching(true);else if(location){if(pack&&(location.latitude<pack.bounds.south||location.latitude>pack.bounds.north||location.longitude<pack.bounds.west||location.longitude>pack.bounds.east)){setLocationError(copy('Konumun bu indirme alanının dışında. Başka bir bölge aç.','Your location is outside this download. Open another region.','Vendndodhja është jashtë kësaj zone. Hap një zonë tjetër.'));return;}setCenter(location);setFocusRequest(v=>v+1);}}
   return <section className="um-shell" aria-label={copy('Harita','Map','Harta')}>
-    <form className="um-search" role="search" onSubmit={e=>{e.preventDefault();void searchArea(mapCenter,category,query.trim());}}><Icon name="search" size={20}/><input type="search" aria-label={copy('Şehir, yer veya marka ara','Search city, place or brand','Kërko qytet, vend ose markë')} placeholder={copy('Şehir, yer veya marka ara','City, place or brand','Qytet, vend ose markë')} value={query} onChange={e=>setQuery(e.target.value)} maxLength={80}/><button type="submit" disabled={busy||!online}>{busy?<span className="button-loader dark"/>:<Icon name="search" size={18}/>}<span className="sr-only">{copy('Haritada ara','Search map','Kërko në hartë')}</span></button></form>
+    <form className="um-search" role="search" onSubmit={e=>{e.preventDefault();void searchArea(mapCenter,category,query.trim());}}><Icon name="search" size={20}/><input type="search" aria-label={copy('Şehir, yer veya marka ara','Search city, place or brand','Kërko qytet, vend ose markë')} placeholder={copy('Şehir, yer veya marka ara','City, place or brand','Qytet, vend ose markë')} value={query} onChange={e=>{
+      setQuery(e.target.value);
+      if(busy||areaResults.length||searchError){cancelSearch(true);setLastSearch(null);}
+    }} maxLength={80}/><button type="submit" disabled={busy||!online}>{busy?<span className="button-loader dark"/>:<Icon name="search" size={18}/>}<span className="sr-only">{copy('Haritada ara','Search map','Kërko në hartë')}</span></button></form>
     {!!areaResults.length&&<div className="um-area-results" aria-label={copy('Arama sonuçları','Search results','Rezultatet')}>
       {areaResults.map(a=><button type="button" key={a.id||a.osmId} onClick={()=>chooseArea(a)}><Icon name="map" size={18}/><span><strong>{a.name}</strong><small>{a.address}{a.source==='apple'?' · Apple Maps':''}</small></span><Icon name="chevron" size={15}/></button>)}
     </div>}
+    {searchError&&<div className="um-notice" role="alert"><p>{searchError}</p>{lastSearch&&<button type="button" disabled={busy||!online} onClick={()=>void searchArea(lastSearch.center,lastSearch.category,lastSearch.text)}>{copy('Aramayı yeniden dene','Retry search','Provo kërkimin sërish')}</button>}</div>}
     <nav className="um-sections" aria-label={copy('Harita bölümleri','Map sections','Seksionet e hartës')}>
-      {(['map','saved','offline'] as const).map(s=><button type="button" key={s} aria-pressed={section===s||s==='map'&&['nearby','needs','embassies'].includes(section)} onClick={()=>{cancelSearch();setPickingOrigin(false);setSection(s);setPinMode(false);setCategory('all');}}>{s==='map'?copy('Keşfet','Explore','Zbulo'):s==='saved'?copy('Kaydettiklerim','Saved','Të ruajturat'):copy('İndirilenler','Downloads','Shkarkimet')}{s==='saved'&&allSaved.length>0&&<small>{allSaved.length}</small>}</button>)}
+      {(['map','saved','offline'] as const).map(s=><button type="button" key={s} aria-pressed={section===s||s==='map'&&['nearby','needs','embassies'].includes(section)} onClick={()=>{cancelSearch();returnRow.current=null;setPickingOrigin(false);setSection(s);setPinMode(false);setCategory('all');}}>{s==='map'?copy('Keşfet','Explore','Zbulo'):s==='saved'?copy('Kaydettiklerim','Saved','Të ruajturat'):copy('İndirilenler','Downloads','Shkarkimet')}{s==='saved'&&allSaved.length>0&&<small>{allSaved.length}</small>}</button>)}
     </nav>
-    {section==='saved'?<TravelMapLibrary ownerId={ownerId} onSelectPlace={choosePlace} onDirections={p=>void directions(p)} onExplore={()=>{setSection('map');setCategory('all');}}/>:section==='offline'?<TravelMapDownloads center={mapCenter} places={places} name={areaLabel} onOpenPack={p=>{manualArea.current=true;cancelSearch();resetRoute();setView('map');setPickingOrigin(false);setPack(p);setLegacy(null);setCenter(p.center);setMapCenter(p.center);setAreaLabel(p.name);setSection('map');setCategory('all');setSelected(null);setRoute(null);}} onOpenLegacy={p=>{manualArea.current=true;cancelSearch();resetRoute();setView('map');setPickingOrigin(false);setLegacy(p);setPack(null);setCenter(p.center);setMapCenter(p.center);setSection('map');setCategory('all');setSelected(null);setRoute(null);}}/>:<>
-      <div className="um-categories" role="group" aria-label={copy('Yer türleri','Place types','Llojet e vendeve')}>{categories.map(([id,tr,en,sq])=><button key={id} type="button" aria-pressed={category===id} onClick={()=>{setCategory(id);if(id==='embassy')setEmbassyContactsOpen(true);resetRoute();if(online&&!pack&&!legacy)void searchArea(mapCenter,id);}}>{copy(tr,en,sq)}</button>)}</div>
+    {section==='saved'?<TravelMapLibrary ownerId={ownerId} onSelectPlace={choosePlace} onDirections={p=>void directions(p)} onExplore={()=>{setSection('map');setCategory('all');}}/>:section==='offline'?<TravelMapDownloads online={online} center={mapCenter} places={places} name={areaLabel} onOpenPack={p=>{manualArea.current=true;cancelSearch();resetRoute();setView('map');setPickingOrigin(false);setPack(p);setLegacy(null);setCenter(p.center);setMapCenter(p.center);setAreaLabel(p.name);setSection('map');setCategory('all');setSelected(null);setRoute(null);}} onOpenLegacy={p=>{manualArea.current=true;cancelSearch();resetRoute();setView('map');setPickingOrigin(false);setLegacy(p);setPack(null);setCenter(p.center);setMapCenter(p.center);setSection('map');setCategory('all');setSelected(null);setRoute(null);}}/>:<>
+      <div className="um-categories" role="group" aria-label={copy('Yer türleri','Place types','Llojet e vendeve')}>{categories.map(([id,tr,en,sq])=><button key={id} type="button" aria-pressed={category===id} onClick={()=>{returnRow.current=null;setListLimit(listPageSize);setCategory(id);if(id==='embassy')setEmbassyContactsOpen(true);resetRoute();if(online&&!pack&&!legacy)void searchArea(mapCenter,id);}}>{copy(tr,en,sq)}</button>)}</div>
       {category==='embassy'&&<TravelMapEmbassies country={embassyCountry} citizenship={citizenship} open={embassyContactsOpen} onOpenChange={setEmbassyContactsOpen} onCountryChange={code=>{embassyCountryEdited.current=true;setEmbassyCountry(code);}} onCitizenshipChange={setCitizenship} onShowMap={address=>{void searchEmbassyAddress(address);}} onDirections={address=>{void searchEmbassyAddress(address,true);}}/>}
-      <div className="um-area-bar"><span><Icon name="map" size={15}/>{pack?pack.name:legacy?copy('Kayıtlı sokak haritası','Saved street map','Harta e ruajtur'):areaLabel}</span><div role="group" aria-label={copy('Sonuç görünümü','Results view','Pamja')}><button type="button" aria-pressed={view==='map'} onClick={()=>setView('map')}>{copy('Harita','Map','Hartë')}</button><button type="button" aria-pressed={view==='list'} onClick={()=>setView('list')}>{copy('Liste','List','Listë')}</button></div></div>
+      <div className="um-area-bar"><span><Icon name="map" size={15}/>{pack?pack.name:legacy?copy('Kayıtlı sokak haritası','Saved street map','Harta e ruajtur'):areaLabel}</span><div role="group" aria-label={copy('Sonuç görünümü','Results view','Pamja')}><button type="button" aria-pressed={view==='map'} onClick={()=>{returnRow.current=null;setView('map');}}>{copy('Harita','Map','Hartë')}</button><button type="button" aria-pressed={view==='list'} onClick={()=>setView('list')}>{copy('Liste','List','Listë')}</button></div></div>
       {(pack||legacy||!online)&&<div className="um-offline-status"><Icon name="offline" size={15}/>{pack||legacy?copy('İndirilen harita · Yer bilgileri kayıt tarihine aittir.','Downloaded map · Place information is a saved snapshot.','Harta e shkarkuar · Të dhënat janë të ruajtura.'):copy('İnternet yok · İndirilenler ve kayıtların kullanılabilir.','Offline · Downloads and saved places are available.','Pa internet · Shkarkimet dhe vendet e ruajtura janë të disponueshme.')}{online&&(pack||legacy)&&<button type="button" onClick={()=>{setPack(null);setLegacy(null);}}>{copy('Canlı harita','Live map','Harta aktive')}</button>}</div>}
       {pinMode&&<p className="um-pin-hint" role="status">{copy('İşaretlemek istediğin noktaya haritada dokun.','Tap the point you want to mark on the map.','Prek në hartë pikën që dëshiron të shënosh.')}</p>}
       {pickingOrigin&&<p className="um-pin-hint" role="status">{copy('Yol tarifinin başlayacağı noktaya haritada dokun.','Tap your route start on the map.','Prek në hartë pikën e nisjes së rrugës.')}</p>}
       {outsidePlace&&selected?.id===outsidePlace.id&&<div className="um-notice" role="status"><p>{copy('Bu yer açık indirme alanının dışında. Kayıt bilgileri burada; haritada görmek için uygun bölgeyi aç.','This place is outside the open download. Its saved details are here; open the matching region to see it on the map.','Ky vend është jashtë zonës së hapur. Hollësitë ruhen këtu; hap zonën përkatëse për ta parë në hartë.')}</p><div className="um-boundary-actions">{online&&<button type="button" onClick={()=>{setPack(null);setLegacy(null);setOutsidePlace(null);setView('map');setCenter(pointOf(outsidePlace));setMapCenter(pointOf(outsidePlace));setAreaLabel(nameOf(outsidePlace));setPlaces([]);setTilePlaces([]);setFocusRequest(v=>v+1);}}>{copy('Canlı haritada aç','Open live map','Hap hartën aktive')}</button>}<button type="button" onClick={()=>setSection('offline')}>{copy('İndirilen bölgeleri aç','Open downloaded regions','Hap zonat e shkarkuara')}</button></div></div>}
-      {view==='map'?<><div className="um-map-stage"><Suspense fallback={<div className="um-map-loading" role="status">{copy('Harita açılıyor…','Opening map…','Po hapet harta…')}</div>}><UnifiedMapCanvas center={center} places={shown} selectedId={selected?.id} location={location} route={route?.coordinates} pack={pack} legacy={legacy} focusRequest={focusRequest} tileCategory={category} tileQuery={lastSearch?.text||''} onTilePlaces={next=>setTilePlaces(previous=>previous.length===next.length&&previous.every((p,i)=>p.id===next[i].id&&p.name===next[i].name&&p.latitude===next[i].latitude&&p.longitude===next[i].longitude)?previous:next)} pinMode={pinMode||pickingOrigin} onSelect={choosePlace} onPoint={(p,name)=>{if(pickingOrigin){setSelectedOrigin(p);setPickingOrigin(false);resetRoute();return;}setPendingPin(p);setPinName(name||'');setPinError('');setPinMode(false);}} onMove={setMapCenter}/></Suspense><button type="button" className={`um-locate${watching?' active':''}`} onClick={locate} disabled={locationBusy} aria-label={copy('Konumuma dön','My location','Vendndodhja ime')} title={copy('Konumuma dön','My location','Vendndodhja ime')} aria-pressed={watching}>{locationBusy?<span className="button-loader dark"/>:<Icon name="compass" size={22}/>}</button></div>{!pack&&!legacy&&<button className="um-search-area" type="button" disabled={busy||!online} onClick={()=>void searchArea()}><Icon name="search" size={16}/>{busy?copy('Yerler aranıyor…','Finding places…','Po kërkohen vendet…'):copy('Bu bölgede ara','Search this area','Kërko në këtë zonë')}</button>}</>:<div className="um-results-list">{shown.map(p=><button type="button" key={p.id} onClick={()=>choosePlace(p)}><span className="um-list-icon"><Icon name="map" size={20}/></span><span><strong>{nameOf(p)}</strong><small>{translateTuple(locale, CATEGORY_LABELS[p.category])}</small></span><small>{distanceKm(location||mapCenter,p).toFixed(1)} km</small></button>)}</div>}
-    <div className="um-toolbar"><button type="button" onClick={()=>{setPinMode(v=>!v);setSection('map');setView('map');setNotice('');}} aria-pressed={pinMode}><Icon name="plus" size={17}/>{copy('İşaret ekle','Add pin','Shto shenjë')}</button></div>
+      {view==='map'?<><div className="um-map-stage" ref={stageRef}><Suspense fallback={<div className="um-map-loading" role="status">{copy('Harita açılıyor…','Opening map…','Po hapet harta…')}</div>}><UnifiedMapCanvas center={center} places={shown} selectedId={selected?.id} location={location} route={route?.coordinates} pack={pack} legacy={legacy} focusRequest={focusRequest} tileCategory={category} tileQuery={lastSearch?.text||''} onTilePlaces={next=>setTilePlaces(previous=>previous.length===next.length&&previous.every((p,i)=>p.id===next[i].id&&p.name===next[i].name&&p.latitude===next[i].latitude&&p.longitude===next[i].longitude)?previous:next)} pinMode={pinMode||pickingOrigin} onSelect={choosePlace} onPoint={(p,name)=>{if(pickingOrigin){setSelectedOrigin(p);setPickingOrigin(false);resetRoute();
+        requestAnimationFrame(()=>{
+          const action=detailRef.current?.querySelector<HTMLButtonElement>('.um-route-button');
+          action?.focus({preventScroll:true});
+          revealMapControl(action);
+        });
+        return;}setPendingPin(p);setPinName(name||'');setPinError('');setPinMode(false);}} onMove={point=>setMapCenter(prev=>prev.latitude===point.latitude&&prev.longitude===point.longitude?prev:point)}/></Suspense><button type="button" className={`um-locate${watching?' active':''}`} onClick={locate} disabled={locationBusy} aria-label={copy('Konumuma dön','My location','Vendndodhja ime')} title={copy('Konumuma dön','My location','Vendndodhja ime')} aria-pressed={watching}>{locationBusy?<span className="button-loader dark"/>:<Icon name="compass" size={22}/>}</button></div>{!pack&&!legacy&&<button className="um-search-area" type="button" disabled={busy||!online} onClick={()=>void searchArea()}><Icon name="search" size={16}/>{busy?copy('Yerler aranıyor…','Finding places…','Po kërkohen vendet…'):copy('Bu bölgede ara','Search this area','Kërko në këtë zonë')}</button>}</>:<>
+        <div className="um-results-list" ref={listRef}>{rows.map(({p,distance})=><button type="button" key={p.id} data-place-id={p.id} onClick={e=>{
+          choosePlace(p);
+          if(e?.currentTarget)returnRow.current={id:p.id,top:e.currentTarget.getBoundingClientRect().top,center:mapCenter};
+        }}><span className="um-list-icon"><Icon name="map" size={20}/></span><span><strong>{nameOf(p)}</strong><small>{translateTuple(locale, CATEGORY_LABELS[p.category])}</small></span><small>{distance} km</small></button>)}</div>
+        {listLimit<shown.length&&<button className="um-more-places" type="button" onClick={morePlaces}>{copy('Daha fazla göster','Show more','Shfaq më shumë')} ({shown.length-listLimit})</button>}
+      </>}
+    <div className="um-toolbar"><button type="button" onClick={()=>{setPickingOrigin(false);setPinMode(v=>!v);setSection('map');setView('map');setNotice('');}} aria-pressed={pinMode}><Icon name="plus" size={17}/>{copy('İşaret ekle','Add pin','Shto shenjë')}</button></div>
     {locationError&&<p className="um-notice" role="status">{locationError}</p>}
     {watching&&<div className="um-location-state"><span className="um-status-dot"/>{copy('Konum haritada izleniyor','Location is shown live','Vendndodhja shfaqet drejtpërdrejt')}<button type="button" onClick={()=>{setWatching(false);setLocationBusy(false);setLocation(null);}}>{copy('Durdur','Stop','Ndalo')}</button></div>}
-      {searchError&&<div className="um-notice" role="alert"><p>{searchError}</p>{lastSearch&&<button type="button" disabled={busy||!online} onClick={()=>void searchArea(lastSearch.center,lastSearch.category,lastSearch.text)}>{copy('Aramayı yeniden dene','Retry search','Provo kërkimin sërish')}</button>}</div>}
       {!pack&&!legacy&&tilePlaces.length>0&&!places.some(p=>distanceKm(mapCenter,p)<=3&&(category==='all'||p.category===category))&&<p className="um-footnote">{copy('Haritada yüklü OpenStreetMap yerleri gösteriliyor. Kaynak güncelleme tarihi ve çalışma saatleri bilinmiyor.','Showing OpenStreetMap places from the loaded map. Source update dates and opening hours are unknown.','Shfaqen vendet OpenStreetMap nga harta e ngarkuar. Data e burimit dhe oraret nuk dihen.')}</p>}
       {!busy&&!searchError&&!areaResults.length&&shown.length===0&&<p className="um-empty">{copy('Yerleri görmek için bu bölgede ara veya bir şehir adı yaz.','Search this area or enter a city to see places.','Kërko në këtë zonë ose shkruaj qytet për të parë vendet.')}</p>}
       {limited&&<p className="um-footnote">{copy('Bu bölgede kaynağın sağladığı sınırlı sonuçlar gösteriliyor. Kategori veya isimle daraltabilirsin.','Showing the limited results supplied for this area. Narrow by category or name.','Shfaqen rezultate të kufizuara. Kufizo sipas kategorisë ose emrit.')}</p>}
       {stale&&<p className="um-footnote">{copy('Son alınan yer kayıtları gösteriliyor; saatler ve hizmetler değişmiş olabilir.','Showing the last place snapshots; hours and services may have changed.','Shfaqen regjistrimet e fundit; oraret mund të kenë ndryshuar.')}</p>}
-      {selected&&<article ref={detailRef} className="um-place-card"><div className="um-place-heading"><div><small>{selected.id.startsWith('personal/')?copy('KİŞİSEL İŞARET','PERSONAL PIN','SHENJË PERSONALE'):translateTuple(locale, CATEGORY_LABELS[selected.category])}</small><h3>{nameOf(selected)}</h3></div><button type="button" aria-label={copy('Yer ayrıntısını kapat','Close place details','Mbyll hollësitë')} onClick={()=>{routeController.current?.abort();setRouteBusy(false);setSelected(null);setRoute(null);}}><Icon name="close" size={18}/></button></div>
+      {selected&&<article ref={detailRef} className="um-place-card"><div className="um-place-heading"><div><small>{selected.id.startsWith('personal/')?copy('KİŞİSEL İŞARET','PERSONAL PIN','SHENJË PERSONALE'):translateTuple(locale, CATEGORY_LABELS[selected.category])}</small><h3>{nameOf(selected)}</h3></div><button type="button" aria-label={copy('Yer ayrıntısını kapat','Close place details','Mbyll hollësitë')} onClick={closeDetail}><Icon name="close" size={18}/></button></div>
         <p className="um-place-distance">{distanceKm(location||selectedOrigin||mapCenter,selected).toFixed(1)} km · {location?copy('konumundan, kuş uçuşu','from your location, straight line','nga vendndodhja, vijë e drejtë'):copy('seçtiğin başlangıçtan, kuş uçuşu','from your selected start, straight line','nga nisja e zgjedhur, vijë e drejtë')}</p>{selected.address&&<p>{selected.address}</p>}{selected.hours&&<p><Icon name="clock" size={15}/>{selected.hours==='24/7'?copy('24 saat açık olarak listeleniyor','Listed as open 24 hours','Shënohet hapur 24 orë'):selected.hours}</p>}
         <div className="um-place-actions"><button type="button" onClick={()=>savePlace(selected)} disabled={allSaved.some(p=>p.id===selected.id)}><Icon name="bookmark" size={16}/>{allSaved.some(p=>p.id===selected.id)?copy('Kaydedildi','Saved','U ruajt'):copy('Kaydet','Save','Ruaj')}</button><button type="button" onClick={()=>addDay(selected)}><Icon name="plus" size={16}/>{selected.id.startsWith('personal/')?copy('Gezi için işaretle','Mark for trip','Shëno për udhëtim'):copy('Rotama ekle','Add to my route','Shto në itinerar')}</button></div>
-        <div className="um-route-heading"><strong>{copy('Yol tarifi','Directions','Udhëzime')}</strong><div role="group" aria-label={copy('Ulaşım türü','Travel mode','Mënyra e udhëtimit')}><button type="button" aria-pressed={routeMode==='walking'} onClick={()=>{resetRoute();setRouteMode('walking');}}>{copy('Yürüyüş','Walking','Në këmbë')}</button><button type="button" aria-pressed={routeMode==='driving'} onClick={()=>{resetRoute();setRouteMode('driving');}}>{copy('Araç','Driving','Me makinë')}</button></div></div>
-        {!location&&<><p className="um-footnote">{copy('Başlangıç: seçtiğin harita noktası. Konumundan başlamak için “Konumuma dön”ü kullan.','Start: your selected map point. Use My location to start from your location.','Nisja: pika e zgjedhur në hartë. Përdor vendndodhjen tënde për nisje reale.')}</p><button className="um-origin-choice" type="button" aria-pressed={pickingOrigin} onClick={()=>{setPickingOrigin(v=>!v);setPinMode(false);setView('map');document.querySelector('.um-canvas-wrap')?.scrollIntoView({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches?'auto':'smooth',block:'center'});}}>{copy('Başlangıcı haritada seç','Choose start on map','Zgjidh nisjen në hartë')}</button></>}
+        <div className="um-route-heading"><strong>{copy('Yol tarifi','Directions','Udhëzime')}</strong><div role="group" aria-label={copy('Ulaşım türü','Travel mode','Mënyra e udhëtimit')}><button type="button" aria-pressed={routeMode==='walking'} onClick={()=>changeMode('walking')}>{copy('Yürüyüş','Walking','Në këmbë')}</button><button type="button" aria-pressed={routeMode==='driving'} onClick={()=>changeMode('driving')}>{copy('Araç','Driving','Me makinë')}</button></div></div>
+        {!location&&<><p className="um-footnote">{copy('Başlangıç: seçtiğin harita noktası. Konumundan başlamak için “Konumuma dön”ü kullan.','Start: your selected map point. Use My location to start from your location.','Nisja: pika e zgjedhur në hartë. Përdor vendndodhjen tënde për nisje reale.')}</p><button className="um-origin-choice" type="button" aria-pressed={pickingOrigin} onClick={()=>{setPickingOrigin(v=>!v);setPinMode(false);setView('map');if(!pickingOrigin)requestAnimationFrame(()=>revealMapControl(stageRef.current));}}>{copy('Başlangıcı haritada seç','Choose start on map','Zgjidh nisjen në hartë')}</button></>}
         <button type="button" className="um-route-button" disabled={routeBusy||!online||distanceKm(location||selectedOrigin||mapCenter,selected)<0.005} onClick={()=>void directions(selected)}>{routeBusy?<span className="button-loader dark"/>:<Icon name="route" size={18}/>} {copy('Yol tarifini göster','Show directions','Shfaq udhëzimet')}</button>
-        {routeError&&<p className="um-notice" role="alert">{routeError}</p>}{route&&<div className="um-route-result"><strong>{Math.max(1,Math.round(route.durationSeconds/60))} {copy('dk','min','min')} · {(route.distanceMeters/1000).toFixed(1)} km</strong><span>{route.mode==='walking'?copy('Yürüyüş rotası','Walking route','Rrugë në këmbë'):copy('Araç rotası · trafik dahil değil','Driving route · no live traffic','Rrugë me makinë · pa trafik të drejtpërdrejtë')}</span>{routeOrigin&&!routeFromLocation&&<small>{copy('Seçtiğin başlangıçtan','From your selected start','Nga nisja e zgjedhur')}</small>}<details><summary>{copy('Yol tarifi adımları','Route instructions','Hapat e rrugës')}</summary><ol>{route.steps.map((s,i)=><li key={i}>{s.instruction}<small>{Math.round(s.distanceMeters)} m</small></li>)}</ol></details><small>© OpenStreetMap · FOSSGIS / OSRM</small></div>}
+        {routeError&&<p className="um-notice" role="alert">{routeError}</p>}{route&&<div className="um-route-result"><strong role="status">{Math.max(1,Math.round(route.durationSeconds/60))} {copy('dk','min','min')} · {(route.distanceMeters/1000).toFixed(1)} km</strong><span>{route.mode==='walking'?copy('Yürüyüş rotası','Walking route','Rrugë në këmbë'):copy('Araç rotası · trafik dahil değil','Driving route · no live traffic','Rrugë me makinë · pa trafik të drejtpërdrejtë')}</span>{routeOrigin&&!routeFromLocation&&<small>{copy('Seçtiğin başlangıçtan','From your selected start','Nga nisja e zgjedhur')}</small>}<details><summary>{copy('Yol tarifi adımları','Route instructions','Hapat e rrugës')}</summary><ol>{route.steps.map((s,i)=><li key={i}>{s.instruction}<small>{Math.round(s.distanceMeters)} m</small></li>)}</ol></details><small>© OpenStreetMap · FOSSGIS / OSRM</small></div>}
         {!selected.id.startsWith('personal/')&&<button type="button" className="um-origin-choice" onClick={()=>void openExternal(selected.sourceUrl)}>{copy('Yer kaynağını aç','Open place source','Hap burimin e vendit')} <Icon name="external" size={13}/></button>}
       </article>}
       <p className="um-provider">{(!pack&&!legacy&&areaSource==='apple'||areaResults.some(a=>a.source==='apple')||shown.some(p=>p.id.startsWith('apple/')))&&'Apple Maps · '}© OpenStreetMap · OpenFreeMap <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noreferrer">{copy('Harita hatası bildir','Report a map issue','Raporto gabim në hartë')}</a></p>
     </>}
     {notice&&<p className="um-notice" role="status">{notice}</p>}
-    <Sheet open={!!pendingPin} title={copy('Kişisel işaret','Personal pin','Shenjë personale')} onClose={()=>setPendingPin(null)} className="um-pin-sheet"><p>{copy('Bu noktayı bu cihazdaki kişisel haritana kaydet.','Save this point to your personal map on this device.','Ruaje këtë pikë në hartën personale të kësaj pajisjeje.')}</p><label>{copy('İşaretin adı','Pin name','Emri i shenjës')}<input value={pinName} maxLength={100} onChange={e=>setPinName(e.target.value)} placeholder={copy('Örn. buluşma noktası','e.g. meeting point','p.sh. pika e takimit')}/></label>{pinError&&<p role="alert">{pinError}</p>}<button type="button" className="primary-wide" disabled={!pinName.trim()} onClick={()=>{if(!pendingPin)return;try{const pin=savePersonalMapPin(pendingPin,pinName,ownerId);setPendingPin(null);setSelected(personalPinPlace(pin));setNotice(copy('Kişisel işaret kaydedildi.','Personal pin saved.','Shenja personale u ruajt.'));}catch{setPinError(saveErrorText);}}}>{copy('İşareti kaydet','Save pin','Ruaj shenjën')}</button></Sheet>
+    <Sheet open={!!pendingPin} title={copy('Kişisel işaret','Personal pin','Shenjë personale')} onClose={()=>setPendingPin(null)} className="um-pin-sheet"><p>{copy('Bu noktayı bu cihazdaki kişisel haritana kaydet.','Save this point to your personal map on this device.','Ruaje këtë pikë në hartën personale të kësaj pajisjeje.')}</p><label>{copy('İşaretin adı','Pin name','Emri i shenjës')}<input value={pinName} maxLength={100} onChange={e=>setPinName(e.target.value)} placeholder={copy('Örn. buluşma noktası','e.g. meeting point','p.sh. pika e takimit')}/></label>{pinError&&<p role="alert">{pinError}</p>}<button type="button" className="primary-wide" disabled={!pinName.trim()} onClick={()=>{if(!pendingPin)return;try{const pin=savePersonalMapPin(pendingPin,pinName,ownerId);setPendingPin(null);choosePlace(personalPinPlace(pin));setNotice(copy('Kişisel işaret kaydedildi.','Personal pin saved.','Shenja personale u ruajt.'));}catch{setPinError(saveErrorText);}}}>{copy('İşareti kaydet','Save pin','Ruaj shenjën')}</button></Sheet>
   </section>;
 }

@@ -36,16 +36,17 @@ const iso=load('mobile/src/data/countryIso.ts',{'./countries':countries});
 const profileCountries=load('mobile/src/lib/profileCountries.ts',{'../data/countries':countries,'../data/countryCodes':codes});
 const i18n={copy:(_,en)=>en,countryName:(_,name)=>name,locale:'en'};
 function profileHarness({remote,local=[],verificationRows=[],verificationFailure=false,pendingImport=false,holdVerifications=false,holdPush=false,holdShare=false,locale='en',pushPermission='unsupported',devicePush=false,sync=load('mobile/src/lib/profileSync.ts',{})}={}){
- let h=host(),editorKey;
+ let h=host(),editorKey,countrySheet,renderingSheet=false;
  const storage=new Map(),reads=[],writes=[],notices=[],resumes=new Set(),verificationReads=[],storageListeners=new Set();
  const preferenceWrites=[],pushCalls=[],shares=[];let preferences={inAppNotifications:true,haptics:true};
  const profileI18n=locale==='en'?i18n:{...i18n,locale,copy:(tr,en,sq)=>locale==='tr'?tr:sq||en};
  const get=(owner,key)=>storage.get(`${owner}:${key}`)||[];
  const set=(owner,key,value)=>{storage.set(`${owner}:${key}`,value);storageListeners.forEach(fn=>fn());};
  set('a','visited',local);
- const react=Object.fromEntries(['useState','useRef','useMemo','useCallback','useEffect'].map(name=>[name,(...args)=>h.react[name](...args)]));
+ const react=Object.fromEntries(['useState','useRef','useMemo','useCallback','useEffect'].map(name=>[name,(...args)=>(renderingSheet?countrySheet:h).react[name](...args)]));
  let props={user:{id:'a',email:'a@example.invalid',user_metadata:{full_name:'User A'}},ownerId:'a',accessToken:'token-a',isAdmin:false,onOpenAccount(){},onNavigate(){},onOpenRelease(){},onOpenOnboarding(){},onNotice:v=>notices.push(v)};
  const source=load('mobile/src/screens/ProfileScreen.tsx',{
+  '../lib/searchText':load('mobile/src/lib/searchText.ts',{}),
   '../components/JourneyStampCollection':{JourneyStampCollection:'JourneyStampCollection'},
   '../components/TravelMemoriesEntry':{TravelMemoriesEntry:'TravelMemoriesEntry'},
   react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'fragment'},
@@ -65,7 +66,27 @@ function profileHarness({remote,local=[],verificationRows=[],verificationFailure
   '../lib/supabaseData':{getUserProfile:(id,token)=>{const d=deferred();reads.push({id,token,...d});if(remote&&id==='a')d.resolve(remote);return d.promise;},updateUserProfile:(id,change,token)=>{const d=deferred();writes.push({id,change,token,...d});return d.promise;},getSupabaseDataErrorMessage:(_,fallback)=>fallback},
   '../lib/storage':{getPendingGuestDataSync:()=>pendingImport?{profile:true}:null,getMobilePreferences:()=>preferences,getVisitedCountries:owner=>get(owner,'visited'),getFavoriteDestinations:owner=>get(owner,'favorites'),getSavedRoutePlans:()=>[],saveMobilePreferences(value){preferences=value;preferenceWrites.push(value);},setVisitedCountries:(value,owner)=>set(owner,'visited',value),setFavoriteDestinations:(value,owner)=>set(owner,'favorites',value),toggleVisitedCountry:(country,owner)=>{const prev=get(owner,'visited');const next=prev.some(c=>c.alpha3===country.alpha3)?prev.filter(c=>c.alpha3!==country.alpha3):[...prev,{...country,createdAt:new Date().toISOString()}];set(owner,'visited',next);return next;}},
  },{window:{addEventListener:(event,fn)=>{if(event==='l2t:storage-change')storageListeners.add(fn);},removeEventListener:(event,fn)=>{if(event==='l2t:storage-change')storageListeners.delete(fn);}},document:{addEventListener(){},removeEventListener(){},visibilityState:'visible'}});
- let tree;const render=(next={})=>{props={...props,...next};const child=source.ProfileScreen(props);if(child.key!==editorKey){h.dispose();h=host();editorKey=child.key;}tree=h.render(()=>child.type(child.props));return tree;};render();
+ // The real country sheet has its own hooks. Closing it discards the filter
+ // without unmounting the account editor and its in-flight writes.
+ let tree;
+ const render=(next={})=>{
+  props={...props,...next};
+  const child=source.ProfileScreen(props);
+  if(child.key!==editorKey){
+   countrySheet?.dispose();countrySheet=null;
+   h.dispose();h=host();editorKey=child.key;
+  }
+  tree=h.render(()=>child.type(child.props));
+  const picker=nodes(tree).find(n=>n.type?.name==='VisitedCountriesSheet');
+  if(picker){
+   countrySheet??=host();
+   renderingSheet=true;
+   try{picker.props.children=countrySheet.render(()=>picker.type(picker.props));}
+   finally{renderingSheet=false;}
+  }else{countrySheet?.dispose();countrySheet=null;}
+  return tree;
+ };
+ render();
  return {get h(){return h;},source,reads,writes,notices,storage,verificationReads,sync,preferenceWrites,pushCalls,shares,render,resume:()=>resumes.forEach(fn=>fn()),get tree(){return tree;},get};
 }
 const base={id:'a',username:'user_a',visitedCountries:[],wishlistCountries:[],optInLeaderboard:false};
@@ -865,4 +886,59 @@ for(const recoverySucceeds of [false,true])test(`Account sheet ${recoverySucceed
   assert.equal(notices.at(-1),recoverySucceeds?'Your profile was updated on web and mobile.':'Profile could not be prepared');
   assert.equal(nodes(view).find(n=>n.type==='button'&&text(n)===' Complete profile').props.disabled,false,'Retry remains available after the response');
  }finally{h.dispose();}
+});
+test('Visited search handles plain spelling and the printed country code without changing saved data', async()=>{
+ const x=profileHarness({remote:base});
+ const editor=()=>nodes(x.tree).find(n=>n.type==='Sheet'&&n.props.title==="Countries I've visited");
+ const rows=()=>nodes(editor()).filter(n=>n.type==='button'&&typeof n.props['aria-pressed']==='boolean');
+ const field=()=>nodes(editor()).find(n=>n.props?.id==='visited-country-search');
+ const type=value=>{field().props.onChange({target:{value}});x.render();};
+ try{
+  await tick();x.render();const opener=profileHelpButton(x.tree,"Countries I've visited");
+  assert.equal(opener.props['aria-haspopup'],'dialog');opener.props.onClick();x.render();
+  assert.equal(rows().length,60);
+  nodes(editor()).find(n=>n.props?.className==='country-load-more').props.onClick();x.render();
+  assert.equal(rows().length,120);
+  type('  TUR   ');assert.equal(rows()[0].key,'TUR');
+  type('turkiye');assert.deepEqual(rows().map(r=>r.key),['TUR']);
+  type('not a real place');assert.equal(rows().length,0);
+  assert.equal(text(nodes(editor()).find(n=>n.props?.role==='status')),'No countries found');
+  nodes(editor()).find(n=>n.props?.['aria-label']==='Clear search').props.onClick();x.render();
+  assert.equal(rows().length,60);assert.equal(field().props.value,'');
+  type('fransa');editor().props.onClose();x.render();
+  profileHelpButton(x.tree,"Countries I've visited").props.onClick();x.render();
+  assert.equal(field().props.value,'');assert.equal(rows().length,60);assert.equal(x.writes.length,0);
+ }finally{x.h.dispose();}
+});
+
+test('Country selection after filtering writes the canonical record only and reverts the same row on failure',async()=>{
+ const x=profileHarness({remote:base});
+ try{
+  await tick();x.render();profileHelpButton(x.tree,"Countries I've visited").props.onClick();x.render();
+  const field=()=>nodes(x.tree).find(n=>n.props?.id==='visited-country-search');
+  field().props.onChange({target:{value:'turkiye'}});x.render();
+  const row=()=>nodes(x.tree).find(n=>n.type==='button'&&n.key==='TUR');
+  row().props.onClick();x.render();
+  assert.equal(row().props['aria-pressed'],true);assert.equal(row().props['aria-busy'],true);
+  assert.deepEqual(Object.keys(x.get('a','visited')[0]).sort(),['alpha3','createdAt','name']);
+  assert.equal(x.get('a','visited')[0].name,tr.name);
+  x.writes[0].reject(Error('offline'));await tick();x.render();
+  assert.equal(row().props['aria-pressed'],false);assert.equal(field().props.value,'turkiye');
+  assert.equal(x.get('a','visited').length,0);
+ }finally{x.h.dispose();}
+});
+
+test('Explorer card ignores repeat activation during a pending share and releases the next attempt',async()=>{
+ const x=profileHarness({holdShare:true});
+ try{
+  const action=()=>nodes(x.tree).find(n=>n.props?.['aria-label']==='Share Explorer Card');
+  const tap=action().props.onClick;
+  tap();tap();x.render();
+  assert.equal(x.shares.length,1);assert.equal(action().props['aria-busy'],true);
+  x.shares[0].resolve(false);await tick();x.render();
+  assert.equal(action().props['aria-busy'],false);assert.equal(x.notices.length,1);
+  action().props.onClick();x.render();assert.equal(x.shares.length,2);
+  x.shares[1].resolve(true);await tick();x.render();
+  assert.equal(x.notices.length,2);assert.equal(action().props['aria-busy'],false);
+ }finally{x.h.dispose();}
 });

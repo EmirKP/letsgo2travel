@@ -1,0 +1,49 @@
+.guide-menu, .guide-example { overflow-wrap:anywhere; }
+.guide-menu > p:first-child { margin-bottom:12px; font-size:14px; line-height:1.45; }
+.guide-menu-lessons { gap:10px; }
+.guide-menu-lessons button { gap:10px; min-height:84px; padding:12px; }
+.guide-menu-lessons small { line-height:1.4; }
+.guide-menu button, .guide-example button { scroll-margin-block:8px; }
+.guide-menu button:focus-visible, .guide-example button:focus-visible { outline:3px solid var(--theme-link,#0875e7); outline-offset:3px; }
+
+.guide-example { gap:12px; }
+.guide-example .guide-example-label, .guide-example .guide-example-days button[aria-pressed=true] { color:var(--theme-link,#075db9); }
+.guide-example .guide-example-day, .guide-example #guide-example-review-hint { overflow-anchor:none; }
+.guide-example > h2 { margin-top:8px; font-size:18px; }
+.guide-example-itinerary { padding:14px; }
+.guide-example-itinerary h2 { margin:0 0 12px; font-size:18px; line-height:1.3; text-wrap:balance; }
+.guide-example-itinerary .guide-example-day { min-height:0; margin-top:12px; line-height:1.5; }
+.guide-example #guide-example-review-hint { font-size:14px; line-height:1.45; }
+/* Reserve the taller text at the current user font size, keeping the day switch still. */
+.guide-example-day, #guide-example-review-hint { display:grid; }
+.guide-example-day > span, #guide-example-review-hint > span { grid-area:1/1; }
+.guide-example-day > [aria-hidden=true], #guide-example-review-hint > [aria-hidden=true] { visibility:hidden; }
+.guide-example-feedback { display:grid; gap:10px; scroll-margin-block:8px; }
+.guide-example-feedback p { margin:0; font-size:14px; line-height:1.45; }
+.guide-example-feedback svg { flex:none; }
+.guide-example button, .guide-menu .guide-menu-resume { min-height:44px; height:auto; white-space:normal; }
+.guide-example .primary-wide, .guide-example .secondary-wide { min-height:48px; }
+
+@media (max-width:350px), (max-height:480px) {
+  .guide-menu-lessons button { gap:6px; padding:10px; }
+  .guide-menu-lessons button > :first-child { width:36px; height:36px; }
+  .guide-example { gap:10px; }
+  .guide-example-itinerary { padding:12px; }
+  .guide-example .guide-example-label { padding:6px 10px; }
+}
+@media (min-width:500px) and (max-height:480px) {
+  .guide-menu-lessons { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .guide-menu-lessons button { align-items:flex-start; }
+  .guide-example-itinerary { display:grid; grid-template-columns:2fr 3fr; grid-template-rows:auto 1fr; column-gap:14px; }
+  .guide-example-itinerary h2 { margin-bottom:8px; font-size:16px; }
+  .guide-example-itinerary .guide-example-day { grid-area:1/2/3/3; margin:0; }
+  .guide-example-days { align-self:start; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .guide-example-day > [data-day] { animation:guide-day-arrive 175ms ease-out; }
+  .guide-example-day > [data-day="0"] { --guide-entry:-8px; }
+  .guide-example-feedback p, .guide-example-checklist .is-complete > span { animation:guide-status-arrive 155ms ease-out; }
+  .guide-example-days button { transition:background-color .15s, border-color .15s, color .15s; }
+  @keyframes guide-day-arrive { from { opacity:.4; transform:translateX(var(--guide-entry,8px)); } }
+  @keyframes guide-status-arrive { from { opacity:.45; transform:translateY(3px); } }
+}

@@ -1,0 +1,69 @@
+/* A single travelling selection surface. The three labels stay still. */
+.community-social .community-mode-switch {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.community-social .community-mode-switch::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 4px auto 4px 4px;
+  width: calc((100% - 16px) / 3);
+  border-radius: 12px;
+  background: var(--theme-surface, #fff);
+  box-shadow: 0 2px 6px #1428500c;
+}
+.community-social .community-mode-switch[data-mode="social"]::before { transform: translateX(calc(100% + 4px)); }
+.community-social .community-mode-switch[data-mode="chats"]::before { transform: translateX(calc(200% + 8px)); }
+.editorial-app .community-social .community-mode-switch > button {
+  min-width: 0;
+  padding-inline: 3px;
+  overflow-wrap: anywhere;
+}
+.editorial-app .community-social .community-mode-switch > button[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+}
+.cs-search-entry > svg { flex: none; }
+.cs-search-entry strong {
+  color: var(--theme-ink, #102039);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cs-active-country b, .cs-group-open strong { overflow-wrap: anywhere; }
+.cs-active-country:focus-visible { border-radius: 12px; }
+.cs-more-error { margin-block: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  .community-social .community-mode-switch::before {
+    transition: transform 220ms cubic-bezier(.2,.78,.22,1);
+  }
+  .community-social .cs-search-panel:not([hidden]), .community-social .cs-active-country {
+    animation: community-context-in 170ms ease-out;
+  }
+  .cs-post-answers > svg:last-child { transition: transform 130ms ease-out; }
+  .cs-post-answers:active > svg:last-child { transform: translateX(3px); }
+  @keyframes community-context-in {
+    from { opacity: .6; transform: translateY(4px); }
+  }
+}
+@media (forced-colors: active) {
+  .community-social .community-mode-switch::before { border: 2px solid Highlight; }
+}
+/* Keep the longest localised sort choices readable at the iOS text size. */
+.community-social .cs-feed-heading { flex-wrap: wrap; }
+.community-social .cs-feed-heading > div { flex: 1 1 9em; }
+.community-social .cs-sort { max-width: 100%; }
+.community-social .cs-sort select { max-width: 100%; }
+@media (max-width: 359px) {
+  .editorial-app .community-social .community-mode-switch > button {
+    font-size: .76rem;
+    padding-inline: 1px;
+    letter-spacing: -.2px;
+  }
+  .community-social .cs-sort, .community-social .cs-sort select { width: 100%; }
+}
+  .community-social .cs-sort select { padding-inline-end: 8px; }

@@ -78,6 +78,36 @@
 .td-finish p{margin:0;line-height:1.46;font-size:15px}
 .td-finish [role=alert]{font-weight:650}
 .td-finish .td-go{min-height:52px;background:#ffda21;color:#10233e;font-size:17px;font-weight:720;border:0;border-radius:16px;width:100%}
+/* Keep Finish and Back in the same place. Only the stop list and cover
+   scroll, and the shared highlights keep their rehearsal layout. */
+.sheet.td-closure {display:flex;flex-direction:column;max-height:min(var(--sheet-max-height),calc(var(--visual-height,100dvh) - max(12px,env(safe-area-inset-top))))}
+.sheet.td-closure>:is(.sheet-handle,.sheet-header) {flex:none}
+.sheet.td-closure>.sheet-body {display:flex;flex-direction:column;min-height:0;max-height:none;padding:0}
+.td-closure .td-finish {display:flex;flex-direction:column;min-height:0;padding:0;gap:0}
+.td-finish-details,.td-finish-actions {
+  display:grid;gap:14px;grid-template-columns:minmax(0,1fr);
+  padding:16px max(20px,env(safe-area-inset-right)) 16px max(20px,env(safe-area-inset-left));
+}
+.td-finish-details {overflow-y:auto;overscroll-behavior:contain;min-height:88px;grid-auto-rows:max-content}
+.td-finish-details:focus-visible {outline:2px solid var(--theme-link,#0066ff);outline-offset:-3px}
+.td-finish-actions {
+  flex:none;border-top:1px solid var(--theme-border,#e2e8ec);
+  padding-block:14px max(18px,env(safe-area-inset-bottom));
+}
+/* Reserve the taller message without exposing hidden copy to a reader. */
+.td-finish-note {display:grid}
+.td-finish-actions>p,.td-finish-note>span {grid-area:1/1;align-self:center}
+.td-finish-note[aria-hidden=true],.td-finish-note>span[aria-hidden=true] {visibility:hidden}
+.td-closure .td-finish-cover {min-height:clamp(144px,22dvh,200px)}
+.td-closure .td-finish-cover>div {flex:none}
+@media(max-height:500px) {
+  .sheet.td-closure {max-height:calc(var(--visual-height,100dvh) - max(12px,env(safe-area-inset-top)))}
+  .td-finish-details,.td-finish-actions {gap:8px;padding-block:8px}
+  .td-finish-actions {padding-bottom:max(8px,env(safe-area-inset-bottom))}
+  .td-closure .td-finish-cover {display:grid;grid-template-columns:auto minmax(0,1fr);min-height:80px;padding:10px 18px;gap:3px 16px;text-align:left}
+  .td-closure .td-finish-cover>div {width:44px;height:44px;grid-row:1/span 2}
+  .td-closure .td-finish-cover strong {font-size:24px}
+}
 .reference-home .td-review{width:100%;min-height:44px;background:none;color:var(--rh-blue);font:inherit;font-weight:630;border:0}
 .td-main:has(.td-review){padding-bottom:5px}
 @media(min-width:680px){.td-review{grid-column:2}.td-main:has(.td-review){row-gap:2px}}

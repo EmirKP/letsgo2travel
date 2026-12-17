@@ -18,7 +18,7 @@ import { normalizePlannerPreferences, validTravelParty, type TravelTier } from "
 import { destinationArtwork } from "../data/artwork";
 import type { AirportOption } from "../lib/airports";
 import { createFallbackPlan, routeByDestinationCode } from "../data/routes";
-import { cityDestination, cityDestinations } from "../data/cityDestinations";
+import { cityNameIndex } from "../data/cityDestinations";
 import { generateRoutePlan, hasPendingRoutePlan, hasRoutePlanRecovery } from "../lib/api";
 import { loadJourneyPlanQuota, type JourneyPlanQuota } from '../lib/journeyPlanClient';
 import { preparePlannerSignInDraft, takePlannerSignInDraft, readPlannerRecoveryDraft, savePlannerRecoveryDraft, type PlannerRecoveryDraft } from '../lib/plannerSignInDraft';
@@ -45,12 +45,8 @@ const MapJourneyPlanner = lazy(() => import("../components/MapJourneyPlanner").t
 
 function cityNamesForArea(area: { latitude: number; longitude: number } | undefined) {
   if (!area) return undefined;
-  const city = cityDestinations('en').find(item => item.center.latitude === area.latitude && item.center.longitude === area.longitude);
-  if (!city) return undefined;
-  return [...new Set((['tr', 'en', 'sq', 'ro'] as const).flatMap(locale => {
-    const localized = cityDestination(city.code, locale);
-    return localized ? [localized.name] : [];
-  }))];
+  const city = cityNameIndex().find(({ center }) => center.latitude === area.latitude && center.longitude === area.longitude);
+  return city && [...new Set(city.names)];
 }
 
 const INITIAL: PlannerInput = {

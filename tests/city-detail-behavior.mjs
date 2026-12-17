@@ -486,3 +486,48 @@ test('An unmounted city detail never receives late official-source feedback or r
   view.buttons.find(node => node.props.className === 'city-place-source').props.onClick(); view.dispose(); pending.resolve(false); await settleSource();
   assert.equal(view.postDisposeUpdates, 0); assert.equal(opened.length, 1); assert.deepEqual(view.calls, []);
 });
+
+test('Place and full plan controls advertise dialogs so the shared sheet can return focus on touch browsers', async () => {
+  const f = await fixture('tr'), view = f.render('FCO');
+  try {
+    const places = view.buttons.filter(node => node.props.className === 'city-place-open');
+    assert.equal(places.length, 6);
+    const plan = view.buttons.find(node => node.props.className === 'city-detail-secondary');
+    assert.ok(plan);
+    for (const trigger of [...places, plan]) assert.equal(trigger.props['aria-haspopup'], 'dialog');
+    for (const link of view.buttons.filter(node => node.props.className === 'city-place-map')) {
+      assert.equal(link.props['aria-haspopup'], undefined);
+    }
+  } finally { view.dispose(); }
+});
+
+test('Rapid repeat taps on the same source or retry wait for the current launch and recover on completion', async () => {
+  for (const code of ['FCO', 'OTP']) {
+    const pending = [];
+    const f = await fixture('en', { openExternal: url => {
+      const task = deferredSource();
+      pending.push({ url, ...task });
+      return task.promise;
+    } });
+    const view = f.render(code);
+    try {
+      view.buttons.find(node => node.props.className === 'city-place-open').props.onClick();
+      const source = () => view.buttons.find(node => node.props.className === 'city-place-source');
+      const click = source().props.onClick;
+      click(); click(); source().props.onClick();
+      assert.equal(pending.length, 1);
+      assert.equal(source().props['aria-busy'], true);
+      pending[0].resolve(false); await settleSource();
+      const retry = nodes(sourceAlert(view.tree)).find(node => node.type === 'button');
+      retry.props.onClick(); retry.props.onClick();
+      assert.equal(pending.length, 2);
+      assert.equal(pending[0].url, pending[1].url);
+      pending[1].resolve(true); await settleSource();
+      assert.ok(!source().props['aria-busy']);
+      assert.equal(sourceAlert(view.tree), undefined);
+      source().props.onClick();
+      assert.equal(pending.length, 3, 'A new intentional launch is accepted after success');
+      pending[2].resolve(true); await settleSource();
+    } finally { view.dispose(); }
+  }
+});

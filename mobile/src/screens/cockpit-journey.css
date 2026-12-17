@@ -51,3 +51,29 @@
 .cockpit-save-acknowledgement { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; padding: 12px; border: 1px solid var(--theme-border, #bfd6f0); border-radius: 14px; background: var(--theme-soft, #eef7ff); color: var(--theme-ink, #093459); }
 .cockpit-save-acknowledgement > span { flex: 1; display: flex; align-items: center; gap: 7px; font-size: 13px; }
 .cockpit-save-acknowledgement button { display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 8px; border: 0; border-radius: 9px; background: var(--theme-surface, #fff); color: var(--theme-link, #0875e7); font-size: 12px; font-weight: 700; }
+
+/* Keep controls still when the selected trip receives a longer itinerary. */
+.cockpit-native-screen :is(.cockpit-native-toolbar,.cockpit-trip-selector,.cockpit-edit-trigger,.cockpit-native-error) {
+  scroll-margin-block:calc(88px + env(safe-area-inset-top)) calc(88px + env(safe-area-inset-bottom));
+}
+.cockpit-native-screen .cockpit-trip-selector { overscroll-behavior-x:contain }
+.cockpit-native-screen .cockpit-trip-selector > button { max-width:100%; white-space:normal; overflow-wrap:anywhere }
+.cockpit-native-screen .cockpit-journey-steps li { overflow-wrap:anywhere }
+.cockpit-native-screen .cockpit-mode-tabs { position:relative }
+.cockpit-native-screen .cockpit-mode-tabs::after {
+  content:""; position:absolute; bottom:4px; left:0; width:calc(50% - 4px); height:3px; pointer-events:none;
+  background:linear-gradient(#ffdb36,#ffdb36) center / 26px 100% no-repeat;
+}
+.cockpit-trip-form[data-mode="other"] .cockpit-mode-tabs::after { transform:translateX(calc(100% + 8px)) }
+@media (prefers-reduced-motion:no-preference) {
+  .cockpit-native-screen .cockpit-mode-tabs::after { transition:transform 205ms cubic-bezier(.2,.76,.24,1) }
+  .cockpit-native-screen .cockpit-mode-tabs > button { transition:background-color 155ms,color 155ms,border-color 155ms }
+  .cockpit-trip-form[data-mode="other"] > .cockpit-manual-fields { --trip-offset:9px }
+  .cockpit-trip-form[data-mode="flight"] > .cockpit-ticket-open { --trip-offset:-9px }
+  .cockpit-trip-form[data-mode="other"] > .cockpit-manual-fields,
+  .cockpit-trip-form[data-mode="flight"] > .cockpit-ticket-open { animation:cockpit-mode-in 185ms cubic-bezier(.2,.76,.24,1) }
+  .cockpit-native-screen .cockpit-save-acknowledgement,
+  .cockpit-native-screen .cockpit-trip-form > .cockpit-mode-tabs { animation:cockpit-reveal 175ms ease-out }
+}
+@keyframes cockpit-mode-in { from { opacity:.68; transform:translateX(var(--trip-offset)) } }
+@keyframes cockpit-reveal { from { opacity:.6; transform:translateY(6px) } }

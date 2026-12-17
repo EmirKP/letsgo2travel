@@ -10,7 +10,7 @@
 .companion-screen :is(.companion-section-header button, .companion-section-card, .ta-tool-card, .ta-more-tools, .ta-emergency-shortcut, .ta-tool-header button):focus-visible { outline: 3px solid #0066ff; outline-offset: 4px; }
 
 /* One directory on arrival; each companion section has an explicit way back. */
-.companion-screen .companion-section-header { position: relative; min-width: 0; padding: 0 60px 4px 0; }
+.companion-screen .companion-section-header { scroll-margin-top: calc(110px + env(safe-area-inset-top)); position: relative; min-width: 0; padding: 0 60px 4px 0; }
 .companion-screen .companion-section-header > button { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; margin: -5px 0 9px -7px; padding: 6px 9px; border: 0; border-radius: 14px; background: var(--theme-soft, #edf4ff); color: var(--theme-link, #0055d6); font: inherit; font-size: 14px; font-weight: 650; }
 .companion-screen .companion-section-symbol { position: absolute; right: 0; bottom: 14px; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 16px; color: var(--theme-link, #0066ff); background: var(--theme-soft, #edf4ff); }
 .editorial-app .companion-screen .companion-section-header h1 { margin: 0; font-size: 29px; line-height: 1.16; letter-spacing: -.8px; color: var(--companion-ink); scroll-margin-top: 160px; }
@@ -37,8 +37,19 @@
 .companion-screen .ta-emergency-shortcut { min-height: 54px; margin: 14px 0 12px; padding: 10px 13px; gap: 10px; border-color: var(--theme-danger, #f0d4d0); border-radius: 15px; background: var(--theme-danger-bg, #fff8f6); color: var(--theme-danger, #87352d); }
 .companion-screen .ta-emergency-shortcut strong { font-size: 14px; }
 .companion-screen .ta-emergency-shortcut small { font-size: 11px; }
+.companion-screen :is(.country-picker-trigger, .ta-tool-card, .companion-section-card, .ta-emergency-shortcut, .ta-tool-search, .ta-tool-search input, .ta-tool-search button) {
+  scroll-margin-block: calc(88px + env(safe-area-inset-top)) calc(88px + env(safe-area-inset-bottom));
+}
+/* In a short landscape viewport leave enough room for the whole focused card. */
+@media (max-height: 360px) {
+  .companion-screen :is(.country-picker-trigger, .ta-tool-card, .companion-section-card, .ta-emergency-shortcut, .ta-tool-search, .ta-tool-search input, .ta-tool-search button) {
+    scroll-margin-block: calc(76px + env(safe-area-inset-top)) calc(80px + env(safe-area-inset-bottom));
+  }
+}
 .companion-screen .ta-tool-search { min-height: 50px; margin: 0 0 14px; border-color: var(--theme-border, #dbe6f6); border-radius: 16px; padding-inline: 15px 6px; background: var(--theme-soft, #f5f8ff); color: var(--theme-link, #0066ff); }
 .companion-screen .ta-tool-search input { min-height: 48px; background: transparent; font-size: 16px; }
+/* The existing labelled clear action remains reachable by keyboard. */
+.companion-screen .ta-tool-search input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; appearance: none; }
 .companion-screen .ta-tool-search:focus-within { outline-color: #0066ff; }
 .companion-screen .ta-tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .companion-screen .travel-assistant .ta-tool-card { gap: 8px; min-height: 132px; padding: 12px 14px; border-color: var(--theme-border, #e2ebf8); border-radius: 19px; color: var(--companion-ink); background: var(--theme-surface, #fff); box-shadow: 0 4px 14px rgb(21 56 96 / 4%); }
@@ -117,6 +128,17 @@
   .companion-screen .companion-section-card { gap: 10px; }
   .companion-screen .companion-section-art { width: 44px; height: 44px; }
   .editorial-app:not(.view-home) .screen.companion-screen .companion-panel { padding: 13px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Only the new text arrives. Back controls and map/camera surfaces stay put. */
+  .companion-screen .companion-section-header :is(h1, p),
+  .companion-screen .ta-tool-header h2 {
+    animation: tool-title-arrive 200ms cubic-bezier(.2,.76,.24,1);
+  }
+  @keyframes tool-title-arrive {
+    from { opacity: .58; transform: translateX(8px); }
+    to { opacity: 1; transform: none; }
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .companion-screen :is(.companion-section-card, .ta-tool-card) { transition: none; }

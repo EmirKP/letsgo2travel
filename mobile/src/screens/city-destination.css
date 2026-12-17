@@ -140,3 +140,44 @@
   .city-destination-highlights { gap: 10px; }
   .city-destination-ready-route { padding: 15px; }
 }
+
+/* The focus ring stays inside the clipped card, including its map action. */
+:root .editorial-app .city-destination .city-place-card button:focus-visible {
+  outline: 3px solid var(--theme-link, #1268e8);
+  outline-offset: -3px;
+  box-shadow: none;
+}
+@media (max-width: 380px) {
+  html[data-text-size="large"] .city-destination-actions { grid-template-columns: auto auto auto; }
+  html[data-text-size="large"] .city-destination-actions button { flex-direction: column; gap: 5px; }
+}
+@media (max-width: 359px) {
+  html[data-text-size="large"] .city-destination-highlights { grid-template-columns: minmax(0, 1fr); }
+  html[data-text-size="large"] .city-place-open { display: grid; grid-template-columns: 34% minmax(0, 1fr); text-align: left; }
+  html[data-text-size="large"] .city-place-card .destination-photo { aspect-ratio: auto; align-self: stretch; }
+}
+@media (orientation: landscape) and (max-height: 460px) {
+  .city-place-card .destination-photo { height: clamp(52px, 19dvh, 86px); aspect-ratio: auto; }
+  .city-place-card-copy { padding: 7px 10px; gap: 4px; }
+  .city-place-card .city-place-summary { -webkit-line-clamp: 2; }
+}
+
+/* Keep long landmark names from squeezing the dismiss target. */
+.city-detail-sheet .sheet-header h2 { min-width: 0; overflow-wrap: anywhere; }
+.city-detail-sheet .sheet-header .icon-button { flex: 0 0 44px; min-height: 44px; }
+.city-place-detail .info-box > div { min-width: 0; overflow-wrap: anywhere; }
+.city-place-detail .info-box .city-detail-secondary { margin-top: 8px; }
+.city-place-source[aria-busy] { color: var(--theme-muted, #617087); }
+@media (prefers-reduced-motion: no-preference) {
+  .city-place-open .destination-photo img { transition: transform 200ms cubic-bezier(.2,.72,.25,1); }
+  .city-place-open:active .destination-photo img { transform: scale(1.045); transition-duration: 110ms; }
+  .city-place-detail .destination-photo img { animation: city-photo-settle 300ms cubic-bezier(.16,.8,.28,1); }
+  .city-route-detail .city-route-steps li { animation: city-step-in 190ms cubic-bezier(.2,.72,.25,1) backwards; }
+  .city-route-detail .city-route-steps li:nth-child(2) { animation-delay: 28ms; }
+  .city-route-detail .city-route-steps li:nth-child(n+3) { animation-delay: 56ms; }
+  .city-place-detail .info-box { animation: city-step-in 160ms ease-out; }
+  .city-place-source[aria-busy] > svg { animation: city-source-pulse 800ms ease-in-out infinite alternate; }
+}
+@keyframes city-photo-settle { from { transform: scale(1.045); } to { transform: scale(1); } }
+@keyframes city-step-in { from { opacity: .52; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes city-source-pulse { from { opacity: .52; } to { opacity: 1; transform: translate(2px, -2px); } }

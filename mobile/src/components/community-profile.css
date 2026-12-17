@@ -117,6 +117,38 @@ body:has(.editorial-app) .community-profile-sheet .sheet-header h2 { color: var(
   .community-profile-stats > button:hover { background: var(--theme-soft, #edf4ff); }
   .community-profile-follow:not(.is-following):not(:disabled):hover { background: #085dc5; }
 }
+
+/* In narrow profiles the counts belong beneath the labels. Reserve both
+   lines so changing tabs does not move the list down when text is enlarged. */
+.community-profile-post > button.community-profile-post-cta { min-height: 44px; }
+.community-profile-content > h3:focus-visible { border-radius: 6px; }
+@media (max-width: 430px) {
+  .community-profile .community-profile-social-tabs > button {
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 2px;
+    font-size: .875rem;
+    min-height: 58px;
+    line-height: 1.3;
+    letter-spacing: -.01em;
+  }
+  .community-profile .community-profile-social-tabs > button > span {
+    max-width: 100%;
+    font-size: .8125rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .community-profile .community-profile-social-tabs > button {
+    transition: color 140ms ease-out, background-color 140ms ease-out;
+  }
+  .community-profile-person > svg { transition: transform 130ms ease-out; }
+  .community-profile-person:active > svg { transform: translateX(3px); }
+  .community-profile-content > h3,
+  .community-profile-editor { animation: profile-context-in 160ms ease-out; }
+  @keyframes profile-context-in {
+    from { opacity: .6; transform: translateY(4px); }
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .community-profile-post, .community-profile-person, .community-profile-follow, .community-profile-stats > button { transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease; }
 }
@@ -140,4 +172,9 @@ body:has(.editorial-app) .community-profile-sheet .sheet-header h2 { color: var(
   html[data-text-size="large"] .community-profile-overview { grid-template-columns: minmax(0, 1fr); }
   html[data-text-size="large"] .community-profile-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 14px 0 0; border-left: 0; border-top: 1px solid var(--profile-line); }
   html[data-text-size="large"] .community-profile-stats > :is(button, div) { align-items: center; justify-content: flex-start; padding: 4px; border: 0; text-align: center; }
+}
+/* Reserve room to scroll to the heading before the first people page arrives. */
+.community-profile-content[role="region"][data-waiting] {
+  align-content: start;
+  min-height: min(60svh, 460px);
 }

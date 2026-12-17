@@ -142,6 +142,12 @@ export function homeDestinations(locale: Locale = "tr"): RouteSuggestion[] {
   return routes;
 }
 
+/** Build only the requested fallback after checking the curated route catalogue. */
+export function homeDraftByCode(code: string, locale: Locale): RouteSuggestion | null {
+  const draft = DRAFTS.find(item => item.code === code) ?? SEARCH_DRAFTS.find(item => item.code === code);
+  return draft ? buildDraft(draft, locale) : null;
+}
+
 /** Additional search destinations do not alter the four featured Home cards. */
 export function homeSearchDestinations(locale: Locale = "tr"): RouteSuggestion[] {
   return [...homeDestinations(locale), ...SEARCH_DRAFTS.map(draft => buildDraft(draft, locale))];

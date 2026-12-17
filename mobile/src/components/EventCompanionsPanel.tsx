@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Sheet } from './Sheet';
 import { CommunityAvatar } from './CommunityAvatar';
 import { Icon } from './Icon';
@@ -71,7 +71,10 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
   const [authRequired, setAuthRequired] = useState(false);
   const [profileRequired, setProfileRequired] = useState(false);
   const [verification, setVerification] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const busy = saving || loadingHistory;
+  const historyController = useRef<AbortController | null>(null);
   const [chatOpen, setChatOpen] = useState(initialChatOpen);
   const [infoOpen, setInfoOpen] = useState(false);
   const [blocksOpen, setBlocksOpen] = useState(false);
@@ -107,16 +110,22 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
   const sentScroll = useRef(false);
   const historyScroll = useRef<{ top: number; height: number; firstId?: string } | null>(null);
   const lastScroll = useRef<{ open: boolean; lastId?: string }>({ open: false });
-  const lastMessageId = state?.messages.at(-1)?.id;
+  // Direct inbox entry can set chatOpen before membership and the sheet exist.
+  const threadMounted = chatOpen && Boolean(state?.joined);
+  const messages = state?.messages;
+  const lastMessageId = messages?.at(-1)?.id;
+  const latestMessage = useMemo(() => threadMounted && messages ? latestVisibleChatMessage(messages) : null, [threadMounted, messages]);
+  const acknowledged = useRef<string | null>(null);
   const markVisibleRead = useCallback(() => {
     const thread = threadRef.current;
     if (!active.current || !ownerId || !chatOpen || !state?.joined || document.visibilityState !== 'visible' || !thread?.clientHeight || !nearBottom.current) return;
     // A mounted conversation can be covered by the profile, participant or
     // safety sheet. Its nonzero layout does not mean its messages are visible.
     if (thread.closest('[inert], [aria-hidden="true"], [hidden]')) return;
-    const latest = latestVisibleChatMessage(state.messages);
-    if (latest) markEventChatRead(ownerId, state.eventKey, latest);
-  }, [ownerId, chatOpen, state]);
+    if (latestMessage && latestMessage.id !== acknowledged.current && markEventChatRead(ownerId, state.eventKey, latestMessage)) {
+      acknowledged.current = latestMessage.id;
+    }
+  }, [ownerId, chatOpen, state, latestMessage]);
   const setActionFeedback = useCallback((failure: ActionFailure | null) => {
     actionFailureRef.current = failure;
     setActionFailure(failure);
@@ -131,13 +140,16 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
   }, [setActionFeedback]);
   useEffect(() => {
     const input = inputRef.current;
-    if (!input || !chatOpen) return;
+    if (!input || !threadMounted) return;
     input.style.height = '0px';
-    input.style.height = `${Math.min(112, Math.max(24, input.scrollHeight))}px`;
-  }, [body, chatOpen]);
+    const height = input.scrollHeight;
+    input.style.height = `${Math.min(112, Math.max(24, height))}px`;
+    // WebKit can leave the caret underneath the clipped last line after resizing.
+    if (height > 112 && input.selectionStart === body.length) input.scrollTop = height;
+  }, [body, threadMounted]);
   useEffect(() => {
     const thread = threadRef.current;
-    if (!chatOpen) { lastScroll.current.open = false; return; }
+    if (!threadMounted) { lastScroll.current.open = false; return; }
     if (!thread) return;
     if (historyScroll.current && historyScroll.current.firstId === state?.messages[0]?.id) return;
     if (historyScroll.current) {
@@ -150,7 +162,7 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
     }
     lastScroll.current = { open: true, lastId: lastMessageId };
     markVisibleRead();
-  }, [chatOpen, lastMessageId, state?.messages.length, state?.messages[0]?.id, infoOpen, markVisibleRead]);
+  }, [threadMounted, lastMessageId, state?.messages.length, state?.messages[0]?.id, infoOpen, markVisibleRead]);
   useEffect(() => {
     document.addEventListener?.('visibilitychange', markVisibleRead);
     return () => document.removeEventListener?.('visibilitychange', markVisibleRead);
@@ -168,20 +180,21 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
   }, [chatOpen, markVisibleRead]);
   useEffect(() => {
     const thread = threadRef.current;
-    if (!chatOpen || !thread || typeof ResizeObserver === 'undefined') return;
+    if (!threadMounted || !thread || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       if (nearBottom.current && !historyScroll.current) thread.scrollTop = thread.scrollHeight;
     });
     observer.observe(thread);
     return () => observer.disconnect();
-  }, [chatOpen]);
+  }, [threadMounted]);
+  useEffect(() => () => { historyController.current?.abort(); }, [threadMounted, accessToken]);
   useEffect(() => {
     active.current = true;
     const revision = communityVisibilityRevision(ownerId);
     if (revision !== visibilityRevision.current) { visibilityRevision.current = revision; historyGeneration.current++; retainedHistory.current = false; historyScroll.current = null; }
     // Activity preserves state while disconnecting effects. A write may finish
     // during that pause: apply its outcome only when this owner returns.
-    if (!pending.current) setBusy(false);
+    if (!pending.current) { setSaving(false); setLoadingHistory(false); }
     const completed = deferredSuccess.current; deferredSuccess.current = null;
     completed?.();
     if (deferredError.current) {
@@ -245,7 +258,7 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
   async function act(action: EventCommunityAction, success?: () => void) {
     if (!ownerId || !accessToken) { onOpenAccount(); return; }
     if (pending.current) return;
-    pending.current = true; setBusy(true); setError('');
+    pending.current = true; setSaving(true); setError('');
     if (actionFailureRef.current?.action === action.action) setActionFeedback(null);
     try {
       const result = await actOnEventCommunity(event.id, accessToken, action);
@@ -272,23 +285,36 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
       if (failure instanceof ApiError && failure.status === 401 && accessToken !== currentToken.current) await currentLoad.current(true);
       else showFailure(failure, accessToken, action.action);
     }
-    finally { pending.current = false; if (active.current) setBusy(false); }
+    finally { pending.current = false; if (active.current) setSaving(false); }
   }
   const withdrawRsvp = () => { void act({ action: 'leave' }); };
   async function older() {
     if (pending.current || !accessToken || !state?.nextBefore) return;
-    pending.current = true; setBusy(true);
+    pending.current = true; setLoadingHistory(true);
+    const request = new AbortController();
+    historyController.current = request;
     const generation = historyGeneration.current;
     const thread = threadRef.current;
     if (thread) historyScroll.current = { top: thread.scrollTop, height: thread.scrollHeight, firstId: state.messages[0]?.id };
     try {
-      const response = await getEventCommunity(event.id, accessToken, undefined, state.nextBefore);
-      if (generation !== historyGeneration.current || accessToken !== currentToken.current) return;
-      if (active.current && response.data.messages.length) retainedHistory.current = true;
-      if (!active.current || !response.data.messages.length || response.data.messages[0].id === state.messages[0]?.id) historyScroll.current = null;
-      if (active.current) setState(previous => previous ? { ...previous, messages: [...response.data.messages, ...previous.messages.filter(item => !response.data.messages.some(olderMessage => olderMessage.id === item.id))], nextBefore: response.data.nextBefore } : response.data);
-    } catch (failure) { historyScroll.current = null; if (generation === historyGeneration.current) showFailure(failure, accessToken); }
-    finally { pending.current = false; if (active.current) setBusy(false); }
+      const response = await getEventCommunity(event.id, accessToken, request.signal, state.nextBefore);
+      if (request.signal.aborted || !active.current || generation !== historyGeneration.current || accessToken !== currentToken.current) {
+        historyScroll.current = null;
+        return;
+      }
+      const { messages: earlier, nextBefore } = response.data;
+      if (earlier.length) retainedHistory.current = true;
+      if (!earlier.length || earlier[0].id === state.messages[0]?.id) historyScroll.current = null;
+      const ids = new Set(earlier.map(item => item.id));
+      setState(previous => previous?.joined ? { ...previous, messages: [...earlier, ...previous.messages.filter(item => !ids.has(item.id))], nextBefore } : previous);
+    } catch (failure) {
+      historyScroll.current = null;
+      if (!request.signal.aborted && generation === historyGeneration.current) showFailure(failure, accessToken);
+    } finally {
+      historyController.current = null;
+      pending.current = false;
+      if (active.current) setLoadingHistory(false);
+    }
   }
   function send() {
     const message = body.trim();
@@ -303,13 +329,33 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
     const status = value.status === 'cancelled' ? copy('İptal', 'Cancelled', 'Anuluar') : value.status === 'postponed' ? copy('Ertelendi', 'Postponed', 'Shtyrë') : value.status === 'completed' ? copy('Tamamlandı', 'Completed', 'Përfunduar') : copy('Planlandı', 'Scheduled', 'Planifikuar');
     return `${value.title} · ${value.timePrecision === 'date' ? value.startsAt.slice(0, 10) : dateLabel(value.startsAt, value.timeZone)} · ${value.venue || value.city} · ${status}`;
   };
-  const messageTime = (value: string) => formatAppDate(new Date(value), dateLocale, { hour: '2-digit', minute: '2-digit' });
-  const messageDay = (value: string) => formatAppDate(new Date(value), dateLocale, { day: 'numeric', month: 'long' });
-  const messageDayKey = (value: string) => new Date(value).toDateString();
   const personButton = (person: EventCommunityPerson) => <button type="button" className="event-person" key={person.key} disabled={!onOpenProfile} onClick={() => onOpenProfile?.(person.key)}><CommunityAvatar username={person.username} avatarUrl={person.avatarUrl}/><span>@{person.username}</span></button>;
   const closed = state && state.event.status !== 'scheduled';
   const isPast = (value: string) => Number.isFinite(Date.parse(value)) && Date.parse(value) < now;
-  const openSafety = (target: NonNullable<typeof safety>) => { setSafety(target); setReporting(false); setReason(''); setNote(''); };
+  const openSafety = useCallback((target: NonNullable<typeof safety>) => { setSafety(target); setReporting(false); setReason(''); setNote(''); }, []);
+  // Editing a draft must not reformat every date or rebuild every avatar.
+  const messageRows = useMemo(() => {
+    if (!messages) return null;
+    let previousDay = '';
+    return messages.map(message => {
+      const own = message.author.userId === ownerId;
+      const date = new Date(message.createdAt);
+      const day = date.toDateString();
+      const showDay = day !== previousDay;
+      previousDay = day;
+      return <li key={message.id} className={`event-chat-message${own ? ' own' : ''}`}>
+        {showDay && <div className="event-chat-day">{formatAppDate(date, dateLocale, { day: 'numeric', month: 'long' })}</div>}
+        <div className="event-message-row">
+          {!own && <button type="button" className="event-message-avatar" disabled={!onOpenProfile} aria-label={`@${message.author.username} · ${copy('Profili aç', 'Open profile', 'Hap profilin')}`} onClick={() => onOpenProfile?.(message.author.key)}><CommunityAvatar username={message.author.username} avatarUrl={message.author.avatarUrl}/></button>}
+          <div className="event-message-content">
+            {!own && <button type="button" className="event-message-name" disabled={!onOpenProfile} onClick={() => onOpenProfile?.(message.author.key)}>@{message.author.username}</button>}
+            <div className="event-message-bubble"><p>{message.body}</p><time className="event-message-time" dateTime={message.createdAt}>{formatAppDate(date, dateLocale, { hour: '2-digit', minute: '2-digit' })}</time></div>
+          </div>
+          {!own && <button type="button" className="event-message-options" disabled={busy} aria-label={copy('Mesaj seçenekleri', 'Message options', 'Opsionet e mesazhit')} onClick={() => openSafety({ type: 'message', id: message.id, author: message.author })}>•••</button>}
+        </div>
+      </li>;
+    });
+  }, [messages, ownerId, onOpenProfile, openSafety, busy, dateLocale, copy]);
   const displayedError = authRequired || profileRequired ? error : actionFailure?.message || error;
   const errorBox = displayedError && <div className="info-box error" role="alert"><p>{displayedError}</p><button type="button" onClick={authRequired ? onOpenAccount : profileRequired ? onCompleteProfile || onOpenAccount : () => void load()} disabled={busy || loading}>{authRequired ? copy('Giriş yap', 'Sign in', 'Hyr') : profileRequired ? copy('Profilini tamamla', 'Complete your profile', 'Plotëso profilin') : actionFailure ? EVENT_CHAT_COPY.refreshChat[locale] : copy('Tekrar dene', 'Retry', 'Provo sërish')}</button></div>;
   return <section className="event-companions" aria-label={copy('Etkinlik arkadaşları', 'Event companions', 'Shoqërues për aktivitetin')}>
@@ -325,8 +371,8 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
         {!state.joined ? <><p className="event-companions-consent">{copy('“Katılacağım” dediğinde herkese açık topluluk profilin bu listede görünür ve etkinlik grubuna katılırsın. Etkinliği kaydetmek katılım sayılmaz.', 'Choosing “I’m going” shows your public community profile here and joins the event group. Saving an event does not join it.', 'Kur zgjedh “Do të marr pjesë”, profili yt publik shfaqet këtu dhe bëhesh pjesë e grupit të aktivitetit. Ruajtja e aktivitetit nuk të shton në grup.')}</p><button type="button" className="primary-wide" disabled={busy || Boolean(closed)} onClick={() => void act({ action: 'join' })}>{busy ? copy('Kaydediliyor…', 'Saving…', 'Po ruhet…') : closed ? copy('Katılım kapalı', 'Attendance closed', 'Pjesëmarrja është mbyllur') : copy('Katılacağım', 'I’m going', 'Do të marr pjesë')}</button></> : <div className="event-companions-actions"><button type="button" className="primary-wide" onClick={() => setChatOpen(true)}>{copy('Etkinlik grup sohbeti', 'Event group chat', 'Biseda e grupit të aktivitetit')}</button><button type="button" disabled={busy} onClick={withdrawRsvp}>{EVENT_CHAT_COPY.withdraw[locale]}</button></div>}
       </>}
     </>}
-    <Sheet open={chatOpen && Boolean(state?.joined)} title={event.title} onClose={() => { if (!busy) { setChatOpen(false); onChatClose?.(); } }} dismissible={!busy} className="event-chat-sheet" size="large" renderHeader={close => <div className="event-chat-topbar">
-      <button type="button" className="event-chat-back" data-autofocus aria-label={copy('Kapat', 'Close', 'Mbyll')} disabled={busy} onClick={close}><Icon name="back" size={25}/></button>
+    <Sheet open={threadMounted} title={event.title} onClose={() => { if (!saving) { historyController.current?.abort(); setChatOpen(false); onChatClose?.(); } }} dismissible={!saving} className="event-chat-sheet" size="large" renderHeader={close => <div className="event-chat-topbar">
+      <button type="button" className="event-chat-back" data-autofocus aria-label={copy('Kapat', 'Close', 'Mbyll')} disabled={saving} onClick={close}><Icon name="back" size={25}/></button>
       <div className="event-chat-identity"><span className="event-chat-mark" aria-hidden="true"><Icon name="calendar" size={23}/></span><div><strong>{event.title}</strong><button type="button" className="event-chat-participants" aria-expanded={infoOpen} aria-controls={detailsId} onClick={() => setInfoOpen(value => !value)}>{state?.memberCount || 0} {copy('katılımcı', 'attendees', 'pjesëmarrës')} · {copy('Grup bilgisi', 'Group info', 'Informacioni i grupit')}</button></div></div>
       <button type="button" className="event-chat-info" aria-label={copy('Sohbet bilgileri', 'Chat details', 'Informacioni i bisedës')} aria-expanded={infoOpen} aria-controls={detailsId} onClick={() => setInfoOpen(value => !value)}><Icon name="info" size={23}/></button>
     </div>}>
@@ -345,29 +391,24 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
         </div>}
         {state.meetup && !infoOpen && <button type="button" className="event-chat-pin" onClick={() => setInfoOpen(true)}><Icon name="map" size={17}/><span><strong>{state.meetup.publicPlace}</strong><small>{dateLabel(state.meetup.startsAt, state.event.timeZone)}</small></span><Icon name="chevron" size={17}/></button>}
         {errorBox}
-        <div className="event-chat-thread" ref={threadRef} onScroll={event => { const thread = event.currentTarget; nearBottom.current = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 72; markVisibleRead(); }}>
+        <div className="event-chat-thread" ref={threadRef} onScroll={event => {
+          const thread = event.currentTarget;
+          // Keep the reader's latest position if they scroll while a page is in flight.
+          if (historyController.current && historyScroll.current) {
+            historyScroll.current.top = thread.scrollTop;
+            historyScroll.current.height = thread.scrollHeight;
+          }
+          nearBottom.current = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 72;
+          if (nearBottom.current) markVisibleRead();
+        }}>
         <div className="event-chat-intro"><span className="event-chat-mark" aria-hidden="true"><Icon name="calendar" size={28}/></span><strong>{event.title}</strong><small>{copy('Etkinlik grup sohbeti', 'Event group chat', 'Biseda e grupit të aktivitetit')}</small></div>
-        {state.nextBefore && <button type="button" className="event-chat-earlier" disabled={busy} onClick={() => void older()}>{copy('Önceki mesajlar', 'Earlier messages', 'Mesazhet e mëparshme')}</button>}
+        {state.nextBefore && <button type="button" className="event-chat-earlier" aria-busy={loadingHistory} disabled={busy} onClick={() => void older()}>{loadingHistory && <span className="button-loader" aria-hidden="true"/>}{copy('Önceki mesajlar', 'Earlier messages', 'Mesazhet e mëparshme')}</button>}
         <ol className="event-chat-messages" aria-label={copy('Grup mesajları', 'Group messages', 'Mesazhet e grupit')}>
-          {state.messages.map((message, index) => {
-            const own = message.author.userId === ownerId;
-            const day = messageDay(message.createdAt);
-            return <li key={message.id} className={`event-chat-message${own ? ' own' : ''}`}>
-              {(index === 0 || messageDayKey(state.messages[index - 1].createdAt) !== messageDayKey(message.createdAt)) && <div className="event-chat-day">{day}</div>}
-              <div className="event-message-row">
-                {!own && <button type="button" className="event-message-avatar" disabled={!onOpenProfile} aria-label={`@${message.author.username} · ${copy('Profili aç', 'Open profile', 'Hap profilin')}`} onClick={() => onOpenProfile?.(message.author.key)}><CommunityAvatar username={message.author.username} avatarUrl={message.author.avatarUrl}/></button>}
-                <div className="event-message-content">
-                  {!own && <button type="button" className="event-message-name" disabled={!onOpenProfile} onClick={() => onOpenProfile?.(message.author.key)}>@{message.author.username}</button>}
-                  <div className="event-message-bubble"><p>{message.body}</p><time className="event-message-time" dateTime={message.createdAt}>{messageTime(message.createdAt)}</time></div>
-                </div>
-                {!own && <button type="button" className="event-message-options" disabled={busy} aria-label={copy('Mesaj seçenekleri', 'Message options', 'Opsionet e mesazhit')} onClick={() => openSafety({ type: 'message', id: message.id, author: message.author })}>•••</button>}
-              </div>
-            </li>;
-          })}
+          {messageRows}
         </ol>
         {!state.messages.length && <p className="event-chat-empty">{copy('İlk selamı sen ver 👋', 'Say the first hello 👋', 'Përshëndet i pari 👋')}</p>}
         </div>
-        <form className="event-chat-compose" onSubmit={submit => { submit.preventDefault(); send(); }}><label className="event-chat-input-wrap"><span className="sr-only">{copy('Gruba mesaj yaz', 'Message the group', 'Shkruaji grupit')}</span><textarea ref={inputRef} rows={1} value={body} aria-label={copy('Gruba mesaj yaz', 'Message the group', 'Shkruaji grupit')} placeholder={copy('Mesaj yaz…', 'Message…', 'Shkruaj mesazh…')} onChange={change => { setBody(change.target.value); if (messageOperation.current?.body !== change.target.value.trim()) messageOperation.current = null; }} maxLength={1000} disabled={busy} required/>{body.length > 900 && <small className="event-chat-compose-count">{body.length}/1000</small>}</label><button type="submit" className="event-chat-send" aria-label={busy ? copy('Gönderiliyor…', 'Sending…', 'Po dërgohet…') : copy('Gönder', 'Send', 'Dërgo')} disabled={busy || !body.trim()}>{busy ? <span className="button-loader"/> : <Icon name="plane" size={21}/>}</button></form>
+        <form className="event-chat-compose" onSubmit={submit => { submit.preventDefault(); send(); }}><label className="event-chat-input-wrap"><span className="sr-only">{copy('Gruba mesaj yaz', 'Message the group', 'Shkruaji grupit')}</span><textarea ref={inputRef} rows={1} value={body} aria-label={copy('Gruba mesaj yaz', 'Message the group', 'Shkruaji grupit')} placeholder={copy('Mesaj yaz…', 'Message…', 'Shkruaj mesazh…')} onChange={change => { setBody(change.target.value); if (messageOperation.current?.body !== change.target.value.trim()) messageOperation.current = null; }} maxLength={1000} disabled={saving} required/>{body.length > 900 && <small className="event-chat-compose-count">{body.length}/1000</small>}</label><button type="submit" className="event-chat-send" aria-label={saving ? copy('Gönderiliyor…', 'Sending…', 'Po dërgohet…') : copy('Gönder', 'Send', 'Dërgo')} disabled={busy || !body.trim()}>{saving ? <span className="button-loader"/> : <Icon name="plane" size={21}/>}</button></form>
       </div>}
     </Sheet>
     <Sheet open={Boolean(safety)} title={copy('Kullanıcı seçenekleri', 'User options', 'Opsionet e përdoruesit')} onClose={() => { if (!busy) setSafety(null); }} dismissible={!busy}>
@@ -405,38 +446,42 @@ function JoinedEventChatsForAccount(props: JoinedEventChatsProps) {
     props.onInitialChatHandled?.();
   }, [props.initialChat, props.onInitialChatHandled]);
   const latestLoad = useRef(0);
-  const load = useCallback(async (signal?: AbortSignal, offset = 0) => {
+  const inboxController = useRef<AbortController | null>(null);
+  const load = useCallback(async (offset = 0) => {
     if (!props.ownerId || !props.accessToken) return;
+    inboxController.current?.abort();
+    const request = new AbortController();
+    inboxController.current = request;
+    const { signal } = request;
     const serial = ++latestLoad.current;
     setLoading(true); setError(null);
     try {
       const result = await listJoinedEventChats(props.accessToken, signal, offset, query);
-      if (!signal?.aborted && serial === latestLoad.current) {
+      if (!signal.aborted && serial === latestLoad.current) {
         setItems(previous => offset ? [...previous, ...result.data.filter(item => !previous.some(existing => existing.eventKey === item.eventKey))] : result.data);
         setNextOffset(result.nextOffset ?? null);
       }
     } catch (failure) {
-      if (!signal?.aborted && serial === latestLoad.current) {
+      if (!signal.aborted && serial === latestLoad.current) {
         if (failure instanceof ApiError && failure.status === 401) { setItems([]); setSelected(null); setNextOffset(null); setError('auth'); }
         else setError('unavailable');
       }
-    } finally { if (!signal?.aborted && serial === latestLoad.current) setLoading(false); }
+    } finally { if (!signal.aborted && serial === latestLoad.current) setLoading(false); }
   }, [props.ownerId, props.accessToken, query]);
   useEffect(() => {
-    const request = new AbortController();
     setItems([]); setNextOffset(null);
-    void load(request.signal);
-    const refresh = () => void load(request.signal);
+    void load();
+    const refresh = () => void load();
     const read = () => readRevision(revision => revision + 1);
     const unsubscribe = subscribeCommunityVisibility(change => {
       if (change.ownerId && change.ownerId !== props.ownerId) return;
       // Remove cached previews immediately while visibility is rechecked.
-      setItems([]); setNextOffset(null); void load(request.signal);
+      setItems([]); setNextOffset(null); void load();
     });
     window.addEventListener('l2t:event-community-changed', refresh);
     window.addEventListener('focus', refresh);
     window.addEventListener('l2t:event-chat-read', read);
-    return () => { latestLoad.current++; request.abort(); unsubscribe(); window.removeEventListener('l2t:event-community-changed', refresh); window.removeEventListener('focus', refresh); window.removeEventListener('l2t:event-chat-read', read); };
+    return () => { latestLoad.current++; inboxController.current?.abort(); unsubscribe(); window.removeEventListener('l2t:event-community-changed', refresh); window.removeEventListener('focus', refresh); window.removeEventListener('l2t:event-chat-read', read); };
   }, [load, props.ownerId]);
   const title = locale === 'ro' ? 'Conversațiile mele' : copy('Sohbetlerim', 'My chats', 'Bisedat e mia');
   const discover = locale === 'ro' ? 'Descoperă evenimente' : copy('Etkinlikleri keşfet', 'Discover events', 'Zbulo aktivitete');
@@ -444,10 +489,14 @@ function JoinedEventChatsForAccount(props: JoinedEventChatsProps) {
     ? locale === 'ro' ? 'Mesajul nu s-a încărcat' : copy('Mesaj özeti yüklenemedi', 'Message preview unavailable', 'Përmbledhja nuk u ngarkua')
     : item.lastMessage ? `${item.lastMessage.author.userId === props.ownerId ? locale === 'ro' ? 'Tu' : copy('Sen', 'You', 'Ti') : '@' + item.lastMessage.author.username}: ${item.lastMessage.body}`
       : locale === 'ro' ? 'Încă nu există mesaje' : copy('Henüz mesaj yok', 'No messages yet', 'Ende nuk ka mesazhe');
-  const time = (item: JoinedEventChat) => {
-    if (!item.lastMessage || !Number.isFinite(Date.parse(item.lastMessage.createdAt))) return '';
-    return formatAppDate(new Date(item.lastMessage.createdAt), dateLocale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  };
+  // Search typing rerenders the parent while the debounced request is pending.
+  const datedChats = useMemo(() => items.map(item => ({
+    item,
+    date: joinedChatDate(item.event, dateLocale),
+    time: item.lastMessage && Number.isFinite(Date.parse(item.lastMessage.createdAt))
+      ? formatAppDate(new Date(item.lastMessage.createdAt), dateLocale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+      : '',
+  })), [items, dateLocale]);
   if (!props.ownerId || !props.accessToken) return <section className="event-joined-chats event-chat-guest-entry" aria-label={title}><div className="event-companions-heading"><h3>{title}</h3><button type="button" onClick={props.onOpenAccount}>{copy('Giriş yap', 'Sign in', 'Hyr')}</button></div><p>{copy('Katılacağın etkinliklerdeki gezginlerle sohbet et.', 'Chat with travellers attending your events.', 'Bisedo me udhëtarë që marrin pjesë në aktivitetet e tua.')}</p>{props.onDiscoverEvents && <button type="button" className="secondary-wide" onClick={props.onDiscoverEvents}>{discover}<Icon name="chevron" size={17}/></button>}</section>;
   return <section className="event-joined-chats event-inbox" aria-label={title}>
     <div className="event-companions-heading"><h3>{title}</h3><button type="button" disabled={loading} onClick={() => void load()}>{copy('Yenile', 'Refresh', 'Rifresko')}</button></div>
@@ -455,15 +504,15 @@ function JoinedEventChatsForAccount(props: JoinedEventChatsProps) {
     {error === 'auth' && <><p className="info-box" role="status">{copy('Oturumun sona erdi. Sohbetlerini görmek için tekrar giriş yap.', 'Your session has expired. Sign in again to see your chats.', 'Seanca jote ka skaduar. Hyr sërish për të parë bisedat.')}</p><button type="button" className="secondary-wide" onClick={props.onOpenAccount}>{copy('Giriş yap', 'Sign in', 'Hyr')}</button></>}
     {error === 'unavailable' && <p className="info-box" role="status">{items.length ? copy('Sohbet listesi yenilenemedi. Son yüklenen sohbetlerin gösteriliyor.', 'Could not refresh your chat list. Your last loaded chats are shown.', 'Lista e bisedave nuk u rifreskua. Po shfaqen bisedat e ngarkuara më parë.') : copy('Etkinlik sohbetleri şu anda alınamıyor. Tekrar dene.', 'Event chats are unavailable right now. Please retry.', 'Bisedat e aktiviteteve nuk janë të disponueshme tani. Provo sërish.')}</p>}
     {!loading && !error && !items.length && <div className="event-inbox-empty"><Icon name="users" size={32}/><p>{query ? locale === 'ro' ? 'Nicio conversație găsită.' : copy('Bu aramada sohbet bulunamadı.', 'No chats found.', 'Nuk u gjetën biseda.') : copy('“Katılacağım” dediğin etkinliklerin sohbetleri burada görünür.', 'Chats for events you RSVP to appear here.', 'Këtu shfaqen bisedat e aktiviteteve ku ke konfirmuar pjesëmarrjen.')}</p>{props.onDiscoverEvents && <button type="button" className="primary-wide" onClick={props.onDiscoverEvents}>{discover}<Icon name="chevron" size={17}/></button>}</div>}
-    {error !== 'auth' && items.length > 0 && <div className="event-joined-chat-list">{items.map(item => {
+    {error !== 'auth' && items.length > 0 && <div className="event-joined-chat-list">{datedChats.map(({ item, date, time }) => {
       const unread = props.ownerId ? eventChatHasUnread(item, props.ownerId) : false;
       return <button type="button" key={item.eventKey} className={unread ? 'event-inbox-unread' : undefined} onClick={() => setSelected(item)}>
         <span className="event-inbox-mark" aria-hidden="true"><Icon name="calendar" size={23}/></span>
-        <span className="event-inbox-copy"><strong>{item.event.title}</strong><span className="event-inbox-preview">{preview(item)}</span><small>{item.event.city} · {joinedChatDate(item.event, dateLocale)} · {item.memberCount} {copy('katılımcı', 'attendees', 'pjesëmarrës')}{item.muted ? ` · ${copy('sessizde', 'muted', 'në heshtje')}` : ''}</small></span>
-        <span className="event-inbox-meta">{item.lastMessage && <time dateTime={item.lastMessage.createdAt}>{time(item)}</time>}{unread && <span className="event-inbox-new">{locale === 'ro' ? 'Nou' : copy('Yeni', 'New', 'E re')}</span>}<Icon name="chevron" size={15}/></span>
+        <span className="event-inbox-copy"><strong>{item.event.title}</strong><span className="event-inbox-preview">{preview(item)}</span><small>{item.event.city} · {date} · {item.memberCount} {copy('katılımcı', 'attendees', 'pjesëmarrës')}{item.muted ? ` · ${copy('sessizde', 'muted', 'në heshtje')}` : ''}</small></span>
+        <span className="event-inbox-meta">{item.lastMessage && <time dateTime={item.lastMessage.createdAt}>{time}</time>}{unread && <span className="event-inbox-new">{locale === 'ro' ? 'Nou' : copy('Yeni', 'New', 'E re')}</span>}<Icon name="chevron" size={15}/></span>
       </button>;
     })}</div>}
-    {nextOffset !== null && <button type="button" className="secondary-wide event-inbox-more" disabled={loading} onClick={() => void load(undefined, nextOffset)}>{locale === 'ro' ? 'Mai multe conversații' : copy('Daha fazla sohbet', 'More chats', 'Më shumë biseda')}</button>}
+    {nextOffset !== null && <button type="button" className="secondary-wide event-inbox-more" disabled={loading} onClick={() => void load(nextOffset)}>{locale === 'ro' ? 'Mai multe conversații' : copy('Daha fazla sohbet', 'More chats', 'Më shumë biseda')}</button>}
     <Sheet open={Boolean(selected)} title={selected?.event.title || copy('Etkinlik sohbeti', 'Event chat', 'Biseda e aktivitetit')} onClose={() => setSelected(null)}>{selected && <EventCompanionsPanel {...props} onCompleteProfile={props.onCompleteProfile ? () => props.onCompleteProfile?.(selected) : undefined} initialChatOpen onChatClose={() => setSelected(null)} event={{ id: selected.eventKey, title: selected.event.title }}/>}</Sheet>
   </section>;
 }

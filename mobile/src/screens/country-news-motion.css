@@ -1,0 +1,47 @@
+/* A long publisher must wrap inside the card rather than widen the grid. */
+.country-news-screen .ci-content,
+.country-news-screen .ci-section,
+.country-news-screen .ci-news-card {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.country-news-screen .ci-segments {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.country-news-screen .ci-segments button {
+  min-width: 0;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+@media (max-width: 479px) {
+  .country-news-screen .ci-segments { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .country-news-screen .ci-segments button { grid-column: span 2; padding-inline: 3px; }
+  .country-news-screen .ci-segments button:nth-last-child(-n+2) { grid-column: span 3; }
+}
+
+.country-news-screen :is(.ci-heading, .ci-icon-button, .ci-empty button, h2[tabindex], .ci-news-card h3[tabindex]) {
+  scroll-margin-block: calc(86px + env(safe-area-inset-top)) calc(90px + env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .country-news-screen :is(.ci-segments, .ci-section, .ci-empty[role="alert"]) {
+    animation: country-news-appear 160ms ease-out;
+  }
+  .country-news-screen .ci-heading button:disabled svg {
+    animation: country-news-spin 1s linear infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .country-news-screen .ci-segments button { transition: none; }
+}
+
+@keyframes country-news-appear {
+  from { opacity: .65; transform: translateY(4px); }
+}
+@keyframes country-news-spin {
+  to { transform: rotate(360deg); }
+}

@@ -41,6 +41,23 @@ export function GlobalSearchSheet({ open, onClose, ownerId, accessToken, initial
   const [missing, setMissing] = useState(false);
   const [tripState, setTripState] = useState<TripSearchState | null>(null);
   const [tripAttempt, setTripAttempt] = useState(0);
+  useEffect(() => {
+    const bar = allFilter.current?.parentElement;
+    if (!open || !bar || typeof ResizeObserver !== "function") return;
+    // The keyboard can turn wrapped filters into one horizontal row without
+    // resizing the window. Reveal the selection without moving the results.
+    const observer = new ResizeObserver(() => {
+      if (bar.scrollWidth <= bar.clientWidth) return;
+      const selected = bar.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+      if (!selected) return;
+      const left = selected.offsetLeft;
+      const right = left + selected.offsetWidth;
+      if (left < bar.scrollLeft + 4) bar.scrollLeft = left - 4;
+      else if (right > bar.scrollLeft + bar.clientWidth - 4) bar.scrollLeft = right - bar.clientWidth + 4;
+    });
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [filter, open, locale]);
   const readSaved = useCallback(() => {
     try {
       const routes = getSavedRoutePlans(owner);
@@ -98,6 +115,13 @@ export function GlobalSearchSheet({ open, onClose, ownerId, accessToken, initial
     { kind: "saved-route", label: copy("Kayıtlı rotalar", "Saved routes", "Itineraret e ruajtura") },
     { kind: "saved-trip", label: copy("Kayıtlı seyahatler", "Saved trips", "Udhëtimet e ruajtura") },
   ];
+  // Input stays above the results. Only a new search should reset the list,
+  // never a late trip response or an unrelated storage notification.
+  const updateQuery = (value: string) => {
+    setQuery(value);
+    setMissing(false);
+    if (resultArea.current) resultArea.current.scrollTop = 0;
+  };
   const select = (result: GlobalSearchResult) => {
     if (result.kind === "saved-route") {
       const currentRoutes = readSaved();
@@ -120,10 +144,10 @@ export function GlobalSearchSheet({ open, onClose, ownerId, accessToken, initial
     else if (result.kind === "saved-trip") onOpenTrip(result.tripId);
     else onOpenSavedRoute(result.routeId);
   };
-  return <Sheet open={open} title={copy("Uygulamada ara", "Search the app", "Kërko në aplikacion")} onClose={onClose} size="large">
-    <div className="global-search" ref={resultArea} tabIndex={-1}>
+  return <Sheet open={open} title={copy("Uygulamada ara", "Search the app", "Kërko në aplikacion")} onClose={onClose} size="large" className="global-search-sheet">
+    <div className="global-search">
       <label htmlFor={id}>{copy("Ülke, şehir, araç veya kayıtlı seyahat", "Country, city, tool or saved trip", "Shtet, qytet, mjet ose udhëtim i ruajtur")}</label>
-      <div className="global-search-field"><Icon name="search" size={21}/><input data-autofocus ref={input} id={id} type="search" maxLength={120} autoComplete="off" enterKeyHint="search" value={query} onChange={event => { setQuery(event.target.value); setMissing(false); }} onKeyDown={event => {
+      <div className="global-search-field"><Icon name="search" size={21}/><input data-autofocus ref={input} id={id} type="search" maxLength={120} autoComplete="off" enterKeyHint="search" value={query} onChange={event => updateQuery(event.target.value)} onKeyDown={event => {
         if (event.key !== "Enter" || event.nativeEvent.isComposing || !query.trim()) return;
         event.preventDefault();
         // The phone's Search key reveals the matches without guessing which
@@ -135,25 +159,27 @@ export function GlobalSearchSheet({ open, onClose, ownerId, accessToken, initial
           || area?.querySelector<HTMLButtonElement>(".global-search-plan-place")
           || area?.querySelector<HTMLButtonElement>(".global-search-trip-error button");
         (target || area)?.focus();
-      }} placeholder={copy("Paris, vize, çeviri…", "Paris, visa, translation…", "Paris, vizë, përkthim…")}/>{query && <button type="button" onClick={() => { setQuery(""); setMissing(false); input.current?.focus(); }} aria-label={copy("Aramayı temizle", "Clear search", "Pastro kërkimin")}><Icon name="close" size={18}/></button>}</div>
-      <div className="global-search-filters" role="group" aria-label={copy("Arama kapsamı", "Search scope", "Fusha e kërkimit")}><button ref={allFilter} type="button" aria-pressed={!filter} onClick={() => setFilter(undefined)}>{copy("Tümü", "All", "Të gjitha")}</button>{groups.map(group => <button key={group.kind} type="button" aria-pressed={filter === group.kind} onClick={() => setFilter(group.kind)}>{group.label}</button>)}</div>
-      {!tripScopeUnavailable && <p className="global-search-note" role="status">{otherCategoryMatches ? copy("Bu kategoride sonuç yok. Diğer kategorilerde sonuçlar var.", "No results in this category. There are results in other categories.", "Nuk ka rezultate në këtë kategori. Ka rezultate në kategori të tjera.") : !query.trim() ? copy("Ülkeler, şehirler, araçlar, cihazındaki rotalar ve hesabındaki seyahatlerde ara.", "Search countries, cities, tools, routes on this device and trips in your account.", "Kërko shtete, qytete, mjete, itinerare në këtë pajisje dhe udhëtime në llogarinë tënde.") : results.length ? copy(`${results.length} sonuç gösteriliyor.`, `Showing ${results.length} results.`, `Po shfaqen ${results.length} rezultate.`) : tripsLoading || tripsFailed || savedFailed ? copy("Diğer kategorilerde sonuç bulunamadı.", "No results in the other categories.", "Nuk ka rezultate në kategoritë e tjera.") : copy("Sonuç bulunamadı. Başka bir kelime veya kategori dene.", "No results. Try another word or category.", "Nuk u gjetën rezultate. Provo një fjalë ose kategori tjetër.")}</p>}
-      {otherCategoryMatches && <button type="button" className="global-search-widen" onClick={() => { setFilter(undefined); setMissing(false); allFilter.current?.focus(); }}>{copy("Tüm kategorilerde ara", "Search all categories", "Kërko në të gjitha kategoritë")}</button>}
-      {tripsLoading && <p className="global-search-note" role="status">{copy("Kayıtlı seyahatlerin yükleniyor…", "Loading your saved trips…", "Po ngarkohen udhëtimet e tua të ruajtura…")}</p>}
-      {savedFailed && <div className="global-search-trip-error" role="status"><p>{copy("Kayıtlı rotaların okunamadı. Diğer sonuçlarda arayabilirsin.", "Your saved routes could not be read. Other results are available.", "Itineraret e ruajtura nuk u lexuan. Rezultatet e tjera janë të disponueshme.")}</p><button type="button" onClick={readSaved}>{copy("Kayıtlı rotaları yeniden oku", "Read saved routes again", "Lexo përsëri itineraret e ruajtura")}</button></div>}
-      {tripsFailed && <div className="global-search-trip-error" role="status"><p>{copy("Kayıtlı seyahatlerin yüklenemedi. Diğer sonuçlarda arayabilirsin.", "Your saved trips could not be loaded. Other results are available.", "Udhëtimet e tua të ruajtura nuk u ngarkuan. Rezultatet e tjera janë të disponueshme.")}</p><button type="button" onClick={() => setTripAttempt(value => value + 1)}>{copy("Yeniden dene", "Try again", "Provo përsëri")}</button></div>}
-      {filter === "saved-trip" && (!owner || !accessToken) && <p className="global-search-note" role="status">{copy("Kayıtlı seyahatlerinde aramak için giriş yap.", "Sign in to search your saved trips.", "Hyr për të kërkuar udhëtimet e tua të ruajtura.")}</p>}
-      {missing && <p className="global-search-error" role="alert">{copy("Bu rota artık kayıtlı değil. Sonuçlar yenilendi.", "This route is no longer saved. Results have refreshed.", "Ky itinerar nuk është më i ruajtur. Rezultatet u rifreskuan.")}</p>}
-      {showPlaceFallback && <section className="global-search-place-fallback" aria-label={copy('Bu yerle devam et', 'Continue with this place', 'Vazhdo me këtë vend')}>
-        <button type="button" className="global-search-plan-place" onClick={() => planPlace(query)}><Icon name="route" size={21}/><span><strong>{copy(`“${query.trim()}” için rota planla`, `Plan a route for “${query.trim()}”`, `Planifiko itinerar për “${query.trim()}”`)}</strong><small>{copy('Aradığın yerle devam et.', 'Continue with the place you searched for.', 'Vazhdo me vendin që kërkove.')}</small></span><Icon name="chevron" size={18}/></button>
-        <DestinationSearchFallback query={query} onPlanPlace={planPlace} onOpenCountryGuide={code => { onClose(); if (onOpenCountryGuide) onOpenCountryGuide(code); else onOpenCountry(code); }}/>
-      </section>}
-      {groups.map(group => {
-        const items = results.filter(result => result.kind === group.kind);
-        return items.length ? <section key={group.kind} aria-label={group.label}><h3>{group.label}</h3><ul>{items.map(result => <li key={result.id}><button type="button" onClick={() => select(result)}><span className="global-search-art">{result.kind === "city" && result.photo ? <img src={result.photo} alt="" width={44} height={44}/> : result.kind === "tool" ? <TravelToolArtwork kind={result.icon} size={42}/> : <Icon name={result.kind === "country" ? "globe" : result.kind === "city" ? "map" : "bookmark"} size={23}/>}</span><span className="global-search-result-copy"><strong>{result.title}</strong><small>{result.subtitle}</small></span><Icon name="chevron" size={16}/></button></li>)}</ul></section> : null;
-      })}
-      <CityPhotoCredits compact destinations={results.flatMap(result => result.kind === "city" && result.destinationCode
-        ? [{ code: result.destinationCode, name: result.title, photoCredit: result.photoCredit }] : [])}/>
+      }} placeholder={copy("Paris, vize, çeviri…", "Paris, visa, translation…", "Paris, vizë, përkthim…")}/>{query && <button type="button" onClick={() => { updateQuery(""); input.current?.focus({ preventScroll: true }); }} aria-label={copy("Aramayı temizle", "Clear search", "Pastro kërkimin")}><Icon name="close" size={18}/></button>}</div>
+      <div className="global-search-results" ref={resultArea} tabIndex={-1}>
+        <div className="global-search-filters" role="group" aria-label={copy("Arama kapsamı", "Search scope", "Fusha e kërkimit")}><button ref={allFilter} type="button" aria-pressed={!filter} onClick={() => setFilter(undefined)}>{copy("Tümü", "All", "Të gjitha")}</button>{groups.map(group => <button key={group.kind} type="button" aria-pressed={filter === group.kind} onClick={() => setFilter(group.kind)}>{group.label}</button>)}</div>
+        {!tripScopeUnavailable && <p className="global-search-note" role="status">{otherCategoryMatches ? copy("Bu kategoride sonuç yok. Diğer kategorilerde sonuçlar var.", "No results in this category. There are results in other categories.", "Nuk ka rezultate në këtë kategori. Ka rezultate në kategori të tjera.") : !query.trim() ? copy("Ülkeler, şehirler, araçlar, cihazındaki rotalar ve hesabındaki seyahatlerde ara.", "Search countries, cities, tools, routes on this device and trips in your account.", "Kërko shtete, qytete, mjete, itinerare në këtë pajisje dhe udhëtime në llogarinë tënde.") : results.length === 1 ? copy("1 sonuç gösteriliyor.", "Showing 1 result.", "Po shfaqet 1 rezultat.") : results.length ? copy(`${results.length} sonuç gösteriliyor.`, `Showing ${results.length} results.`, `Po shfaqen ${results.length} rezultate.`) : tripsLoading || tripsFailed || savedFailed ? copy("Diğer kategorilerde sonuç bulunamadı.", "No results in the other categories.", "Nuk ka rezultate në kategoritë e tjera.") : copy("Sonuç bulunamadı. Başka bir kelime veya kategori dene.", "No results. Try another word or category.", "Nuk u gjetën rezultate. Provo një fjalë ose kategori tjetër.")}</p>}
+        {otherCategoryMatches && <button type="button" className="global-search-widen" onClick={() => { setFilter(undefined); setMissing(false); allFilter.current?.focus(); }}>{copy("Tüm kategorilerde ara", "Search all categories", "Kërko në të gjitha kategoritë")}</button>}
+        {tripsLoading && <p className="global-search-note" role="status">{copy("Kayıtlı seyahatlerin yükleniyor…", "Loading your saved trips…", "Po ngarkohen udhëtimet e tua të ruajtura…")}</p>}
+        {savedFailed && <div className="global-search-trip-error" role="status"><p>{copy("Kayıtlı rotaların okunamadı. Diğer sonuçlarda arayabilirsin.", "Your saved routes could not be read. Other results are available.", "Itineraret e ruajtura nuk u lexuan. Rezultatet e tjera janë të disponueshme.")}</p><button type="button" onClick={readSaved}>{copy("Kayıtlı rotaları yeniden oku", "Read saved routes again", "Lexo përsëri itineraret e ruajtura")}</button></div>}
+        {tripsFailed && <div className="global-search-trip-error" role="status"><p>{copy("Kayıtlı seyahatlerin yüklenemedi. Diğer sonuçlarda arayabilirsin.", "Your saved trips could not be loaded. Other results are available.", "Udhëtimet e tua të ruajtura nuk u ngarkuan. Rezultatet e tjera janë të disponueshme.")}</p><button type="button" onClick={() => setTripAttempt(value => value + 1)}>{copy("Yeniden dene", "Try again", "Provo përsëri")}</button></div>}
+        {filter === "saved-trip" && (!owner || !accessToken) && <p className="global-search-note" role="status">{copy("Kayıtlı seyahatlerinde aramak için giriş yap.", "Sign in to search your saved trips.", "Hyr për të kërkuar udhëtimet e tua të ruajtura.")}</p>}
+        {missing && <p className="global-search-error" role="alert">{copy("Bu rota artık kayıtlı değil. Sonuçlar yenilendi.", "This route is no longer saved. Results have refreshed.", "Ky itinerar nuk është më i ruajtur. Rezultatet u rifreskuan.")}</p>}
+        {showPlaceFallback && <section className="global-search-place-fallback" aria-label={copy('Bu yerle devam et', 'Continue with this place', 'Vazhdo me këtë vend')}>
+          <button type="button" className="global-search-plan-place" onClick={() => planPlace(query)}><Icon name="route" size={21}/><span><strong>{copy(`“${query.trim()}” için rota planla`, `Plan a route for “${query.trim()}”`, `Planifiko itinerar për “${query.trim()}”`)}</strong><small>{copy('Aradığın yerle devam et.', 'Continue with the place you searched for.', 'Vazhdo me vendin që kërkove.')}</small></span><Icon name="chevron" size={18}/></button>
+          <DestinationSearchFallback query={query} onPlanPlace={planPlace} onOpenCountryGuide={code => { onClose(); if (onOpenCountryGuide) onOpenCountryGuide(code); else onOpenCountry(code); }}/>
+        </section>}
+        {groups.map(group => {
+          const items = results.filter(result => result.kind === group.kind);
+          return items.length ? <section key={group.kind} aria-label={group.label}><h3>{group.label}</h3><ul>{items.map(result => <li key={result.id}><button type="button" onClick={() => select(result)}><span className="global-search-art">{result.kind === "city" && result.photo ? <img src={result.photo} alt="" width={44} height={44}/> : result.kind === "tool" ? <TravelToolArtwork kind={result.icon} size={42}/> : <Icon name={result.kind === "country" ? "globe" : result.kind === "city" ? "map" : "bookmark"} size={23}/>}</span><span className="global-search-result-copy"><strong>{result.title}</strong><small>{result.subtitle}</small></span><Icon name="chevron" size={16}/></button></li>)}</ul></section> : null;
+        })}
+        <CityPhotoCredits compact destinations={results.flatMap(result => result.kind === "city" && result.destinationCode
+          ? [{ code: result.destinationCode, name: result.title, photoCredit: result.photoCredit }] : [])}/>
+      </div>
     </div>
   </Sheet>;
 }

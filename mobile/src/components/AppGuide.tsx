@@ -6,7 +6,7 @@ import type { WelcomeIntent } from '../lib/onboardingPreferences';
 import { Icon } from './Icon';
 import './app-guide.css';
 
-type Anchor = { id: GuideId; target: HTMLElement; host: HTMLElement; top: number; bottomOffset: number; left: number; width: number; maxHeight: number; offscreen: boolean; emptySaved: boolean; eventRecovery?: 'empty' | 'saved'; recovery?: 'empty' | 'route-only' | 'missing'; previous?: GuideId };
+type Anchor = { id: GuideId; target: HTMLElement; host: HTMLElement; top: number; above?: number; bottomOffset: number; left: number; width: number; maxHeight: number; offscreen: boolean; emptySaved: boolean; eventRecovery?: 'empty' | 'saved'; recovery?: 'empty' | 'route-only' | 'missing'; previous?: GuideId };
 const targets: Array<{ id: GuideId; selector: string }> = [
   { id: 'search', selector: '[data-guide="home-search"]' },
   { id: 'start', selector: '[data-guide="home-route"]' },
@@ -49,8 +49,6 @@ export function AppGuide({ active, revision, paused, keyboardOpen = false, view,
   const [eventAttempt, setEventAttempt] = useState<{ target: HTMLElement; success: string | null } | null>(null);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const [review, setReview] = useState<GuideId | null>(null);
-  const [cardHeight, setCardHeight] = useState(310);
-  const [card, setCard] = useState<HTMLElement | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [minimizedFor, setMinimizedFor] = useState<{ id: GuideId; target: HTMLElement; eventRecovery?: 'empty' | 'saved'; revision: number } | null>(null);
   const minimized = keyboardOpen || Boolean(anchor && minimizedFor?.id === anchor.id && minimizedFor.target === anchor.target && minimizedFor.eventRecovery === anchor.eventRecovery && minimizedFor.revision === revision);
@@ -78,15 +76,6 @@ export function AppGuide({ active, revision, paused, keyboardOpen = false, view,
     saveGuideProgress({ active: false, seen, skipped, task: lesson });
     (onComplete || onStop)();
   }, [progressReady, active, paused, lesson, steps, seen, skipped, completed, onComplete, onStop]);
-  useEffect(() => {
-    if (!card) return;
-    const measure = () => setCardHeight(Math.ceil(card.getBoundingClientRect().height));
-    measure();
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
-    observer?.observe(card);
-    return () => observer?.disconnect();
-  }, [card, anchor?.id, anchor?.width]);
-
   useEffect(() => {
     if (!progressReady || !active || paused || lesson !== 'events' || steps.find(id => !seen.includes(id) && !skipped.includes(id)) !== 'eventSave') return;
     const recordAttempt = (event: Event) => {
@@ -122,6 +111,13 @@ export function AppGuide({ active, revision, paused, keyboardOpen = false, view,
         acknowledge('exploreBack');
         return;
       }
+      const viewportTop = Math.max(0, window.visualViewport?.offsetTop || 0);
+      const viewportBottom = window.visualViewport ? viewportTop + window.visualViewport.height : window.innerHeight;
+      const navigation = Array.from(document.querySelectorAll<HTMLElement>('nav.bottom-nav')).find(element => !element.closest('[inert], [aria-hidden="true"]') && element.getClientRects().length);
+      const navigationTop = navigation?.getBoundingClientRect().top;
+      const pageBottom = Math.min(viewportBottom, navigationTop && navigationTop > viewportTop ? navigationTop : window.innerHeight);
+      const header = document.querySelector?.<HTMLElement>('.shared-topbar')?.getBoundingClientRect();
+      const headerBottom = header && header.top <= viewportTop + 1 ? Math.max(header.bottom, viewportTop) : viewportTop;
       for (const item of targets) {
         if (lesson && item.id !== pending && item.id !== review) continue;
         // Keep navigation help out of a route's lazy-loading interval. The
@@ -142,22 +138,22 @@ export function AppGuide({ active, revision, paused, keyboardOpen = false, view,
           const rect = element.getBoundingClientRect();
           const scrollHost = element.closest<HTMLElement>('.sheet-body');
           const clip = scrollHost?.getBoundingClientRect();
-          const top = Math.max(0, clip?.top || 0);
-          const bottom = Math.min(window.innerHeight, clip ? clip.top + clip.height : window.innerHeight);
-          return rect.top >= top && rect.bottom <= bottom && rect.left >= 0 && rect.left + rect.width <= window.innerWidth;
+          const top = clip ? Math.max(viewportTop, clip.top) : headerBottom;
+          const bottom = clip ? Math.min(viewportBottom, clip.top + clip.height) : navigation?.contains?.(element) ? viewportBottom : pageBottom;
+          return rect.top >= top - 1 && rect.bottom <= bottom + 1 && rect.left >= -1 && rect.left + rect.width <= window.innerWidth + 1;
         };
         const onscreen = candidates.find(inViewport);
         const target = onscreen || (lesson ? candidates[0] : undefined);
         if (target) visible.push({ id: item.id, target, offscreen: !onscreen });
       }
       let item = visible.find(item => item.id === review) || visible.find(item => !seen.includes(item.id));
-      const searchTarget = lesson === 'inspiration' ? Array.from(document.querySelectorAll<HTMLElement>('[data-guide="explore-search"]')).find(eligible) : undefined;
+      const searchTarget = item?.id === 'exploreSearch' ? item.target : lesson === 'inspiration' && (!item || item.id === 'explorePlace') ? Array.from(document.querySelectorAll<HTMLElement>('[data-guide="explore-search"]')).find(eligible) : undefined;
       const searchState = searchTarget?.getAttribute('data-guide-discovery');
       let recovery: Anchor['recovery'] = lesson === 'inspiration' && ['exploreSearch', 'explorePlace'].includes(review || pending || '') && (searchState === 'empty' || searchState === 'route-only') ? searchState : undefined;
       // Missing or hidden controls are a waiting state, not a completed step.
       // Keep an escape from the lesson even during a lazy load or an empty search.
-      const openSheet = Array.from(document.querySelectorAll<HTMLElement>('.sheet[role="dialog"]')).find(eligible);
-      const blockedByDialog = targets.some(({ selector }) => Array.from(document.querySelectorAll<HTMLElement>(selector)).some(target => target.closest('[inert]')));
+      const openSheet = !item && lesson && Array.from(document.querySelectorAll<HTMLElement>('.sheet[role="dialog"]')).find(eligible);
+      const blockedByDialog = !item && lesson && !openSheet && targets.some(({ selector }) => Array.from(document.querySelectorAll<HTMLElement>(selector)).some(target => target.closest('[inert]')));
       if (!item && lesson && (review || pending) && (!blockedByDialog || openSheet)) {
         const host = openSheet || document.body;
         item = { id: review || pending!, target: searchTarget || host, offscreen: false };
@@ -173,50 +169,83 @@ export function AppGuide({ active, revision, paused, keyboardOpen = false, view,
         }
         const host = target.closest?.<HTMLElement>('.sheet[role="dialog"]') || document.body;
         const bounds = host === document.body ? { top: 0, left: 0, width: window.innerWidth, height: window.innerHeight } : host.getBoundingClientRect();
-        const rect = target.getBoundingClientRect?.() || { ...bounds, bottom: bounds.top };
-        const navigation = host === document.body ? Array.from(document.querySelectorAll<HTMLElement>('nav.bottom-nav')).find(element => !element.closest('[inert], [aria-hidden="true"]') && element.getClientRects().length) : null;
-        const navigationTop = navigation?.getBoundingClientRect().top;
-        const viewportBottom = window.visualViewport ? window.visualViewport.offsetTop + window.visualViewport.height : window.innerHeight;
-        const availableBottom = Math.min(viewportBottom, bounds.top + bounds.height, typeof navigationTop === 'number' && navigationTop > 0 ? navigationTop : window.innerHeight);
-        const availableHeight = Math.max(44, availableBottom - Math.max(0, bounds.top) - 24);
+        const outline = item.id === 'exploreSearch' ? target.closest?.<HTMLElement>('label.discovery-search') : null;
+        const rect = (outline && outline !== host ? outline : target).getBoundingClientRect?.() || { ...bounds, bottom: bounds.top };
+        // Stay inside the sheet body (below its close control) or the visible
+        // page. Measure the space, never the card: large type, details or the
+        // keyboard can change its height without causing a placement loop.
+        const clip = host !== document.body ? host.querySelector?.<HTMLElement>('.sheet-body')?.getBoundingClientRect() : null;
+        const start = Math.max(viewportTop, clip?.top ?? bounds.top);
+        const end = Math.min(host === document.body ? pageBottom : viewportBottom, clip?.bottom ?? bounds.top + bounds.height);
+        const gap = 12;
+        const attached = !item.offscreen && recovery !== 'missing';
+        const aboveEnd = attached ? Math.min(end, rect.top) : end;
+        const belowStart = attached ? Math.max(start, rect.bottom) : start;
+        const aboveSpace = aboveEnd - start - 2 * gap;
+        const belowSpace = end - belowStart - 2 * gap;
+        // A favourite confirmation occupies the sheet footer just as the
+        // return step appears. Keep the tip above it even after it fades.
+        const reserveFooter = clip && item.id === 'exploreBack' && aboveSpace >= 150;
+        const useAbove = attached && (reserveFooter || (belowSpace < 320 && aboveSpace > belowSpace));
+        const upper = useAbove ? start : belowStart;
+        const lower = useAbove ? aboveEnd : end;
+        // Leave the toolbar visible whenever there is still room for the tip.
+        const limit = host === document.body && lower - headerBottom >= 176 ? Math.max(upper, headerBottom) : upper;
+        const availableHeight = Math.max(44, lower - limit - 2 * gap);
         const width = Math.min(332, bounds.width - 24);
-        const left = Math.max(12, Math.min(bounds.width - width - 12, rect.left - bounds.left));
-        const below = rect.bottom - bounds.top + 12;
-        const cardBottom = availableBottom - bounds.top;
-        const actualHeight = Math.min(cardHeight, availableHeight);
-        const top = Math.max(12, Math.min(cardBottom - actualHeight - 12, item.offscreen || recovery === 'missing' ? cardBottom - actualHeight - 12 : below + actualHeight < cardBottom ? below : rect.top - bounds.top - actualHeight - 12));
+        const left = Math.max(gap, Math.min(bounds.width - width - gap, rect.left - bounds.left));
+        const top = limit - bounds.top + gap;
+        const above = useAbove ? bounds.top + bounds.height - aboveEnd + gap : undefined;
+        const bottomOffset = above !== undefined && belowSpace < 96 ? above : bounds.top + bounds.height - end + gap;
         const previous = lesson ? [...steps.slice(0, steps.indexOf(item.id))].reverse().find(id => seen.includes(id) || skipped.includes(id)) : [...seen].reverse().find(id => id !== item.id && visible.some(candidate => candidate.id === id));
         const eventRecovery = target.getAttribute?.('data-guide-event-recovery');
-        const bottomOffset = (host === document.body ? window.innerHeight : bounds.height) - (availableBottom - bounds.top) + 12;
-        next = { id: item.id, target, host, top, bottomOffset, left, width, maxHeight: availableHeight, offscreen: item.offscreen, recovery, emptySaved: target.getAttribute?.('data-guide') === 'saved-routes-empty', eventRecovery: item.id === 'eventSave' && (eventRecovery === 'empty' || eventRecovery === 'saved') ? eventRecovery : undefined, previous };
+        next = { id: item.id, target, host, top, above, bottomOffset, left, width, maxHeight: availableHeight, offscreen: item.offscreen, recovery, emptySaved: target.getAttribute?.('data-guide') === 'saved-routes-empty', eventRecovery: item.id === 'eventSave' && (eventRecovery === 'empty' || eventRecovery === 'saved') ? eventRecovery : undefined, previous };
       }
-      setAnchor(previous => previous?.id === next?.id && previous?.target === next?.target && previous?.top === next?.top && previous?.bottomOffset === next?.bottomOffset && previous?.left === next?.left && previous?.width === next?.width && previous?.maxHeight === next?.maxHeight && previous?.offscreen === next?.offscreen && previous?.emptySaved === next?.emptySaved && previous?.eventRecovery === next?.eventRecovery && previous?.recovery === next?.recovery && previous?.previous === next?.previous ? previous : next);
+      setAnchor(previous => previous?.id === next?.id && previous?.target === next?.target && previous?.host === next?.host && previous?.above === next?.above && previous?.top === next?.top && previous?.bottomOffset === next?.bottomOffset && previous?.left === next?.left && previous?.width === next?.width && previous?.maxHeight === next?.maxHeight && previous?.offscreen === next?.offscreen && previous?.emptySaved === next?.emptySaved && previous?.eventRecovery === next?.eventRecovery && previous?.recovery === next?.recovery && previous?.previous === next?.previous ? previous : next);
     };
     const schedule = () => { if (!frame) frame = window.requestAnimationFrame(inspect); };
     const observer = new MutationObserver(schedule);
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert', 'aria-hidden', 'data-guide', 'aria-pressed', 'aria-busy', 'data-guide-complete', 'data-guide-return-complete', 'data-guide-discovery', 'data-guide-save-success', 'data-guide-event-recovery'] });
-    document.addEventListener('scroll', schedule, true);
+    const onScroll = (event: Event) => { if (!(event.target as Element | null)?.closest?.('.app-guide-card')) schedule(); };
+    // A newly mounted page may still be sliding into the viewport.
+    const settled = (event: Event) => {
+      const node = event.target as Element | null;
+      if (node?.matches?.('[data-guide]') || node?.querySelector?.('[data-guide]')) schedule();
+    };
+    document.addEventListener('animationend', settled, true);
+    document.addEventListener('transitionend', settled, true);
+    document.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', schedule);
     window.visualViewport?.addEventListener('resize', schedule);
     window.visualViewport?.addEventListener('scroll', schedule);
     inspect();
-    return () => { observer.disconnect(); document.removeEventListener('scroll', schedule, true); window.removeEventListener('resize', schedule); window.visualViewport?.removeEventListener('resize', schedule); window.visualViewport?.removeEventListener('scroll', schedule); if (frame) window.cancelAnimationFrame(frame); };
-  }, [progressReady, active, paused, seen, skipped, revision, view, review, cardHeight, lesson, steps, acknowledge, eventAttempt]);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('scroll', onScroll, true);
+      document.removeEventListener('animationend', settled, true);
+      document.removeEventListener('transitionend', settled, true);
+      window.removeEventListener('resize', schedule);
+      window.visualViewport?.removeEventListener('resize', schedule);
+      window.visualViewport?.removeEventListener('scroll', schedule);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [progressReady, active, paused, seen, skipped, revision, view, review, lesson, steps, acknowledge, eventAttempt]);
 
+  // Following a moving target must not rebind the control on each scroll.
+  const { target, id, offscreen, emptySaved, eventRecovery, recovery } = anchor || {};
   useEffect(() => {
-    if (!progressReady || !anchor || !active || anchor.recovery) return;
-    const { target, id } = anchor;
+    if (!progressReady || !target || !id || !active || recovery) return;
     const input = id === 'destination' || id === 'search' || id === 'toolSearch' || id === 'exploreSearch';
     // The card hides for the phone keyboard, but typing still completes a
     // genuine search task. Pausing must not disconnect that input listener.
     if (paused && !input) return;
-    if (!paused && !keyboardOpen && !anchor.offscreen) target.classList.add('app-guide-target');
+    if (!paused && !keyboardOpen && !offscreen) target.classList.add('app-guide-target');
     const previousDescription = target.getAttribute('aria-describedby');
-    if (!paused && !keyboardOpen && !anchor.offscreen) target.setAttribute('aria-describedby', [previousDescription, 'app-guide-description'].filter(Boolean).join(' '));
+    if (!paused && !keyboardOpen && !offscreen) target.setAttribute('aria-describedby', [previousDescription, 'app-guide-description'].filter(Boolean).join(' '));
     const action = () => {
-      if (anchor.emptySaved) return;
+      if (emptySaved) return;
       if (lesson && id === 'eventSave') {
-        if (!anchor.eventRecovery && target.getAttribute('aria-pressed') !== 'true') setEventAttempt({ target, success: target.getAttribute('data-guide-save-success') });
+        if (!eventRecovery && target.getAttribute('aria-pressed') !== 'true') setEventAttempt({ target, success: target.getAttribute('data-guide-save-success') });
         return;
       }
       if (lesson && (id === 'exploreSearch' || id === 'exploreSave' || id === 'eventSearch' || id === 'travelCountry')) return;
@@ -227,19 +256,19 @@ export function AppGuide({ active, revision, paused, keyboardOpen = false, view,
     target.addEventListener(event, action);
     return () => {
       target.classList.remove('app-guide-target'); target.removeEventListener(event, action);
-      if (!paused && !keyboardOpen && !anchor.offscreen) {
+      if (!paused && !keyboardOpen && !offscreen) {
         if (previousDescription) target.setAttribute('aria-describedby', previousDescription); else target.removeAttribute('aria-describedby');
       }
     };
-  }, [progressReady, anchor, active, paused, keyboardOpen, acknowledge, lesson]);
+  }, [progressReady, target, id, offscreen, emptySaved, eventRecovery, recovery, active, paused, keyboardOpen, acknowledge, lesson]);
 
   if (!progressReady || !active || paused || !anchor) return null;
   const content: Record<GuideId, { title: string; text: string; steps?: string[] }> = {
     eventSave: { title: copy('Bir etkinliği planına ekle', 'Save an event to your plan', 'Ruaj një aktivitet në plan'), text: copy('Bir etkinlikte Kaydet’e dokun. Kayıt başarıyla oluşunca kayıtlı etkinliklerini birlikte açacağız.', 'Tap Save on an event. Once it is saved successfully, we will open your saved events.', 'Prek Ruaj te një aktivitet. Pasi të ruhet me sukses, do të hapim aktivitetet e tua të ruajtura.') },
-    exploreSearch: { title: copy('Keşfetmeye bir yerle başla', 'Start exploring with a place', 'Fillo zbulimin me një vend'), text: copy('Bir yeri inceleyip ülkesini favoriye ekleyecek, sonra Planlar → Ülkelerim’den yeniden açacağız. Arama kutusuna örneğin Tiran yaz. İncele düğmesi olan bir sonuç bulununca ilerleyeceğiz.', 'We will view a place, save its country as a favourite, then reopen it from Plans → My countries. Type Tirana in the search field, for example. We will continue when a result with a View button is found.', 'Do të shohim një vend, do ta ruajmë shtetin si të preferuar dhe do ta rihapim te Planet → Shtetet e mia. Shkruaj për shembull Tiranë në kërkim. Vazhdojmë kur të gjendet një rezultat me butonin Shiko.') },
-    explorePlace: { title: copy('Bir yerin ayrıntısını aç', 'Open a place', 'Hap një vend'), text: copy('Sonuçtaki İncele düğmesine dokun. Açılan ayrıntılarda yerin öne çıkanlarını görebilir ve ülkesini favoriye ekleyebilirsin. Bu işlem rota oluşturmaz ve AI hakkını kullanmaz.', 'Tap View on the result. Its details show the highlights and let you save the country as a favourite. This does not create a route or use your AI allowance.', 'Prek Shiko te rezultati. Hollësitë tregojnë pikat kryesore dhe të lejojnë të ruash shtetin si të preferuar. Kjo nuk krijon itinerar dhe nuk përdor të drejtën e AI.') },
+    exploreSearch: { title: copy('Keşfetmeye bir yerle başla', 'Start exploring with a place', 'Fillo zbulimin me një vend'), text: copy('Arama kutusuna Tiran yaz. İncele düğmesi göründüğünde ülkeyi favorilerine eklemeyi ve Planlar’da bulmayı deneyebilirsin.', 'Type Tirana in the search box. When View appears, learn how to save the country and find it again in Plans.', 'Shkruaj Tiranë në kërkim. Kur të shfaqet Shiko, mëso si ta ruash shtetin dhe ta gjesh te Planet.') },
+    explorePlace: { title: copy('Bir yerin ayrıntısını aç', 'Open a place', 'Hap një vend'), text: copy('İncele’ye dokun. Ülkeyi buradan favorilerine ekleyebilirsin. Rota oluşturulmaz ve AI hakkın azalmaz.', 'Tap View to see the place and save its country. This does not create a route or use your AI allowance.', 'Prek Shiko për të parë vendin dhe për të ruajtur shtetin. Nuk krijohet itinerar dhe nuk përdoret kuota e AI.') },
     exploreSave: { title: copy('Beğendiğin ülkeyi sakla', 'Keep a country you like', 'Ruaj një shtet që të pëlqen'), text: copy('Favoriye ekle düğmesine dokun. Kayıt başarıyla oluşunca sonraki adıma geçeceğiz.', 'Tap Add favourite. We will continue once it has been saved successfully.', 'Prek Shto në të preferuarat. Vazhdojmë pasi ruajtja të ketë sukses.') },
-    exploreBack: { title: copy('Şimdi kaydını bulalım', 'Now find your saved country', 'Tani gjej shtetin e ruajtur'), text: copy('Ayrıntıları kapatıp keşfe dön. Ardından Planlar bölümünü açacağız.', 'Close the details and return to Explore. Then we will open Plans.', 'Mbyll hollësitë dhe kthehu te Zbulo. Pastaj do të hapim Planet.') },
+    exploreBack: { title: copy('Şimdi kaydını bulalım', 'Now find your saved country', 'Tani gjej shtetin e ruajtur'), text: copy('Keşfe dön, sonra Planlar’ı aç.', 'Return to Explore, then open Plans.', 'Kthehu te Zbulo, pastaj hap Planet.') },
     savedCountries: { title: copy('Favori ülkelerini aç', 'Open your favourite countries', 'Hap shtetet e preferuara'), text: copy('Planlar’daki Ülkelerim düğmesine dokun. Favoriye eklediğin ülkeler burada saklanır; ziyaret ettiğin ülkelerden farklı bir listedir.', 'Tap My countries in Plans. This is your wishlist of saved countries, separate from the countries you have visited.', 'Prek Shtetet e mia te Planet. Kjo është lista e shteteve të ruajtura, e veçantë nga shtetet që ke vizituar.') },
     savedCountryOpen: { title: copy('Kaydettiğin yere geri dön', 'Return to your saved place', 'Kthehu te vendi i ruajtur'), text: copy('Listeden kaydettiğin ülkeye dokun. Böylece bir yeri keşfetme, kaydetme ve tekrar bulma işlemini tamamlamış olacaksın.', 'Tap the country you saved. You have now learned how to discover, save and find a place again.', 'Prek shtetin që ruajte. Tani ke mësuar të zbulosh, ruash dhe gjesh përsëri një vend.') },
     savedRouteOpen: { title: copy('Kayıtlı rotanı aç', 'Open your saved route', 'Hap itinerarin e ruajtur'), text: copy('Bir rotada Planı aç düğmesine dokun. Örnek planlar adlarında “Eğitim örneği” olarak belirtilir.', 'Tap Open plan on a route. Lesson plans are labelled “Learning example” in their names.', 'Prek Hap planin te një itinerar. Planet mësimore shënohen “Shembull mësimor” në emër.') },
@@ -279,20 +308,29 @@ export function AppGuide({ active, revision, paused, keyboardOpen = false, view,
     title: copy('Henüz kayıtlı bir rotan yok', 'You do not have a saved route yet', 'Ende nuk ke një itinerar të ruajtur'),
     text: copy('AI hakkını kullanmadan hazır örnek üzerinden kaydetmeyi ve kaydını açmayı öğrenebilirsin. Mevcut rota seçimlerin korunur.', 'Learn how to save and reopen a ready example without using your AI allowance. Your own route choices are kept.', 'Mëso të ruash dhe rihapësh një shembull të gatshëm pa përdorur të drejtën e AI. Zgjedhjet e itinerarit tënd ruhen.'),
   } : content[anchor.id];
-  if (minimized) return createPortal(<aside ref={setCard} className="app-guide-card app-guide-minimized" role="region" aria-label={copy('Eğitim ilerlemesi', 'Lesson progress', 'Përparimi i mësimit')} style={{ position: anchor.host === document.body ? 'fixed' : 'absolute', bottom: anchor.bottomOffset, left: anchor.left, width: anchor.width, maxHeight: anchor.maxHeight }}>
+  if (minimized) return createPortal(<aside className="app-guide-card app-guide-minimized" role="region" aria-label={copy('Eğitim ilerlemesi', 'Lesson progress', 'Përparimi i mësimit')} style={{ position: anchor.host === document.body ? 'fixed' : 'absolute', bottom: anchor.bottomOffset, left: anchor.left, width: anchor.width, maxHeight: anchor.maxHeight }}>
     <span>{steps.filter(id => seen.includes(id)).length}/{steps.length}</span>
     <span id="app-guide-description" className="sr-only">{tip.text}</span>
     <button type="button" onClick={() => { if (keyboardOpen) (document.activeElement as HTMLElement | null)?.blur?.(); setMinimizedFor(null); }}>{copy('Rehberi göster', 'Show guide', 'Shfaq udhëzuesin')}</button>
     <button type="button" onClick={() => skip(anchor.id)}>{copy('Atla', 'Skip', 'Kalo')}</button>
     <button type="button" onClick={onStop} aria-label={copy('Turu kapat', 'Close tour', 'Mbyll udhëzuesin')}><Icon name="close" size={17}/></button>
   </aside>, anchor.host);
-  return createPortal(<aside ref={setCard} className={`app-guide-card${anchor.offscreen ? ' app-guide-offscreen' : ''}`} role="region" aria-label={copy('Uygulamayı tanı', 'Get to know the app', 'Njihu me aplikacionin')} style={{ position: anchor.host === document.body ? 'fixed' : 'absolute', top: anchor.top, left: anchor.left, width: anchor.width, maxHeight: anchor.maxHeight }}>
-    <div className="app-guide-meta"><span>{lesson ? copy(`${steps.filter(id => seen.includes(id)).length}/${steps.length} görev tamamlandı`, `${steps.filter(id => seen.includes(id)).length}/${steps.length} tasks completed`, `${steps.filter(id => seen.includes(id)).length}/${steps.length} detyra të përfunduara`) : copy(`${seen.length}/${GUIDE_IDS.length} ipucu keşfedildi`, `${seen.length}/${GUIDE_IDS.length} tips explored`, `${seen.length}/${GUIDE_IDS.length} këshilla të eksploruara`)}</span><button type="button" onClick={onStop} aria-label={copy('Turu kapat', 'Close tour', 'Mbyll udhëzuesin')}><Icon name="close" size={17}/></button></div>
-    <div className="app-guide-heading"><Icon name="sparkles" size={19}/><strong>{tip.title}</strong></div>
-    <p id="app-guide-description">{anchor.offscreen ? copy('Sıradaki adım bu sayfanın başka bir yerinde. Adımı göster ile ilgili bölüme gidebilirsin.', 'The next step is elsewhere on this page. Show the step takes you to its control.', 'Hapi tjetër është diku tjetër në këtë faqe. Shfaq hapin të çon te mjeti përkatës.') : tip.text}</p>
-    {!anchor.offscreen && tip.steps && <><button className="app-guide-details" type="button" aria-expanded={expanded} aria-controls="app-guide-steps" onClick={() => setExpanded(value => !value)}>{copy('Nasıl yaparım?', 'How do I do this?', 'Si ta bëj?')}<Icon name="chevron" size={14}/></button>{expanded && <ol id="app-guide-steps">{tip.steps.map(step => <li key={step}>{step}</li>)}</ol>}</>}
-    {anchor.recovery === 'missing' && <p className="app-guide-waiting-step">{content[anchor.id].text}</p>}
-    {lesson && !anchor.recovery && !anchor.offscreen && !anchor.emptySaved && !anchor.eventRecovery && <p className="app-guide-task-note">{copy('Görevi ekrandaki gerçek araçla tamamla. Hazır değilsen bu adımı geçebilirsin.', 'Complete the task with the real control on the screen. You can skip this step if you prefer.', 'Përfundo detyrën me mjetin në ekran. Mund ta kalosh hapin nëse dëshiron.')}</p>}
+  const compact = anchor.maxHeight < 212;
+  const completedCount = lesson ? steps.filter(item => seen.includes(item)).length : seen.length;
+  return createPortal(<aside className={`app-guide-card${anchor.offscreen ? ' app-guide-offscreen' : ''}${compact ? ' app-guide-tight' : ''}`} role="region" aria-label={copy('Uygulamayı tanı', 'Get to know the app', 'Njihu me aplikacionin')} style={{ position: anchor.host === document.body ? 'fixed' : 'absolute', top: anchor.above === undefined ? anchor.top : undefined, bottom: anchor.above, left: anchor.left, width: anchor.width, maxHeight: anchor.maxHeight }}>
+    {lesson && steps.length > 0 && <div className="app-guide-progress" aria-hidden="true">
+      {steps.map(step => <span key={step} className={seen.includes(step) ? 'done' : step === anchor.id ? 'current' : undefined}/>)}
+    </div>}
+    <button type="button" className="app-guide-close" onClick={onStop} aria-label={copy('Turu kapat', 'Close tour', 'Mbyll udhëzuesin')}><Icon name="close" size={17}/></button>
+    <div className="app-guide-copy" data-review={review ? "true" : undefined} key={anchor.id + (anchor.recovery || '') + (anchor.offscreen ? '-show' : '')} tabIndex={0} role="group" aria-label={tip.title}>
+      <div className="app-guide-meta"><span className={compact ? 'sr-only' : undefined}>{lesson ? copy(`${completedCount}/${steps.length} görev tamamlandı`, `${completedCount}/${steps.length} tasks completed`, `${completedCount}/${steps.length} detyra të përfunduara`) : copy(`${seen.length}/${GUIDE_IDS.length} ipucu keşfedildi`, `${seen.length}/${GUIDE_IDS.length} tips explored`, `${seen.length}/${GUIDE_IDS.length} këshilla të eksploruara`)}</span></div>
+      <div className="app-guide-heading"><Icon name="sparkles" size={19}/><strong>{tip.title}</strong></div>
+      <p id="app-guide-description">{anchor.offscreen ? copy('Sıradaki adım bu sayfanın başka bir yerinde. Adımı göster ile ilgili bölüme gidebilirsin.', 'The next step is elsewhere on this page. Show the step takes you to its control.', 'Hapi tjetër është diku tjetër në këtë faqe. Shfaq hapin të çon te mjeti përkatës.') : tip.text}</p>
+      {!anchor.offscreen && tip.steps && <><button className="app-guide-details" type="button" aria-expanded={expanded} aria-controls="app-guide-steps" onClick={() => setExpanded(value => !value)}>{copy('Nasıl yaparım?', 'How do I do this?', 'Si ta bëj?')}<Icon name="chevron" size={14}/></button>{expanded && <ol id="app-guide-steps">{tip.steps.map(step => <li key={step}>{step}</li>)}</ol>}</>}
+      {anchor.recovery === 'missing' && <p className="app-guide-waiting-step">{content[anchor.id].text}</p>}
+      {lesson && !anchor.recovery && !anchor.offscreen && !anchor.emptySaved && !anchor.eventRecovery && <p className="app-guide-task-note">{copy('Görevi ekrandaki gerçek araçla tamamla. Hazır değilsen bu adımı geçebilirsin.', 'Complete the task with the real control on the screen. You can skip this step if you prefer.', 'Përfundo detyrën me mjetin në ekran. Mund ta kalosh hapin nëse dëshiron.')}</p>}
+      {!anchor.offscreen && <button className="app-guide-restart" type="button" onClick={() => { setReview(null); setSeen([]); setSkipped([]); setCompleted(false); setEventAttempt(null); setMinimizedFor(null); saveGuideProgress({ active: true, seen: [], ...(lesson ? { task: lesson, skipped: [] } : {}) }); }}>{copy('Rehberi baştan başlat', 'Restart guide', 'Rifillo udhëzuesin')}</button>}
+    </div>
     <div className="app-guide-actions"><button type="button" disabled={!anchor.previous} onClick={() => anchor.previous && setReview(anchor.previous)}>{copy('Geri', 'Back', 'Prapa')}</button><button type="button" onClick={() => skip(anchor.id)}>{copy('Atla', 'Skip', 'Kalo')}</button>{anchor.recovery !== 'missing' && <button type="button" className="app-guide-next" onClick={() => {
       if (anchor.recovery) { setMinimizedFor({ id: anchor.id, target: anchor.target, revision }); anchor.target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' }); anchor.target.focus({ preventScroll: true }); return; }
       if (anchor.emptySaved && !anchor.offscreen) { (onOpenExample || onStop)(); return; }
@@ -306,6 +344,5 @@ export function AppGuide({ active, revision, paused, keyboardOpen = false, view,
       if (anchor.offscreen) anchor.target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' });
       anchor.target.focus({ preventScroll: true });
     }}>{anchor.recovery ? copy('Aramayı düzenle', 'Edit search', 'Ndrysho kërkimin') : anchor.offscreen ? copy('Adımı göster', 'Show the step', 'Shfaq hapin') : anchor.eventRecovery ? copy('Filtreleri göster', 'Show filters', 'Shfaq filtrat') : anchor.emptySaved ? onOpenExample ? copy('Örnekle öğren', 'Learn with an example', 'Mëso me një shembull') : copy('Turu kapat', 'Close tour', 'Mbyll udhëzuesin') : lesson ? copy('Deneyeyim', 'Let me try', 'Ta provoj') : copy('Anladım', 'Got it', 'E kuptova')}<Icon name={lesson ? 'chevron' : 'check'} size={16}/></button>}</div>
-    {!anchor.offscreen && <button className="app-guide-restart" type="button" onClick={() => { setReview(null); setSeen([]); setSkipped([]); setCompleted(false); setEventAttempt(null); setMinimizedFor(null); saveGuideProgress({ active: true, seen: [], ...(lesson ? { task: lesson, skipped: [] } : {}) }); }}>{copy('Rehberi baştan başlat', 'Restart guide', 'Rifillo udhëzuesin')}</button>}
   </aside>, anchor.host);
 }

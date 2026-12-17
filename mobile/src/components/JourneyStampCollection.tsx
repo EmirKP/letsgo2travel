@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { useI18n } from '../lib/i18n';
-import { formatAppDate } from '../lib/localeFormatting';
+import { createAppDateFormatter } from '../lib/localeFormatting';
 import { readJourneyStamps, subscribeStamps, type CityStamp } from '../lib/journeyStamps';
 import { Icon } from './Icon';
 import './journey-stamps.css';
@@ -18,26 +18,66 @@ function stampGlyph(key:string){
   return motifs[Array.from(key).reduce((h,c)=>h+c.charCodeAt(0),0)%motifs.length];
 }
 
-export function CitySeal({stamp}:{stamp:CityStamp}){
-  const {dateLocale}=useI18n();
-  const date=formatAppDate(new Date(stamp.date+'T12:00:00Z'),dateLocale,{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+const stampDateOptions = {day:'numeric',month:'short',year:'numeric',timeZone:'UTC'} as const;
+
+function StampFace({stamp,format}:{stamp:CityStamp;format:(date:Date)=>string}){
+  const date=format(new Date(stamp.date+'T12:00:00Z'));
   return <div className="l2t-stamp">
     <svg viewBox="0 0 48 40" aria-hidden="true" stroke="currentColor" fill="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={stampGlyph(stamp.key)}/></svg>
     <strong>{stamp.city}</strong><time dateTime={stamp.date}>{date}</time>
   </div>;
 }
 
+export function CitySeal({stamp}:{stamp:CityStamp}){
+  const {dateLocale}=useI18n();
+  const format=useMemo(()=>createAppDateFormatter(dateLocale,stampDateOptions),[dateLocale]);
+  return <StampFace stamp={stamp} format={format}/>;
+}
+
 export function JourneyStampCollection({ownerId}:{ownerId?:string|null}){
-  const {copy,locale}=useI18n();
-  const [,refresh]=useState(0);
+  const [revision,refresh]=useState(0);
   useEffect(()=>subscribeStamps(ownerId,()=>refresh(n=>n+1)),[ownerId]);
-  const stamps=readJourneyStamps(ownerId);
+  const stamps=useMemo(()=>readJourneyStamps(ownerId),[ownerId,revision]);
   if(!stamps.length)return null;
+  return <StampBook key={ownerId||'guest'} stamps={stamps}/>;
+}
+
+// Mobile WebKit can skip a scrollable region in its Tab order. Leave native
+// disclosure keys and page navigation alone unless moving inside this book.
+function navigateStamps(event: KeyboardEvent<HTMLDetailsElement>) {
+  const book = event.currentTarget;
+  if (!book.open || event.defaultPrevented || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+  if (event.key !== 'ArrowDown' && event.key !== 'Escape') return;
+  const summary = book.querySelector('summary');
+  const grid = book.querySelector<HTMLElement>('[role="region"]');
+  if (!summary || !grid) return;
+  if (event.key === 'ArrowDown' && event.target === summary && grid.scrollHeight > grid.clientHeight) {
+    event.preventDefault();
+    grid.focus();
+  } else if (event.key === 'Escape' && event.target === grid) {
+    event.preventDefault();
+    event.stopPropagation();
+    summary.focus();
+  }
+}
+
+function StampBook({stamps}:{stamps:CityStamp[]}){
+  const {copy,locale,dateLocale}=useI18n();
+  // Mount on activation, before the first open frame. The toggle event is
+  // also needed for programmatic opens. Native close preserves scroll.
+  const [hasOpened,setHasOpened]=useState(false);
+  const seals=useMemo(()=>{
+    if(!hasOpened)return null;
+    const format=createAppDateFormatter(dateLocale,stampDateOptions);
+    return stamps.map(stamp=><StampFace key={stamp.key} stamp={stamp} format={format}/>);
+  },[hasOpened,stamps,dateLocale]);
   const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
   const title=t('Şehir pasaportum','City passport','Pasaporta e qyteteve','Pașaportul orașelor');
-  return <details className="l2t-collection">
-    <summary><Icon name="passport"/><strong>{title}</strong><b>{stamps.length}</b><Icon name="chevron" size={16}/></summary>
-    <div>{stamps.map(stamp=><CitySeal key={stamp.key} stamp={stamp}/>)}</div>
+  return <details className="l2t-collection" onKeyDown={navigateStamps} onToggle={event=>{if(event.currentTarget.open)setHasOpened(true);}}>
+    <summary aria-keyshortcuts="ArrowDown" onClick={()=>setHasOpened(true)}>
+      <Icon name="passport"/><strong>{title}</strong><b>{stamps.length}</b><Icon name="chevron" size={16}/>
+    </summary>
+    {seals&&<div tabIndex={0} role="region" aria-label={title} aria-keyshortcuts="Escape">{seals}</div>}
     <small>{t('Bu cihazda tamamladığın her şehir için bir damga.','One stamp per city you complete on this device.','Një vulë për çdo qytet që përfundon në këtë pajisje.','Câte o ștampilă pentru fiecare oraș, pe acest dispozitiv.')}</small>
   </details>;
 }

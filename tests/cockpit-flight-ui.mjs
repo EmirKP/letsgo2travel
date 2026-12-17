@@ -163,9 +163,9 @@ test('Malformed and mismatched flight responses never render selectable routes',
   }
 });
 
-function cockpitHarness(initialTrips = [], missingAirportZone = "", initialContexts = [], listService) {
+function cockpitHarness(initialTrips = [], missingAirportZone = "", initialContexts = [], listService, language = i18n.en) {
   const forgotten=[];
-  const host = hookHost(), creates = [], updates = [], deletes = [], notices = [], reminders = [], loadArgs = [], timers = [], refreshes = [];
+  const host = hookHost(), timeCalls = [], creates = [], updates = [], deletes = [], notices = [], reminders = [], loadArgs = [], timers = [], refreshes = [];
   const contexts=new Map(initialContexts),contextWrites=[],contextClears=[];
   const contextModel=load('mobile/src/lib/activeTripContext.ts',{react:{},'./dates':dates,'../data/countryIso':countryIso});
   let interval;
@@ -187,9 +187,9 @@ function cockpitHarness(initialTrips = [], missingAirportZone = "", initialConte
     '../components/PersonalTravelCards': { PersonalTravelCards: 'PersonalTravelCards' }, '../components/CockpitTicketImport': { CockpitTicketImport: 'CockpitTicketImport' }, '../components/CockpitFlightDetails': { CockpitFlightDetails: 'CockpitFlightDetails' }, '../components/PageHero': { PageHero: 'PageHero' }, '../components/CockpitFlightLookup': { CockpitFlightLookup: 'CockpitFlightLookup' },
     '../data/countries': countryData,
     '../data/countryIso': countryIso,
-    '../lib/airports': { searchAirports: async query => [flight().origin, flight().destination].filter(a => a.iata === query) }, '../../../lib/flight-progress': progress, '../lib/flightSelection': flightSelection, '../../../lib/airport-time-zones': { ...airportZones, airportTimeZone: (iata, fallback) => iata === missingAirportZone ? fallback : airportZones.airportTimeZone(iata, fallback) }, '../../../lib/zoned-time': zones, '../lib/dates': dates, '../lib/cockpitForm': cockpitForm,
+    '../lib/airports': { searchAirports: async query => [flight().origin, flight().destination].filter(a => a.iata === query) }, '../../../lib/flight-progress': progress, '../lib/flightSelection': flightSelection, '../../../lib/airport-time-zones': { ...airportZones, airportTimeZone: (iata, fallback) => iata === missingAirportZone ? fallback : airportZones.airportTimeZone(iata, fallback) }, '../../../lib/zoned-time': zones, '../lib/dates': dates, '../lib/cockpitForm': { ...cockpitForm, flightTimes(form) { timeCalls.push(form.startDate); return cockpitForm.flightTimes(form); } },
     '../lib/liveActivity': { PROVIDER_ACTIVITY_MIN_RETENTION_MS: 13 * 3600000, syncFlightReminders: async trips => { reminders.push(trips); }, endAllFlightActivities: async () => {} },
-    '../lib/id': { createId: () => `test-item-${++id}` }, '../lib/i18n': { useI18n: () => i18n.en }, '../lib/native': { openExternal: async () => true },
+    '../lib/id': { createId: () => `test-item-${++id}` }, '../lib/i18n': { useI18n: () => language }, '../lib/native': { openExternal: async () => true },
     '../lib/supabaseData': { refreshCockpitFlight: (user, tripId, token, signal) => { const wait = deferred(); refreshes.push({ user, tripId, token, signal, ...wait }); return wait.promise; }, listCockpitTrips: async (...args) => { loadArgs.push(args); return listService ? listService(...args) : initialTrips; }, areFlightFieldsSupported: () => true, getSupabaseDataErrorMessage: (_, fallback) => fallback,
       deleteCockpitTrip: (user, tripId, token, version) => { const wait = deferred(); deletes.push({ user, tripId, token, version, ...wait }); return wait.promise; },
       updateCockpitTrip: (user, tripId, payload, token, version) => { const wait = deferred(); updates.push({ user, tripId, payload, token, version, ...wait }); return wait.promise; },
@@ -197,7 +197,7 @@ function cockpitHarness(initialTrips = [], missingAirportZone = "", initialConte
       createCockpitTrip: (user, payload, token) => { const wait = deferred(); creates.push({ user, payload, token, ...wait }); return wait.promise; } },
   }, { navigator, setTimeout: (fn, delay) => { timers.push(delay); jobs.set(++timerId, { fn, delay }); return timerId; }, clearTimeout: key => jobs.delete(key), window: { addEventListener: on, removeEventListener: off, setInterval: fn => { interval = fn; return 1; }, clearInterval: () => {}, requestAnimationFrame: fn => fn(), confirm: () => { throw new Error('Native popup unavailable'); } }, document });
   host.start(testModule.CockpitScreen, { user: { id: 'test-user-a' }, accessToken: 'UNIT_TEST_SESSION_A', onOpenAccount: () => {}, onNotice: value => notices.push(value) });
-  return { host, forgotten, creates, updates, deletes, notices, reminders, loadArgs, timers, refreshes, jobs, contexts,contextWrites,contextClears, runTimer(delay) { const job = [...jobs].find(([, job]) => job.delay === delay); assert.ok(job, `No timer for ${delay}`); jobs.delete(job[0]); job[1].fn(); }, visibility(value) { document.visibilityState = value; fire('visibilitychange'); }, online(value) { navigator.onLine = value; fire(value ? 'online' : 'offline'); }, advance(milliseconds) { now += milliseconds; interval?.(); fire('visibilitychange'); return host.render(); }, async open() { await tick(); button(host.render(), 'Add trip').props.onClick(); return host.render(); } };
+  return { host, timeCalls, forgotten, creates, updates, deletes, notices, reminders, loadArgs, timers, refreshes, jobs, contexts,contextWrites,contextClears, runTimer(delay) { const job = [...jobs].find(([, job]) => job.delay === delay); assert.ok(job, `No timer for ${delay}`); jobs.delete(job[0]); job[1].fn(); }, visibility(value) { document.visibilityState = value; fire('visibilitychange'); }, online(value) { navigator.onLine = value; fire(value ? 'online' : 'offline'); }, advance(milliseconds) { now += milliseconds; interval?.(); fire('visibilitychange'); return host.render(); }, async open() { await tick(); button(host.render(), 'Add trip').props.onClick(); return host.render(); } };
 }
 const lookup = tree => find(tree, 'CockpitFlightLookup');
 
@@ -1078,5 +1078,102 @@ test('Compact flight summary shows a readable selected-language date instead of 
     assert.doesNotMatch(text(view), /2026-11-27/);
     h.language('tr');
     assert.match(text(h.host.render()), /27 Kasım 2026/);
+  } finally { h.host.dispose(); }
+});
+
+function tripSwitch(h, index) {
+  const group = find(h.host.render(), 'div', props => props.className?.includes('cockpit-trip-selector'));
+  nodes(group).filter(node => node.type === 'button')[index].props.onClick();
+  return h.host.render();
+}
+
+test('The add form and selector precede delayed programme content and a save notice belongs only to the new trip', async () => {
+  const h = cockpitHarness([managedTrip()]);
+  try {
+    const view = await h.open(), order = nodes(view);
+    const selector = find(view, 'div', props => props.className?.includes('cockpit-trip-selector'));
+    assert.ok(order.indexOf(tripForm(view)) < order.indexOf(selector));
+    assert.ok(order.indexOf(selector) < order.indexOf(find(view, 'CockpitJourneySection')));
+    lookup(view).props.onSelect(flight());
+    dateField(h.host.render(), 'When does your trip end?').props.onChange('2026-09-30');
+    const work = tripForm(h.host.render()).props.onSubmit({ preventDefault() {} });
+    h.creates[0].resolve({ ...h.creates[0].payload, id: 'new-trip', userId: 'test-user-a', status: 'upcoming' });
+    await work;
+    const saved = h.host.render();
+    assert.match(text(saved), /Your trip was saved/);
+    assert.equal(h.notices.length, 0, 'Do not obscure the new selection with a second floating message');
+    const buttons = nodes(find(saved, 'div', p => p.className?.includes('cockpit-trip-selector'))).filter(node => node.type === 'button');
+    const other = buttons.findIndex(node => !node.props['aria-pressed']);
+    assert.notEqual(other, -1);
+    assert.doesNotMatch(text(tripSwitch(h, other)), /Your trip was saved/);
+    assert.doesNotMatch(text(tripSwitch(h, 1 - other)), /Your trip was saved/);
+  } finally { h.host.dispose(); }
+});
+
+test('Checklist drafts stay with the chosen trip even when another save resolves with the same typed text', async () => {
+  const a = managedTrip(), b = { ...a, id: 'other-trip' }, h = cockpitHarness([a,b]);
+  try {
+    await tick();
+    const draft = () => find(h.host.render(), 'input', p => p['aria-label'] === 'New checklist item');
+    const category = () => find(h.host.render(), 'select', p => p['aria-label'] === 'Checklist category');
+    draft().props.onChange({ target: { value: 'Same reminder' } });
+    category().props.onChange({ target: { value: 'documents' } });
+    find(h.host.render(), 'form', p => p.className === 'cockpit-checklist-form').props.onSubmit({ preventDefault() {} });
+    tripSwitch(h, 1);
+    assert.equal(draft().props.value, '');
+    assert.equal(category().props.value, 'other');
+    draft().props.onChange({ target: { value: 'Same reminder' } });
+    category().props.onChange({ target: { value: 'health' } });
+    h.updates[0].resolve({ ...a, checklistItems: h.updates[0].payload.checklistItems }); await tick();
+    assert.equal(draft().props.value, 'Same reminder');
+    assert.equal(category().props.value, 'health');
+    tripSwitch(h, 0);
+    assert.equal(draft().props.value, '');
+    assert.equal(category().props.value, 'documents');
+    tripSwitch(h, 1);
+    assert.equal(draft().props.value, 'Same reminder');
+    assert.equal(h.updates.length, 1);
+    assert.equal(h.updates[0].tripId, a.id);
+  } finally { h.host.dispose(); }
+});
+
+test('Typing a booking reference does not recompute airport wall times but a changed time still does', async () => {
+  const h = cockpitHarness();
+  try {
+    lookup(await h.open()).props.onSelect(flight());h.host.render();
+    const before = h.timeCalls.length;
+    for (const value of ['T','TK','TK1','TK19','TK198','TK1985']) {
+      find(h.host.render(), 'input', p => p.placeholder === 'ABC123').props.onChange({target:{value}});
+    }
+    h.host.render();
+    assert.equal(h.timeCalls.length - before, 0);
+    button(h.host.render(), "I'll enter my ticket details manually").props.onClick();
+    const manual = h.host.render();
+    assert.equal(lookup(manual).props.manual, true);
+    const count = h.timeCalls.length;
+    dateField(manual,'Departure · airport local time').props.onChange('12:15');
+    h.host.render();
+    assert.equal(h.timeCalls.length, count + 1);
+  } finally { h.host.dispose(); }
+});
+
+test('Trip titles follow the current language and country sorting translates each option once without mutating trip data', async () => {
+  const calls = [];
+  const locale = { ...i18n.en, countryName: (code, fallback) => {
+    calls.push(code);
+    return code === 'FRA' ? 'France' : fallback;
+  }};
+  const trip = { ...managedTrip(), id:'trip-lyon', flightLookupManaged:false, providerFlight:null,
+    destinationCity:'Lyon', destinationCountry:'Fransa', destinationCode:'FR' };
+  const h = cockpitHarness([trip], '', [], undefined, locale);
+  try {
+    await tick();
+    const screen = h.host.render();
+    assert.equal(calls.length, countryData.COUNTRY_LIST.length);
+    assert.equal(new Set(calls).size, countryData.COUNTRY_LIST.length);
+    assert.ok(button(screen,'Lyon, France'));
+    assert.ok(find(screen,'h2', p => text(p.children) === 'Lyon, France'));
+    assert.equal(trip.destinationCountry, 'Fransa');
+    assert.equal(h.updates.length, 0);
   } finally { h.host.dispose(); }
 });

@@ -1,5 +1,5 @@
 import { formatAppDate } from "../lib/localeFormatting";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVisaAppointmentNotifications, listAlerts, markVisaAppointmentNotificationRead } from "../lib/api";
 import {
   getReadNotificationIds,
@@ -13,6 +13,8 @@ import { Icon } from "./Icon";
 import { Sheet } from "./Sheet";
 import { useI18n } from "../lib/i18n";
 import { socialRead, socialWrite } from "../lib/social";
+import "./notification-center.css";
+
 type SocialNotification = { id: string; kind: 'comment'|'reply'|'follow'; author: {username:string;key:string}; postId: string|null; commentId: string|null; createdAt:string; readAt:string|null };
 
 type SocialInbox = { items: SocialNotification[]; nextOffset: number | null; unreadCount: number; allReadConfirmed: boolean };
@@ -85,6 +87,7 @@ function NotificationCenterSession({ open, ownerId, accessToken, online, onClose
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; moreRequest.current?.abort(); }; }, []);
   const [loading, setLoading] = useState(false);
+  const readSummary = useRef<HTMLSpanElement>(null);
   const [serverWarning, setServerWarning] = useState("");
   const [failedSocialReads, setFailedSocialReads] = useState<string[]>([]);
   const [readIds, setReadIds] = useState<string[]>(() => getReadNotificationIds(ownerId));
@@ -248,7 +251,11 @@ function NotificationCenterSession({ open, ownerId, accessToken, online, onClose
     else if (item.view) onNavigate(item.view);
   };
 
-  const markAllRead = () => {
+  const markAllRead = (event: MouseEvent<HTMLButtonElement>) => {
+    // The action disappears when the count reaches zero. Keep keyboard
+    // navigation in the toolbar without taking focus back on a late reply.
+    const summary = readSummary.current;
+    if (summary && summary.ownerDocument.activeElement === event.currentTarget) summary.focus({ preventScroll: true });
     markRead(notifications.filter(item => item.kind !== "social").map((item) => item.id));
     if (!accessToken) return;
     readFeedbackRevision.current++;
@@ -296,14 +303,14 @@ function NotificationCenterSession({ open, ownerId, accessToken, online, onClose
   };
 
   const readWarning = failedSocialReads.length ? copy("Okundu bilgisi kaydedilemedi. Tekrar dene.", "Could not save read status. Try again.", "Gjendja e leximit nuk u ruajt. Provo sërish.") : "";
-  return <Sheet open={open} title={copy("Bildirimler", "Notifications")} onClose={onClose} size="large">
+  return <Sheet open={open} title={copy("Bildirimler", "Notifications")} onClose={onClose} size="large" className="notification-center">
     <div className="notification-toolbar">
-      <span>{unread ? copy(`${unread} okunmamış bildirim`, `${unread} unread notifications`, `${unread} njoftime të palexuara`) : copy("Tüm bildirimleri gördün", "You're all caught up")}</span>
+      <span ref={readSummary} role="status" tabIndex={-1}>{unread ? copy(`${unread} okunmamış bildirim`, `${unread} unread notifications`, `${unread} njoftime të palexuara`) : copy("Tüm bildirimleri gördün", "You're all caught up")}</span>
       {unread > 0 && <button onClick={markAllRead}>{copy("Tümünü okundu yap", "Mark all as read")}</button>}
+      {loading && <div className="notification-refresh" role="progressbar" aria-label={copy("Yenileniyor", "Refreshing")} />}
     </div>
 
-    {loading && <div className="skeleton-list"><div /><div /></div>}
-    <div className="notification-list">
+    <div className="notification-list" aria-busy={loading || loadingMore}>
       {notifications.map((item) => {
         const unreadItem = !isRead(item);
         return <button className={unreadItem ? "notification-item unread" : "notification-item"} key={item.id} onClick={() => openNotification(item)}>

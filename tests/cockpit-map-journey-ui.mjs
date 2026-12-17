@@ -334,3 +334,57 @@ test('An account switch hides the previous saved budget and rejects a late respo
     assert.equal(h.saves.length, 0);
   } finally { h.host.close(); }
 });
+
+test('Changing trips does not consume the new guide request while the previous trip is still marked ready', async () => {
+  const h = fixture();
+  let handled = 0;
+  try {
+    h.reads[0](h.detail); await tick();
+    assert.equal(find(h.host.render(), 'TodayTripProgram').props.ready, true);
+    const second = { id: 'trip-b', startDate: '2026-10-13', endDate: '2026-10-15' };
+    const request = { tripId: second.id, day: 2, requestId: 2, journeyId: h.detail.route.route.mapJourney.id };
+    const pending = h.host.render({
+      selectedTrip: second, journeyGuideRequest: request, todayTripId: second.id,
+      onJourneyGuideHandled: () => { handled++; },
+    });
+    assert.equal(handled, 0, 'An old read cannot report the new map as missing');
+    assert.equal(find(pending, 'TodayTripProgram').props.ready, false);
+    assert.equal(find(pending, 'TodayTripProgram').props.loading, true);
+    assert.equal(find(pending, 'MapJourneyPlanner'), undefined);
+    h.reads.at(-1)({ ...h.detail, tripId: second.id }); await tick();
+    const ready = h.host.render();
+    assert.equal(handled, 1);
+    assert.equal(find(ready, 'MapJourneyPlanner').props.tripId, second.id);
+    assert.equal(find(ready, 'MapJourneyPlanner').props.initialDay, 2);
+    assert.equal(h.saves.length, 0);
+  } finally { h.host.close(); }
+});
+
+test('A successful empty itinerary finishes loading and only the today component announces the pending read', async () => {
+  const h = fixture();
+  try {
+    const pending = h.host.render();
+    assert.equal(find(pending, 'TodayTripProgram').props.loading, true);
+    assert.equal(nodes(pending).some(node => node.props?.role === 'status'), false, 'No duplicate status beside TodayTripProgram');
+    h.reads[0](null); await tick();
+    const loaded = find(h.host.render(), 'TodayTripProgram');
+    assert.equal(loaded.props.ready, true);
+    assert.equal(loaded.props.details, null);
+    assert.equal(loaded.props.loading, false);
+  } finally { h.host.close(); }
+});
+
+test('Attached map shows a single localized day label, reuses the display plan and marks the map opener', async () => {
+  const h = fixture();
+  try {
+    h.reads[0](h.detail); await tick();
+    const view = h.host.render(), rows = nodes(view).filter(node => node.type === 'li');
+    assert.equal(rows.length, 3);
+    assert.equal(text(rows[1]), 'Day 2: 14:00 Shop');
+    assert.equal(find(view, 'TodayTripProgram').props.dailyPlan[1], text(rows[1]));
+    const open = button(view, 'Open on map');
+    assert.equal(open.props['aria-haspopup'], 'dialog');
+    open.props.onClick();
+    assert.equal(find(h.host.render(), 'LazyOverlay').props.loadingClassName, 'cockpit-map-pending');
+  } finally { h.host.close(); }
+});

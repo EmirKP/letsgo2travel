@@ -31,6 +31,19 @@ test('A tap leaves walking assistance on, and a late route or first fix respects
   assert.match(native,/number\.backgroundColor = completed[^\n]*\s*leader\.strokeColor = number\.backgroundColor/);
 });
 
+test('Ready and walking tours preserve a manual camera on sheet resize or delayed routing',()=>{
+  const gestures=native.split('private func manualFraming(')[1].split('public func mapView(')[0];
+  assert.match(gestures,/gesture\.state == \.began else \{ return \}\s*keepManualCamera\(\)/);
+  assert.match(gestures,/func zoom\(by[\s\S]*?keepManualCamera\(\)[\s\S]*?map\.setRegion/);
+  const capture=gestures.split('private func keepManualCamera()')[1];
+  assert.ok(capture.includes('if self.state?.tour?.mode == "ready" || self.state?.tour?.mode == "active" { self.userFramedWalk = true }'));
+  const apply=native.split('private func apply(_ next:')[1].split('private func configureMap(')[0].replace(/\s+/g,' ');
+  assert.ok(apply.includes('previous?.tour?.mode != next.tour?.mode || previous?.activeDay != next.activeDay { previewInterrupted = false userFramedWalk = false'));
+  const fit=apply.split('} else if stopsChanged || ')[1].split(' { frameTour(')[0];
+  assert.equal(fit, '(controlsChanged && !userFramedWalk) || old?.mode != tour.mode || old?.tilt != tour.tilt'
+    + ' || focus || old?.nextId != tour.nextId || (!userFramedWalk && (firstFix || routesChanged))');
+});
+
 test('An active approach respects manual framing, and completion feedback is scoped to one day and reused views',()=>{
   assert.match(native,/self\.state\?\.tour\?\.mode == "active"\s*\{ self\.userFramedWalk = true/);
   assert.match(native,/if focus \{ userFramedWalk = false \}/);

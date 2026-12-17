@@ -87,7 +87,8 @@ const nodes = tree => tree && typeof tree === 'object' ? [tree, ...children(tree
 const text = tree => Array.isArray(tree) ? tree.map(text).join('') : typeof tree === 'string' || typeof tree === 'number' ? String(tree) : tree?.props ? text(tree.props.children) : '';
 const find = (tree, type, predicate = () => true) => nodes(tree).find(node => node.type === type && predicate(node.props));
 
-function editor(locale = 'tr') {
+function editor(locale = 'tr', panel) {
+  let dates = 0;
   const store = setup();
   let slots = [], cursor = 0, pending = [], key, props = {};
   const react = {
@@ -97,6 +98,16 @@ function editor(locale = 'tr') {
       return [slots[position].value, next => { slots[position].value = typeof next === 'function' ? next(slots[position].value) : next; }];
     },
     useId: () => 'personal-card',
+    useRef(initial) {
+      const position = cursor++;
+      if (!slots[position]) slots[position] = { current: initial };
+      return slots[position];
+    },
+    useMemo(factory, deps) {
+      const position = cursor++, previous = slots[position];
+      if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) slots[position] = { value: factory(), deps };
+      return slots[position].value;
+    },
     useCallback(callback, deps) {
       const position = cursor++, previous = slots[position];
       if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) slots[position] = { value: callback, deps };
@@ -110,6 +121,7 @@ function editor(locale = 'tr') {
       }
     },
   };
+  react.useLayoutEffect = react.useEffect;
   const output = { exports: {} };
   const compiled = ts.transpileModule(readFileSync('mobile/src/components/PersonalTravelCards.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const jsx = (type, props, key) => ({ type, props, key });
@@ -120,18 +132,20 @@ function editor(locale = 'tr') {
     './TravelToolArtwork': { TravelToolArtwork: 'TravelToolArtwork' },
     '../lib/personalTravelCards': store.api,
     '../lib/i18n': { useI18n: () => ({ copy: (...args) => cardLocales.translateCopy(locale, ...args), dateLocale: ({tr:'tr-TR',en:'en-GB',sq:'sq-AL',ro:'ro-RO'})[locale] }) },
-    '../lib/localeFormatting': { formatAppDate: (date, locale, options) => new Intl.DateTimeFormat(locale, options).format(date) },
+    '../lib/localeFormatting': { formatAppDate: (date, locale, options) => { dates++; return new Intl.DateTimeFormat(locale, options).format(date); } },
     './personal-travel-cards.css': {},
   })[name] ?? (() => { throw Error(`Unexpected import: ${name}`); })(), output, output.exports);
   const dispose = () => slots.forEach(slot => slot.cleanup?.());
   return {
     ...store,
+    dates: () => dates,
     render(next) {
       if (next) props = { ...props, ...next };
       const child = output.exports.PersonalTravelCards(props);
       if (child.key !== key) { dispose(); slots = []; key = child.key; }
       cursor = 0; pending = [];
       const view = child.type(child.props);
+      if (panel && view.props.ref) view.props.ref.current = panel;
       pending.forEach(effect => effect());
       return view;
     },
@@ -276,4 +290,72 @@ test('Failed card event rereads keep confirmed rows and owner remount never carr
   const original=h.data.get.bind(h.data);let denied=true;h.data.get=key=>{if(denied)throw Error('read denied');return original(key);};h.window.dispatchEvent(new Event('storage'));view=h.render();assert.match(text(view),/Owner A card/);assert.match(text(view),/Existing cards could not be read/);
   view=h.render({ownerId:'b'});assert.doesNotMatch(text(view),/Owner A card/);denied=false;click(view,'Read again');view=h.render();assert.match(text(view),/Owner B card/);assert.doesNotMatch(text(view),/Owner A card/);
  }finally{h.dispose();}
+});
+
+test('A note edit reuses formatted trip labels and the options follow changed trips', () => {
+  const h = editor('en');
+  try {
+    const rows = Array.from({length: 28}, (_,i) => ({ ...trips[0], id:'trip-'+i }));
+    const view = h.render({ ownerId: 'a', trips: rows });
+    click(view, 'Create my personal card');
+    let form = h.render(); const before = h.dates();
+    for (let i = 1; i <= 10; i++) {
+      change(form, 'note', '0123456789'.slice(0,i));
+      form = h.render();
+    }
+    assert.equal(h.dates() - before, 0);
+    assert.equal(find(form,'textarea', p => p.id === 'personal-card-note').props.value, '0123456789');
+    const updated = h.render({trips: [{...rows[0], title:'Lyon'}]});
+    assert.match(text(find(updated, 'select')), /Lyon/);
+    assert.equal(h.dates() - before, 1);
+    const linked = h.render({tripId: 'upcoming', trips: rows});
+    click(linked, 'Create my personal card');
+    const select = find(h.render(), 'select');
+    assert.equal(select.props.value, 'upcoming');
+    const current = nodes(select).filter(item => item.type === 'option' && item.props.value === 'upcoming');
+    assert.equal(current.length, 1);
+    assert.equal(text(current), 'This trip');
+  } finally { h.dispose(); }
+});
+
+test('The form opens on the title and returns to the same card action on cancel', () => {
+  const requests = [];
+  const h = editor('en', { querySelector(selector) {
+    return { focus: () => { requests.push(selector); }, scrollIntoView() {} };
+  } });
+  try {
+    const old = h.api.savePersonalTravelCard('a',{...draft,title:'Older card'}).items[0];
+    h.api.savePersonalTravelCard('a',{...draft,title:'Newer card'});
+    const view = h.render({ ownerId: 'a', trips });
+    find(view,'button',p=>p['aria-label']==='Edit Older card').props.onClick();
+    const form = h.render();
+    assert.match(requests.at(-1) || '', /input/);
+    change(form, 'note', 'Not saved');h.render();
+    assert.equal(requests.length,1, 'Keystrokes never restart the transition');
+    click(form,'Cancel');h.render();
+    assert.equal(requests.length,2);
+    assert.ok(requests.at(-1).includes(old.id));
+    assert.equal(h.api.readPersonalTravelCards('a').items.map(row => row.title).join('|'), 'Newer card|Older card');
+  } finally { h.dispose(); }
+});
+
+test('Failed card writes, save, removal and undo bring the matching feedback into focus', () => {
+  const requests = [];
+  const h = editor('en', { querySelector(selector) {
+    return { focus: () => { requests.push(selector); }, scrollIntoView() {} };
+  } });
+  try {
+    let view = h.render({ ownerId:'a', trips });
+    click(view, 'Create my personal card');view=h.render();
+    change(view, 'name', 'Lyon');submit(h.render());view=h.render();
+    assert.match(requests.at(-1) || '', /error/);
+    assert.ok(find(view, 'p', p => p.role === 'alert'));
+    change(view, 'hotel', 'Stay');submit(h.render());view=h.render();
+    assert.match(requests.at(-1), /message/);
+    click(view,'Remove card');view=h.render();
+    assert.match(requests.at(-1), /undo/);
+    click(view,'Undo');view=h.render();
+    assert.match(requests.at(-1), /message/);
+    assert.equal(h.api.readPersonalTravelCards('a').items.length,1);
+  } finally { h.dispose(); }
 });

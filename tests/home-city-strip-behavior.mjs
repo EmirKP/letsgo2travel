@@ -20,7 +20,15 @@ function homeFixture() {
     disconnect() { this.disconnected = true; }
     deliver(target, visible = true) { this.callback([{ target, isIntersecting: visible }]); }
   }
-  const react = new Proxy({}, { get: (_target, name) => name === 'useId' ? () => 'home-fixture' : (...args) => activeHost.react[name](...args) });
+  const tileProps = new Map();
+  const react = new Proxy({}, { get: (_target, name) => {
+    if (name === 'memo') return component => function HomeCityTile(props) {
+      tileProps.set(props.city.code, props);
+      return component(props);
+    };
+    if (name === 'useId') return () => 'home-fixture';
+    return (...args) => activeHost.react[name === 'useLayoutEffect' ? 'useEffect' : name](...args);
+  } });
   const i18n = { useI18n: () => ({ locale, dateLocale: 'en-GB', copy: (tr, en, sq) => locale === 'tr' ? tr : locale === 'sq' ? sq || en : en }) };
   const globals = { Date, Intl, URL, URLSearchParams, console, process, setTimeout, clearTimeout, setImmediate, Event, EventTarget, AbortController, Error,
     fixtureImports: { react, '../lib/i18n': i18n }, fixtureEnvironment: { window: browser, IntersectionObserver: VisibilityObserver } };
@@ -42,6 +50,7 @@ function homeFixture() {
   let host, view, mountedNav;
   const opened = [], saved = [], catalogs = [], navigated = [];
   function mount(owner = 'owner-a', language = 'en', width = 80, options = {}) {
+    tileProps.clear();
     locale = language; activeHost = host = hooks();
     view = host.start(Home, { ...guestHomeProps, ownerId: owner,
       onOpenCity: code => opened.push(code), onToggleCitySaved: code => saved.push(code),
@@ -53,12 +62,72 @@ function homeFixture() {
     mountedNav = { nav, articles, cards, element }; nav.props.ref(element);
     return mountedNav;
   }
-  return { mount, opened, saved, catalogs, navigated, observers, storageWrites, nodes, text, find,
+  return { mount, opened, saved, catalogs, navigated, observers, storageWrites, nodes, text, find, tileProps,
+    update(options) { view = host.render(options); },
     get view() { return view; }, reduce: value => { reduced = value; },
     scroll(left) { mountedNav.element.scrollLeft = left; mountedNav.nav.props.onScroll({ currentTarget: mountedNav.element }); },
     unmount() { mountedNav.nav.props.ref(null); host.dispose(); },
   };
 }
+
+test('An untouched strip, a restored position and a return to the start do not rescan the fifty cards', () => {
+  const f = homeFixture();
+  let reads = 0;
+  const track = () => {
+    const row = f.mount('quiet-strip');
+    for (const card of row.cards) {
+      const {offsetLeft, offsetWidth} = card;
+      Object.defineProperties(card, {
+        offsetLeft: { get() { reads++; return offsetLeft; } },
+        offsetWidth: { get() { reads++; return offsetWidth; } },
+      });
+    }
+    return row;
+  };
+  let row = track();
+  f.find(row.articles[0], 'button', props => props.className?.includes('rh-city-card')).props.onClick();
+  f.unmount();
+  assert.equal(reads, 0, 'Opening the first city at the initial position needs no geometry');
+  track(); f.scroll(1200); f.unmount();
+  assert.equal(reads, 100, 'The first real horizontal scroll records the geometry once');
+  reads = 0;
+  row = track();
+  assert.equal(row.element.scrollLeft, 1200);
+  f.scroll(1200);
+  f.unmount();
+  assert.equal(reads, 0, 'The scroll event caused by restoration must not scan the row again');
+  track(); f.scroll(0); f.unmount();
+  assert.equal(reads, 0);
+  assert.equal(track().element.scrollLeft, 0);
+  f.unmount();
+});
+
+test('Only a changed favourite invalidates a tile and preserved buttons use the latest actions', () => {
+  const f = homeFixture(), row = f.mount(), initial = new Map(f.tileProps), calls = [];
+  assert.equal(initial.size, 50);
+  const city = row.cards[0].dataset.homeCityCode, other = row.cards[1].dataset.homeCityCode;
+  const open = f.find(row.articles[0], 'button', props => props.className?.includes('rh-city-card')).props.onClick;
+  const heart = f.nodes(row.articles[0]).find(node => node.type?.name === 'CityHeartButton').props.onToggle;
+  const changed = () => Array.from(initial.keys()).filter(code => {
+    const before = initial.get(code), after = f.tileProps.get(code);
+    return Object.keys(before).length !== Object.keys(after).length ||
+      Object.keys(before).some(key => !Object.is(before[key], after[key]));
+  });
+  f.update({ onOpenCity: code => calls.push('open-' + code), onToggleCitySaved: code => calls.push('save-' + code) });
+  assert.deepEqual(changed(), [], 'A new shell callback must not invalidate the whole strip');
+  f.update({ savedCityCodes: [city, other] });
+  assert.deepEqual(changed(), [other]);
+  assert.equal(f.tileProps.get(other).saved, true);
+  assert.equal(f.tileProps.get(other).saveLabel, 'Remove from saved');
+  open(); heart();
+  assert.deepEqual(calls, ['open-' + city, 'save-' + city]);
+  assert.deepEqual(f.opened, []); assert.deepEqual(f.saved, []);
+  f.update({ onOpenCity: undefined, onSearchDestination: name => calls.push('search-' + name), onToggleCitySaved: undefined });
+  open(); heart();
+  assert.deepEqual(calls, ['open-' + city, 'save-' + city, 'search-Paris']);
+  assert.equal(f.nodes(f.view).some(node => node.type?.name === 'CityHeartButton'), false);
+  f.unmount();
+});
 
 test('Opening a city and going back restores the same city anchor even when card widths change', () => {
   const f = homeFixture();

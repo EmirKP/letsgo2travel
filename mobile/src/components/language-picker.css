@@ -12,3 +12,22 @@
 .language-options strong { font-size: 17px; }
 .language-options small { color: var(--theme-muted, #6b7c91); font-size: 12px; }
 .language-options button:focus-visible { outline: 3px solid var(--theme-link, #0066ff); outline-offset: 3px; }
+
+/* Keep a delayed language load or retry within the visible header. Moving the
+   choices as the user taps them could make the next tap select another row. */
+.language-sheet .sheet-header { min-height: 72px; gap: 10px; }
+.language-sheet .sheet-header strong { font-size: 18px; letter-spacing: -.03em; }
+.language-sheet .sheet-header p { margin: 0; font-size: 13px; line-height: 1.25; font-weight: 600; }
+.language-sheet .sheet-header button { flex: none; }
+.language-options > button[aria-busy="true"] { border-color: var(--theme-link, #0066ff); }
+@media (max-height: 620px) {
+  .language-options > button { min-height: 62px; padding: 10px 14px; }
+}
+@media (min-width: 500px) and (max-height: 500px) {
+  .language-sheet .sheet-header { min-height: 60px; }
+  .language-options { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: 0; }
+  .language-options > button { gap: 10px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .language-options > button { transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease; }
+}

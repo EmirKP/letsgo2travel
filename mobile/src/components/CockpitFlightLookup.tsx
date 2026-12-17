@@ -14,9 +14,15 @@ import "./feature-entry-artwork.css";
 
 type Props = { accessToken: string; flightNumber: string; date: string;
   onQueryChange: (number: string, date: string) => void; onSelect: (flight: FlightSelection, mode: "trial" | "commercial") => void; onManual: () => void;
-  compact?: boolean; onExpand?: () => void };
+  manual?: boolean; compact?: boolean; onExpand?: () => void };
 
-export function CockpitFlightLookup({ accessToken, flightNumber, date, onQueryChange, onSelect, onManual, compact = false, onExpand }: Props) {
+function revealFlightControl(control: HTMLElement, block: ScrollLogicalPosition = "nearest") {
+  control.focus({ preventScroll: true });
+  const anchor = control.closest(".cockpit-query-summary") ?? control;
+  anchor.scrollIntoView({ block, behavior: "instant" });
+}
+
+export function CockpitFlightLookup({ accessToken, flightNumber, date, onQueryChange, onSelect, onManual, manual = false, compact = false, onExpand }: Props) {
   const { copy, locale } = useI18n();
   const [available, setAvailable] = useState<boolean | null>(null);
   const [checking, setChecking] = useState(0);
@@ -25,6 +31,15 @@ export function CockpitFlightLookup({ accessToken, flightNumber, date, onQueryCh
   const [flights, setFlights] = useState<FlightSelection[]>([]);
   const [message, setMessage] = useState("");
   const [clock, setClock] = useState(() => Date.now());
+  // A date may already be present when someone starts typing in manual mode.
+  // Keep the editor mounted when the first character completes the query.
+  const [editingManual, setEditingManual] = useState(false);
+  const summary = compact && !(manual && editingManual);
+  const numberInput = useRef<HTMLInputElement>(null);
+  const changeButton = useRef<HTMLButtonElement>(null);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const feedback = useRef<HTMLDivElement>(null);
+  const moveFocus = useRef(false);
   const generation = useRef(0);
   const pending = useRef<AbortController | null>(null);
   const endpoint = `${config.apiBaseUrl}/api/cockpit/flight-lookup`;
@@ -51,13 +66,54 @@ export function CockpitFlightLookup({ accessToken, flightNumber, date, onQueryCh
     generation.current++;
     pending.current?.abort();
     pending.current = null;
-    setBusy(false); setFlights([]); setMessage("");
+    setBusy(false); setFlights(current => current.length ? [] : current); setMessage("");
     return () => { generation.current++; pending.current?.abort(); pending.current = null; };
-  }, [flightNumber, date, accessToken, locale]);
+  }, [flightNumber, date, accessToken, locale, manual, compact]);
+
+  useLayoutEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    const target = summary ? changeButton.current : numberInput.current;
+    if (target) revealFlightControl(target, summary ? "start" : "center");
+  }, [summary, manual]);
+
+  useLayoutEffect(() => {
+    // A delayed reply must not pull someone back from a different control.
+    const button = searchButton.current;
+    if (!button || busy || document.activeElement !== button) return;
+    const target = feedback.current?.querySelector<HTMLElement>(".flight-lookup-result, .flight-lookup-message");
+    if (!target) return;
+    const rect = button.getBoundingClientRect();
+    if (!button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))) return;
+    // Tall result cards cannot fit between the two fixed navigation bars in landscape.
+    const style = window.getComputedStyle(target);
+    const room = window.innerHeight - parseFloat(style.scrollMarginTop) - parseFloat(style.scrollMarginBottom);
+    revealFlightControl(target, target.offsetHeight > room ? "start" : "nearest");
+  }, [busy, flights.length, message]);
+
+  function updateQuery(number: string, departure: string) {
+    if (manual) setEditingManual(true);
+    onQueryChange(number, departure);
+  }
+
+  function expand() {
+    moveFocus.current = true;
+    setEditingManual(false);
+    onExpand?.();
+  }
+
+  function enterManually() {
+    generation.current++;
+    pending.current?.abort(); pending.current = null;
+    setBusy(false); setFlights([]); setMessage("");
+    moveFocus.current = true;
+    onManual();
+  }
 
   async function search() {
     if (busy || pending.current || !available || !accessToken) return;
     if (!flightNumber || !date) { setMessage(copy("Uçuş numarasını ve kalkış tarihini gir.", "Enter the flight number and departure date.")); return; }
+    if (searchButton.current) revealFlightControl(searchButton.current);
     const id = ++generation.current;
     const controller = new AbortController(); pending.current = controller;
     const timer = setTimeout(() => controller.abort(), 22000);
@@ -101,29 +157,65 @@ export function CockpitFlightLookup({ accessToken, flightNumber, date, onQueryCh
     return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", expire); };
   }, [flights, clock]);
 
-  if (compact) return <div className="cockpit-query-summary"><span><small>{copy("Uçuş", "Flight")}</small><strong>{flightNumber || copy("Bilet bilgileri", "Ticket details")}</strong><small>{formatCalendarDate(date, locale)}</small></span><button type="button" onClick={onExpand}>{copy("Uçuşu değiştir", "Change flight")}</button></div>;
+  if (summary) return <div className="cockpit-query-summary"><span><small>{copy("Uçuş", "Flight")}</small><strong>{flightNumber || copy("Bilet bilgileri", "Ticket details")}</strong><small>{formatCalendarDate(date, locale)}</small></span><button ref={changeButton} type="button" onClick={expand}>{copy("Uçuşu değiştir", "Change flight")}</button></div>;
 
+  const ready = available === true && Boolean(flightNumber && date);
+  const waiting = available === null || busy;
+  const actionLabel = copy("Uçuş bilgilerini getir", "Find flight details");
+  const retryLabel = copy("Tekrar kontrol et", "Check again");
+  const busyLabel = copy("Uçuş aranıyor…", "Finding flight…");
+  const checkingLabel = copy("Uçuş arama kontrol ediliyor…", "Checking flight search…");
   return <section className="cockpit-flight-lookup" aria-label={copy("Uçuşunu bul", "Find your flight")}>
-    <header><span className="flight-lookup-icon cockpit-feature-artwork"><TravelToolArtwork kind="flight" size={56}/></span><div><h3>{copy("Uçuşunu bul", "Find your flight")}</h3><p>{copy("Yaklaşan veya devam eden uçuşunla başla.", "Start with an upcoming or ongoing flight.")}</p></div></header>
+    {!manual && <header><span className="flight-lookup-icon cockpit-feature-artwork"><TravelToolArtwork kind="flight" size={56}/></span><div><h3>{copy("Uçuşunu bul", "Find your flight")}</h3><p>{copy("Yaklaşan veya devam eden uçuşunla başla.", "Start with an upcoming or ongoing flight.")}</p></div></header>}
     <div className="form-grid two stack-narrow">
-      <label>{copy("Uçuş numarası", "Flight number")}<input value={flightNumber} maxLength={8} autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="TK1979" onChange={event => onQueryChange(normalizeFlightNumber(event.target.value), date)}/></label>
-      <DateTimeField type="date" required label={copy("Kalkış tarihi", "Departure date")} value={date} min={localIsoDate(-1)} max={localIsoDate(730)} onChange={value => onQueryChange(flightNumber, value)}/>
+      <label>{copy("Uçuş numarası", "Flight number")}<input ref={numberInput} value={flightNumber} maxLength={8} autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="TK1979" enterKeyHint={ready && !manual ? "search" : "next"}
+        onChange={event => updateQuery(normalizeFlightNumber(event.target.value), date)}
+        onKeyDown={event => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          if (event.repeat) return;
+          if (ready && !manual) void search();
+          else if (flightNumber && date && !manual && searchButton.current) revealFlightControl(searchButton.current);
+          else if (flightNumber) {
+            const picker = event.currentTarget.closest(".form-grid")?.querySelector<HTMLInputElement>('input[type="date"]');
+            if (picker) revealFlightControl(picker, "center");
+          }
+        }}/></label>
+      <DateTimeField type="date" required label={copy("Kalkış tarihi", "Departure date")} value={date} min={localIsoDate(-1)} max={localIsoDate(730)} onChange={value => updateQuery(flightNumber, value)}/>
     </div>
     <p className="form-hint">{copy("Uçuş numarası PNR'dan farklıdır. Kalkış havalimanının yerel tarihini kullan.", "The flight number differs from the PNR. Use the departure airport's local date.")}</p>
-    {available === true ? <button type="button" className="primary-wide" disabled={busy || !flightNumber || !date} onClick={() => void search()}>{busy ? <span className="button-loader"/> : <Icon name="search" size={18}/>} {busy ? copy("Uçuş aranıyor…", "Finding flight…") : copy("Uçuş bilgilerini getir", "Find flight details")}</button>
-      : <div className="flight-lookup-availability" role="status"><p>{available === null ? copy("Uçuş arama kontrol ediliyor…", "Checking flight search…") : copy("Otomatik uçuş bilgisi henüz kullanıma açık değil. Biletindeki bilgilerle devam edebilirsin.", "Automatic flight details are not available yet. You can continue with the details on your ticket.")}</p>{available === false && <button type="button" onClick={() => { setAvailable(null); setChecking(value => value + 1); }}>{copy("Tekrar kontrol et", "Check again")}</button>}</div>}
-    {available && mode === "trial" && <p className="form-hint">{copy("Uçuş arama denemesi: sonuçları inceleyebilirsin; bu denemede seyahat kaydı oluşturulmaz.", "Flight lookup trial: view results without creating a saved trip.", "Provë kërkimi fluturimi: shiko rezultatet pa krijuar udhëtim të ruajtur.")}</p>}
-    {message && <p className="flight-lookup-message" role="status">{message}</p>}
-    {flights.length > 0 && <div className="flight-lookup-results"><p>{copy("Biletindeki rotayı seç. Saatler havalimanlarının yerel saatidir.", "Choose the route on your ticket. Times are local to each airport.")}</p>{flights.map(flight => <button className="flight-lookup-result" type="button" key={flight.id} onClick={() => {
-      if (!activeFlightExpiry(flight.expiresAt, flight.fetchedAt)) { setFlights([]); setMessage(copy("Uçuş bilgisinin süresi doldu. Yeniden ara.", "Flight details have expired. Search again.")); return; }
-      if (!flight.progress && Date.parse(flight.departureAt) <= Date.now()) { setFlights([]); setMessage(pastDepartureMessage); return; }
-      onSelect(flight, mode); setFlights([]); setMessage("");
-    }}>
-      <span><strong>{flight.origin.iata} <span aria-hidden="true">→</span> {flight.destination.iata}</strong><b>{flight.flightNumber}</b></span>
-      <CockpitFlightDetails flight={flight} now={clock} compact/>
-      <small>{flight.airline} · {copy("Ayrıntıları göster", "View details")}</small>
-    </button>)}</div>}
-    {flights.length > 0 && <a href="https://aerodatabox.com/" target="_blank" rel="noopener">{copy("Uçuş verisi: AeroDataBox", "Flight data: AeroDataBox")}</a>}
-    <button className="flight-manual-button" type="button" onClick={() => { generation.current++; pending.current?.abort(); pending.current = null; setBusy(false); setFlights([]); setMessage(""); onManual(); }}>{copy("Bilgileri kendim gireceğim", "I'll enter the details myself")}</button>
+    {manual ? <button className="flight-manual-button" type="button" onClick={expand}>{copy("Uçuşu değiştir", "Change flight")}</button> : <>
+      <button type="button" className="primary-wide" ref={searchButton}
+        aria-busy={waiting} aria-disabled={waiting || (available === true && !ready)}
+        onClick={() => {
+          if (waiting) return;
+          if (available === false) { setAvailable(null); setChecking(value => value + 1); }
+          else if (ready) void search();
+        }}>
+        <span className="flight-action-label" aria-live="polite" data-action={actionLabel} data-checking={checkingLabel}>
+          <span>
+            {waiting ? <span className="button-loader"/> : <Icon name="search" size={18}/>}
+            {busy ? busyLabel : available === null ? checkingLabel : available ? actionLabel : retryLabel}
+          </span>
+        </span>
+      </button>
+      <button className="flight-manual-button" type="button" onClick={enterManually}>{copy("Bilgileri kendim gireceğim", "I'll enter the details myself")}</button>
+      {available === false && <p className="flight-lookup-availability" role="status">{copy("Otomatik uçuş bilgisi henüz kullanıma açık değil. Biletindeki bilgilerle devam edebilirsin.", "Automatic flight details are not available yet. You can continue with the details on your ticket.")}</p>}
+      {available && mode === "trial" && <p className="form-hint">{copy("Uçuş arama denemesi: sonuçları inceleyebilirsin; bu denemede seyahat kaydı oluşturulmaz.", "Flight lookup trial: view results without creating a saved trip.", "Provë kërkimi fluturimi: shiko rezultatet pa krijuar udhëtim të ruajtur.")}</p>}
+      {(message || flights.length > 0) && <div ref={feedback} className="flight-lookup-feedback">
+        {message && <p className="flight-lookup-message" role="status" tabIndex={-1}>{message}</p>}
+        {flights.length > 0 && <div className="flight-lookup-results"><p>{copy("Biletindeki rotayı seç. Saatler havalimanlarının yerel saatidir.", "Choose the route on your ticket. Times are local to each airport.")}</p>{flights.map(flight => <button className="flight-lookup-result" type="button" key={flight.id} onClick={() => {
+          if (!activeFlightExpiry(flight.expiresAt, flight.fetchedAt)) { setFlights([]); setMessage(copy("Uçuş bilgisinin süresi doldu. Yeniden ara.", "Flight details have expired. Search again.")); return; }
+          if (!flight.progress && Date.parse(flight.departureAt) <= Date.now()) { setFlights([]); setMessage(pastDepartureMessage); return; }
+          moveFocus.current = true;
+          onSelect(flight, mode); setFlights([]); setMessage("");
+        }}>
+          <span><strong>{flight.origin.iata} <span aria-hidden="true">→</span> {flight.destination.iata}</strong><b>{flight.flightNumber}</b></span>
+          <CockpitFlightDetails flight={flight} now={clock} compact/>
+          <small>{flight.airline} · {copy("Ayrıntıları göster", "View details")}</small>
+        </button>)}</div>}
+        {flights.length > 0 && <a href="https://aerodatabox.com/" target="_blank" rel="noopener">{copy("Uçuş verisi: AeroDataBox", "Flight data: AeroDataBox")}</a>}
+      </div>}
+    </>}
   </section>;
 }

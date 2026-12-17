@@ -32,7 +32,7 @@ function host(){
     useEffect(fn,deps){const i=cursor++,old=slots[i];if(!old||deps.some((value,j)=>!Object.is(value,old.deps[j]))){slots[i]={...old,deps};effects.push(()=>{old?.cleanup?.();slots[i].cleanup=fn();});}},
   },render(fn,attach){for(let i=0;i<20;i++){cursor=0;dirty=false;effects=[];const tree=fn();attach?.(tree);effects.forEach(effect=>effect());if(!dirty)return tree;}throw Error('Render loop');},dispose(){slots.forEach(slot=>slot?.cleanup?.());}};
 }
-function harness({store=storage(),initialLocale='en',signedIn=false,guestAllowed=true}={}){
+function harness({store=storage(),initialLocale='en',signedIn=false,guestAllowed=true,regionName=code=>code}={}){
   const hooks=host(),completed=[],completionOptions=[],listeners=new Map(),doc={activeElement:null};let locale=initialLocale,tree,buttons=[],theme='system';
   const prefs=load('mobile/src/lib/onboardingPreferences.ts',{}, {window:{localStorage:store}});
   const passports={PASSPORTS:{TR:'',DE:'',AL:''},passportStatus:()=> 'unknown'};
@@ -40,7 +40,7 @@ function harness({store=storage(),initialLocale='en',signedIn=false,guestAllowed
   const root={querySelectorAll:()=>buttons,addEventListener:(event,fn)=>listeners.set(event,fn),removeEventListener:event=>listeners.delete(event)};
   const heading={focus(){doc.activeElement=heading;}};
   const {Onboarding}=load('mobile/src/components/Onboarding.tsx',{
-    react:hooks.react,'react/jsx-runtime':{jsx,jsxs:jsx},'./Icon':{Icon:'Icon'},'./WelcomeArtwork':{WelcomeArtwork:'WelcomeArtwork'},'./TravelToolArtwork':{TravelToolArtwork:'TravelToolArtwork'},'../lib/useTheme':{useTheme:()=>({preference:theme,setPreference:value=>{theme=value;store.setItem('l2t-theme',value);}})},'./BrandMark':{BrandMark:'BrandMark'},'./LanguagePicker':{LanguageFlag:'LanguageFlag'},'../lib/locale':{APP_LOCALES:['tr','en','sq']},'../lib/onboardingPreferences':prefs,'./CountryPicker':{CountryPicker:'CountryPicker'},'../../../lib/country-intelligence/passports':passports,'../lib/passportPreference':passportPreference,
+    react:hooks.react,'react/jsx-runtime':{jsx,jsxs:jsx},'./Icon':{Icon:'Icon'},'./WelcomeArtwork':{WelcomeArtwork:'WelcomeArtwork'},'./TravelToolArtwork':{TravelToolArtwork:'TravelToolArtwork'},'../lib/useTheme':{useTheme:()=>({preference:theme,setPreference:value=>{theme=value;store.setItem('l2t-theme',value);}})},'./BrandMark':{BrandMark:'BrandMark'},'./LanguagePicker':{LanguageFlag:'LanguageFlag'},'../lib/locale':{APP_LOCALES:['tr','en','sq']},'../lib/onboardingPreferences':prefs,'./CountryPicker':{CountryPicker:'CountryPicker'},'../lib/localeFormatting':{appRegionName:regionName},'../../../lib/country-intelligence/passports':passports,'../lib/passportPreference':passportPreference,
     '../lib/i18n':{useI18n:()=>({locale,setLocale:value=>{locale=value;store.setItem('l2t-language-v1',value);},copy:(tr,en,sq)=>locale==='tr'?tr:locale==='sq'?sq:en})},
   },{document:doc});
   const h={prefs,passportPreference,completed,completionOptions,store,doc,listeners,get buttons(){return buttons;},get tree(){return tree;},render(){tree=hooks.render(()=>Onboarding({signedIn,guestAllowed,onComplete:(destination,options)=>{completed.push(destination);completionOptions.push(options);}}),value=>{
@@ -255,4 +255,46 @@ test('Passport question and field labels follow Turkish and Albanian without cha
       assert.equal(nodes(h.tree).find(n=>n.type==='select').props.value,'');
     }finally{h.dispose();}
   }
+});
+
+test('Setup prepares passport region names only on the final question and in the current language',()=>{
+  const calls=[];
+  const h=harness({regionName:(code,locale)=>{calls.push([code,locale]);return code+' '+locale;}});
+  try{
+    assert.deepEqual(calls,[]);
+    h.click('Shqip');
+    for(let i=0;i<3;i++)h.click('Vazhdo');
+    assert.deepEqual(calls,[]);
+    h.click('Vazhdo');
+    assert.deepEqual(calls.map(([code])=>code).sort(),['AL','DE','TR']);
+    assert.ok(calls.every(([,locale])=>locale==='sq'));
+    const picker=nodes(h.tree).find(n=>n.type==='CountryPicker');
+    assert.equal(picker.props.options.find(option=>option.code==='AL').name,'AL sq');
+  }finally{h.dispose();}
+});
+
+test('A second tap on the same spot cannot skip setup or confirm passport decisions',()=>{
+  const h=harness();
+  const tap=(label,timeStamp,clientX=180,detail=1)=>{
+    const action=button(h.tree,label);assert.ok(action);
+    let stopped=false;
+    byClass(h.tree,'welcome-footer').props.onClickCapture({
+      detail,timeStamp,clientX,clientY:500,target:{closest:()=>action},stopPropagation(){stopped=true;},preventDefault(){},
+    });
+    if(!stopped){action.props.onClick();h.render();}
+    return stopped;
+  };
+  try{
+    assert.equal(tap('Continue',100),false);
+    assert.equal(tap('Continue',190,185),true);
+    assert.match(text(h.tree),/Choose your appearance/);
+    assert.equal(byClass(h.tree,'welcome-inner').props['data-direction'],'next');
+    assert.equal(tap('Back',210,41),false,'A different control responds immediately');
+    assert.equal(byClass(h.tree,'welcome-inner').props['data-direction'],'back');
+    assert.equal(tap('Continue',220,41,0),false,'Keyboard activation is not blocked');
+    for(const time of [600,1050,1500])assert.equal(tap('Continue',time),false);
+    assert.equal(tap('Sign in or create account',1580),true);
+    assert.deepEqual(h.completed,[]);
+    assert.equal(tap('Choose passport later',1910),false);assert.deepEqual(h.completed,['explore']);
+  }finally{h.dispose();}
 });

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import postcss from 'postcss';
 import ts from 'typescript';
 import { realLocaleModule } from './fixtures/real-locale-modules.mjs';
 
@@ -86,6 +87,7 @@ function fixture(options = {}) {
     useMemo(fn, dependencies) { const i = active.cursor++; if (!active.slots[i] || changed(active.slots[i].dependencies, dependencies)) active.slots[i] = { value: fn(), dependencies }; return active.slots[i].value; },
     useEffect(fn, dependencies) { const fiber = active, i = fiber.cursor++, old = fiber.slots[i]; if (!old || changed(old.dependencies, dependencies)) { fiber.slots[i] = { ...old, dependencies }; effects.push(() => { old?.cleanup?.(); fiber.slots[i].cleanup = fn(); if(options.strict&&!old){fiber.slots[i].cleanup?.();fiber.slots[i].cleanup=fn();} }); } },
   };
+  react.useLayoutEffect = react.useEffect;
   const calls = { draftClears: [], discovery: [], gps: 0, saved: [], synced: [], notices: [], route: [], generation: [], photos: [], placeSaves: [], quota:[], signIn:0 };
   let locale = options.locale || 'en';
   let savedItems = options.savedItems || [];
@@ -101,7 +103,9 @@ function fixture(options = {}) {
     '../lib/i18n': { useI18n: () => ({ locale, copy: (tr, en, sq) => locale === 'tr' ? tr : locale === 'sq' ? sq : en }) },
     '../lib/mapJourneyClient': { ...client, searchJourneyArea: options.search || (async query => client.knownJourneyArea(query) ? [client.knownJourneyArea(query)] : []) },
   });
+  const dayStrip = load('mobile/src/components/useJourneyDayStrip.ts', { react });
   const Main = load('mobile/src/components/MapJourneyPlanner.tsx', {
+    './useJourneyDayStrip': dayStrip,
     '../lib/homeWalking':load('mobile/src/lib/homeWalking.ts'),
     react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
     '../lib/activeTripContext': { useActiveTripContext: () => options.activeTrip || null },
@@ -112,6 +116,7 @@ function fixture(options = {}) {
     '../lib/journeyMapRequest': {usesOpenJourneyMap:()=>!!options.android},
     '../lib/journeyProgress':{resumeJourneyDay:()=>1},
     './JourneyTour':load('mobile/src/components/JourneyTour.tsx',{
+      './useJourneyDayStrip': dayStrip,
       './JourneyAdapt':{__esModule:true,default:'JourneyAdapt'},'./JourneyRecap':{__esModule:true,default:'JourneyRecap'},
       './JourneyCompany':{JourneyCompany:'JourneyCompany'},'./JourneyLandmarkCard':{JourneyLandmarkCard:'JourneyLandmarkCard'},
       './journeyLandmarks':{landmarkById:()=>undefined},'../lib/journeyStamps':{recordJourneyStamp(){}},
@@ -123,7 +128,7 @@ function fixture(options = {}) {
       '../lib/i18n':{useI18n:()=>({locale,copy:(tr,en,sq)=>locale==='tr'?tr:locale==='sq'?sq:en})},
       '../lib/journeyTour':{useTourPlayback:()=>({running:false,visible:true}),useTourLocation:()=>({}),useWalkToStop:()=>({})},
     },{navigator:{}}),
-    './JourneyLiveGuide': {JourneyLiveGuide:props=>jsx('JourneyLiveGuide',{...props,children:props.tour&&jsx(props.tour.view,{...props.tour.props,guide:{
+    './JourneyLiveGuide': {JourneyLiveGuide:props=>jsx('JourneyLiveGuide',{...props,children:props.tour&&jsx(props.tour.view,{...props.tour.props,guide:options.tourGuide?.(props)??{
       progress:{completedStopIds:[]},active:false,preparing:false,start:props.beforeStart,
     }})})},
     './JourneyPlacePhoto': {JourneyPlacePhoto:'JourneyPlacePhoto'},
@@ -148,7 +153,7 @@ function fixture(options = {}) {
       discoverJourneyPlaces: (...args) => { calls.discovery.push(args); return options.discover ? options.discover(...args) : Promise.resolve(response([place(11, 'Real museum')])); },
       loadWalkingRoute: (...args) => { calls.route.push(args); return options.route ? options.route(...args) : Promise.reject(Object.assign(Error('Unavailable'), { code: 'routing_unavailable' })); },
     },
-  }).MapJourneyPlanner;
+  }, options.panelEnvironment).MapJourneyPlanner;
   root = Main; props = { ownerId: Object.hasOwn(options,'ownerId')?options.ownerId:'fixture-owner', accessToken: Object.hasOwn(options,'token')?options.token:'fixture-token', initialCity: options.initialCity ?? 'Roma', initialArea:options.initialArea, initialJourney: options.initialJourney, initialDay:options.initialDay,initialDayRequestId:options.initialDayRequestId,tripId:options.tripId,onUpdateTrip: options.updateTrip,onOpenAccount:()=>calls.signIn++, onNotice: value => calls.notices.push(value) };
   function resolve(node, path, visited) {
     if (Array.isArray(node)) return node.map((child, index) => resolve(child, `${path}/${child?.key ?? index}`, visited));
@@ -227,6 +232,86 @@ test('Selecting stops replaces the list, resets detail scroll and reuses the sam
     assert.ok(list() && button(app.tree,'Search this area'));
     assert.equal(app.calls.photos.length,originalCalls);
     assert.equal(app.calls.discovery.length,0);
+  } finally { app.dispose(); }
+});
+
+test('Back from a stop opened in Overview restores the exact edit action and leaves the outer sheet open', () => {
+  const sheet = new EventTarget(), app = fixture({ initialJourney: journey(), sheet });
+  try {
+    app.click('Overview');
+    const panel = find(app.tree, 'div', p => p.className === 'mj-panel-scroll').props.ref.current;
+    const opener = { getBoundingClientRect: () => ({ top: 145 }) };
+    let focused;
+    const edit = { focus: options => { focused = options; } };
+    const row = { dataset: { journeyPlace: 'node/3' }, closest: () => ({ querySelector: () => edit }) };
+    panel.querySelectorAll = selector => selector === '[data-journey-place]' ? [row] : [];
+    panel.scrollTop = 730;
+    const third = nodes(app.tree).filter(n => n.props?.className === 'mj-stop-actions')[2];
+    button(third, 'Edit / move to another day').props.onClick({ currentTarget: opener });
+    app.render();
+    assert.equal(app.map.activeDay, 2);
+    assert.equal(app.map.selectedPlaceId, 'node/3');
+    assert.equal(sheet.dispatchEvent(new Event('sheet:before-close', { cancelable: true })), false);
+    app.render();
+    assert.equal(app.map.selectedPlaceId, null);
+    assert.equal(app.map.activeDay, null);
+    assert.equal(panel.scrollTop, 730);
+    assert.equal(focused.preventScroll, true);
+    assert.equal(sheet.dispatchEvent(new Event('sheet:before-close', { cancelable: true })), true);
+    assert.equal(app.calls.saved.length, 0);
+  } finally { app.dispose(); }
+});
+
+test('Switching between itinerary and discovery remembers each position for the current day only', () => {
+  const app = fixture({ initialJourney: journey() });
+  try {
+    const panel = find(app.tree, 'div', p => p.className === 'mj-panel-scroll').props.ref.current;
+    panel.scrollTop = 480;
+    app.click('Discover places');
+    panel.scrollTop = 122;
+    app.click('My itinerary');
+    assert.equal(panel.scrollTop, 480);
+    app.click('Discover places');
+    assert.equal(panel.scrollTop, 122);
+    app.click('Day 2');
+    panel.scrollTop = 0;
+    app.click('My itinerary');
+    assert.equal(panel.scrollTop, 0);
+    assert.equal(app.map.activeDay, 2);
+    assert.equal(app.calls.discovery.length, 0);
+  } finally { app.dispose(); }
+});
+
+test('A late keyboard resize reveals the active stop field without resetting manual scrolling or the map', () => {
+  const observers = new Map(), document = { activeElement: null };
+  class ResizeObserver {
+    constructor(callback) { this.callback = callback; }
+    observe(node) { observers.set(node, this); }
+    disconnect() { for (const [node, owner] of observers) if (owner === this) observers.delete(node); }
+  }
+  const app = fixture({ initialJourney: journey(), panelEnvironment: { ResizeObserver, document } });
+  try {
+    const stops = app.map.stops;
+    app.map.onSelectPlace(stops[0]); app.render();
+    const panel = find(app.tree, 'div', p => p.className === 'mj-panel-scroll').props.ref.current;
+    const field = { matches: selector => selector.includes('.mj-stop-editor input'),
+      getBoundingClientRect: () => ({ top: 340 - panel.scrollTop, bottom: 380 - panel.scrollTop, height: 40 }) };
+    panel.contains = el => el === field;
+    panel.getBoundingClientRect = () => ({ top: 80, bottom: 240, height: 160 });
+    const observer = observers.get(panel);
+    document.activeElement = field;
+    observer.callback();
+    assert.equal(panel.scrollTop, 200);
+    panel.scrollTop = 195;
+    observer.callback();
+    assert.equal(panel.scrollTop, 195);
+    document.activeElement = null;
+    panel.scrollTop = 0;
+    observer.callback();
+    assert.equal(panel.scrollTop, 0);
+    assert.equal(app.map.stops, stops);
+    app.click('Close place details');
+    assert.equal(observers.has(panel), false);
   } finally { app.dispose(); }
 });
 
@@ -351,6 +436,76 @@ test('Opening the planner asks for a destination without requesting GPS or provi
     assert.equal(app.calls.saved[0][0].firstDayStartTime,'14:30');
     assert.equal(app.calls.saved[0][0].stops[0].note,'Start with a cultural stop.');
   }finally{app.dispose();}
+});
+
+async function completedDayFixture(){
+  const calls={completed:[],restarts:0};
+  const app=fixture({tourGuide:({journey,day})=>{
+    const stops=journey.stops.filter(s=>s.day===day);
+    const next=stops.find(s=>!calls.completed.includes(s.id));
+    return {
+      active:!!next,nextId:next?.id,progress:{completedStopIds:calls.completed.slice()},
+      complete:()=>calls.completed.push(next.id),start:()=>{calls.restarts++;},
+    };
+  }});
+  app.click('Tokyo');app.submit();app.input('How many days?','1');app.submit();app.submit();
+  app.click('Create my AI itinerary');await tick();app.render();
+  return {app,calls};
+}
+
+test('A second tap at the same point cannot check off the next stop or restart a just-finished day',async()=>{
+  const {app,calls}=await completedDayFixture();
+  try{
+    const press=(timeStamp,clientX=145,detail=1)=>{
+      find(app.tree,'button',p=>p.className==='jt-primary').props.onClick({timeStamp,clientX,clientY:448,detail});
+      app.render();
+    };
+    press(1200);press(1330,147);
+    assert.equal(calls.completed.length,1);
+    press(1650);
+    assert.equal(calls.completed.length,2);
+    assert.ok(button(app.tree,'Restart'));
+    press(1780,143);
+    assert.equal(calls.restarts,0);
+    press(1800,145,0);
+    assert.equal(calls.restarts,1,'Keyboard activation stays immediate');
+    press(2100);
+    assert.equal(calls.restarts,2,'Intentional restart stays available');
+  }finally{app.dispose();}
+});
+
+test('The recap opens at the top and Back restores the completed-day panel position and keyboard target',async()=>{
+  const {app}=await completedDayFixture();
+  try{
+    app.click('Complete stop');app.click('Complete stop');
+    const panel=find(app.tree,'section',p=>p.className.includes('jt-panel')).props.ref.current;
+    let focus='',position;
+    const content={scrollTop:41,querySelector:()=>({focus:()=>{focus='back';}})};
+    panel.querySelector=()=>content;
+    panel.scrollTop=78;
+    const trigger=button(app.tree,'Trip recap').props.ref.current;
+    trigger.focus=()=>{focus='recap';};
+    trigger.scrollIntoView=options=>{position=options.block;};
+    app.click('Trip recap');
+    assert.equal(panel.scrollTop,0);assert.equal(content.scrollTop,0);
+    assert.equal(focus,'back');
+    find(app.tree,'JourneyRecap').props.onClose();app.render();
+    assert.equal(panel.scrollTop,78);assert.equal(content.scrollTop,41);
+    assert.equal(focus,'recap');assert.equal(position,'nearest');
+    assert.ok(button(app.tree,'Trip recap'));
+  }finally{app.dispose();}
+});
+
+test('Reduced motion settles the tour panel height before restoring recap scroll',()=>{
+  const css=postcss.parse(readFileSync('mobile/src/components/journey-tour.css','utf8'));
+  let immediate=false;
+  css.walkAtRules('media',media=>{
+    if(!/prefers-reduced-motion:\s*reduce\b/.test(media.params))return;
+    media.walkRules('.jt-stage .jt-panel',rule=>{
+      rule.walkDecls(/^transition(-property)?$/,decl=>{if(decl.value==='none')immediate=true;});
+    });
+  });
+  assert.ok(immediate,'Even a .01ms height transition can clamp the restored scroll to zero');
 });
 
 test('Android tour fetches only the selected walking day, reuses it and starts without generating a second plan',async()=>{
@@ -991,6 +1146,12 @@ test('An immediate area search uses a newly generated or opened Kyoto center bef
       if(mode==='generated'){
         app.click('Edit itinerary');
         assert.equal(button(app.tree,'Search this area'),undefined);
+        const panelHeight=()=>find(app.tree,'section',p=>p['aria-label']==='Daily itinerary panel').props.style.height;
+        const openedHeight=panelHeight();
+        app.click('Discover places');
+        assert.equal(panelHeight(),openedHeight,'Switching tabs must keep both buttons under the finger');
+        app.click('My itinerary');
+        assert.equal(panelHeight(),openedHeight,'Returning to the plan keeps the same panel height');
         app.click('Discover places');
         assert.equal(app.calls.discovery.length,0);
       }
@@ -1160,6 +1321,151 @@ test('Map opens with a compact dock, its expand button receives taps, and the vi
   app.dispose();
 });
 
+
+test('Itinerary dock glides to measured sizes, hands off to the finger and respects reduced motion',()=>{
+  let reduced=false, next=0, time=0, reads=0;
+  const frames=new Map(), classes=new Set(), styles=new Map();
+  const step=ms=>{
+    time+=ms;
+    const batch=[...frames.values()];frames.clear();
+    batch.forEach(callback=>callback(time));
+  };
+  const app=fixture({initialJourney:journey(),panelEnvironment:{
+    performance:{now:()=>time},
+    requestAnimationFrame:callback=>{frames.set(++next,callback);return next;},
+    cancelAnimationFrame:id=>frames.delete(id),
+    window:{addEventListener(){},removeEventListener(){},matchMedia:query=>({matches:query==='(prefers-reduced-motion: no-preference)'&&!reduced})},
+  }});
+  try{
+    const toggle='Expand or collapse itinerary panel';
+    const dock=()=>find(app.tree,'section',props=>props['aria-label']==='Daily itinerary panel');
+    const panel={
+      classList:{add:key=>classes.add(key),remove:key=>classes.delete(key),contains:key=>classes.has(key)},
+      style:{setProperty:(key,value)=>styles.set(key,value),removeProperty:key=>styles.delete(key)},
+      getBoundingClientRect(){
+        reads++;
+        const height=classes.has('is-dragging')?580:dock().props.style.height==='auto'?96:parseFloat(dock().props.style.height)*8;
+        return {height,width:370,top:800-height};
+      },
+    };
+    const shift=()=>parseFloat(styles.get('--mj-drag-y'));
+    find(app.tree,'div',props=>props.className==='mj-workspace').props.ref.current.querySelector=selector=>selector.includes('.mj-panel')?panel:null;
+    app.click(toggle);
+    assert.equal(shift(),484,'start at the actual 96px collapsed height');
+    const initialReads=reads;
+    step(45);const first=shift();step(35);
+    assert.ok(484>first && first>shift() && shift()>84);
+    assert.equal(reads,initialReads,'no reflow during the animation');
+    const previous=shift();
+    app.click(toggle);
+    assert.equal(shift(),previous,'a quick reversal starts where the previous animation was interrupted');
+    step(55);
+    const row={parentElement:panel,classList:{contains:()=>false},setPointerCapture(){}};
+    const start={button:0,pointerId:1,isPrimary:true,clientY:600,currentTarget:row,target:{closest:()=>null}};
+    const controls=find(app.tree,'div',props=>props.className==='mj-panel-tabs').props;
+    const caught=shift();
+    controls.onPointerDown(start);step(40);
+    assert.equal(shift(),caught,'grabbing the panel holds its visual edge');
+    controls.onPointerMove({...start,clientY:570});step(16);
+    assert.ok(Math.abs(shift()-caught+30)<.01);
+    controls.onPointerCancel({...start,type:'pointercancel'});step(300);app.render();
+    assert.equal(frames.size,0);assert.equal(styles.size,0);assert.equal(classes.size,0);
+    assert.equal(button(app.tree,toggle).props['aria-expanded'],false);
+
+    // The collapsed CSS height is 96. A short drag can end below the open
+    // threshold, leaving React's stored panel height unchanged.
+    controls.onPointerDown(start);
+    controls.onPointerMove({...start,clientY:586});step(16);
+    assert.equal(shift(),470);
+    controls.onPointerUp({...start,clientY:586,type:'pointerup'});app.render();
+    assert.equal(shift(),470,'the return starts at the visible 110px edge');
+    step(55);assert.ok(shift()>470&&shift()<484);
+    step(200);assert.equal(styles.size,0);
+
+    // Release before the first frame, then release with a newer sample still
+    // queued. Neither case should jump directly to the final pointer position.
+    controls.onPointerDown(start);
+    controls.onPointerMove({...start,clientY:446});
+    controls.onPointerUp({...start,clientY:446,type:'pointerup'});app.render();
+    assert.equal(shift(),484);
+    step(55);assert.ok(shift()>330&&shift()<484);
+    step(200);assert.equal(styles.size,0);
+    const expanded=find(app.tree,'div',props=>props.className==='mj-panel-tabs').props;
+    expanded.onPointerDown(start);
+    expanded.onPointerMove({...start,clientY:665});step(16);
+    assert.equal(shift(),395);
+    expanded.onPointerMove({...start,clientY:740});
+    expanded.onPointerUp({...start,clientY:740,type:'pointerup'});app.render();
+    assert.equal(shift(),395,'use the last painted edge, not the queued sample');
+    step(250);
+    assert.equal(button(app.tree,toggle).props['aria-expanded'],false);
+    assert.equal(frames.size,0);assert.equal(styles.size,0);assert.equal(classes.size,0);
+    reduced=true;app.click(toggle);
+    assert.equal(frames.size,0);assert.equal(styles.size,0);assert.equal(classes.size,0);
+    assert.equal(button(app.tree,toggle).props['aria-expanded'],true);
+    reduced=false;app.click(toggle);assert.equal(frames.size,1);
+  } finally {app.dispose();}
+  assert.equal(frames.size,0);assert.equal(styles.size,0);assert.equal(classes.size,0);
+});
+
+test('A native text drag cannot steal the itinerary grip, tab or Back gesture', () => {
+  const app=fixture({initialJourney:journey()});
+  try {
+    const styles=new Map(),classes=new Set();
+    const panel={
+      classList:{add:key=>classes.add(key),remove:key=>classes.delete(key)},
+      style:{setProperty:(key,value)=>styles.set(key,value),removeProperty:key=>styles.delete(key)},
+      getBoundingClientRect:()=>({height:classes.has('is-dragging')?620:170}),
+    };
+    for(const name of ['mj-drag','mj-panel-tabs','mj-back-row']){
+      if(name==='mj-back-row'){app.map.onSelectPlace(app.map.stops[0]);app.render();}
+      const controls=find(app.tree,'div',p=>p.className===name).props;
+      const bar={parentElement:panel,classList:{contains:key=>key===name},setPointerCapture(){}};
+      const first={currentTarget:bar,target:{closest:()=>null},pointerId:1,isPrimary:true,clientY:680,button:0};
+      controls.onPointerDown(first);
+      controls.onPointerMove({...first,clientY:626});
+      // A selection left by the previous swipe can initiate HTML drag-and-drop
+      // here in WebKit. If accepted, it swallows all remaining pointer events.
+      const native=new Event('dragstart',{cancelable:true});
+      controls.onDragStart?.(native);
+      assert.ok(native.defaultPrevented,name);
+      controls.onPointerMove({...first,clientY:250});
+      assert.equal(styles.get('--mj-drag-y'),'20px');
+      controls.onPointerUp({...first,type:'pointerup',clientY:250});
+      app.render();
+      assert.equal(styles.size+classes.size,0);
+      assert.equal(find(app.tree,'section',p=>p['aria-label']==='Daily itinerary panel').props.style.height,'75%');
+    }
+    assert.equal(find(app.tree,'div',p=>p.className==='mj-panel-scroll').props.onDragStart,undefined);
+  } finally {app.dispose();}
+});
+
+test('Only an active single-finger panel drag consumes native touch movement',()=>{
+  const app=fixture({initialJourney:journey()});
+  try {
+    const tabs=find(app.tree,'div',p=>p.className==='mj-panel-tabs').props;
+    const panel={getBoundingClientRect:()=>({height:95}),classList:{remove(){}},style:{removeProperty(){}}};
+    const row=Object.assign(new EventTarget(),{parentElement:panel,classList:{contains:()=>false},setPointerCapture(){}});
+    const start={currentTarget:row,target:{closest:()=>null},pointerId:5,pointerType:'touch',isPrimary:true,button:0,clientY:700};
+    const consumed=(...ys)=>!row.dispatchEvent(Object.assign(new Event('touchmove',{cancelable:true}),{touches:ys.map(clientY=>({clientY}))}));
+    assert.equal(consumed(640),false);
+    tabs.onPointerDown(start);
+    assert.equal(consumed(698),false,'a tap with a little drift can still click');
+    assert.equal(consumed(645,590),false,'do not intercept multi-touch');
+    assert.equal(consumed(645),true,'a browser fling can otherwise swallow the next tap');
+    tabs.onPointerCancel({...start,type:'pointercancel'});
+    assert.equal(consumed(645),false);
+    tabs.onPointerDown(start);
+    tabs.onPointerUp({...start,type:'pointerup'});
+    assert.equal(consumed(645),false);
+    tabs.onPointerDown({...start,pointerType:'mouse'});
+    assert.equal(consumed(645),false);
+    tabs.onPointerCancel({...start,type:'pointercancel'});
+    tabs.onPointerDown(start);
+    app.dispose();
+    assert.equal(consumed(645),false);
+  } finally {app.dispose();}
+});
 
 test('Dragging the editor tabs tracks only the primary finger, respects CSS limits and keeps taps separate',()=>{
   const app=fixture({initialJourney:journey()});

@@ -1,9 +1,9 @@
-import { Suspense, lazy, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { COUNTRY_LIST } from "../data/countries";
 import passportIndex from "../data/passport-index.json";
 import { passportEntry, passportStayLabel, PASSPORTS, MFA_CHECKED, type EntryStatus } from "../../../lib/country-intelligence/passports";
 import { CountryPicker } from "../components/CountryPicker";
-import type { MapStatus } from "../components/PassportWorldMap";
+import { normalizeSearchText } from "../lib/searchText";
 
 // Harita geometrisi (~135 KB) ana pakete girmesin diye tembel yüklenir;
 // ekran açılırken kısa bir yer tutucu görünür.
@@ -22,6 +22,7 @@ import { hasPassportPreference } from "../lib/passportPreference";
 import { useActiveTripContext } from "../lib/activeTripContext";
 import { useCurrentTime } from "../hooks/useCurrentTime";
 import "./profile-passport-polish.css";
+import "../components/passport-map-colors.css";
 import "./passport-access.css";
 
 const COUNTRY_BY_ALPHA3 = new Map(COUNTRY_LIST.map((country) => [country.alpha3, country]));
@@ -60,47 +61,93 @@ export function PassportScreen({ onOpenCountryNews, ownerId }: { onOpenCountryNe
   const [preferenceError, setPreferenceError] = useState(false);
   const [passportEditing, setPassportEditing] = useState(false);
   useEffect(() => { setDraftCountry(passport); setDraftType(passportType); }, [passport, passportType]);
-  const passportName = passportSelected ? new Intl.DisplayNames([locale], { type: "region" }).of(passport) || passport : copy("Pasaport seçilmedi", "Passport not selected", "Pasaporta nuk është zgjedhur");
-  const passportOptions = useMemo(() => { const names = new Intl.DisplayNames([locale], { type: "region" }); return Object.keys(PASSPORTS).map(code => ({ code, name: names.of(code) || code })).sort((a,b) => a.name.localeCompare(b.name, locale)); }, [locale]);
-  const entryOf = useMemo(() => (alpha3: string) => passportEntry(passport, passportType, alpha2FromAlpha3(alpha3), referenceDate), [passport, passportType, referenceDate]);
-  const statusOf = useMemo(() => (alpha3: string): EntryStatus => entryOf(alpha3).status, [entryOf]);
+  // A search, an advisory response and a sheet toggle all share the same dated rules.
+  const entries = useMemo(() => new Map(COUNTRY_LIST.map(({ alpha3 }) => [
+    alpha3, passportEntry(passport, passportType, alpha2FromAlpha3(alpha3), referenceDate),
+  ])), [passport, passportType, referenceDate]);
+  const statusOf = useCallback((alpha3: string | null): EntryStatus => alpha3 ? entries.get(alpha3)?.status ?? "unknown" : "unknown", [entries]);
+  const countries = useMemo(() => COUNTRY_LIST.map(country => {
+    const name = countryName(country.alpha3, country.name);
+    const search = (country.name + " " + name).toLocaleLowerCase(locale);
+    return { country, name, code: alpha2FromAlpha3(country.alpha3), search, folded: normalizeSearchText(search) };
+  }), [countryName, locale]);
+  const names = useMemo(() => new Map(countries.map(({ country, name }) => [country.alpha3, name])), [countries]);
   const labelOf = (status: EntryStatus) => copy(...ENTRY_LABELS[status]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | EntryStatus>("all");
   const [selected, setSelected] = useState<Country | null>(null);
   const [advicePicking, setAdvicePicking] = useState(false);
   const [visibleCount, setVisibleCount] = useState(INITIAL_ROW_COUNT);
-  const deferredQuery = useDeferredValue(query);
+  // Wait for the first expansion, then keep zoom and position across toggles.
+  const [mapVisited, setMapVisited] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const mapSummary = useRef<HTMLElement>(null);
+  const firstAdded = useRef<number | null>(null);
+  const term = query.trim().toLocaleLowerCase(locale);
+  const matches = useMemo(() => {
+    if (!term) return countries;
+    // Preserve native spelling first. Folding "Francë" would also match "Franceze".
+    const literal = countries.filter(row => row.search.includes(term));
+    if (literal.length) return literal;
+    const folded = normalizeSearchText(term);
+    return folded ? countries.filter(row => row.folded.includes(folded)) : [];
+  }, [countries, term]);
+  const deferredMatches = useDeferredValue(matches);
 
-  const rows = useMemo(() => COUNTRY_LIST
-    .filter(country => alpha2FromAlpha3(country.alpha3) !== passport)
-    .filter((country) => `${country.name} ${countryName(country.alpha3, country.name)}`.toLocaleLowerCase(locale).includes(deferredQuery.toLocaleLowerCase(locale)))
-    .filter((country) => filter === "all" || statusOf(country.alpha3) === filter)
-    .sort((a, b) => {
-      const statusDiff = ENTRY_ORDER[statusOf(a.alpha3)] - ENTRY_ORDER[statusOf(b.alpha3)];
-      return statusDiff || countryName(a.alpha3, a.name).localeCompare(countryName(b.alpha3, b.name), locale);
-    }), [countryName, deferredQuery, filter, locale, passport, statusOf]);
+  const sorted = useMemo(() => countries.filter(row => row.code !== passport).sort((a, b) => {
+    const statusDiff = ENTRY_ORDER[statusOf(a.country.alpha3)] - ENTRY_ORDER[statusOf(b.country.alpha3)];
+    return statusDiff || a.name.localeCompare(b.name, locale);
+  }), [countries, locale, passport, statusOf]);
+  const rows = useMemo(() => {
+    const included = new Set(deferredMatches);
+    return sorted.filter(row => included.has(row) && (filter === "all" || statusOf(row.country.alpha3) === filter));
+  }, [deferredMatches, filter, sorted, statusOf]);
   const visibleRows = useMemo(() => rows.slice(0, visibleCount), [rows, visibleCount]);
-  const adviceMatches = query.trim() ? COUNTRY_LIST.filter(country => `${country.name} ${countryName(country.alpha3, country.name)}`.toLocaleLowerCase(locale).includes(query.trim().toLocaleLowerCase(locale))) : [];
-  const adviceDestination = selected || (adviceMatches.length === 1 ? adviceMatches[0] : !query.trim() && activeTrip ? COUNTRY_LIST.find(country => alpha2FromAlpha3(country.alpha3) === activeTrip.countryCode) : undefined);
-  const adviceOptions = useMemo(() => COUNTRY_LIST.map(country => ({ code: alpha2FromAlpha3(country.alpha3), name: countryName(country.alpha3, country.name) })).filter(country => country.code).sort((a, b) => a.name.localeCompare(b.name, locale)), [countryName, locale]);
-  const risks = useAdvisories(visibleRows.map(row => alpha2FromAlpha3(row.alpha3)));
+  const adviceDestination = useMemo(() => {
+    if (selected) return selected;
+    if (!term) return activeTrip ? countries.find(row => row.code === activeTrip.countryCode)?.country : undefined;
+    return matches.length === 1 ? matches[0].country : undefined;
+  }, [selected, countries, matches, term, activeTrip]);
+  const adviceOptions = useMemo(() => countries.filter(row => row.code).map(({code, name}) => ({code, name}))
+    .sort((a, b) => a.name.localeCompare(b.name, locale)), [countries, locale]);
+  // Issuers are a subset of destinations. Keep the existing translations and sort order.
+  const passportOptions = useMemo(() => adviceOptions.filter(({ code }) => Object.hasOwn(PASSPORTS, code)), [adviceOptions]);
+  const passportName = passportSelected ? passportOptions.find(option => option.code === passport)?.name || passport : copy("Pasaport seçilmedi", "Passport not selected", "Pasaporta nuk është zgjedhur");
+  const risks = useAdvisories(visibleRows.map(row => row.code));
+  const riskByCode = useMemo(() => new Map(risks.map(row => [row.code, row])), [risks]);
 
-  useEffect(() => setVisibleCount(INITIAL_ROW_COUNT), [deferredQuery, filter, passport, passportType]);
+  useEffect(() => setVisibleCount(INITIAL_ROW_COUNT), [deferredMatches, filter, passport, passportType]);
+  useEffect(() => {
+    const index = firstAdded.current;
+    if (index === null) return;
+    firstAdded.current = null;
+    const added = list.current?.children[index] as HTMLButtonElement | undefined;
+    added?.focus({ preventScroll: true });
+    added?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [visibleCount]);
 
-  // Harita her ülke path'i için çalıştığından O(n) arama yerine sabit
-  // zamanda üyelik kontrolü kullanılır; filtreleme sırasında ek yük oluşmaz.
-  const highlightedAlpha3 = useMemo(() => new Set(rows.map((country) => country.alpha3)), [rows]);
+  const highlightedAlpha3 = useMemo(() => new Set(rows.map(({country}) => country.alpha3)), [rows]);
+  const isHighlighted = useCallback((alpha3: string | null) => {
+    if (!alpha3 || !COUNTRY_BY_ALPHA3.has(alpha3)) return deferredMatches === countries && filter === "all";
+    return highlightedAlpha3.has(alpha3);
+  }, [deferredMatches, countries, filter, highlightedAlpha3]);
 
-  const counts = useMemo(() => COUNTRY_LIST.reduce<Record<EntryStatus, number>>((acc, country) => {
-    acc[statusOf(country.alpha3)] += 1;
-    return acc;
-  }, { id_card: 0, free: 0, evisa: 0, on_arrival: 0, required: 0, unknown: 0, eta: 0, restricted: 0, domestic: 0 }), [statusOf]);
+  const { counts, officialCount } = useMemo(() => {
+    const counts: Record<EntryStatus, number> = { id_card: 0, free: 0, evisa: 0, on_arrival: 0, required: 0, unknown: 0, eta: 0, restricted: 0, domestic: 0 };
+    let officialCount = 0;
+    for (const entry of entries.values()) {
+      counts[entry.status]++;
+      if (entry.provenance === "official" && entry.status !== "domestic") officialCount++;
+    }
+    return { counts, officialCount };
+  }, [entries]);
 
-  const entry = selected ? entryOf(selected.alpha3) : null;
+  const entry = selected ? entries.get(selected.alpha3) : null;
   const status = entry?.status || "unknown";
-  const officialCount = COUNTRY_LIST.filter(country => entryOf(country.alpha3).provenance === "official" && statusOf(country.alpha3) !== "domestic").length;
-  const openCountry = (country: Country) => setSelected(country);
+  const openCountry = (country: Country, opener?: HTMLElement | null) => {
+    opener?.focus({ preventScroll: true });
+    setSelected(country);
+  };
   const closeCountry = () => setSelected(null);
   const choosePassport = (country: string, type: string) => {
     setDraftCountry(country); setDraftType(type); setPreferenceError(false); closeCountry(); setFilter("all");
@@ -114,24 +161,28 @@ export function PassportScreen({ onOpenCountryNews, ownerId }: { onOpenCountryNe
     }
   };
 
-  const resultIntent = Boolean(query.trim()) || filter !== 'all';
+  const resultIntent = Boolean(term) || filter !== 'all';
+  const resultUnit = rows.length === 1 ? copy("Ülke", "Country", "Shtet").toLocaleLowerCase(locale) : copy("ülke", "countries");
   const countryResults = <>
-      <div className="country-results-summary" role="status"><strong>{rows.length} {copy("ülke", "countries")}</strong><span>{copy("Listeden veya haritadan bir ülkeye dokun.", "Tap a country in the list or on the map.")}</span></div>
+      <div className="country-results-summary" role="status"><strong>{rows.length} {resultUnit}</strong><span>{copy("Listeden veya haritadan bir ülkeye dokun.", "Tap a country in the list or on the map.")}</span></div>
 
-      <div className="country-list">
-        {visibleRows.map((country) => {
+      <div className="country-list" ref={list} aria-busy={deferredMatches !== matches}>
+        {visibleRows.map(({country, code, name}) => {
           const rowStatus = statusOf(country.alpha3);
           return (
-            <button key={country.alpha3} className="country-row" onClick={() => void openCountry(country)}>
-              <CountryFlag code={alpha2FromAlpha3(country.alpha3)} label={countryName(country.alpha3, country.name)} />
-              <span><strong>{countryName(country.alpha3, country.name)}</strong><small>{country.alpha3}</small><CountryRiskBadge advisory={risks.find(row => row.code === alpha2FromAlpha3(country.alpha3))}/></span>
+            <button key={country.alpha3} className="country-row" onClick={event => openCountry(country, event?.currentTarget)}>
+              <CountryFlag code={code} label={name} />
+              <span><strong>{name}</strong><small>{country.alpha3}</small><CountryRiskBadge advisory={riskByCode.get(code)}/></span>
               <em className={`status-pill status-${rowStatus}`}>{labelOf(rowStatus)}</em>
               <Icon name="chevron" size={17} />
             </button>
           );
         })}
         {!rows.length && <div className="empty-state compact"><Icon name="search" /><strong>{copy("Sonuç bulunamadı", "No results")}</strong><span>{copy("Arama kelimesini veya filtreyi değiştir.", "Change the search or filter.")}</span></div>}
-        {visibleRows.length < rows.length && <button className="country-load-more" onClick={() => setVisibleCount((current) => Math.min(rows.length, current + INITIAL_ROW_COUNT))}>{copy("Daha fazla ülke göster", "Show more countries")} <span>{visibleRows.length}/{rows.length}</span></button>}
+        {visibleRows.length < rows.length && <button className="country-load-more" onClick={() => {
+          firstAdded.current = visibleRows.length;
+          setVisibleCount(current => Math.min(rows.length, current + INITIAL_ROW_COUNT));
+        }}>{copy("Daha fazla ülke göster", "Show more countries")} <span>{visibleRows.length}/{rows.length}</span></button>}
       </div>
   </>;
 
@@ -167,32 +218,44 @@ export function PassportScreen({ onOpenCountryNews, ownerId }: { onOpenCountryNe
       <section className="passport-discovery" aria-labelledby="passport-discovery-heading">
       <div className="passport-section-heading"><div><h2 id="passport-discovery-heading">{copy("Nereye gitmek istersin?", "Where would you like to go?")}</h2></div></div>
       <label className="sr-only" htmlFor="passport-country-search">{copy("Ülke ara", "Search country")}</label>
-      <div className="search-input"><Icon name="search" size={18} /><input id="passport-country-search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={copy("Ülke ara", "Search country")} /></div>
+      <div className="search-input"><Icon name="search" size={18} /><input id="passport-country-search" type="search" value={query} enterKeyHint="search"
+        onFocus={event => event.currentTarget.scrollIntoView({ block: "nearest", behavior: "instant" })}
+        onKeyDown={event => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing || deferredMatches !== matches || !rows.length) return;
+          event.preventDefault();
+          const first = list.current?.querySelector<HTMLButtonElement>(".country-row");
+          first?.focus({ preventScroll: true });
+          first?.scrollIntoView({ block: "nearest", behavior: "instant" });
+        }}
+        onChange={(event) => setQuery(event.target.value)} placeholder={copy("Ülke ara", "Search country")} /></div>
       <div className="chip-scroll passport-filters" role="group" aria-label={copy("Giriş durumuna göre filtrele", "Filter by entry status")}>
-        {filters.map((item) => <button type="button" key={item.id} className={filter === item.id ? "active" : ""} aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>{item.id === "all" ? copy("Tümü", "All", "Të gjitha") : labelOf(item.id)}</button>)}
+        {filters.map((item) => <button type="button" key={item.id} className={filter === item.id ? "active" : ""} aria-pressed={filter === item.id} onClick={event => {
+          setFilter(item.id);
+          event?.currentTarget?.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "instant" });
+        }}>{item.id === "all" ? copy("Tümü", "All", "Të gjitha") : labelOf(item.id)}</button>)}
       </div>
       {resultIntent && countryResults}
-      <details className="passport-map-disclosure"><summary><Icon name="map" size={19}/><span>{copy('Haritada keşfet', 'Explore on the map', 'Eksploro në hartë')}</span><Icon name="chevron" size={16}/></summary>
+      <details className="passport-map-disclosure" onToggle={event => {
+        if (!event.currentTarget.open) return;
+        setMapVisited(true);
+        mapSummary.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+      }}><summary ref={mapSummary}><Icon name="map" size={19}/><span>{copy('Haritada keşfet', 'Explore on the map', 'Eksploro në hartë')}</span><Icon name="chevron" size={16}/></summary>
       <p id="passport-map-help" className="passport-map-help">{passportName} · {copy("*Tarihli ön bilgi · Bayraklar yakınlaştırınca görünür.", "*Dated guidance · Zoom to reveal flags.")}</p>
 
       {/* Etkileşimli dünya haritası: arama/filtre ile senkron; ülkeye
           dokununca liste ile AYNI detay sayfası açılır. Eşleşmeyen
           ülkeler için veri uydurulmaz; "Bilinmiyor" gösterilir. */}
-      <Suspense fallback={<div className="passport-map passport-map-loading" aria-label={copy("Harita yükleniyor", "Map loading")} />}>
-      <PassportWorldMap
-        statusFor={(alpha3) => (alpha3 ? statusOf(alpha3) : "unknown") as MapStatus}
-        isHighlighted={(alpha3) => {
-          if (!alpha3) return !deferredQuery && filter === "all";
-          if (!COUNTRY_BY_ALPHA3.has(alpha3)) return !deferredQuery && filter === "all";
-          return highlightedAlpha3.has(alpha3);
-        }}
-        selectedAlpha3={selected?.alpha3 || null}
-        onSelectCountry={(alpha3) => {
-          const country = COUNTRY_BY_ALPHA3.get(alpha3);
-          if (country) void openCountry(country);
-        }}
-      />
-      </Suspense>
+      {mapVisited && <Suspense fallback={<div className="passport-map passport-map-loading" aria-label={copy("Harita yükleniyor", "Map loading")} />}>
+        <PassportWorldMap
+          statusFor={statusOf}
+          isHighlighted={isHighlighted}
+          selectedAlpha3={selected?.alpha3 || null}
+          onSelectCountry={(alpha3) => {
+            const country = COUNTRY_BY_ALPHA3.get(alpha3);
+            if (country) openCountry(country, mapSummary.current);
+          }}
+        />
+      </Suspense>}
       <div className="passport-map-legend" role="list" aria-label={copy("Harita renk açıklaması", "Map colour legend")}>
         {(["id_card", "free", "eta", "evisa", "on_arrival", "required", "restricted"] as const).map((status) => (
           <span key={status} role="listitem" className={`legend-chip legend-${status}`}>{labelOf(status)}</span>
@@ -202,22 +265,26 @@ export function PassportScreen({ onOpenCountryNews, ownerId }: { onOpenCountryNe
 
       </details>
 
-      <button type="button" className="ci-link-row passport-advice-link" onClick={() => adviceDestination ? onOpenCountryNews(alpha2FromAlpha3(adviceDestination.alpha3)) : setAdvicePicking(true)}><Icon name="alert" size={19}/><span><strong>{adviceDestination ? `${countryName(adviceDestination.alpha3, adviceDestination.name)} · ` : ""}{copy("Seyahat uyarıları ve ülke gündemi", "Travel advice and country updates")}</strong><small>{adviceDestination ? copy("Seçtiğin ülkenin güncel uyarılarını aç.", "Open current advice for your destination.", "Hap këshillat aktuale për destinacionin.") : copy("Gideceğin ülkeyi seçerek uyarıları incele.", "Choose your destination to check travel advice.", "Zgjidh destinacionin për këshillat e udhëtimit.")}</small></span><Icon name="chevron" size={17}/></button>
+      <button type="button" className="ci-link-row passport-advice-link" onClick={event => {
+        if (adviceDestination) onOpenCountryNews(alpha2FromAlpha3(adviceDestination.alpha3));
+        else { event?.currentTarget?.focus({ preventScroll: true }); setAdvicePicking(true); }
+      }}><Icon name="alert" size={19}/><span><strong>{adviceDestination ? `${names.get(adviceDestination.alpha3) || adviceDestination.name} · ` : ""}{copy("Seyahat uyarıları ve ülke gündemi", "Travel advice and country updates")}</strong><small>{adviceDestination ? copy("Seçtiğin ülkenin güncel uyarılarını aç.", "Open current advice for your destination.", "Hap këshillat aktuale për destinacionin.") : copy("Gideceğin ülkeyi seçerek uyarıları incele.", "Choose your destination to check travel advice.", "Zgjidh destinacionin për këshillat e udhëtimit.")}</small></span><Icon name="chevron" size={17}/></button>
 
-      {!query && filter === "all" && <section className="passport-picks" aria-label={copy("Ülke kısayolları", "Country shortcuts")}>
+      {!term && filter === "all" && <section className="passport-picks" aria-label={copy("Ülke kısayolları", "Country shortcuts")}>
         <div className="editorial-heading"><h2>{copy("Ülkeleri keşfet", "Explore countries")}</h2></div>
         <div>{["SRB", "MNE", "ARE", "JPN", "USA"].map(code => {
           const country = COUNTRY_BY_ALPHA3.get(code);
           if (!country) return null;
           const entry = statusOf(code);
-          return <button type="button" key={code} onClick={() => void openCountry(country)}><CountryFlag code={alpha2FromAlpha3(code)} label={countryName(code, country.name)} /><strong>{countryName(code, country.name)}</strong><small className={`entry-${entry}`}>{labelOf(entry)}</small></button>;
+          const name = names.get(code) || country.name;
+          return <button type="button" key={code} onClick={event => openCountry(country, event?.currentTarget)}><CountryFlag code={alpha2FromAlpha3(code)} label={name} /><strong>{name}</strong><small className={`entry-${entry}`}>{labelOf(entry)}</small></button>;
         })}</div>
       </section>}
 
       {!resultIntent && countryResults}
       </section>
 
-      <Sheet open={Boolean(selected)} title={selected ? countryName(selected.alpha3, selected.name) : copy("Ülke", "Country")} onClose={closeCountry}>
+      <Sheet open={Boolean(selected)} title={selected ? names.get(selected.alpha3) || selected.name : copy("Ülke", "Country")} onClose={closeCountry}>
         {selected && <div className="country-detail">
           <div className={`detail-status status-${status}`}><Icon name={status === "required" ? "lock" : "passport"} size={25} /><div><small>{passportName}{passportSelected && <> · {passportType === "ordinary" ? copy("Umuma mahsus", "Ordinary", "E zakonshme") : passportType === "special" ? copy("Hususi", "Special", "Speciale") : passportType === "service" ? copy("Hizmet", "Service", "Shërbimi") : copy("Diplomatik", "Diplomatic", "Diplomatike")}</>}</small><strong>{labelOf(status)}</strong></div></div>
           <p className={`passport-source-badge source-${entry?.provenance}`}>{entry?.provenance === "official" ? copy("Resmî kaynak kontrol edildi", "Official source reviewed", "Burimi zyrtar u kontrollua") : entry?.provenance === "dated-index" ? copy("Tarihli ön bilgi · Resmî teyit gerekli", "Dated guidance · Official confirmation needed", "Të dhëna orientuese · Duhet konfirmim zyrtar") : copy("Bu eşleşme doğrulanmadı", "This pair has not been verified", "Ky kombinim nuk është verifikuar")}</p>

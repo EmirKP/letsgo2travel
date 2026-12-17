@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { journeyDayStops, type MapJourney } from '../lib/mapJourney';
 import { readJourneyStamps, stampKey, subscribeStamps } from '../lib/journeyStamps';
@@ -29,11 +29,15 @@ function RecapBody({journey,day,ownerId,tripId,accessToken,meters,walkedMeters,c
   const stops=journeyDayStops(journey,day).filter(stop=>completedIds.includes(stop.place.id));
   const [expenses,setExpenses]=useState<string>();
   const [film,setFilm]=useState<{blob:Blob;url:string}>();
-  const [percent,setPercent]=useState<number|null>(null);
+  const [rendering,setRendering]=useState(false);
   const [error,setError]=useState('');
   const [sharing,setSharing]=useState(false);
   const [stamp,setStamp]=useState(()=>readJourneyStamps(ownerId).find(s=>s.key===stampKey(journey)));
   const canvas=useRef<HTMLCanvasElement>(null);
+  const stage=useRef<HTMLDivElement>(null);
+  const progress=useRef<HTMLProgressElement>(null);
+  const percent=useRef<HTMLSpanElement>(null);
+  const wasRendering=useRef(false);
   const controller=useRef<AbortController|null>(null);
   const walked=recapDistance(walkedMeters,dateLocale),planned=recapDistance(meters,dateLocale);
   const dayLabel=t(day+'. gün','Day '+day,'Dita '+day,'Ziua '+day);
@@ -42,6 +46,7 @@ function RecapBody({journey,day,ownerId,tripId,accessToken,meters,walkedMeters,c
   const walkedLabel=t('Kaydedilen yürüyüş','Recorded walk','Ecja e regjistruar','Mers înregistrat');
   const plannedLabel=t('Planlanan rota','Planned route','Rruga e planifikuar','Traseu planificat');
   const shareError=t('Paylaşım açılamadı.','Sharing unavailable.','Ndarja nuk u hap.','Nu s-a putut deschide partajarea.');
+  const preparing=t('Film hazırlanıyor','Making your film','Po krijohet filmi','Se creează filmul');
   const linked=!!tripId&&!!ownerId&&!!accessToken;
   useEffect(()=>{
     if(!tripId||!ownerId||!accessToken)return;
@@ -60,22 +65,40 @@ function RecapBody({journey,day,ownerId,tripId,accessToken,meters,walkedMeters,c
   },[ownerId,journey]);
   useEffect(()=>()=>controller.current?.abort(),[]);
   useEffect(()=>()=>{if(film)URL.revokeObjectURL(film.url);},[film]);
+  useLayoutEffect(()=>{
+    const changed=wasRendering.current!==rendering;
+    wasRendering.current=rendering;
+    const area=stage.current;
+    // JourneyTour owns initial focus. Replace a removed control only if
+    // the user hasn't moved elsewhere while the movie was being created.
+    if(!changed||!area||document.activeElement!==document.body)return;
+    const next=area.querySelector<HTMLElement>(film?'video':'button');
+    next?.focus({preventScroll:true});
+    area.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+  },[film,rendering]);
+
+  // The encoder emits up to 100 updates. Keep the meter and the visual
+  // percentage local instead of recomputing the entire recap per tick.
+  function updateProgress(value:number){
+    if(progress.current)progress.current.value=value;
+    if(percent.current)percent.current.textContent=value+'%';
+  }
 
   async function makeFilm(){
     if(!canvas.current||controller.current)return;
     const job=new AbortController();controller.current=job;
-    setError('');setPercent(0);
+    setError('');setRendering(true);
     try{
       const blob=await renderFilm(canvas.current,{
         city:journey.city,center:journey.center,dayLabel,stopLabel,locale,
         title:t('Günü tamamladım','Day complete','Dita përfundoi','Zi încheiată'),
         stopNames:stops.map(s=>s.place.name),
-      },job.signal,setPercent);
+      },job.signal,updateProgress);
       if(!job.signal.aborted)setFilm({blob,url:URL.createObjectURL(blob)});
     }catch{
       if(!job.signal.aborted)setError(t('Film oluşturulamadı. Ekran açıkken tekrar dene.','Keep this screen open and try again.','Mbaje ekranin hapur dhe provo përsëri.','Ține ecranul deschis și încearcă din nou.'));
     }finally{
-      if(controller.current===job){controller.current=null;setPercent(null);}
+      if(controller.current===job){controller.current=null;setRendering(false);}
     }
   }
   async function send(movie:boolean){
@@ -108,21 +131,23 @@ function RecapBody({journey,day,ownerId,tripId,accessToken,meters,walkedMeters,c
         expenses===undefined?t('Masraflar yükleniyor…','Loading costs…','Po ngarkohen shpenzimet…','Se încarcă cheltuielile…'):
         t('Paylaşılmış masraf bilgisi yok.','No shared costs available.','Nuk ka shpenzime të përbashkëta.','Nu sunt disponibile costuri comune.')}
       {expenses&&<b>{expenses}</b>}</p>}
-    {!!stops.length&&<>
-      <canvas ref={canvas} className="jr-canvas" aria-hidden="true"/>
-      {film&&<video src={film.url} muted playsInline preload="metadata" controls aria-label={t('Gezi filmim','My trip film','Filmi im','Filmul meu')}/>}
-      {percent!==null?<div className="jr-rendering">
-        <span role="status">{t('Film hazırlanıyor','Making your film','Po krijohet filmi','Se creează filmul')} · {percent}%</span>
-        <progress max={100} value={percent}/>
-        <button type="button" onClick={()=>controller.current?.abort()}>{t('İptal','Cancel','Anulo','Anulează')}</button>
-      </div>:<>
-        {film?<button type="button" className="jr-primary" disabled={sharing} onClick={()=>void send(true)}><Icon name="share" size={17}/>{t('Filmi paylaş','Share film','Ndaj filmin','Partajează filmul')}</button>:
-          filmCodec()?<button type="button" className="jr-primary" disabled={sharing} onClick={()=>void makeFilm()}><Icon name="camera" size={18}/>{t('Gezi filmimi oluştur','Create trip film','Krijo filmin e udhëtimit','Creează filmul excursiei')}</button>:
-          <small>{t('Bu cihazda film oluşturulamıyor.','Video creation unavailable on this device.','Krijimi i videos nuk mbështetet.','Acest dispozitiv nu poate crea un film.')}</small>}
-        <button type="button" className="jr-secondary" disabled={sharing} onClick={()=>void send(false)}><Icon name="share" size={16}/>{t('Özeti paylaş','Share recap','Ndaj përmbledhjen','Distribuie rezumatul')}</button>
-      </>}
+    {!!stops.length&&<div className="jr-stage" ref={stage}>
+      {error&&<p role="alert">{error}</p>}
+      <div className="jr-film">
+        <canvas ref={canvas} className="jr-canvas" aria-hidden="true"/>
+        {film&&<video src={film.url} muted playsInline preload="metadata" controls tabIndex={0} aria-label={t('Gezi filmim','My trip film','Filmi im','Filmul meu')}/>}
+        {rendering?<div className="jr-rendering">
+          <span role="status">{preparing} <span aria-hidden="true" ref={percent}>0%</span></span>
+          <progress ref={progress} aria-label={preparing} max={100}/>
+          <button type="button" onClick={()=>controller.current?.abort()}>{t('İptal','Cancel','Anulo','Anulează')}</button>
+        </div>:<div className="jr-actions">
+          {film?<button type="button" className="jr-primary" disabled={sharing} onClick={()=>void send(true)}><Icon name="share" size={17}/>{t('Filmi paylaş','Share film','Ndaj filmin','Partajează filmul')}</button>:
+            filmCodec()?<button type="button" className="jr-primary" disabled={sharing} onClick={()=>void makeFilm()}><Icon name="camera" size={18}/>{t('Gezi filmimi oluştur','Create trip film','Krijo filmin e udhëtimit','Creează filmul excursiei')}</button>:
+            <small>{t('Bu cihazda film oluşturulamıyor.','Video creation unavailable on this device.','Krijimi i videos nuk mbështetet.','Acest dispozitiv nu poate crea un film.')}</small>}
+          <button type="button" className="jr-secondary" disabled={sharing} onClick={()=>void send(false)}><Icon name="share" size={16}/>{t('Özeti paylaş','Share recap','Ndaj përmbledhjen','Distribuie rezumatul')}</button>
+        </div>}
+      </div>
       <small>{t('Paylaşımda şehir ve durak adları görünür. Konumun ve masrafların gizli kalır.','Shared items show city and stop names. Live location and costs stay private.','Duken emri i qytetit dhe emrat e ndalesave. Vendndodhja dhe shpenzimet mbeten private.','Se văd orașul și numele opririlor. Locația ta și costurile rămân private.')}</small>
-    </>}
-    {error&&<p role="alert">{error}</p>}
+    </div>}
   </section>;
 }

@@ -4,7 +4,7 @@ import { CityPhotoCredits } from '../components/CityPhotoCredits';
 import { CountryFlag } from '../components/CountryFlag';
 import { DestinationPhoto } from '../components/DestinationPhoto';
 import { Icon } from '../components/Icon';
-import { cityDestinations } from '../data/cityDestinations';
+import { cityDirectory } from '../data/cityDestinations';
 import { useI18n } from '../lib/i18n';
 import { normalizeSearchText } from '../lib/searchText';
 import './city-discovery.css';
@@ -27,11 +27,17 @@ export function CityDiscoveryScreen({ onBack, onOpenCity, onOpenCountry, onSearc
   const { copy, locale } = useI18n();
   const label = (tr: string, en: string, sq: string, ro: string) => locale === 'ro' ? ro : copy(tr, en, sq);
   const [query, setLocalQuery] = useState(initialQuery);
+  const [hasSearched, setHasSearched] = useState(Boolean(initialQuery));
   const [savedOnly, setLocalSavedOnly] = useState(initialSavedOnly);
   const setSavedOnly = (value: boolean) => { setLocalSavedOnly(value); onSavedOnlyChange?.(value); };
-  const setQuery = (value: string) => { setLocalQuery(value); onQueryChange?.(value); };
+  const setQuery = (value: string) => {
+    if (value && !hasSearched) setHasSearched(true);
+    setLocalQuery(value);
+    onQueryChange?.(value);
+  };
+  const screen = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const destinations = useMemo(() => cityDestinations(locale), [locale]);
+  const destinations = useMemo(() => cityDirectory(locale), [locale]);
   const countries = useMemo(() => {
     const groups = new Map<string, { code: string; name: string; cities: typeof destinations }>();
     for (const city of destinations) {
@@ -41,29 +47,41 @@ export function CityDiscoveryScreen({ onBack, onOpenCity, onOpenCountry, onSearc
     }
     return [...groups.values()].sort((first, second) => first.name.localeCompare(second.name, locale));
   }, [destinations, locale]);
+  // Collect alternative names lazily, once on the first search.
   const terms = useMemo(() => {
+    if (!hasSearched) return null;
     const names = new Map<string, string[]>();
-    for (const language of ['tr', 'en', 'sq', 'ro'] as const) for (const city of cityDestinations(language)) names.set(city.code, [...(names.get(city.code) || []), city.name, city.country]);
+    for (const language of ['tr', 'en', 'sq', 'ro'] as const) {
+      for (const city of language === locale ? destinations : cityDirectory(language)) {
+        const aliases = names.get(city.code) ?? [];
+        aliases.push(city.name, city.country);
+        names.set(city.code, aliases);
+      }
+    }
     return new Map(destinations.map(city => [city.code, normalizeSearchText([city.name, city.country, ...(names.get(city.code) || [])].join(' '))]));
-  }, [destinations]);
-  const savedCodes = new Set(savedCityCodes);
+  }, [destinations, locale, hasSearched]);
+  const savedCodes = useMemo(() => new Set(savedCityCodes), [savedCityCodes]);
   const needle = normalizeSearchText(query);
   const matching = !savedOnly && !needle ? destinations
-    : destinations.filter(city => (!savedOnly || savedCodes.has(city.code)) && (!needle || terms.get(city.code)?.includes(needle)));
-  const matchingCodes = new Set(matching.map(city => city.code));
-  const visibleCountries = countries.filter(country => country.cities.some(city => matchingCodes.has(city.code)));
+    : destinations.filter(city => (!savedOnly || savedCodes.has(city.code)) && (!needle || terms?.get(city.code)?.includes(needle)));
+  const matchingCodes = matching === destinations ? null : new Set(matching.map(city => city.code));
   const selectedCode = countryCode?.trim().toUpperCase() || '';
   const selected = countries.find(country => country.code === selectedCode);
   const inCountry = Boolean(selectedCode);
-  const visible = selected ? selected.cities.filter(city => matchingCodes.has(city.code)) : inCountry ? [] : savedOnly ? matching : [];
+  const visible = selected ? (matchingCodes ? selected.cities.filter(city => matchingCodes.has(city.code)) : selected.cities) : inCountry ? [] : savedOnly ? matching : [];
   const showCities = inCountry || savedOnly;
+  const visibleCountries = showCities ? [] : !matchingCodes ? countries
+    : countries.filter(country => country.cities.some(city => matchingCodes.has(city.code)));
   const hasResults = showCities ? visible.length > 0 : visibleCountries.length > 0;
-  const savedInScope = (selected ? selected.cities : destinations).filter(city => savedCodes.has(city.code));
-  const noSavedCities = savedOnly && savedInScope.length === 0;
+  const noSavedCities = savedOnly && !(selected ? selected.cities : destinations).some(city => savedCodes.has(city.code));
   const savedReadFailed = savedOnly && savedUnavailable;
   const cityCount = (count: number) => label(`${count} şehir`, `${count} ${count === 1 ? 'city' : 'cities'}`, `${count} ${count === 1 ? 'qytet' : 'qytete'}`, `${count}${count >= 20 ? ' de' : ''} ${count === 1 ? 'oraș' : 'orașe'}`);
   const countryCount = (count: number) => label(`${count} ülke`, `${count} ${count === 1 ? 'country' : 'countries'}`, `${count} ${count === 1 ? 'shtet' : 'shtete'}`, `${count}${count >= 20 ? ' de' : ''} ${count === 1 ? 'țară' : 'țări'}`);
-  const clear = () => { setQuery(''); input.current?.focus(); };
+  const clear = () => {
+    setQuery('');
+    input.current?.focus({ preventScroll: true });
+    input.current?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
+  };
   const searchLabel = selected
     ? label(`${selected.name} içinde şehir ara`, `Search cities in ${selected.name}`, `Kërko qytete në ${selected.name}`, `Caută orașe în ${selected.name}`)
     : savedOnly ? label('Kaydettiğin şehirlerde ara', 'Search saved cities', 'Kërko qytete të ruajtura', 'Caută orașe salvate')
@@ -75,7 +93,28 @@ export function CityDiscoveryScreen({ onBack, onOpenCity, onOpenCountry, onSearc
     setSavedOnly(false); setQuery(''); onSearchAllCountries('');
   };
 
-  return <section className="screen city-discovery" aria-labelledby="city-discovery-title">
+  const focusResult = (target?: HTMLButtonElement | null) => {
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  };
+  const toggleSaved = (code: string, index: number) => {
+    const root = screen.current;
+    const previous = savedOnly ? root?.querySelectorAll('.city-discovery-card')[index] : null;
+    onToggleCitySaved?.(code);
+    if (!root || !previous) return;
+    // Wait for the owner to confirm removal. A storage failure leaves the card
+    // mounted. Focus the next city, never another destructive heart button.
+    requestAnimationFrame(() => {
+      if (!root.isConnected || previous.isConnected) return;
+      const focused = document.activeElement;
+      if (focused && focused !== document.body && focused !== root.closest('main')) return;
+      const cards = root.querySelectorAll<HTMLButtonElement>('.city-discovery-card');
+      focusResult(cards[index] ?? cards[cards.length - 1] ?? root.querySelector('.city-discovery-empty button'));
+    });
+  };
+
+  return <section ref={screen} className="screen city-discovery" aria-labelledby="city-discovery-title">
     {!inCountry && <header className="city-discovery-root-heading">
       <button className="city-discovery-back" type="button" onClick={onBack} aria-label={label('Geri', 'Back', 'Prapa', 'Înapoi')}><Icon name="back" size={20}/></button>
       <h1 id="city-discovery-title">{savedOnly ? label('Kaydettiklerim', 'Saved cities', 'Qytetet e ruajtura', 'Orașe salvate') : label('Ülkeler', 'Countries', 'Shtetet', 'Țări')}</h1>
@@ -89,21 +128,26 @@ export function CityDiscoveryScreen({ onBack, onOpenCity, onOpenCountry, onSearc
       <button type="button" aria-pressed={!savedOnly} onClick={() => setSavedOnly(false)}>{label('Tümü', 'All', 'Të gjitha', 'Toate')}</button>
       <button type="button" aria-pressed={savedOnly} onClick={() => setSavedOnly(true)}><Icon name="heart" size={16}/>{label('Kaydettiklerim', 'Saved', 'Të ruajturat', 'Salvate')}</button>
     </div>
-    <div className="city-discovery-search" role="search"><Icon name="search" size={20}/><input ref={input} type="search" value={query} maxLength={120} autoComplete="off" enterKeyHint="search" placeholder={searchLabel} aria-label={searchLabel} onChange={event => setQuery(event.target.value)}/>{query && <button type="button" onClick={clear} aria-label={label('Aramayı temizle', 'Clear search', 'Pastro kërkimin', 'Șterge căutarea')}><Icon name="close" size={18}/></button>}</div>
+    <div className="city-discovery-search" role="search"><Icon name="search" size={20}/><input ref={input} type="search" value={query} maxLength={120} autoComplete="off" enterKeyHint="search" placeholder={searchLabel} aria-label={searchLabel}
+      onChange={event => setQuery(event.target.value)} onKeyDown={event => {
+        if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.repeat) return;
+        event.preventDefault();
+        focusResult(screen.current?.querySelector('.city-discovery-country-card, .city-discovery-card, .city-discovery-empty button'));
+      }}/>{query && <button type="button" onClick={clear} aria-label={label('Aramayı temizle', 'Clear search', 'Pastro kërkimin', 'Șterge căutarea')}><Icon name="close" size={18}/></button>}</div>
     {inCountry && onSearchAllCountries && <button className="city-discovery-search-all" type="button" onClick={searchAllCountries}><Icon name="globe" size={17}/>{label('Tüm ülkelerde ara', 'Search all countries', 'Kërko në të gjitha shtetet', 'Caută în toate țările')}<Icon name="chevron" size={15}/></button>}
     {!savedReadFailed && <p className="city-discovery-count" role="status">{showCities ? cityCount(visible.length) : `${countryCount(visibleCountries.length)} · ${cityCount(matching.length)}`}</p>}
     {!showCities && <ul className="city-discovery-country-list">{visibleCountries.map(country => <li key={country.code}><button type="button" className="city-discovery-country-card" aria-label={country.name} onClick={() => onOpenCountry(country.code)}>
       <span className="city-discovery-country-flag" aria-hidden="true"><CountryFlag code={country.code} label={country.name}/></span>
       <strong>{country.name}</strong><Icon name="chevron" size={17}/>
     </button></li>)}</ul>}
-    {showCities && !savedReadFailed && <div className="city-discovery-grid">{visible.map(city => {
+    {showCities && !savedReadFailed && <div className="city-discovery-grid">{visible.map((city, index) => {
       const saved = savedCodes.has(city.code);
       return <article className="city-discovery-tile" key={city.code}>
         <button type="button" className="city-discovery-card" aria-label={city.name} aria-describedby={`city-grid-${city.code}-country`} onClick={() => onOpenCity(city.code)}>
           <DestinationPhoto src={city.photo} code={city.code} countryCode={city.countryCode} label={city.name}/>
           <span className="city-discovery-caption"><strong>{city.name}</strong><small id={`city-grid-${city.code}-country`}>{city.country}</small></span>
         </button>
-        {onToggleCitySaved && <CityHeartButton className="city-discovery-heart" saved={saved} onToggle={() => onToggleCitySaved(city.code)} label={saved
+        {onToggleCitySaved && <CityHeartButton className="city-discovery-heart" saved={saved} onToggle={() => toggleSaved(city.code, index)} label={saved
           ? label(`${city.name} kaydını kaldır`, `Unsave ${city.name}`, `Hiq ${city.name} nga të ruajturat`, `Elimină ${city.name} din salvate`)
           : label(`${city.name} şehrini kaydet`, `Save ${city.name}`, `Ruaj ${city.name}`, `Salvează ${city.name}`)}/>}
       </article>;

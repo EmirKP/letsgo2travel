@@ -45,7 +45,7 @@ function itinerary(owner: string, rows: CockpitTrip[], detail: CockpitJourneyDet
   };
 }
 
-function read(owner: string): Snapshot | null {
+function read(owner: string) {
   if (!owner) return null;
   try {
     const raw = localStorage.getItem(key(owner));
@@ -57,8 +57,17 @@ function read(owner: string): Snapshot | null {
       || !Array.isArray(data.rows) || data.rows.length > maxRows
       || !Array.isArray(data.details) || data.details.length > maxPlans) return null;
     const rows = data.rows.flatMap(row => summary(owner, row, now) ?? []);
-    const details = data.details.flatMap(row => itinerary(owner, rows, row) ?? []);
-    return {owner, savedAt:data.savedAt, rows, details};
+    // Home first requests summaries, then just today's plan. Validate the
+    // potentially large map payload only for routes we return or re-save.
+    const details = (include?: (tripId: string) => boolean) => data.details.flatMap(row => {
+      if (!row || (include && !include(row.tripId))) return [];
+      try { return itinerary(owner, rows, row) ?? []; }
+      catch { return []; }
+    });
+    // A malformed route still counts when processing an explicit removal.
+    const hasDetail = (id: string) => data.details.some(row => row?.tripId === id);
+    const hasTrip = (id: string) => data.rows.some(row => row?.id === id) || hasDetail(id);
+    return {savedAt:data.savedAt, rows, details, hasDetail, hasTrip};
   } catch { return null; }
 }
 
@@ -79,14 +88,15 @@ export function readOfflineTrips(owner?: string | null) {
 }
 
 export function readOfflineTripDetails(owner: string, tripId: string) {
-  return read(owner)?.details.find(info => info.tripId === tripId) ?? null;
+  return read(owner)?.details(id => id === tripId)[0] ?? null;
 }
 
 export function readOfflineItineraries(owner: string | null) {
   const data = owner && read(owner);
   if (!data) return [];
+  const details = data.details();
   return data.rows.map(trip => ({
-    trip, route:data.details.find(detail => detail.tripId === trip.id)?.route?.route,
+    trip, route:details.find(detail => detail.tripId === trip.id)?.route?.route,
   }));
 }
 
@@ -96,27 +106,36 @@ export function cacheTripList(owner: string, trips: CockpitTrip[]) {
   const rows = trips.flatMap(trip => summary(owner, trip, savedAt) ?? [])
     .sort((a, b) => Number(b.status === 'active') - Number(a.status === 'active') || a.startDate.localeCompare(b.startDate))
     .slice(0, maxRows);
-  const details = read(owner)?.details.filter(detail => rows.some(row => row.id === detail.tripId)) ?? [];
+  const details = read(owner)?.details(id => rows.some(row => row.id === id)) ?? [];
   return write({owner, savedAt, rows, details});
 }
 
 export function cacheTripDetails(owner: string, tripId: string, details: CockpitJourneyDetails | null) {
+  if (details && (details.tripId !== tripId || details.ownerId !== owner
+    || !Number.isFinite(Date.parse(details.updatedAt)))) return false;
   const previous = read(owner);
-  if (!previous || !previous.rows.some(row => row.id === tripId) || (details && details.tripId !== tripId)) return false;
+  if (!previous || !previous.rows.some(row => row.id === tripId)) return false;
+  // A no-op must not trigger the failed-removal fallback on a full device.
+  if ((!details || details.route === null) && !previous.hasDetail(tripId)) return true;
+  if (details) {
+    const current = previous.details(id => id === tripId)[0];
+    if (current && Date.parse(current.updatedAt) > Date.parse(details.updatedAt)) return false;
+  }
   const next = details?.route ? itinerary(owner, previous.rows, details) : null;
-  if (details && (details.ownerId !== owner || (details.route && !next))) return false;
-  const current = previous.details.find(row => row.tripId === tripId);
-  if (current && details && Date.parse(current.updatedAt) > Date.parse(details.updatedAt)) return false;
-  const remaining = previous.details.filter(row => row.tripId !== tripId);
-  const ok = write({...previous, details: next ? [next, ...remaining].slice(0, maxPlans) : remaining});
+  if (details && details.route !== null && !next) return false;
+  const remaining = previous.details(id => id !== tripId);
+  const ok = write({
+    owner, savedAt:previous.savedAt, rows:previous.rows,
+    details:next ? [next, ...remaining].slice(0, maxPlans) : remaining,
+  });
   if (!ok && !next) clearOfflineTrips(owner);
   return ok;
 }
 
 export function forgetOfflineTrip(owner: string, tripId: string) {
   const previous = read(owner);
-  if (!previous) return;
+  if (!previous || !previous.hasTrip(tripId)) return;
   const rows = previous.rows.filter(row => row.id !== tripId);
-  const details = previous.details.filter(row => row.tripId !== tripId);
-  if (!write({...previous, rows, details})) clearOfflineTrips(owner);
+  const details = previous.details(id => id !== tripId);
+  if (!write({owner, savedAt:previous.savedAt, rows, details})) clearOfflineTrips(owner);
 }

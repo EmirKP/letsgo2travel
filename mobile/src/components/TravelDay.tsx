@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Sheet } from './Sheet';
 import { tripSummary,closeTravelPlan } from '../lib/journeyCompletion';
 import { updateCockpitTrip } from '../lib/supabaseData';
@@ -195,7 +195,7 @@ export function TripHighlights({view,finished,summary}:{view:TravelDayView;finis
 }
 
 export function TripFinishSheet({view,owner,token,onClose,onTripClosed,offline}:{
-  view:TravelDayView;owner?:string|null;token?:string;offline?:boolean;onClose:()=>void;onTripClosed:(id:string)=>void;
+  view:TravelDayView;owner?:string|null;token?:string;offline?:boolean;onClose:(finished:boolean)=>void;onTripClosed:(id:string)=>void;
 }){
   const {locale,copy}=useI18n();
   const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
@@ -209,6 +209,15 @@ export function TripFinishSheet({view,owner,token,onClose,onTripClosed,offline}:
   const finished=state==='success'||state==='partial';
   const saving=state==='saving';
   const waitForNetwork=!!trip&&offline&&!finished;
+  const details=useRef<HTMLDivElement>(null);
+  const action=useRef<HTMLButtonElement>(null);
+  useLayoutEffect(()=>{
+    if(!finished&&state!=='error')return;
+    // Reveal the completion mark even after reading a long list of stops.
+    if(finished&&details.current)details.current.scrollTop=0;
+    if(document.activeElement===document.body)action.current?.focus({preventScroll:true});
+  },[finished,state]);
+  const dismiss=()=>onClose(finished);
   const label=t('Seyahati bitir','Finish trip','Përfundo udhëtimin','Încheie călătoria');
   const title=finished?t('Seyahat tamamlandı','Trip complete','Udhëtimi përfundoi','Călătorie încheiată'):
     t('Seyahat özeti','Trip summary','Përmbledhja e udhëtimit','Rezumatul călătoriei');
@@ -229,32 +238,38 @@ export function TripFinishSheet({view,owner,token,onClose,onTripClosed,offline}:
     }catch{if(current.current)setState('error');}
     finally{pending.current=false;}
   };
-  return <Sheet open title={title} onClose={onClose} dismissible={!saving} className="td-closure">
+  return <Sheet open title={title} onClose={dismiss} dismissible={!saving} className="td-closure">
     <div className="td-finish" aria-busy={saving}>
-      <TripHighlights view={view} finished={finished} summary={summary}/>
-      <p role="status">{finished?t('Rotanı ve gezdiğin durakları kayıtlarından tekrar açabilirsin.',
-        'You can revisit your route and visited stops in your saved plans.',
-        'Mund t’i rihapësh itinerarin dhe ndalesat te planet e ruajtura.',
-        'Poți revedea traseul și opririle în planurile salvate.'):
-        t('Seyahati bitirdiğinde ana ekranda tekrar keşfe döneceksin. Rotan ve gezi geçmişin saklanacak.',
-          'Finishing returns you to Discover. Your route and visit history will be kept.',
-          'Pasi ta përfundosh, do të kthehesh te Zbulo. Itinerari dhe historiku ruhen.',
-          'După încheiere revii la Descoperă. Traseul și istoricul rămân salvate.')}</p>
-      {state==='error'&&<p role="alert">{t('Seyahat bitirilemedi. Bağlantını kontrol et ve planı yenile.',
-        'Could not finish. Check your connection and refresh the trip.',
-        'Nuk u përfundua. Kontrollo lidhjen dhe rifresko udhëtimin.',
-        'Nu s-a putut încheia. Verifică conexiunea și reîncarcă planul.')}</p>}
-      {state==='partial'&&<p role="alert">{t('Hesabın güncellendi. Cihazdaki ilerleme kaydı yenilenemedi.',
-        'Account updated. Local progress could not be updated.',
-        'Llogaria u përditësua. Ecuria lokale nuk u ruajt.',
-        'Cont actualizat. Progresul local nu a putut fi actualizat.')}</p>}
-      {waitForNetwork&&<p role="status">{t('Seyahati hesabında bitirmek için internete bağlan. Durakların bu cihazda saklı.',
-        'Reconnect to finish the trip on your account. Your stops are saved on this device.',
-        'Lidhu me internetin për të mbyllur udhëtimin në llogari. Ndalesat ruhen në pajisje.',
-        'Conectează-te pentru a încheia călătoria în cont. Opririle sunt salvate pe dispozitiv.')}</p>}
-      <button className="td-go" type="button" disabled={saving||waitForNetwork} onClick={finished?onClose:submit}>
-        {finished?t('Keşfet’e dön','Back to Discover','Kthehu te Zbulo','Înapoi la Descoperă'):saving?t('Kaydediliyor…','Saving…','Duke ruajtur…','Se salvează…'):label}
-      </button>
+      <div className="td-finish-details" ref={details} tabIndex={0} role="region" aria-label={title}>
+        <TripHighlights view={view} finished={finished} summary={summary}/>
+      </div>
+      <div className="td-finish-actions">
+        <p className="td-finish-note" role="status" aria-hidden={waitForNetwork||state==='error'||state==='partial'}>
+          <span aria-hidden={!finished}>{t('Rotanı ve gezdiğin durakları kayıtlarından tekrar açabilirsin.',
+            'You can revisit your route and visited stops in your saved plans.',
+            'Mund t’i rihapësh itinerarin dhe ndalesat te planet e ruajtura.',
+            'Poți revedea traseul și opririle în planurile salvate.')}</span>
+          <span aria-hidden={finished}>{t('Seyahati bitirdiğinde ana ekranda tekrar keşfe döneceksin. Rotan ve gezi geçmişin saklanacak.',
+            'Finishing returns you to Discover. Your route and visit history will be kept.',
+            'Pasi ta përfundosh, do të kthehesh te Zbulo. Itinerari dhe historiku ruhen.',
+            'După încheiere revii la Descoperă. Traseul și istoricul rămân salvate.')}</span>
+        </p>
+        {state==='error'&&!waitForNetwork&&<p role="alert">{t('Seyahat bitirilemedi. Bağlantını kontrol et ve planı yenile.',
+          'Could not finish. Check your connection and refresh the trip.',
+          'Nuk u përfundua. Kontrollo lidhjen dhe rifresko udhëtimin.',
+          'Nu s-a putut încheia. Verifică conexiunea și reîncarcă planul.')}</p>}
+        {state==='partial'&&<p role="alert">{t('Hesabın güncellendi. Cihazdaki ilerleme kaydı yenilenemedi.',
+          'Account updated. Local progress could not be updated.',
+          'Llogaria u përditësua. Ecuria lokale nuk u ruajt.',
+          'Cont actualizat. Progresul local nu a putut fi actualizat.')}</p>}
+        {waitForNetwork&&<p role="status">{t('Seyahati hesabında bitirmek için internete bağlan. Durakların bu cihazda saklı.',
+          'Reconnect to finish the trip on your account. Your stops are saved on this device.',
+          'Lidhu me internetin për të mbyllur udhëtimin në llogari. Ndalesat ruhen në pajisje.',
+          'Conectează-te pentru a încheia călătoria în cont. Opririle sunt salvate pe dispozitiv.')}</p>}
+        <button ref={action} className="td-go" type="button" disabled={saving||waitForNetwork} onClick={finished?dismiss:submit}>
+          {finished?t('Keşfet’e dön','Back to Discover','Kthehu te Zbulo','Înapoi la Descoperă'):saving?t('Kaydediliyor…','Saving…','Duke ruajtur…','Se salvează…'):label}
+        </button>
+      </div>
     </div>
   </Sheet>;
 }

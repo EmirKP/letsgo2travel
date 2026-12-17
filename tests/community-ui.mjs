@@ -50,7 +50,19 @@ function hookHost() {
   const changed = (a, b) => !a || !b || a.length !== b.length || b.some((value, index) => !Object.is(value, a[index]));
   const memo = (factory, deps) => { const index = cursor++; if (!slots[index] || changed(slots[index].deps, deps)) slots[index] = { value: factory(), deps }; return slots[index].value; };
   const react = {
-    useState(initial) { const index = cursor++; if (!slots[index]) slots[index] = { value: typeof initial === 'function' ? initial() : initial }; return [slots[index].value, next => { const value = typeof next === 'function' ? next(slots[index].value) : next; if (!Object.is(value, slots[index].value)) { slots[index].value = value; dirty = true; } }]; },
+    useState(initial) {
+      const index = cursor++;
+      if (!slots[index]) {
+        // React keeps each setter's identity stable across renders.
+        const slot = { value: typeof initial === 'function' ? initial() : initial };
+        slot.set = next => {
+          const value = typeof next === 'function' ? next(slot.value) : next;
+          if (!Object.is(value, slot.value)) { slot.value = value; dirty = true; }
+        };
+        slots[index] = slot;
+      }
+      return [slots[index].value, slots[index].set];
+    },
     useRef(initial) { const index = cursor++; if (!slots[index]) slots[index] = { current: initial }; return slots[index]; },
     useMemo: memo, useCallback: (fn, deps) => memo(() => fn, deps),
     useEffect(effect, deps) { const index = cursor++, old = slots[index]; if (changed(old?.deps, deps)) { slots[index] = { ...old, deps }; effects.push(() => { old?.cleanup?.(); slots[index].cleanup = effect(); }); } },
@@ -75,11 +87,15 @@ const rows = [
   question('id', 'ID', 'Bali temples'),
   question('general', 'ZZ', 'Packing a small bag'),
 ];
-function harness(initial = {}) {
+function harness(initial = {}, translations = i18n) {
   let host, ownerKey, tree, locale = initial.locale || 'en', failStorage = false, focused = '';
   const requests = [], photoPreparations = [], frames = [], notices = [], navigation = [], searches = [], values = new Map();
   let accountOpened = 0, operationIds = 0;
   const window = { localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => { if (failStorage) throw Error('Storage full'); values.set(key, value); } }, requestAnimationFrame: fn => frames.push(fn) };
+  const timers = new Map();
+  let timerId = 0;
+  window.setTimeout = (run, delay) => { timers.set(++timerId, { run, delay }); return timerId; };
+  window.clearTimeout = id => timers.delete(id);
   const document = { getElementById: id => nodes(tree).some(node => node.props?.id === id) ? { focus: () => { focused = id; } } : null };
   const requestJson = (path, options = {}) => { const wait = deferred(); requests.push({ path, options, ...wait }); return wait.promise; };
   const prepareCommunityPhoto = file => { const wait = deferred(); photoPreparations.push({ file, ...wait }); return wait.promise; };
@@ -103,8 +119,8 @@ function harness(initial = {}) {
     '../lib/communityPhoto': { prepareCommunityPhoto },
     '../lib/id': { createId: () => `10000000-0000-4000-8000-${String(++operationIds).padStart(12,'0')}` },
     '../lib/api': { ApiError, requestJson }, '../lib/native': { openExternal: async () => true },
-    '../lib/i18n': { useI18n: () => i18n[locale] },
-  }, { window, document });
+    '../lib/i18n': { useI18n: () => translations[locale] },
+  }, { window, document, AbortController });
   let props = { user: null, accessToken: '', initialCountryCode: '', onOpenAccount: () => accountOpened++, onNotice: value => notices.push(value), onNavigate: value => navigation.push(value), onSearchDestination: value => searches.push(value), ...initial };
   const h = {
     requests, photoPreparations, notices, navigation, searches, preferences,
@@ -123,6 +139,13 @@ function harness(initial = {}) {
     change(type, predicate, value) { const control = find(tree, type, predicate); assert.ok(control, `Input: ${type}`); control.props.onChange({ target: { value } }); return h.render(); },
     selectPhoto(file) { const control = find(tree, 'input', props => props.type === 'file' && props['aria-label'] === 'Post photo'); assert.ok(control, 'Photo picker is visible'); assert.ok(!control.props.disabled, 'Photo picker is enabled'); const target = { files: file ? [file] : [], value: file?.name || '' }; control.props.onChange({ target }); assert.equal(target.value, '', 'Picker resets so the same file can be selected again'); return h.render(); },
     async feed(data = rows, nextOffset = null) { const request = requests.findLast(item => item.path.startsWith('/api/country-community/feed') && !item.done); assert.ok(request, 'Pending feed request'); request.done = true; request.resolve({ data, nextOffset }); await tick(); return h.render(); },
+    flushSearch() {
+      const pending = [...timers.values()];
+      timers.clear();
+      pending.forEach(timer => { assert.ok(timer.delay > 0 && timer.delay <= 300); timer.run(); });
+      h.render();
+      return pending.length;
+    },
     async settle() { await tick(); return h.render(); },
     language(next) { locale = next; return h.render(); },
     failStorage(value) { failStorage = value; },
@@ -670,6 +693,7 @@ test('Country filters request server pages and older posts can be reached withou
   h.click('Load more posts');view=await h.feed([question('last-tr','TR','Last Turkey discussion')]);
   assert.equal(postTitles(view).length,2);assert.ok(!button(view,'Load more posts'));
   h.click('Search community');h.change('input',props=>props.id==='community-search-input','ferry');
+  assert.equal(h.flushSearch(),1);
   assert.equal(new URL(h.requests.at(-1).path,'https://test').searchParams.get('search'),'ferry');
   view=await h.feed([question('body-hit','TR','Search in long post',{body:'x'.repeat(850)+' ferry'})]);
   assert.deepEqual(postTitles(view),['Search in long post'],'Server search matches after the mobile summary truncation');
@@ -970,4 +994,164 @@ test('Question actions and real discussion precede collapsed promotions; country
   const extras=find(view,'details',p=>p.className==='cs-extras');assert.ok(extras);assert.equal(extras.props.open,undefined);
   const groups=h.tab('groups');assert.match(text(groups),/View questions/);assert.doesNotMatch(text(groups),/Join the conversation/);
  }finally{h.dispose();}
+});
+
+test('Forum remounts reuse only public country data while account, language and translation changes stay isolated', async () => {
+  let labels = 0;
+  const countryName = (code, fallback) => { labels++; return code === 'JPN' ? 'Japan' : fallback; };
+  const translations = { en: { ...i18n.en, countryName }, tr: { ...i18n.tr, countryName } };
+  const h = harness({}, translations);
+  try {
+    const count = countries.COUNTRY_LIST.length;
+    assert.equal(labels, count);
+    await h.feed([rows[2]]);
+    h.tab('groups');
+    h.click('Follow Japan group');
+    h.render({ user: { id: 'new-user' }, accessToken: 'new-token' });
+    assert.equal(labels, count, 'A new account uses the same public country directory');
+    assert.deepEqual(postTitles(h.render()), []);
+    assert.ok(button(h.tab('groups'), 'Follow Japan group'), 'Follow preferences stay private');
+    h.render({ user: null, accessToken: '' });
+    assert.ok(button(h.tab('groups'), 'Unfollow Japan group'));
+    assert.equal(labels, count);
+    h.language('tr');
+    assert.equal(labels, count * 2, 'Locale also determines ordering and search terms');
+    translations.tr.countryName = (code, fallback) => { labels++; return code === 'JPN' ? 'Japonya' : fallback; };
+    assert.ok(button(h.render(), 'Japonya grubunu takipten çıkar'));
+    assert.equal(labels, count * 3, 'Use replacement translations even for the current locale');
+    h.language('en');
+    assert.equal(labels, count * 4, 'Only one locale is retained');
+  } finally { h.dispose(); }
+});
+
+test('Forum feed reads abort on hiding, account change and unmount without a stale error or disabled retry', async () => {
+  const h = harness();
+  const first = h.requests.at(-1);
+  try {
+    assert.equal(first.options.signal.aborted, false);
+    h.click('Posts');
+    assert.equal(first.options.signal.aborted, true);
+    h.click('Forum');
+    const current = h.requests.at(-1);
+    first.reject(Error('aborted'));
+    assert.equal(button(await h.settle(), 'Try again'), undefined);
+    assert.equal(current.options.signal.aborted, false);
+    current.reject(Error('offline'));
+    await h.settle();
+    h.click('Try again');
+    const retry = h.requests.at(-1);
+    assert.equal(retry.options.signal.aborted, false);
+    h.render({ user: { id: 'second' }, accessToken: 'second-token' });
+    assert.equal(retry.options.signal.aborted, true);
+    assert.equal(h.requests.at(-1).options.signal.aborted, false);
+  } finally { h.dispose(); }
+  assert.equal(h.requests.at(-1).options.signal.aborted, true);
+});
+
+test('Forum typing has instant local hits, one settled search and no results from an obsolete page', async () => {
+  const h = harness();
+  try {
+    await h.feed(rows, 40);
+    h.click('Load more posts');
+    const oldPage = h.requests.at(-1);
+    h.click('Search community');
+    const type = value => h.change('input', props => props.id === 'community-search-input', value);
+    const before = h.requests.length;
+    type('T'); type('To'); type('Tok');
+    let view = type('Tokyo');
+    assert.equal(oldPage.options.signal.aborted, true);
+    assert.deepEqual(postTitles(view), ['Tokyo train advice']);
+    assert.equal(h.requests.length, before);
+    assert.ok(!button(view, 'Load more posts'));
+    oldPage.resolve({ data: [question('late','JP','Tokyo from a stale page')], nextOffset: 80 });
+    assert.deepEqual(postTitles(await h.settle()), ['Tokyo train advice']);
+    assert.equal(h.flushSearch(), 1);
+    const oldSearch = h.requests.at(-1);
+    assert.equal(new URL(oldSearch.path, 'https://local').searchParams.get('search'), 'Tokyo');
+    type('Rome');
+    assert.equal(oldSearch.options.signal.aborted, true);
+    oldSearch.resolve({ data: [rows[2]], nextOffset: 40 });
+    view = await h.settle();
+    assert.deepEqual(postTitles(view), ['Rome museum tickets']);
+    assert.ok(!button(view, 'Load more posts'));
+    assert.equal(h.flushSearch(), 1);
+    view = await h.feed([rows[3]]);
+    assert.deepEqual(postTitles(view), ['Rome museum tickets']);
+  } finally { h.dispose(); }
+});
+
+test('Leaving the forum cancels pending typing and the preserved query stays visible on return', async () => {
+  const h = harness();
+  try {
+    await h.feed();
+    h.click('Search community');
+    h.change('input', props => props.id === 'community-search-input', 'Tokyo');
+    const count = h.requests.length;
+    h.click('Posts'); h.click('Chats'); h.click('Close search');
+    assert.equal(h.flushSearch(), 0);
+    assert.equal(h.requests.length, count);
+    const view = h.click('Forum');
+    const entry = button(view, 'Search questions and answers');
+    assert.equal(text(entry), 'Tokyo');
+    assert.equal(entry.props['aria-describedby'], 'community-current-query');
+    assert.deepEqual(postTitles(view), ['Tokyo train advice']);
+    assert.equal(h.flushSearch(), 1);
+    h.click('Search questions and answers');
+    let prevented = false;
+    find(h.render(), 'input', p => p.type === 'search').props.onKeyDown({
+      key: 'Escape', nativeEvent: { isComposing: false }, preventDefault() { prevented = true; }, stopPropagation() {},
+    });
+    assert.ok(button(h.render(), 'Search questions and answers'));
+    assert.ok(prevented);
+    assert.equal(h.focused, 'button');
+    assert.equal(h.flushSearch(), 0);
+  } finally { h.dispose(); }
+});
+
+test('Forum pagination keeps its error beside the failed page and does not reset earlier pages', async () => {
+  const h = harness();
+  try {
+    await h.feed([rows[0]], 40);
+    h.click('Load more posts'); await h.feed([rows[1]], 80);
+    h.click('Load more posts'); h.requests.at(-1).reject(Error('offline'));
+    let view = await h.settle();
+    const alert = byClass(view, 'cs-more-error');
+    assert.equal(alert.props.role, 'alert');
+    assert.ok(nodes(view).indexOf(alert) > nodes(view).indexOf(byClass(view, 'cs-posts')));
+    assert.ok(!button(view, 'Try again'), 'No unrelated page-one retry');
+    h.click('Load more posts');
+    assert.equal(new URL(h.requests.at(-1).path, 'https://local').searchParams.get('offset'), '80');
+    view = await h.feed([rows[1], rows[2]]);
+    assert.equal(postTitles(view).length, 3);
+    assert.equal(byClass(view, 'cs-more-error'), undefined);
+  } finally { h.dispose(); }
+});
+
+test('Opening a topic or typing a draft keeps its background list stable and each opener identifiable', async () => {
+  const h = harness(account);
+  try {
+    const start = await h.feed(), cards = byClass(start, 'cs-posts').props.children;
+    assert.equal(byClass(start, 'community-question-open').props['aria-haspopup'], 'dialog');
+    assert.equal(byClass(start, 'cs-post-answers').props['aria-haspopup'], 'dialog');
+    h.click('Open question: Tokyo train advice');
+    h.requests.at(-1).resolve({ data: { ...rows[2], answers: [] } });
+    await h.settle();
+    const view = h.change('textarea', p => p.id === 'community-answer-body', 'Unsent');
+    assert.equal(byClass(view, 'cs-posts').props.children, cards);
+    assert.notEqual(byClass(h.language('tr'), 'cs-posts').props.children, cards);
+  } finally { h.dispose(); }
+});
+
+test('Selecting a country from deep in the directory brings the new feed context into focus', async () => {
+  const h = harness();
+  try {
+    await h.feed();
+    const view = h.tab('groups');
+    const rows = nodes(view).filter(n => n.props?.className === 'cs-group-open');
+    assert.ok(rows.length > 200);
+    rows.at(-1).props.onClick();
+    assert.equal(activeTab(h.render()), 'community-tab-feed');
+    assert.equal(h.focused, 'community-selected-country');
+    assert.equal(h.requests.length, 2);
+  } finally { h.dispose(); }
 });

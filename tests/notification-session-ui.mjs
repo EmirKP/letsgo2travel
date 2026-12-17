@@ -119,6 +119,49 @@ function centerHarness(initial={},write) {
 }
 const socialButton=(h,id)=>nodes(h.tree).find(node=>node.type==='button'&&text(node).includes(`@person-${id}`));
 
+test('Notification refresh keeps existing rows in place and clears busy state even on failure',async()=>{
+  const h=centerHarness();
+  const list=()=>nodes(h.tree).find(node=>node.props?.className==='notification-list');
+  const progress=()=>nodes(h.tree).find(node=>node.props?.role==='progressbar');
+  try{
+    assert.equal(list().props['aria-busy'],true);
+    assert.equal(progress().props['aria-label'],'Refreshing');
+    h.resolveBatch(0,[notification('one')]);await h.settle();
+    assert.equal(list().props['aria-busy'],false);
+    assert.equal(progress(),undefined);
+    const key=socialButton(h,'one').key;
+    h.render({open:false});h.render({open:true});
+    assert.equal(list().props['aria-busy'],true);
+    assert.equal(socialButton(h,'one').key,key);
+    assert.ok(nodes(h.tree).find(node=>node.props?.className==='notification-toolbar').props.children.includes(progress()));
+    assert.equal(nodes(h.tree).some(node=>node.props?.className==='skeleton-list'),false);
+    for(const request of h.requests.slice(3))request.reject(Error('refresh unavailable'));
+    await h.settle();
+    assert.equal(list().props['aria-busy'],false);
+    assert.equal(progress(),undefined);
+    assert.equal(socialButton(h,'one').key,key);
+  }finally{h.dispose();}
+});
+
+test('Mark all as read keeps keyboard focus on the summary without stealing focus from another control',async()=>{
+  for(const focused of [true,false]){
+    const h=centerHarness();
+    try{
+      h.resolveBatch(0,[notification('one')]);await h.settle();
+      const summary=nodes(h.tree).find(node=>node.props?.role==='status');
+      assert.equal(summary.props.tabIndex,-1);
+      const target={},calls=[];
+      summary.props.ref.current={ownerDocument:{activeElement:focused?target:null},focus:options=>calls.push(options.preventScroll)};
+      button(h.tree,'Mark all as read').props.onClick({currentTarget:target});
+      assert.deepEqual(calls,focused?[true]:[]);
+      await h.settle();
+      assert.equal(button(h.tree,'Mark all as read'),undefined);
+      assert.match(text(h.tree),/all caught up/);
+      assert.deepEqual(calls,focused?[true]:[]);
+    }finally{h.dispose();}
+  }
+});
+
 test('Notification account changes clear private items immediately and ignore old list responses',async()=>{
   const h=centerHarness();try{
     h.resolveBatch(0,[notification('one')]);await h.settle();assert.ok(socialButton(h,'one'));

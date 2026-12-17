@@ -1,0 +1,62 @@
+.trip-news > .sheet-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  padding: 0;
+}
+
+/* Keep both ways out of the dialog visible while long notes scroll. The
+   parent can still scroll on exceptionally short, zoomed-in screens. */
+.trip-news .release-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 80px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 15px max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left));
+  overflow-wrap: anywhere;
+}
+
+.trip-news .release-hero { flex: none; }
+.trip-news .release-list { flex: 1 0 auto; }
+.trip-news .release-list > div { align-items: center; }
+
+.trip-news .release-content:focus-visible {
+  outline: 3px solid var(--theme-link, #0868f8);
+  outline-offset: -4px;
+}
+
+.trip-news .release-actions {
+  flex: none;
+  padding: 9px max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  border-top: 1px solid var(--theme-border, #dce6f4);
+}
+
+/* In landscape leave room for the first update under the title. */
+@media (max-height: 440px) {
+  .trip-news .release-content { padding-top: 8px; }
+  .trip-news .release-hero { padding: 6px 12px; border-radius: 14px; }
+  .trip-news .release-hero:not(:has(button)) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+  }
+  .trip-news .release-hero small { flex: none; }
+  .trip-news .release-hero h3 { margin: 0; font-size: 18px; }
+  .trip-news .release-list { margin-block: 6px; }
+  .trip-news .release-list > div { padding-block: 6px; }
+  .trip-news .release-actions { padding-block: 7px max(7px, env(safe-area-inset-bottom)); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .trip-news .release-list > div { animation: release-item-in 180ms cubic-bezier(.2, .7, .2, 1) backwards; }
+  .trip-news .release-list > div:nth-child(2) { animation-delay: 20ms; }
+  .trip-news .release-list > div:nth-child(3) { animation-delay: 40ms; }
+}
+
+@keyframes release-item-in {
+  from { opacity: .72; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}

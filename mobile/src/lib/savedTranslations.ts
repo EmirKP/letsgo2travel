@@ -57,10 +57,18 @@ function writableTranslations() {
   return state.items;
 }
 
-let pendingChange = Promise.resolve();
+let pendingChange: Promise<void> | null = null;
+
+/** A reopened tool can await the current queue without retaining any card data. */
+export function pendingTranslationChanges() {
+  return pendingChange;
+}
+
 function changeTranslations<T>(change: () => Promise<T>): Promise<T> {
-  const operation = pendingChange.then(change);
-  pendingChange = operation.then(() => {}, () => {});
+  const operation = (pendingChange ?? Promise.resolve()).then(change);
+  const finish = () => { if (pendingChange === settled) pendingChange = null; };
+  const settled = operation.then(finish, finish);
+  pendingChange = settled;
   return operation;
 }
 

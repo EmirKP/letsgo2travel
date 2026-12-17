@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORY_LABELS, coarseLocation, distanceKm } from '../../../lib/travel-assistant/places';
 import type { Coordinates } from '../../../lib/travel-assistant/types';
 import { canVisit, planDelta, raining, type WalkContext } from '../lib/journeyAdvice';
@@ -78,15 +78,24 @@ function AdaptPanel(props: Props) {
   const prompt = useRef<HTMLInputElement>(null);
   const controller = useRef<AbortController | null>(null);
   const panel = useRef<HTMLElement>(null);
+  const origin = useRef<{ kind: Mode; panel: number; inner: number } | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
-  useEffect(() => {
-    const container = panel.current;
-    if (container) {
-      for (const selector of ['.jt-panel','.jt-inner']) {
-        const scroller = container.closest(selector);
-        if (scroller) scroller.scrollTop = 0;
-      }
-    }
+  useLayoutEffect(() => {
+    const section = panel.current;
+    if (!section) return;
+    // Native maps scroll the panel, open maps scroll its inner list.
+    // A new answer starts at its heading, Back returns to the same choice.
+    const previous = !mode && !heard && !clarify ? origin.current : null;
+    if (!mode) origin.current = null;
+    const outer = section.closest('.jt-panel');
+    const inner = section.closest('.jt-inner');
+    if (outer) outer.scrollTop = previous?.panel ?? 0;
+    if (inner) inner.scrollTop = previous?.inner ?? 0;
+    const button = previous && section.querySelector<HTMLButtonElement>(`[data-adjust="${previous.kind}"]`);
+    if (button) {
+      button.focus({ preventScroll: true });
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    } else section.querySelector('h3')?.focus({ preventScroll: true });
   }, [mode,heard,clarify]);
   const { stops, next, flexible } = remainingDay(props);
   const {weather,local,now,advice}=useJourneyAdvice(props);
@@ -116,6 +125,14 @@ function AdaptPanel(props: Props) {
     setMode(undefined);
     setOptions(undefined);
   };
+
+  function rememberChoice(kind: Mode) {
+    origin.current = {
+      kind,
+      panel: panel.current?.closest('.jt-panel')?.scrollTop ?? 0,
+      inner: panel.current?.closest('.jt-inner')?.scrollTop ?? 0,
+    };
+  }
 
   async function suggest(kind: Mode, selected?: JourneyStop, edit?: EditIntent) {
     controller.current?.abort();
@@ -213,7 +230,7 @@ function AdaptPanel(props: Props) {
   return <section className="jt-adapt" aria-label={title} ref={panel}>
     <div className="ja-title">
       <button type="button" aria-label={t('Geri','Back','Kthehu','Înapoi')} onClick={back}><Icon name="back" size={21}/></button>
-      <h3>{title}</h3>
+      <h3 tabIndex={-1}>{title}</h3>
     </div>
       {heard && <p className="ja-said" dir="auto">{heard}</p>}
       {clarify && <p role="status" className="ja-clarify">{clarify}</p>}
@@ -239,7 +256,7 @@ function AdaptPanel(props: Props) {
       {weather === null && <p>{t('Anlık hava alınamadı.','Live weather unavailable.','Moti aktual nuk është i disponueshëm.','Vremea curentă nu este disponibilă.')}</p>}
       {!draft.trim()&&!clarify&&<Tip item={advice} onPreview={edit=>void suggest(edit.mode,edit.target,edit)}/>}
       <div className="ja-grid">{(['rain','break','swap','short','shopping','dinner','sunset','free'] as const).map(kind =>
-        <button key={kind} type="button" onClick={()=>void suggest(kind)}
+        <button key={kind} type="button" data-adjust={kind} onClick={()=>{rememberChoice(kind);void suggest(kind);}}
           className={kind==='rain' && isRaining && outdoor.length && advice?.reason==='rain' ? 'ja-best' : ''}>
           <Icon name={labels[kind][0]} size={20}/><span>{labels[kind][1]}</span>
           {kind==='sunset' && slot && <small>≈ {formatJourneyTime(slot.sunset)}</small>}

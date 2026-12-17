@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
 import { formatAppDate } from "../lib/localeFormatting";
 import { createId } from "../lib/id";
@@ -33,8 +33,8 @@ export function SocialHub(props: SocialContext & { revision?: number; initialPos
   const [requestedPost, setRequestedPost] = useState<string | undefined>();
   useEffect(() => { if (props.initialPostId) { setCollection(null); setFeed("discover"); setRequestedPost(props.initialPostId); setRequestedComment(props.initialCommentId); } }, [props.initialPostId, props.initialCommentId]);
   return <div className="social-hub">
-    <div className="social-hub-heading"><div><span className="social-eyebrow">{copy("GEZGİNLERDEN", "FROM TRAVELLERS", "NGA UDHËTARËT")}</span><h2>{copy("Yoldan hikâyeler", "Stories from the road", "Histori nga rruga")}</h2></div><button type="button" className="social-icon-button" aria-label={copy("Koleksiyonlarım", "My collections", "Koleksionet e mia")} onClick={() => props.userId && props.accessToken ? setCollections(true) : props.onOpenAccount()}><Icon name="bookmark" size={22}/></button></div>
-    <button type="button" className="social-share-entry" onClick={() => props.userId && props.accessToken ? setCompose(true) : props.onOpenAccount()}><span><Icon name="camera" size={23}/></span><div><strong>{copy("Bir anını paylaş", "Share a moment", "Ndaj një çast")}</strong><small>{copy("Fotoğrafın, hikâyen, keşfettiğin yer", "Your photo, your story, your discovery", "Fotografia, historia dhe zbulimi yt")}</small></div><Icon name="plus" size={20}/></button>
+    <div className="social-hub-heading"><div><span className="social-eyebrow">{copy("GEZGİNLERDEN", "FROM TRAVELLERS", "NGA UDHËTARËT")}</span><h2>{copy("Yoldan hikâyeler", "Stories from the road", "Histori nga rruga")}</h2></div><button type="button" className="social-icon-button" aria-haspopup="dialog" aria-label={copy("Koleksiyonlarım", "My collections", "Koleksionet e mia")} onClick={() => props.userId && props.accessToken ? setCollections(true) : props.onOpenAccount()}><Icon name="bookmark" size={22}/></button></div>
+    <button type="button" className="social-share-entry" aria-haspopup="dialog" onClick={() => props.userId && props.accessToken ? setCompose(true) : props.onOpenAccount()}><span><Icon name="camera" size={23}/></span><div><strong>{copy("Bir anını paylaş", "Share a moment", "Ndaj një çast")}</strong><small>{copy("Fotoğrafın, hikâyen, keşfettiğin yer", "Your photo, your story, your discovery", "Fotografia, historia dhe zbulimi yt")}</small></div><Icon name="plus" size={20}/></button>
     <div className="social-feed-tabs" role="group" aria-label={copy("Gönderi akışı", "Post feed", "Rrjedha e postimeve")}>
       <button type="button" aria-pressed={!collection && feed === "discover"} onClick={() => { setCollection(null); setFeed("discover"); }}>{copy("Keşfet", "Discover", "Zbulo")}</button>
       <button type="button" aria-pressed={!collection && feed === "following"} onClick={() => { setCollection(null); setFeed("following"); }}>{copy("Takip ettiklerim", "Following", "Të ndjekurit")}</button>
@@ -57,9 +57,10 @@ function SocialBrowser({ userId, accessToken, onOpenAccount, onOpenProfile, onAd
   const [query, setQuery] = useState(searchQuery.trim());
   const requestedQuery = useRef(query);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<{ message: string; paging?: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [focusComment, setFocusComment] = useState<string | undefined>();
+  const [detailAspect, setDetailAspect] = useState<string>();
   const [detailId, setDetailId] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ post: SocialPost; until: string } | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -68,15 +69,15 @@ function SocialBrowser({ userId, accessToken, onOpenAccount, onOpenProfile, onAd
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; more.current?.abort(); }; }, []);
   useEffect(() => { const timer = setTimeout(() => setQuery(searchQuery.trim()), 250); return () => clearTimeout(timer); }, [searchQuery]);
-  useEffect(() => { if (initialPostId) { setDetailId(initialPostId); setFocusComment(initialCommentId); onIntentHandled?.(); } }, [initialPostId, initialCommentId]);
+  useEffect(() => { if (initialPostId) { setDetailAspect(undefined); setDetailId(initialPostId); setFocusComment(initialCommentId); onIntentHandled?.(); } }, [initialPostId, initialCommentId]);
   useEffect(() => {
     const controller = new AbortController();
     more.current?.abort(); more.current = null;
-    setLoading(true); setError("");
+    setLoading(true); setError(null);
     if (requestedQuery.current !== query) { requestedQuery.current = query; setPage({ items: [], nextOffset: null }); }
     void socialRead<SocialPage>({ feed: collectionId ? undefined : feed, authorRef, collectionId, offset: 0, q: query || undefined }, accessToken, controller.signal).then(data => {
       if (!controller.signal.aborted) setPage(data);
-    }).catch(failure => { if (!controller.signal.aborted) { if (failure instanceof ApiError && [401, 403, 404].includes(failure.status)) setPage({ items: [], nextOffset: null }); setError(copy("Gönderiler yüklenemedi. Tekrar deneyebilirsin.", "Could not load posts. You can try again.", "Postimet nuk u ngarkuan. Mund të provosh sërish.")); } }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    }).catch(failure => { if (!controller.signal.aborted) { if (failure instanceof ApiError && [401, 403, 404].includes(failure.status)) setPage({ items: [], nextOffset: null }); setError({ message: copy("Gönderiler yüklenemedi. Tekrar deneyebilirsin.", "Could not load posts. You can try again.", "Postimet nuk u ngarkuan. Mund të provosh sërish.") }); } }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [feed, authorRef, collectionId, accessToken, revision, attempt, copy, query]);
   useEffect(() => {
@@ -87,50 +88,57 @@ function SocialBrowser({ userId, accessToken, onOpenAccount, onOpenProfile, onAd
   const loadMore = async () => {
     if (loading || more.current || page.nextOffset === null) return;
     const controller = new AbortController(); more.current = controller;
-    setLoading(true); setError("");
+    setLoading(true); setError(null);
     try {
       const next = await socialRead<SocialPage>({ feed: collectionId ? undefined : feed, authorRef, collectionId, offset: page.nextOffset, q: query || undefined }, accessToken, controller.signal);
       if (!controller.signal.aborted) setPage(previous => ({ items: mergeSocialItems(previous.items, next.items), nextOffset: next.nextOffset }));
-    } catch { if (!controller.signal.aborted) setError(copy("Diğer gönderiler yüklenemedi.", "Could not load more posts.", "Postimet e tjera nuk u ngarkuan.")); }
+    } catch { if (!controller.signal.aborted) setError({ paging: true, message: copy("Diğer gönderiler yüklenemedi.", "Could not load more posts.", "Postimet e tjera nuk u ngarkuan.") }); }
     finally { if (more.current === controller) { more.current = null; if (alive.current) setLoading(false); } }
   };
   const restore = async () => {
     if (!undo || !accessToken || restoring) return;
-    setRestoring(true); setError("");
+    setRestoring(true); setError(null);
     try { await socialWrite("restore", { postId: undo.post.id }, accessToken); if (alive.current) { setUndo(null); setAttempt(value => value + 1); } }
-    catch { if (alive.current) setError(copy("Gönderi geri alınamadı. Süre dolmuş olabilir.", "Could not restore the post. The undo period may have expired.", "Postimi nuk u rikthye. Afati mund të ketë mbaruar.")); }
+    catch { if (alive.current) setError({ message: copy("Gönderi geri alınamadı. Süre dolmuş olabilir.", "Could not restore the post. The undo period may have expired.", "Postimi nuk u rikthye. Afati mund të ketë mbaruar.") }); }
     finally { if (alive.current) setRestoring(false); }
   };
+  // Keep the existing feed mounted without rebuilding every photo and translation
+  // while a search is debouncing, a page loads or a detail sheet opens.
+  const posts = useMemo(() => page.items.map(post => {
+    const openPost = (aspect?: string) => { setDetailAspect(aspect); setFocusComment(undefined); setDetailId(post.id); };
+    return gallery ? <div className="social-gallery-tile" key={post.id}>
+      <SocialPhoto photoUrl={post.photoUrl} accessToken={accessToken || ""} alt={post.caption || post.place?.name || copy("Gönderiyi aç", "Open post", "Hap postimin")} onOpen={openPost}/>
+      {post.status !== "published" && <span className="social-gallery-status">{copy("İncelemede", "In review", "Në shqyrtim")}</span>}
+    </div> : <article className="social-card" key={post.id}>
+      <SocialAuthorButton post={post} onOpenProfile={onOpenProfile}/>
+      <SocialPhoto photoUrl={post.photoUrl} accessToken={accessToken || ""} alt={post.caption || post.place?.name || copy("Seyahat fotoğrafı", "Travel photo", "Foto udhëtimi")} onOpen={openPost}/>
+      <div className="social-card-summary">{post.status === "pending" && <span className="social-muted">{copy("İncelemede · Yalnızca sen görüyorsun", "In review · Only visible to you", "Në shqyrtim · Vetëm ti e sheh")}</span>}<button type="button" className="social-card-engagement" aria-haspopup="dialog" onClick={() => openPost()}><Icon name="heart" size={21}/><span>{post.likeCount}</span><Icon name="message" size={21}/><span>{post.commentCount}</span><span className="sr-only">{copy("Gönderiyi ve yorumları aç", "Open post and comments", "Hap postimin dhe komentet")}</span></button>{post.caption && <ForumTranslation text={post.caption} accessToken={accessToken || ""}>{display => <p>{display}</p>}</ForumTranslation>}{post.place && <button type="button" className="social-place" aria-haspopup="dialog" onClick={() => openPost()}><Icon name="map" size={15}/>{post.place.name}</button>}</div>
+    </article>;
+  }), [page.items, gallery, accessToken, copy, onOpenProfile]);
+
   return <div className={gallery ? "social-gallery-region" : "social-feed"} aria-busy={loading}>
     {query && !loading && !error && <p className="social-muted" role="status">{page.nextOffset !== null ? copy(`“${query}” için kontrol edilen gönderilerde ${page.items.length} sonuç. Diğer gönderilerde aramaya devam edebilirsin.`, `${page.items.length} matches for “${query}” in the posts checked so far. Continue to search other posts.`, `${page.items.length} rezultate për “${query}” në postimet e kontrolluara. Vazhdo kërkimin në postime të tjera.`) : page.items.length ? copy(`“${query}” için ${page.items.length} gönderi bulundu.`, `${page.items.length} posts found for “${query}”.`, `${page.items.length} postime u gjetën për “${query}”.`) : copy(`“${query}” için gönderi bulunamadı. Başka bir yer veya gezgin adı deneyebilirsin.`, `No posts found for “${query}”. Try another place or traveller name.`, `Nuk u gjetën postime për “${query}”. Provo një vend ose udhëtar tjetër.`)}</p>}
     {loading && !page.items.length && <div className="social-loading" role="status"><span className="button-loader dark"/>{copy("Gönderiler yükleniyor…", "Loading posts…", "Duke ngarkuar postimet…")}</div>}
     {!query && !loading && !error && !page.items.length && <SocialEmpty icon={gallery ? "camera" : "compass"} title={copy("Henüz gönderi yok", "No posts yet", "Ende nuk ka postime")} text={gallery ? authorRef === `user:${userId}` ? copy("Paylaştığın fotoğraflar burada görünecek.", "Your shared photos will appear here.", "Fotot që ndan do të shfaqen këtu.") : copy("Bu gezginin fotoğrafları burada görünecek.", "This traveller's photos will appear here.", "Fotot e këtij udhëtari do të shfaqen këtu.") : collectionId ? copy("Beğendiğin gönderileri bu koleksiyona kaydet.", "Save posts you like to this collection.", "Ruaj postimet që pëlqen në këtë koleksion.") : feed === "following" ? copy("Gezgin profillerini takip ederek akışını oluştur.", "Follow traveller profiles to build your feed.", "Ndiq profile udhëtarësh për të krijuar rrjedhën tënde.") : copy("İlk seyahat fotoğrafını paylaşarak başla.", "Start by sharing your first travel photo.", "Fillo duke ndarë foton e parë të udhëtimit.")}/>}
-    <div className={gallery ? "social-gallery" : "social-post-list"}>{page.items.map(post => gallery ? <div className="social-gallery-tile" key={post.id}>
-      <SocialPhoto photoUrl={post.photoUrl} accessToken={accessToken || ""} alt={post.caption || post.place?.name || copy("Gönderiyi aç", "Open post", "Hap postimin")} onOpen={() => { setFocusComment(undefined); setDetailId(post.id); }}/>
-      {post.status !== "published" && <span className="social-gallery-status">{copy("İncelemede", "In review", "Në shqyrtim")}</span>}
-    </div> : <article className="social-card" key={post.id}>
-      <SocialAuthorButton post={post} onOpenProfile={onOpenProfile}/>
-      <SocialPhoto photoUrl={post.photoUrl} accessToken={accessToken || ""} alt={post.caption || post.place?.name || copy("Seyahat fotoğrafı", "Travel photo", "Foto udhëtimi")} onOpen={() => { setFocusComment(undefined); setDetailId(post.id); }}/>
-      <div className="social-card-summary">{post.status === "pending" && <span className="social-muted">{copy("İncelemede · Yalnızca sen görüyorsun", "In review · Only visible to you", "Në shqyrtim · Vetëm ti e sheh")}</span>}<button type="button" className="social-card-engagement" onClick={() => { setFocusComment(undefined); setDetailId(post.id); }}><Icon name="heart" size={21}/><span>{post.likeCount}</span><Icon name="message" size={21}/><span>{post.commentCount}</span><span className="sr-only">{copy("Gönderiyi ve yorumları aç", "Open post and comments", "Hap postimin dhe komentet")}</span></button>{post.caption && <ForumTranslation text={post.caption} accessToken={accessToken || ""}>{display => <p>{display}</p>}</ForumTranslation>}{post.place && <button type="button" className="social-place" onClick={() => { setFocusComment(undefined); setDetailId(post.id); }}><Icon name="map" size={15}/>{post.place.name}</button>}</div>
-    </article>)}</div>
-    {error && <div className="social-error" role="alert"><p>{error}</p><button type="button" className="social-text-button" disabled={loading} onClick={() => setAttempt(value => value + 1)}>{copy("Tekrar dene", "Try again", "Provo sërish")}</button></div>}
+    <div className={gallery ? "social-gallery" : "social-post-list"}>{posts}</div>
+    {error && <div className="social-error" role="alert"><p>{error.message}</p><button type="button" className="social-text-button" disabled={loading} onClick={() => error.paging ? void loadMore() : setAttempt(value => value + 1)}>{copy("Tekrar dene", "Try again", "Provo sërish")}</button></div>}
     {page.nextOffset !== null && <button type="button" className="secondary-wide" disabled={loading} onClick={() => void loadMore()}>{query ? copy("Diğer gönderilerde ara", "Search other posts", "Kërko në postime të tjera") : copy("Daha fazla göster", "Show more", "Shfaq më shumë")}</button>}
     {undo && <div className="social-undo" role="status"><span>{copy("Gönderi silindi", "Post deleted", "Postimi u fshi")}</span><button type="button" disabled={restoring} onClick={() => void restore()}>{copy("Geri al", "Undo", "Zhbëj")}</button></div>}
     {blocked && <p role="status" className="social-notice">{copy("Kullanıcı engellendi. Engellenenler bölümünden geri alabilirsin.", "User blocked. You can undo this in Blocked users.", "Përdoruesi u bllokua. Mund ta zhbësh te Përdoruesit e bllokuar.")}</p>}
-    {detailId && <SocialPostSheet key={`${detailId}:${userId || "guest"}`} postId={detailId} focusCommentId={focusComment} accessToken={accessToken} userId={userId} onOpenAccount={onOpenAccount} onOpenProfile={onOpenProfile} onAddPlace={onAddPlace} onBlocked={blockedId => { setPage(previous => ({ ...previous, items: previous.items.filter(item => item.author.userId !== blockedId) })); setDetailId(null); setBlocked(true); setAttempt(value => value + 1); onBlocked?.(blockedId); }} onClose={() => { setDetailId(null); setFocusComment(undefined); }} onChanged={post => setPage(previous => ({ ...previous, items: previous.items.map(item => item.id === post.id ? post : item) }))} onDeleted={(post, until) => { setPage(previous => ({ ...previous, items: previous.items.filter(item => item.id !== post.id) })); setDetailId(null); setUndo({ post, until }); }}/>}
+    {detailId && <SocialPostSheet key={`${detailId}:${userId || "guest"}`} postId={detailId} photoAspect={detailAspect} focusCommentId={focusComment} accessToken={accessToken} userId={userId} onOpenAccount={onOpenAccount} onOpenProfile={onOpenProfile} onAddPlace={onAddPlace} onBlocked={blockedId => { setPage(previous => ({ ...previous, items: previous.items.filter(item => item.author.userId !== blockedId) })); setDetailId(null); setBlocked(true); setAttempt(value => value + 1); onBlocked?.(blockedId); }} onClose={() => { setDetailId(null); setFocusComment(undefined); }} onChanged={post => setPage(previous => ({ ...previous, items: previous.items.map(item => item.id === post.id ? post : item) }))} onDeleted={(post, until) => { setPage(previous => ({ ...previous, items: previous.items.filter(item => item.id !== post.id) })); setDetailId(null); setUndo({ post, until }); }}/>}
   </div>;
 }
 
 function SocialAuthorButton({ post, onOpenProfile }: { post: SocialPost; onOpenProfile: (key: string) => void }) {
   const { copy, dateLocale } = useI18n();
-  return <header className="social-author-row"><button type="button" onClick={() => onOpenProfile(post.author.key)}><CommunityAvatar username={post.author.username} avatarUrl={post.author.avatarUrl} size="medium"/><span><strong>@{post.author.username}<OfficialBadge isOfficial={post.author.isOfficial} /></strong><small>{post.editorial && <>{copy("LetsGo2Travel seçkisi", "LetsGo2Travel editorial", "Përzgjedhje nga LetsGo2Travel")} · </>}{post.visibility === "followers" ? <><Icon name="lock" size={12}/>{copy("Takipçiler", "Followers", "Ndjekësit")} · </> : null}<time dateTime={post.createdAt}>{formatAppDate(new Date(post.createdAt), dateLocale, { day: "numeric", month: "short" })}</time></small></span></button></header>;
+  return <header className="social-author-row"><button type="button" aria-haspopup="dialog" onClick={() => onOpenProfile(post.author.key)}><CommunityAvatar username={post.author.username} avatarUrl={post.author.avatarUrl} size="medium"/><span><strong>@{post.author.username}<OfficialBadge isOfficial={post.author.isOfficial} /></strong><small>{post.editorial && <>{copy("LetsGo2Travel seçkisi", "LetsGo2Travel editorial", "Përzgjedhje nga LetsGo2Travel")} · </>}{post.visibility === "followers" ? <span className="social-followers-note"><Icon name="lock" size={12}/>{copy("Takipçiler", "Followers", "Ndjekësit")} · </span> : null}<time dateTime={post.createdAt}>{formatAppDate(new Date(post.createdAt), dateLocale, { day: "numeric", month: "short" })}</time></small></span></button></header>;
 }
 
 function SocialEmpty({ icon, title, text, children }: { icon: "camera" | "compass" | "users"; title: string; text: string; children?: React.ReactNode }) {
   return <div className="social-empty">{icon === "users" ? <span><Icon name={icon} size={31}/></span> : <img className="social-empty-art" src={emptyTravelPhoto} alt="" width={172} height={172}/>}<h3>{title}</h3><p>{text}</p>{children}</div>;
 }
 
-function SocialPostSheet({ postId, focusCommentId, accessToken, userId, onOpenAccount, onOpenProfile, onAddPlace, onBlocked, onClose, onChanged, onDeleted }: SocialContext & { postId: string; focusCommentId?: string; onClose: () => void; onChanged: (post: SocialPost) => void; onDeleted: (post: SocialPost, until: string) => void }) {
+function SocialPostSheet({ postId, photoAspect, focusCommentId, accessToken, userId, onOpenAccount, onOpenProfile, onAddPlace, onBlocked, onClose, onChanged, onDeleted }: SocialContext & { postId: string; photoAspect?: string; focusCommentId?: string; onClose: () => void; onChanged: (post: SocialPost) => void; onDeleted: (post: SocialPost, until: string) => void }) {
   const { copy, dateLocale } = useI18n();
   const [detail, setDetail] = useState<SocialDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -150,7 +158,7 @@ function SocialPostSheet({ postId, focusCommentId, accessToken, userId, onOpenAc
   const [reported, setReported] = useState(false);
   const alive = useRef(true);
   const writing = useRef(false);
-  const commentId = useRef(createId());
+  const commentId = useRef("");
   const lastComment = useRef("");
   const input = useRef<HTMLTextAreaElement>(null);
   const paging = useRef<AbortController | null>(null);
@@ -171,16 +179,16 @@ function SocialPostSheet({ postId, focusCommentId, accessToken, userId, onOpenAc
       focusedComment.current.scrollIntoView({block:"center",behavior:"auto"}); focusedComment.current.focus({preventScroll:true});
     }
   }, [detail]);
-  const authenticated = () => { if (userId && accessToken) return true; onOpenAccount(); return false; };
+  const authenticated = useCallback(() => { if (userId && accessToken) return true; onOpenAccount(); return false; }, [userId, accessToken, onOpenAccount]);
   const updatePost = (post: SocialPost) => { ++mutationVersion.current; setDetail(previous => previous ? { ...previous, post } : previous); onChanged(post); };
-  const perform = async (action: () => Promise<void>) => {
+  const perform = useCallback(async (action: () => Promise<void>) => {
     if (writing.current || !authenticated()) return;
     ++mutationVersion.current;
     writing.current = true; setBusy(true); setError("");
     try { await action(); }
     catch { if (alive.current) setError(copy("İşlem tamamlanamadı. Bağlantını kontrol edip tekrar dene.", "Could not complete the action. Check your connection and retry.", "Veprimi nuk u krye. Kontrollo lidhjen dhe provo sërish.")); }
     finally { ++mutationVersion.current; writing.current = false; if (alive.current) setBusy(false); }
-  };
+  }, [authenticated, copy]);
   const like = () => void perform(async () => {
     if (!detail) return;
     const active = !detail.post.liked;
@@ -190,21 +198,21 @@ function SocialPostSheet({ postId, focusCommentId, accessToken, userId, onOpenAc
   const sendComment = () => void perform(async () => {
     if (!detail || !body.trim()) return;
     const fingerprint = `${reply?.id || ""}\u0000${body.trim()}`;
-    if (lastComment.current && lastComment.current !== fingerprint) commentId.current = createId();
+    if (!commentId.current || lastComment.current !== fingerprint) commentId.current = createId();
     lastComment.current = fingerprint;
     const comment = await socialWrite<SocialComment>("comment", { postId, body: body.trim(), parentId: reply?.id || null, requestId: commentId.current }, accessToken!);
     if (!alive.current) return;
     setDetail(previous => previous ? { post: { ...previous.post, commentCount: previous.post.commentCount + (previous.comments.items.some(item => item.id === comment.id) ? 0 : 1) }, comments: { ...previous.comments, items: mergeSocialItems(previous.comments.items, [comment]) } } : previous);
     onChanged({ ...detail.post, commentCount: detail.post.commentCount + 1 });
-    setBody(""); setReply(null); commentId.current = createId(); lastComment.current = "";
+    setBody(""); setReply(null); commentId.current = ""; lastComment.current = "";
   });
-  const changeComment = (action: "comment-edit" | "comment-delete", comment: SocialComment) => void perform(async () => {
+  const changeComment = useCallback((action: "comment-edit" | "comment-delete", comment: SocialComment) => void perform(async () => {
     const updated = await socialWrite<SocialDetail>(action, {postId,commentId:comment.id,...(action === "comment-edit" ? {body:editBody.trim()} : {})}, accessToken!);
     if (!alive.current) return;
     setDetail(previous => previous ? { post: updated.post, comments: { ...previous.comments, items: mergeSocialItems(previous.comments.items, updated.comments.items) } } : updated);
     onChanged(updated.post); setEditing(null); setDeleteComment(null);
     if (reply?.id === comment.id) setReply(null);
-  });
+  }), [perform, postId, editBody, accessToken, onChanged, reply]);
   const remove = () => void perform(async () => {
     if (!detail) return;
     const result = await socialWrite<{ undoUntil: string }>("delete", { postId }, accessToken!);
@@ -226,33 +234,40 @@ function SocialPostSheet({ postId, focusCommentId, accessToken, userId, onOpenAc
     } catch { if (alive.current && !controller.signal.aborted && generation === readGeneration.current) setError(copy("Yorumlar yüklenemedi.", "Could not load comments.", "Komentet nuk u ngarkuan.")); }
     finally { if (paging.current === controller) { paging.current = null; writing.current = false; if (alive.current) setBusy(false); } }
   };
-  return <Sheet open title={copy("Gönderi", "Post", "Postimi")} size="large" onClose={onClose} className="social-sheet">
+  // The reply draft is independent of the visible comment history.
+  const comments = detail?.comments.items;
+  const commentRows = useMemo(() => comments?.map(comment => <article className={`social-comment${comment.parentId ? " is-reply" : ""}${comment.id === focusCommentId ? " is-notification-target" : ""}`} key={comment.id} tabIndex={comment.id === focusCommentId ? -1 : undefined} ref={comment.id === focusCommentId ? focusedComment : undefined}>
+    <button type="button" className="social-comment-author" aria-haspopup="dialog" onClick={() => { onClose(); onOpenProfile(comment.author.key); }}><CommunityAvatar username={comment.author.username} avatarUrl={comment.author.avatarUrl} size="small"/><strong>@{comment.author.username}<OfficialBadge isOfficial={comment.author.isOfficial} /></strong></button>
+    {comment.isDeleted ? <p className="social-muted">{copy("Bu yorum silindi.", "This comment was deleted.", "Ky koment u fshi.")}</p> : <ForumTranslation text={comment.body} accessToken={accessToken || ""}>{display => <p>{display}</p>}</ForumTranslation>}
+    {!comment.isDeleted && comment.status !== "published" && <small className="social-muted">{copy("İncelemede", "In review", "Në shqyrtim")}</small>}
+    <footer><time dateTime={comment.createdAt}>{formatAppDate(new Date(comment.createdAt), dateLocale, { day: "numeric", month: "short" })}</time>{comment.editedAt && !comment.isDeleted && <span>{copy("Düzenlendi", "Edited", "Redaktuar")}</span>}
+    {!comment.isDeleted && <><button type="button" disabled={busy || comment.status !== "published"} onClick={() => { if (authenticated()) { setReply(comment); input.current?.focus(); } }}>{copy("Yanıtla", "Reply", "Përgjigju")}</button>
+      {comment.isOwn ? <><button type="button" disabled={busy} onClick={() => { setEditing(comment); setEditBody(comment.body); setDeleteComment(null); }}>{copy("Düzenle", "Edit", "Redakto")}</button><button type="button" disabled={busy} onClick={() => { setDeleteComment(comment); setEditing(null); }}>{copy("Sil", "Delete", "Fshi")}</button></> : <button type="button" aria-haspopup="dialog" aria-label={copy("Yorumu bildir", "Report comment", "Raporto komentin")} onClick={() => { if (authenticated()) setReport(comment); }}><Icon name="flag" size={14}/></button>}</>}
+    </footer>
+    {editing?.id === comment.id && <form className="social-comment-form" onSubmit={event => {event.preventDefault();changeComment("comment-edit",comment);}}><label>{copy("Yorumu düzenle", "Edit comment", "Redakto komentin")}<textarea value={editBody} onChange={event => setEditBody(event.target.value)} maxLength={2000} disabled={busy}/></label><div className="social-comment-edit-actions"><button type="button" className="secondary-button" disabled={busy} onClick={() => setEditing(null)}>{copy("Vazgeç", "Cancel", "Anulo")}</button><button type="submit" className="primary-button" disabled={busy || !editBody.trim()}>{copy("Kaydet", "Save changes", "Ruaj ndryshimet")}</button></div></form>}
+    {deleteComment?.id === comment.id && <div className="social-confirm"><p>{copy("Yorumun silinsin mi? Yanıtlar kalır, yorum metnin kaldırılır.", "Delete your comment? Replies stay, but your comment text is removed.", "Ta fshish komentin? Përgjigjet mbeten, por teksti yt hiqet.")}</p><div><button type="button" className="secondary-button" disabled={busy} onClick={() => setDeleteComment(null)}>{copy("Vazgeç", "Cancel", "Anulo")}</button><button type="button" className="secondary-button" disabled={busy} onClick={() => changeComment("comment-delete",comment)}>{copy("Yorumu sil", "Delete comment", "Fshi komentin")}</button></div></div>}
+  </article>), [
+    comments, focusCommentId, onClose, onOpenProfile, accessToken, copy, dateLocale, busy,
+    authenticated, editing, editBody, deleteComment, changeComment,
+  ]);
+
+  return <Sheet open title={copy("Gönderi", "Post", "Postimi")} size="large" onClose={onClose} className="social-sheet social-post-sheet">
     <div className="social-detail">
-      {loading && <p role="status">{copy("Yükleniyor…", "Loading…", "Duke ngarkuar…")}</p>}
+      {loading && <p className="social-loading" role="status">{copy("Yükleniyor…", "Loading…", "Duke ngarkuar…")}</p>}
       {error && <div role="alert" className="social-error"><p>{error}</p>{!detail && <button type="button" className="social-text-button" onClick={() => setAttempt(value => value + 1)}>{copy("Tekrar dene", "Retry", "Provo sërish")}</button>}</div>}
       {detail && <>
         <SocialAuthorButton post={detail.post} onOpenProfile={key => { onClose(); onOpenProfile(key); }}/>
-        <SocialPhoto photoUrl={detail.post.photoUrl} accessToken={accessToken || ""} alt={detail.post.caption || copy("Seyahat fotoğrafı", "Travel photo", "Foto udhëtimi")}/>
+        <SocialPhoto aspectRatio={photoAspect ?? "1"} photoUrl={detail.post.photoUrl} accessToken={accessToken || ""} alt={detail.post.caption || copy("Seyahat fotoğrafı", "Travel photo", "Foto udhëtimi")}/>
         {detail.post.status !== "published" && <p className="social-notice" role="status">{detail.post.status === "pending" ? copy("Gönderin inceleniyor. Şimdilik yalnızca sen görebilirsin.", "Your post is in review. Only you can see it for now.", "Postimi po shqyrtohet. Për momentin vetëm ti mund ta shohësh.") : copy("Bu gönderi yayında değil.", "This post is not published.", "Ky postim nuk është publikuar.")}</p>}
-        {detail.post.status === "published" && <div className="social-detail-actions"><button type="button" className={detail.post.liked ? "is-liked" : ""} aria-pressed={detail.post.liked} disabled={busy} onClick={like}><Icon name="heart" size={23}/>{detail.post.likeCount}<span className="sr-only">{copy("Beğen", "Like", "Pëlqe")}</span></button><button type="button" onClick={() => input.current?.focus()}><Icon name="message" size={23}/>{detail.post.commentCount}<span className="sr-only">{copy("Yorum yaz", "Comment", "Komento")}</span></button><button type="button" className="social-save-button" aria-pressed={detail.post.saved} onClick={() => { if (authenticated()) setSaveOpen(true); }}><Icon name="bookmark" size={23}/><span>{copy("Kaydet", "Save", "Ruaj")}</span></button></div>}
+        {detail.post.status === "published" && <div className="social-detail-actions"><button type="button" className={detail.post.liked ? "is-liked" : ""} aria-pressed={detail.post.liked} disabled={busy} onClick={like}><Icon name="heart" size={23}/>{detail.post.likeCount}<span className="sr-only">{copy("Beğen", "Like", "Pëlqe")}</span></button><button type="button" onClick={() => input.current?.focus()}><Icon name="message" size={23}/>{detail.post.commentCount}<span className="sr-only">{copy("Yorum yaz", "Comment", "Komento")}</span></button><button type="button" className="social-save-button" aria-haspopup="dialog" aria-pressed={detail.post.saved} onClick={() => { if (authenticated()) setSaveOpen(true); }}><Icon name="bookmark" size={23}/><span>{copy("Kaydet", "Save", "Ruaj")}</span></button></div>}
         {detail.post.caption && <ForumTranslation text={detail.post.caption} accessToken={accessToken || ""}>{display => <p className="social-caption">{display}</p>}</ForumTranslation>}
         {detail.post.place && <div className="social-place-card"><div><Icon name="map" size={21}/><strong>{detail.post.place.name}</strong></div>{onAddPlace && <button type="button" className="social-text-button" onClick={() => { onClose(); onAddPlace(detail.post.place!); }}><Icon name="route" size={18}/>{copy("Rotama ekle", "Add to my route", "Shto në itinerarin tim")}</button>}</div>}
-        <div className="social-post-options">{detail.post.isOwn ? <button type="button" className="social-text-button" disabled={busy} onClick={() => setDeleteConfirm(value => !value)}><Icon name="trash" size={16}/>{copy("Gönderiyi sil", "Delete post", "Fshi postimin")}</button> : <button type="button" className="social-text-button" onClick={() => { if (authenticated()) setReport("post"); }}><Icon name="flag" size={16}/>{copy("Bildir", "Report", "Raporto")}</button>}</div>
+        <div className="social-post-options">{detail.post.isOwn ? <button type="button" className="social-text-button" disabled={busy} onClick={() => setDeleteConfirm(value => !value)}><Icon name="trash" size={16}/>{copy("Gönderiyi sil", "Delete post", "Fshi postimin")}</button> : <button type="button" aria-haspopup="dialog" className="social-text-button" onClick={() => { if (authenticated()) setReport("post"); }}><Icon name="flag" size={16}/>{copy("Bildir", "Report", "Raporto")}</button>}</div>
         {deleteConfirm && <div className="social-confirm"><p>{copy("Gönderi silinsin mi? Ardından 30 saniye içinde geri alabilirsin.", "Delete this post? You can undo within 30 seconds.", "Ta fshish postimin? Mund ta zhbësh brenda 30 sekondave.")}</p><div><button type="button" className="secondary-button" disabled={busy} onClick={() => setDeleteConfirm(false)}>{copy("Vazgeç", "Cancel", "Anulo")}</button><button type="button" className="secondary-button" disabled={busy} onClick={remove}>{copy("Sil", "Delete", "Fshi")}</button></div></div>}
         {detail.post.status === "published" && <><section className="social-comments" aria-label={copy("Yorumlar", "Comments", "Komentet")}><h3>{copy("Yorumlar", "Comments", "Komentet")}</h3>
           {detail.comments.previousOffset != null && <button type="button" className="secondary-wide" disabled={busy || loading} onClick={() => void loadMore(true)}>{copy("Önceki yorumlar", "Earlier comments", "Komentet e mëparshme")}</button>}
           {!detail.comments.items.length && <p className="social-muted">{copy("İlk yorumu sen yaz.", "Write the first comment.", "Shkruaj komentin e parë.")}</p>}
-          {detail.comments.items.map(comment => <article className={`social-comment${comment.parentId ? " is-reply" : ""}${comment.id === focusCommentId ? " is-notification-target" : ""}`} key={comment.id} tabIndex={comment.id === focusCommentId ? -1 : undefined} ref={comment.id === focusCommentId ? focusedComment : undefined}>
-            <button type="button" className="social-comment-author" onClick={() => { onClose(); onOpenProfile(comment.author.key); }}><CommunityAvatar username={comment.author.username} avatarUrl={comment.author.avatarUrl} size="small"/><strong>@{comment.author.username}<OfficialBadge isOfficial={comment.author.isOfficial} /></strong></button>
-            {comment.isDeleted ? <p className="social-muted">{copy("Bu yorum silindi.", "This comment was deleted.", "Ky koment u fshi.")}</p> : <ForumTranslation text={comment.body} accessToken={accessToken || ""}>{display => <p>{display}</p>}</ForumTranslation>}
-            {!comment.isDeleted && comment.status !== "published" && <small className="social-muted">{copy("İncelemede", "In review", "Në shqyrtim")}</small>}
-            <footer><time dateTime={comment.createdAt}>{formatAppDate(new Date(comment.createdAt), dateLocale, { day: "numeric", month: "short" })}</time>{comment.editedAt && !comment.isDeleted && <span>{copy("Düzenlendi", "Edited", "Redaktuar")}</span>}
-            {!comment.isDeleted && <><button type="button" disabled={busy || comment.status !== "published"} onClick={() => { if (authenticated()) { setReply(comment); input.current?.focus(); } }}>{copy("Yanıtla", "Reply", "Përgjigju")}</button>
-              {comment.isOwn ? <><button type="button" disabled={busy} onClick={() => { setEditing(comment); setEditBody(comment.body); setDeleteComment(null); }}>{copy("Düzenle", "Edit", "Redakto")}</button><button type="button" disabled={busy} onClick={() => { setDeleteComment(comment); setEditing(null); }}>{copy("Sil", "Delete", "Fshi")}</button></> : <button type="button" aria-label={copy("Yorumu bildir", "Report comment", "Raporto komentin")} onClick={() => { if (authenticated()) setReport(comment); }}><Icon name="flag" size={14}/></button>}</>}
-            </footer>
-            {editing?.id === comment.id && <form className="social-comment-form" onSubmit={event => {event.preventDefault();changeComment("comment-edit",comment);}}><label>{copy("Yorumu düzenle", "Edit comment", "Redakto komentin")}<textarea value={editBody} onChange={event => setEditBody(event.target.value)} maxLength={2000} disabled={busy}/></label><div className="social-comment-edit-actions"><button type="button" className="secondary-button" disabled={busy} onClick={() => setEditing(null)}>{copy("Vazgeç", "Cancel", "Anulo")}</button><button type="submit" className="primary-button" disabled={busy || !editBody.trim()}>{copy("Kaydet", "Save changes", "Ruaj ndryshimet")}</button></div></form>}
-            {deleteComment?.id === comment.id && <div className="social-confirm"><p>{copy("Yorumun silinsin mi? Yanıtlar kalır, yorum metnin kaldırılır.", "Delete your comment? Replies stay, but your comment text is removed.", "Ta fshish komentin? Përgjigjet mbeten, por teksti yt hiqet.")}</p><div><button type="button" className="secondary-button" disabled={busy} onClick={() => setDeleteComment(null)}>{copy("Vazgeç", "Cancel", "Anulo")}</button><button type="button" className="secondary-button" disabled={busy} onClick={() => changeComment("comment-delete",comment)}>{copy("Yorumu sil", "Delete comment", "Fshi komentin")}</button></div></div>}
-          </article>)}
+          {commentRows}
           {detail.comments.nextOffset !== null && <button type="button" className="secondary-wide" disabled={busy} onClick={() => void loadMore()}>{copy("Diğer yorumlar", "More comments", "Më shumë komente")}</button>}
         </section>
         {userId && accessToken ? <form className="social-comment-form" onSubmit={event => { event.preventDefault(); sendComment(); }}>{reply && <div className="social-reply-target"><span>{copy(`@${reply.author.username} için yanıt`, `Replying to @${reply.author.username}`, `Përgjigje për @${reply.author.username}`)}</span><button type="button" aria-label={copy("Yanıtı iptal et", "Cancel reply", "Anulo përgjigjen")} onClick={() => setReply(null)}><Icon name="close" size={16}/></button></div>}<label>{copy("Yorumun", "Your comment", "Komenti yt")}<textarea ref={input} rows={2} value={body} maxLength={2000} disabled={busy} onChange={event => setBody(event.target.value)} placeholder={copy("Bir yorum yaz…", "Write a comment…", "Shkruaj një koment…")}/></label><button type="submit" className="primary-wide" disabled={busy || !body.trim()}>{copy("Gönder", "Send", "Dërgo")}</button></form> : <button type="button" className="secondary-wide" onClick={onOpenAccount}>{copy("Yorum yazmak için giriş yap", "Sign in to comment", "Hyr për të komentuar")}</button>}</>}

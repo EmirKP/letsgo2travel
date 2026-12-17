@@ -106,7 +106,18 @@ function appHarness({ href = 'https://local.test/#home', historyState = null, hi
   };
   const context = { Date, URL, window, locale, ownerId: 'owner-a', cityCode: state.cityCode, cityDiscoveryCountry: state.cityDiscoveryCountry, cityDiscoveryQuery: '', cityDiscoverySavedOnly: false, savedCities: { owner: 'owner-a', codes: [] }, CityDestinationScreen: 'CityDestinationScreen', CityDiscoveryScreen: 'CityDiscoveryScreen',
     toggleCitySaved: code => state.savedCityRequests.push(code),
-    ...navigation, ...catalog, copy: (_tr, en) => en, activeViewRef: { current: 'home' }, activeTabRef: { current: 'home' }, historyDepth: { current: 0 }, mainRef: { current: null }, toolRequestCounter: { current: 0 },
+    ...navigation, ...catalog, copy: (_tr, en) => en, activeViewRef: { current: 'home' }, activeTabRef: { current: 'home' }, historyDepth: modules()('mobile/src/lib/pageHistory.ts').createPageHistory(window), mainRef: { current: null }, toolRequestCounter: { current: 0 },
+    pendingNavigationRef: { current: null },
+    startTransition: work => {
+      work();
+      // The synchronous fixture renders every transition immediately.
+      const pending = context.pendingNavigationRef.current;
+      if (pending?.view === state.activeView) {
+        context.pendingNavigationRef.current = null;
+        pending.commit(pending.top);
+      }
+    },
+    scrollKeyRef: { get current() { return state.activeView === 'cities' && !state.cityDiscoveryCountry ? 'cityCatalogue' : state.activeView; } },
     tabDefinitions: ['home', 'trips', 'community', 'companion', 'profile'].map(id => ({ id })), impact: async () => {},
     selectTravelCountry: code => state.countryChoices.push(code), openNearbyEvents: value => state.events.push(plain(value)), openSeededRoute: (route, kind) => state.readyRoutes.push({ route, kind }), showNotice: value => state.notices.push(value),
     localIsoDate: offset => { const date = new Date('2030-07-10T12:00:00Z'); date.setUTCDate(date.getUTCDate() + offset); return date.toISOString().slice(0, 10); },
@@ -115,7 +126,7 @@ function appHarness({ href = 'https://local.test/#home', historyState = null, hi
     const field = key[0].toLowerCase() + key.slice(1);
     context[`set${key}`] = value => { state[field] = typeof value === 'function' ? value(state[field]) : value; context[field] = state[field]; };
   }
-  for (const name of ['rootTabFor', 'navigationTabFor', 'viewFromUrl']) {
+  for (const name of ['rootTabFor', 'navigationTabFor', 'viewFromUrl', 'readPagePosition']) {
     const declaration = locate(app, node => ts.isFunctionDeclaration(node) && node.name?.text === name);
     context[name] = evaluate(declaration.getText(app), context);
   }

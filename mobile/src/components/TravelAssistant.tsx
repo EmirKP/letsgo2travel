@@ -4,8 +4,8 @@ import { CURRENCIES } from '../../../lib/travel-assistant/money';
 import { countryPracticalInfo } from '../../../lib/travel-assistant/country-practical';
 import { COUNTRY_LIST } from '../data/countries';
 import { alpha2FromAlpha3 } from '../data/countryIso';
-import { useI18n } from '../lib/i18n';
-import { CountryPicker } from './CountryPicker';
+import { useI18n, type AppLocale } from '../lib/i18n';
+import { CountryPicker, type CountryPickerOption } from './CountryPicker';
 import { CountryQuickFacts } from './CountryQuickFacts';
 import { readTravelCountry, selectTravelCountry } from '../lib/travelSelection';
 import { normalizeSearchText } from '../lib/searchText';
@@ -26,6 +26,19 @@ const TravelMoney = lazy(() => import('./TravelMoney').then(m => ({default:m.Tra
 const TravelTranslation = lazy(() => import('./TravelTranslation').then(m => ({default:m.TravelTranslation})));
 const TravelPhotoGuide = lazy(() => import('./TravelPhotoGuide').then(m => ({default:m.TravelPhotoGuide})));
 type Tool = TravelAssistantTool;
+
+// The directory remounts on tab changes. Only the four localized ISO lists
+// are shared, never the selected country or the user's search.
+const directoryLists = new Map<AppLocale, CountryPickerOption[]>();
+function directoryCountries(locale: AppLocale, countryName: ReturnType<typeof useI18n>['countryName']) {
+  let options = directoryLists.get(locale);
+  if (!options) {
+    options = COUNTRY_LIST.map(c => ({code:alpha2FromAlpha3(c.alpha3),name:countryName(c.alpha3,c.name)})).filter(c => c.code);
+    directoryLists.set(locale, options);
+  }
+  return options;
+}
+
 const labels: Record<Tool,[string,string,string]> = {map:['Harita','Map','Harta'],nearby:['Yakınımda','Nearby','Pranë meje'],safety:['Acil Mod','Emergency','Urgjenca'],needs:['İhtiyaç haritası','Essentials map','Harta e nevojave'],explore:['Gezi haritası','Sightseeing map','Harta e vizitave'],saved:['Kayıtlı yerler','Saved places','Vendet e ruajtura'],embassies:['Konsolosluk','Consulate','Konsullata'],money:['Para Merkezi','Money','Qendra e parave'],guide:['Ülke Rehberi','Country Guide','Udhëzues shteti'],translate:['Çeviri','Translate','Përkthimi'],transit:['Ulaşım','Transport','Transporti'],photo:['Fotoğraftan rehber','Photo guide','Udhëzues nga fotoja'],offline:['Çevrimdışı harita','Offline map','Harta pa internet']};
 const descriptions: Record<Tool,[string,string,string]> = {
   map:['Yakınındaki yerler, kayıtların ve çevrimdışı bölgeler','Nearby places, saved pins and offline areas','Vendet pranë, ruajtjet dhe zonat pa internet'],
@@ -59,14 +72,15 @@ const keywords: Record<Tool,string> = {
   photo:'kamera fotoğraf fotograf camera picture',
   offline:'internetsiz çevrimdışı cevrimdisi indir download offline',
 };
-export function TravelAssistant({initialCountry='',initialTool,toolRequestId=0,onToolChange,onPhrases,onLocalTips,onNotice,accessToken,onSignIn,ownerId,onNavigate,nearbySearch,onNearbySearchHandled}:{initialCountry?:string;initialTool?:TravelAssistantTool;toolRequestId?:number;onToolChange?:(tool:TravelAssistantTool|null)=>void;onPhrases:(country:string)=>void;onLocalTips?:(country:string)=>void;onNotice:(message:string)=>void;accessToken:string;onSignIn:()=>void;ownerId?:string|null;onNavigate?:(view:ViewId)=>void;nearbySearch?:{id:number;query:string;center:Coordinates;category?:PointCategory};onNearbySearchHandled?:(id:number)=>void}) {
+export function TravelAssistant({toolSearch,initialCountry='',initialTool,toolRequestId=0,onToolChange,onPhrases,onLocalTips,onNotice,accessToken,onSignIn,ownerId,onNavigate,nearbySearch,onNearbySearchHandled}:{toolSearch?:[string,(value:string)=>void];initialCountry?:string;initialTool?:TravelAssistantTool;toolRequestId?:number;onToolChange?:(tool:TravelAssistantTool|null)=>void;onPhrases:(country:string)=>void;onLocalTips?:(country:string)=>void;onNotice:(message:string)=>void;accessToken:string;onSignIn:()=>void;ownerId?:string|null;onNavigate?:(view:ViewId)=>void;nearbySearch?:{id:number;query:string;center:Coordinates;category?:PointCategory};onNearbySearchHandled?:(id:number)=>void}) {
   const { copy,locale,countryName } = useI18n();
   const [country,setCountry] = useState(() => initialCountry || readTravelCountry());
   const [tool,setTool] = useState<Tool|null>(initialTool === 'transit' ? null : initialTool || null);
   useEffect(()=>{setTool(initialTool === 'transit' ? null : initialTool || null);},[initialTool,toolRequestId]);
   useEffect(()=>{onToolChange?.(tool);},[tool,onToolChange]);
   const [moneyInitialCurrency,setMoneyInitialCurrency] = useState<string|null>(null);
-  const [query,setQuery] = useState('');
+  const localSearch = useState('');
+  const [query,setQuery] = toolSearch ?? localSearch;
   const [locating,setLocating] = useState(false);
   const [locationState,setLocationState] = useState<'idle'|'found'|'failed'>('idle');
   const [locationRetry,setLocationRetry] = useState(0);
@@ -101,7 +115,7 @@ export function TravelAssistant({initialCountry='',initialTool,toolRequestId=0,o
     });
     return()=>window.cancelAnimationFrame?.(frame);
   },[tool,initialTool,toolRequestId]);
-  const options = COUNTRY_LIST.map(c => ({code:alpha2FromAlpha3(c.alpha3),name:countryName(c.alpha3,c.name)})).filter(c => c.code);
+  const options = directoryCountries(locale, countryName);
   const practicalCurrency = country ? countryPracticalInfo(country).currency : null;
   const destinationCurrency = (practicalCurrency?.codes || (practicalCurrency ? [practicalCurrency.code] : [])).find(code => CURRENCIES.includes(code));
   const destinationLabel = options.find(option => option.code === country)?.name || country;
@@ -152,7 +166,10 @@ export function TravelAssistant({initialCountry='',initialTool,toolRequestId=0,o
       <p className="ta-intro">{copy('Bir araç seç; yalnız gereken bilgileri soralım.','Choose a tool. We’ll ask only for what it needs.')}</p>
       <div data-guide="travel-country" data-guide-complete={country ? 'true' : undefined}><CountryPicker value={country} options={options} onChange={chooseCountry} label={copy('Yolculuk ülken (isteğe bağlı)','Travel country (optional)','Shteti i udhëtimit (opsional)')} placeholder={copy('Ülke seç','Choose a country','Zgjidh shtetin')}/></div>
       <button type="button" className="ta-emergency-shortcut" onClick={() => chooseTool('safety')}><TravelToolArtwork kind="safety" size={56}/><span><strong>{copy('Acil yardım','Emergency help')}</strong><small>{copy('Acil numaralar ve yakınındaki yardım','Emergency numbers and nearby help')}</small></span><Icon name="chevron" size={16}/></button>
-      <label className="ta-tool-search"><Icon name="search" size={19}/><span className="sr-only">{copy('Araç ara','Search tools')}</span><input data-guide="tool-search" ref={searchInput} type="search" aria-label={copy('Araç ara','Search tools')} value={query} onChange={e => setQuery(e.target.value)} placeholder={copy('Örn. eczane, çeviri, harita','e.g. pharmacy, translation, map')}/>{query && <button type="button" aria-label={copy('Aramayı temizle','Clear search')} onClick={() => {setQuery('');searchInput.current?.focus();}}><Icon name="close" size={18}/></button>}</label>
+      <label className="ta-tool-search" onFocus={event => {
+        // WebKit can leave a focused search input behind the fixed bottom tabs.
+        if (toolSearch) event.currentTarget.scrollIntoView({ block: "nearest", behavior: "instant" });
+      }}><Icon name="search" size={19}/><span className="sr-only">{copy('Araç ara','Search tools')}</span><input data-guide="tool-search" ref={searchInput} type="search" aria-label={copy('Araç ara','Search tools')} value={query} onChange={e => setQuery(e.target.value)} placeholder={copy('Örn. eczane, çeviri, harita','e.g. pharmacy, translation, map')}/>{query && <button type="button" aria-label={copy('Aramayı temizle','Clear search')} onClick={() => {setQuery('');searchInput.current?.focus();}}><Icon name="close" size={18}/></button>}</label>
       <nav aria-label={copy('Seyahat Asistanı araçları','Travel assistant tools')}>
         {search ? <><p className="ta-muted" role="status">{searchResults.length + appResults.length} {copy('araç bulundu','tools found')}</p><div className="ta-tool-grid">{appResults.map(item => <button type="button" className="ta-tool-card" key={`view:${item.view}`} data-app-view={item.view} onClick={() => onNavigate?.(item.view)}><span className="ta-tool-icon"><TravelToolArtwork kind={item.icon}/></span><span><strong>{item.label}</strong><small>{item.text}</small></span><Icon name="chevron" size={16}/></button>)}{searchResults.map(toolButton)}</div>{!searchResults.length && !appResults.length && <p className="ta-empty">{copy('Başka bir kelime dene veya aramayı temizleyerek tüm araçları gör.','Try another word or clear the search to see all tools.')}</p>}</> : <>
           <div className="ta-tool-grid">{quickTools.map(toolButton)}</div>

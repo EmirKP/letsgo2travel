@@ -19,6 +19,12 @@ function MovementArrow({ direction }: { direction: 'up' | 'down' | 'flat' }) {
   </svg>;
 }
 
+function revealDetails(details: HTMLDetailsElement) {
+  if (!details.open) return;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  details.querySelector('summary')?.scrollIntoView({ block: 'start', behavior: reduced ? 'instant' : 'smooth' });
+}
+
 export function TravelMoney({ initialBaseCurrency, destinationCountry = '' }: { initialBaseCurrency?: string; destinationCountry?: string } = {}) {
   const { copy, locale } = useI18n();
   const [initialPair] = useState(readMoneyPair);
@@ -49,6 +55,36 @@ export function TravelMoney({ initialBaseCurrency, destinationCountry = '' }: { 
   }, []);
   const [value, setValue] = useState<FxQuote | null>(null); const [status, setStatus] = useState<'loading'|'online'|'saved'|'missing'>('loading');
   const [retry, setRetry] = useState(0);
+  const [flipped, setFlipped] = useState(false);
+  const result = useRef<HTMLDivElement>(null);
+  const boardTop = useRef<HTMLDivElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<'retry' | 'refresh' | null>(null);
+
+  function refresh(kind: 'retry' | 'refresh') {
+    if (status === 'loading') return;
+    // The retry button disappears and refresh becomes disabled during a request.
+    const anchor = kind === 'retry' ? result.current : boardTop.current;
+    if (anchor) {
+      pendingFocus.current = kind;
+      anchor.focus({ preventScroll: true });
+      if (kind === 'retry') anchor.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    }
+    setRetry(count => count + 1);
+  }
+
+  useEffect(() => {
+    if (status === 'loading' || !pendingFocus.current) return;
+    const retrying = pendingFocus.current === 'retry';
+    pendingFocus.current = null;
+    const anchor = retrying ? result.current : boardTop.current;
+    const button = retrying ? retryButton.current : refreshButton.current;
+    if (!button || !anchor || anchor.ownerDocument.activeElement !== anchor) return;
+    button.focus({ preventScroll: true });
+    button.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }, [status]);
+
   const [now, setNow] = useState(() => Date.now());
   const referenceDay = new Date(now).toISOString().slice(0, 10);
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60000); return () => window.clearInterval(timer); }, []);
@@ -84,38 +120,47 @@ export function TravelMoney({ initialBaseCurrency, destinationCountry = '' }: { 
     ? `<${nf.format(0.0001)}%` : `${nf.format(Math.abs(change || 0))}%`;
   const conversion = current && !old && number !== null ? number * current.rate : null;
 
+  const shown = conversion !== null ? `${identity ? '=' : '≈'} ${nf.format(conversion)}` : '—';
+
   return <section className="ta-panel ta-money ta-money--compact" aria-label={copy('Döviz çevirici', 'Currency converter')}>
-    <section className="tm-converter" aria-labelledby="tm-converter-title">
-      <div className="tm-section-heading"><h3 id="tm-converter-title">{copy('Para çevirici', 'Currency converter', 'Konvertues monedhash')}</h3><span className="tm-pair-caption">{base}<Icon name="chevron" size={13}/>{quote}</span></div>
-      <div className="tm-exchange-input">
+    <section className="tm-converter" data-flipped={flipped} aria-labelledby="tm-converter-title">
+      <div className="tm-section-heading" aria-busy={status === 'loading' && !identity}><h3 id="tm-converter-title">{copy('Para çevirici', 'Currency converter', 'Konvertues monedhash')}</h3><span className="tm-pair-caption">{base}<Icon name="chevron" size={13}/>{quote}</span></div>
+      <div className="tm-exchange-input" data-wide={amount.length > 7}>
       <label className="sr-only" htmlFor="tm-amount">{copy('Çevirmek istediğin tutar', 'Amount to convert')}</label>
-      <div className="tm-amount-field"><label className="tm-currency-choice"><span className="sr-only">{copy('Kaynak para', 'From')}</span><select aria-label={copy('Kaynak para', 'From')} value={base} onChange={event => choosePair({ base: event.target.value, quote })}>{CURRENCIES.map(currency => <option key={currency}>{currency}</option>)}</select></label><input id="tm-amount" type="text" inputMode="decimal" enterKeyHint="done" autoComplete="off" maxLength={24} placeholder="0" value={amount} onChange={event => { manualChoice.current = true; setLocationStatus(current => current === 'loading' ? 'manual' : current); setAmount(event.target.value); }} aria-invalid={number === null} aria-describedby={number === null ? 'tm-amount-error' : undefined}/></div>
+      <div className="tm-amount-field"><label className="tm-currency-choice"><span className="sr-only">{copy('Kaynak para', 'From')}</span><select aria-label={copy('Kaynak para', 'From')} value={base} onChange={event => choosePair({ base: event.target.value, quote })}>{CURRENCIES.map(currency => <option key={currency}>{currency}</option>)}</select></label><input id="tm-amount" type="text" inputMode="decimal" enterKeyHint="done" autoComplete="off" maxLength={24} placeholder="0" value={amount}
+        onKeyDown={event => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing || number === null) return;
+          event.preventDefault();
+          result.current?.focus({ preventScroll: true });
+          result.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        }}
+        onChange={event => { manualChoice.current = true; setLocationStatus(current => current === 'loading' ? 'manual' : current); setAmount(event.target.value); }} aria-invalid={number === null} aria-describedby={number === null ? 'tm-amount-error' : undefined}/></div>
       <small className="tm-currency-name">{currencyName(base)}</small>
       </div>
       {number === null && <p id="tm-amount-error" className="tm-form-message" role="alert">{copy('Sıfır veya pozitif bir tutar gir; binlik ayırıcı kullanma.', 'Enter zero or a positive amount without thousands separators.')}</p>}
-      <div className="tm-swap-line"><button type="button" className="tm-swap tm-board-swap" onClick={() => choosePair({ base: quote, quote: base })} aria-label={copy('Para birimlerini değiştir', 'Swap currencies', 'Ndërro monedhat')}><Icon name="swap" size={20}/><span className="sr-only">{copy('Yönü değiştir', 'Reverse', 'Ndërro kahun')}</span></button></div>
-      <div className="tm-conversion" aria-live="polite">
+      <div className="tm-swap-line"><button type="button" className="tm-swap tm-board-swap" onClick={() => { setFlipped(value => !value); choosePair({ base: quote, quote: base }); }} aria-label={copy('Para birimlerini değiştir', 'Swap currencies', 'Ndërro monedhat')}><Icon name="swap" size={20}/><span className="sr-only">{copy('Yönü değiştir', 'Reverse', 'Ndërro kahun')}</span></button></div>
+      <div className="tm-conversion" ref={result} tabIndex={-1} data-wide={amount.length > 7 || shown.length > 10} aria-live="polite">
         <span className="sr-only">{identity ? copy('Karşılığı', 'Value', 'Vlera') : copy('Yaklaşık karşılığı', 'Approximate value')}</span>
-        <div className="tm-result-line"><label className="tm-currency-choice"><span className="sr-only">{copy('Hedef para', 'To')}</span><select aria-label={copy('Hedef para', 'To')} value={quote} onChange={event => choosePair({ base, quote: event.target.value })}>{CURRENCIES.map(currency => <option key={currency}>{currency}</option>)}</select></label><strong>{conversion !== null ? `${identity ? '=' : '≈'} ${nf.format(conversion)}` : '—'}</strong></div>
+        <div className="tm-result-line"><label className="tm-currency-choice"><span className="sr-only">{copy('Hedef para', 'To')}</span><select aria-label={copy('Hedef para', 'To')} value={quote} onChange={event => choosePair({ base, quote: event.target.value })}>{CURRENCIES.map(currency => <option key={currency}>{currency}</option>)}</select></label><strong>{shown}</strong></div>
         <span className="tm-currency-name">{currencyName(quote)}</span>
-        {old && status !== 'loading' && <p role="status">{copy('Son 7 güne ait kullanılabilir kur yok. Güncel dönüşüm hesaplanmıyor.', 'No usable rate from the last seven days. A current conversion cannot be calculated.')}</p>}
       </div>
+      <div className="tm-quick-pairs" role="group" aria-label={copy('Sık kullanılan kurlar', 'Popular currency pairs')}>
+        {QUICK_PAIRS.map(currency => <button type="button" key={currency} aria-pressed={reverseQuickPairs ? quote === currency : base === currency && quote === 'TRY'} onClick={() => choosePair(reverseQuickPairs ? { base: 'TRY', quote: currency } : { base: currency, quote: 'TRY' })}>
+          <span aria-hidden="true" className={`tm-currency-coin tm-currency-${currency.toLowerCase()}`}>{SYMBOLS[currency]}</span><span className="tm-quick-pair-label">{reverseQuickPairs ? 'TRY' : currency}<small>/ {reverseQuickPairs ? currency : 'TRY'}</small></span>
+        </button>)}
+      </div>
+      {old && status !== 'loading' && <p className="tm-form-message" role="status">{copy('Son 7 güne ait kullanılabilir kur yok. Güncel dönüşüm hesaplanmıyor.', 'No usable rate from the last seven days. A current conversion cannot be calculated.')}</p>}
       {locationStatus !== "manual" && <p className="tm-location-note" aria-live="polite">{locationStatus === 'destination' ? copy('Kaynak para yolculuk ülkenden seçildi. İstersen değiştirebilirsin; önceki kayıtlı seçimin korunur.', 'Source currency comes from your travel country. You can change it; your previous saved choice is preserved.', 'Monedha burimore vjen nga shteti i udhëtimit. Mund ta ndryshosh; zgjedhja e ruajtur më parë ruhet.') : locationStatus === 'unsupported-destination' ? copy('Yolculuk ülkenin para birimi bu çeviricide desteklenmiyor. Gösterilen çift önceki seçimin veya varsayılandır; istediğin para birimlerini seçebilirsin.', 'Your destination currency is not supported by this converter. The shown pair is your previous choice or the default; choose the currencies you need.', 'Monedha e destinacionit nuk mbështetet nga ky konvertues. Çifti i shfaqur është zgjedhja e mëparshme ose standarde; zgjidh monedhat që duhen.') : locationStatus === 'loading' ? copy('Konumuna göre para birimi belirleniyor…', 'Finding your local currency…', 'Po përcaktohet monedha vendore…') : locationStatus === 'guide' ? copy('Para birimi ülke rehberinden seçildi. İstersen değiştirebilirsin.', 'Currency selected from your country guide. You can change it.', 'Monedha u zgjodh nga udhëzuesi i shtetit. Mund ta ndryshosh.') : locationStatus === 'auto' ? copy('Kaynak para konumuna göre seçildi. İstersen değiştirebilirsin.', 'Your local currency is selected. You can change it anytime.', 'U zgjodh monedha vendore. Mund ta ndryshosh.') : locationStatus === 'unavailable' ? copy('Konumdan para birimi belirlenemedi. Kaynak parayı seçebilirsin.', 'Your local currency could not be determined. Choose the source currency.', 'Monedha vendore nuk u përcaktua. Zgjidh monedhën burimore.') : copy('Seçtiğin para birimleri hatırlanır.', 'Your currency choices are remembered.', 'Zgjedhjet e monedhave ruhen.')}</p>}
-      {status === 'loading' && !identity && <p className="tm-live-state" role="status">{copy('Kur güncelleniyor…', 'Updating rate…', 'Po përditësohet kursi…')}</p>}
+      {status === 'loading' && !identity && <p className="sr-only" role="status">{copy('Kur güncelleniyor…', 'Updating rate…', 'Po përditësohet kursi…')}</p>}
       {(status === 'saved' || status === 'missing') && !identity && <div className="tm-rate-alert" role="status"><span>{status === 'saved' && current
         ? copy(`Kur yenilenemedi. ${dateText(current.date)} tarihli kayıt kullanılıyor.`, `Rate update failed. Using the saved rate from ${dateText(current.date)}.`, `Kursi nuk u përditësua. Po përdoret kursi i ruajtur më ${dateText(current.date)}.`)
-        : copy('Kur şu an alınamıyor.', 'The rate is unavailable.', 'Kursi nuk është i disponueshëm.')}</span><button type="button" onClick={() => setRetry(count => count + 1)}>{copy('Tekrar dene', 'Try again', 'Provo sërish')}</button></div>}
+        : copy('Kur şu an alınamıyor.', 'The rate is unavailable.', 'Kursi nuk është i disponueshëm.')}</span><button type="button" ref={retryButton} onClick={() => refresh('retry')}>{copy('Tekrar dene', 'Try again', 'Provo sërish')}</button></div>}
     </section>
-    <div className="tm-quick-pairs" role="group" aria-label={copy('Sık kullanılan kurlar', 'Popular currency pairs')}>
-      {QUICK_PAIRS.map(currency => <button type="button" key={currency} aria-pressed={reverseQuickPairs ? quote === currency : base === currency && quote === 'TRY'} onClick={() => choosePair(reverseQuickPairs ? { base: 'TRY', quote: currency } : { base: currency, quote: 'TRY' })}>
-        <span aria-hidden="true" className={`tm-currency-coin tm-currency-${currency.toLowerCase()}`}>{SYMBOLS[currency]}</span><span className="tm-quick-pair-label">{reverseQuickPairs ? 'TRY' : currency}<small>/ {reverseQuickPairs ? currency : 'TRY'}</small></span>
-      </button>)}
-    </div>
-    <details className="tm-rate-details"><summary><span>{copy('Kur bilgisi ve kaynaklar', 'Rate details and sources', 'Kursi dhe burimet')}</span><Icon name="chevron" size={17}/></summary>
+    <details className="tm-rate-details" onToggle={event => { if (event.target === event.currentTarget) revealDetails(event.currentTarget); }}><summary><span>{copy('Kur bilgisi ve kaynaklar', 'Rate details and sources', 'Kursi dhe burimet')}</span><Icon name="chevron" size={17}/></summary>
     <section className="tm-board" aria-label={copy('Seçili kur', 'Selected exchange rate')}>
-      <div className="tm-board-top">
+      <div className="tm-board-top" ref={boardTop} tabIndex={-1}>
         <span className="tm-reference-label"><Icon name="clock" size={14}/>{identity ? copy('AYNI PARA BİRİMİ', 'SAME CURRENCY', 'E NJËJTA MONEDHË') : old && current ? copy('KAYITLI REFERANS', 'SAVED REFERENCE') : copy('GÜNLÜK REFERANS', 'DAILY REFERENCE')}</span>
-        {!identity && <button type="button" className="tm-refresh" disabled={status === 'loading'} onClick={() => setRetry(count => count + 1)} aria-label={copy('Kuru yenile', 'Refresh rate')}><Icon name="refresh" size={18}/></button>}
+        {!identity && <button type="button" className="tm-refresh" disabled={status === 'loading'} ref={refreshButton} onClick={() => refresh('refresh')} aria-label={copy('Kuru yenile', 'Refresh rate')}><Icon name="refresh" size={18}/></button>}
       </div>
       <div className="tm-pair"><div className="tm-pair-heading"><strong>{base}<span>/</span>{quote}</strong></div><span>{currencyName(base)} → {currencyName(quote)}</span></div>
       <div className="tm-rate-line">
@@ -128,7 +173,7 @@ export function TravelMoney({ initialBaseCurrency, destinationCountry = '' }: { 
         {status === 'saved' && <span className="tm-saved-status"><Icon name="offline" size={14}/>{copy('Güncellenemedi · son kayıt', 'Update unavailable · saved rate', 'Përditësimi mungon · kursi i ruajtur')}</span>}
         {status === 'missing' && <span>{copy('Kur şu an alınamıyor. Yenileyerek tekrar dene.', 'The rate is unavailable. Refresh to try again.')}</span>}
       </div>
-      {hasComparison && current && <details className="tm-history"><summary>{copy('Kur değişiminin detayı', 'Rate change details', 'Hollësitë e ndryshimit të kursit')}<Icon name="chevron" size={15}/></summary><div className="tm-comparison">
+      {hasComparison && current && <details className="tm-history" onToggle={event => revealDetails(event.currentTarget)}><summary>{copy('Kur değişiminin detayı', 'Rate change details', 'Hollësitë e ndryshimit të kursit')}<Icon name="chevron" size={15}/></summary><div className="tm-comparison">
         <div><span>{copy('Önceki referans', 'Previous reference')}</span><strong>{rateFormat.format(current.previousRate!)} <small>{quote}</small></strong><time dateTime={current.previousDate!}>{dateText(current.previousDate!)}</time></div>
         <span className={`tm-comparison-arrow is-${direction}`} aria-hidden="true"><MovementArrow direction={direction}/></span>
         <div><span>{copy('Son referans', 'Latest reference')}</span><strong>{rateFormat.format(current.rate)} <small>{quote}</small></strong><time dateTime={current.date}>{dateText(current.date)}</time></div>

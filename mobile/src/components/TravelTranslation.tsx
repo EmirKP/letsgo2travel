@@ -5,7 +5,7 @@ import type { TranslationStatus } from "../lib/offlineTranslation";
 import { isIOSNative } from "../lib/capacitor";
 import { copySupportText } from "../lib/native";
 import { initializeAndroidDeviceStorage } from "../lib/androidDeviceStorage";
-import { deleteSavedTranslation, MAX_SAVED_TRANSLATIONS, readSavedTranslationState, resetSavedTranslations, saveTranslation } from "../lib/savedTranslations";
+import { deleteSavedTranslation, MAX_SAVED_TRANSLATIONS, pendingTranslationChanges, readSavedTranslationState, resetSavedTranslations, saveTranslation } from "../lib/savedTranslations";
 import type { TranslationCard } from "../lib/savedTranslations";
 import { Sheet } from "./Sheet";
 import { onAccountResume } from "../lib/accountResume";
@@ -22,6 +22,17 @@ export function TravelTranslation({ onPhrases, destinationCountry = "" }: { onPh
   const [source, setSource] = useState(initialPair?.source ?? "tr");
   const [target, setTarget] = useState(initialPair?.target ?? "en");
   const [stored, setStored] = useState(readSavedTranslationState);
+  // A native write may finish after leaving this tool and opening it again.
+  // Keep the current cards usable and re-read only if a write was pending.
+  const [pendingAtOpen] = useState(pendingTranslationChanges);
+  useEffect(() => {
+    if (!pendingAtOpen) return;
+    let closed = false;
+    void pendingAtOpen.then(() => {
+      if (!closed) setStored(readSavedTranslationState());
+    });
+    return () => { closed = true; };
+  }, [pendingAtOpen]);
   const saved = stored.items;
   const [text, setText] = useState("");
   const [resetOpen, setResetOpen] = useState(false);
@@ -66,13 +77,26 @@ export function TravelTranslation({ onPhrases, destinationCountry = "" }: { onPh
       setNotice(copy("Kayıtlar sıfırlanamadı. Cihaz depolamasını kontrol et.", "Cards could not be reset. Check device storage.", "Kartat nuk u rivendosën. Kontrollo ruajtjen e pajisjes."));
     }
   }
+  function showCard(card: TranslationCard, trigger: HTMLButtonElement) {
+    // A tap in WebKit may leave focus on the screen, not on this card.
+    // Give the sheet a meaningful focus target to return to on dismissal.
+    trigger.focus({ preventScroll: true });
+    setShown(card);
+  }
   function reuseCard(card: TranslationCard) {
     setSource(card.source);
     setTarget(card.target);
     setText(card.text);
     setReuse((previous) => ({ card, revision: (previous?.revision || 0) + 1 }));
-    editorRef.current?.scrollIntoView({ block: "start", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth" });
   }
+  useEffect(() => {
+    if (!reuse) return;
+    // Wait for the new editor to mount. Focus the first line without opening
+    // the keyboard or leaving keyboard navigation down in the saved list.
+    const start = editorRef.current?.querySelector<HTMLElement>('[role="status"]');
+    start?.focus({ preventScroll: true });
+    start?.scrollIntoView({ block: "start", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth" });
+  }, [reuse]);
   return (
     <section className="ta-panel ta-form ta-translation">
       <h2>{copy("Çevrimdışı çeviri", "Offline translation")}</h2>
@@ -94,7 +118,7 @@ export function TravelTranslation({ onPhrases, destinationCountry = "" }: { onPh
         {copy("Dilleri değiştir", "Swap languages")}
       </button>
       <div ref={editorRef} className="ta-form ta-translation-editor">
-        <TranslationEditor key={`${source}:${target}:${locale}:${reuse?.revision || 0}`} source={source} target={target} text={text} onTextChange={setText} initial={reuse?.card} onSave={save} onShow={setShown} />
+        <TranslationEditor key={`${source}:${target}:${locale}:${reuse?.revision || 0}`} source={source} target={target} text={text} onTextChange={setText} initial={reuse?.card} onSave={save} onShow={showCard} />
       </div>
       {notice && <p className="ta-translation-notice" role="status">{notice}</p>}
       {isIOSNative() && <p className="ta-muted">{copy("iOS 18 veya üzeri gerekir. Dil desteği cihazın sistemine bağlıdır. Paketleri Ayarlar → Uygulamalar → Çeviri bölümünden yönetebilirsin.", "Requires iOS 18 or later. Language support depends on your system. Manage packs in Settings → Apps → Translate.")}</p>}
@@ -115,7 +139,7 @@ export function TravelTranslation({ onPhrases, destinationCountry = "" }: { onPh
             <p className="ta-preserve ta-translation-original" lang={card.source} dir="auto">{card.text}</p>
             <p className="ta-preserve" lang={card.target} dir="auto"><strong>{card.translation}</strong></p>
             <div className="ta-actions">
-              <button type="button" onClick={() => setShown(card)}>{copy("Büyük göster", "Show large")}</button>
+              <button type="button" onClick={event => showCard(card, event.currentTarget)}>{copy("Büyük göster", "Show large")}</button>
               <button type="button" onClick={() => reuseCard(card)}>{copy("Tekrar kullan", "Use again")}</button>
               <button type="button" onClick={() => setPendingDelete(card.id)}>{copy("Sil", "Delete")}</button>
             </div>
@@ -143,7 +167,7 @@ export function TravelTranslation({ onPhrases, destinationCountry = "" }: { onPh
 
 function TranslationEditor({ source, target, text, onTextChange, initial, onSave, onShow }: {
   source: string; target: string; text: string; onTextChange: (text: string) => void; initial?: TranslationCard;
-  onSave: (card: TranslationCard) => void; onShow: (card: TranslationCard) => void;
+  onSave: (card: TranslationCard) => void; onShow: (card: TranslationCard, trigger: HTMLButtonElement) => void;
 }) {
   const { copy, locale } = useI18n();
   const [status, setStatus] = useState<TranslationStatus | "checking" | "check-failed">("checking");
@@ -194,7 +218,7 @@ function TranslationEditor({ source, target, text, onTextChange, initial, onSave
     }
   }
   return <>
-    <p role="status">{status === "checking" ? copy("Dil desteği kontrol ediliyor…", "Checking language support…") : status === "check-failed" ? copy("Dil paketlerinin durumu kontrol edilemedi. Metnin korunuyor; yeniden dene.", "Language pack status could not be checked. Your text is kept; try again.", "Gjendja e paketave të gjuhëve nuk u kontrollua. Teksti ruhet; provo sërish.") : status === "installed" ? copy("Dil paketleri hazır. İnternetsiz çevirebilirsin.", "Language packs ready. You can translate offline.") : status === "supported" ? copy("Bu dil çifti için paket indirmek gerekiyor. Wi-Fi kullan; indirme birkaç dakika sürebilir.", "This language pair needs a download. Use Wi-Fi; this can take several minutes.") : copy("Bu cihazda bu dil çifti için çevrimdışı çeviri kullanılamıyor. Hazır ifadeleri veya kayıtlı çevirilerini kullanabilir ya da başka bir dil çifti seçebilirsin.", "Offline translation is unavailable for this language pair on this device. Use phrase cards or saved translations, or choose another pair.")}</p>
+    <p role="status" tabIndex={-1}>{status === "checking" ? copy("Dil desteği kontrol ediliyor…", "Checking language support…") : status === "check-failed" ? copy("Dil paketlerinin durumu kontrol edilemedi. Metnin korunuyor; yeniden dene.", "Language pack status could not be checked. Your text is kept; try again.", "Gjendja e paketave të gjuhëve nuk u kontrollua. Teksti ruhet; provo sërish.") : status === "installed" ? copy("Dil paketleri hazır. İnternetsiz çevirebilirsin.", "Language packs ready. You can translate offline.") : status === "supported" ? copy("Bu dil çifti için paket indirmek gerekiyor. Wi-Fi kullan; indirme birkaç dakika sürebilir.", "This language pair needs a download. Use Wi-Fi; this can take several minutes.") : copy("Bu cihazda bu dil çifti için çevrimdışı çeviri kullanılamıyor. Hazır ifadeleri veya kayıtlı çevirilerini kullanabilir ya da başka bir dil çifti seçebilirsin.", "Offline translation is unavailable for this language pair on this device. Use phrase cards or saved translations, or choose another pair.")}</p>
     {status === "supported" && <button className="primary-wide" disabled={busy} onClick={() => void run(true)}>{busy ? copy("Paket hazırlanıyor…", "Preparing pack…") : copy("Dil paketlerini indir", "Download language packs")}</button>}
     {(isIOSNative() || status === 'installed' || status === 'supported' || status === 'check-failed' || error) && <button type="button" className="secondary-wide" disabled={busy || status === 'checking'} onClick={() => setStatusReload(value => value + 1)}>{copy('Paket durumunu kontrol et', 'Check language packs', 'Kontrollo paketat e gjuhëve')}</button>}
     <label>{copy("Çevrilecek metin", "Text to translate")}
@@ -209,7 +233,7 @@ function TranslationEditor({ source, target, text, onTextChange, initial, onSave
       <small>{copy("Otomatik çeviri hata içerebilir.", "Automatic translations may contain errors.")}</small>
       <div className="ta-actions">
         <button type="button" onClick={() => onSave(current)}>{copy("Cihaza kaydet", "Save on device")}</button>
-        <button type="button" onClick={() => onShow(current)}>{copy("Büyük göster / kopyala", "Show large / copy")}</button>
+        <button type="button" onClick={event => onShow(current, event.currentTarget)}>{copy("Büyük göster / kopyala", "Show large / copy")}</button>
       </div>
     </article>}
   </>;

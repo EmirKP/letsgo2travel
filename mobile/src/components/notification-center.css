@@ -1,0 +1,38 @@
+.notification-center .notification-toolbar {
+  position: relative;
+  min-height: 44px;
+}
+.notification-center .notification-toolbar :is(span, button) {
+  font-size: 13px;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+.notification-center .notification-toolbar button {
+  max-width: 54%;
+  padding-inline: 4px;
+  color: var(--theme-link, #165bc9);
+}
+
+/* Local rows are already usable. Refresh above them without moving a tap target. */
+.notification-refresh {
+  position: absolute;
+  inset: auto 0 -5px;
+  height: 3px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--theme-border, #e2e8f2);
+}
+.notification-refresh::before {
+  content: "";
+  display: block;
+  width: calc(100% / 3);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--theme-link, #0066ff);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .notification-refresh::before { animation: notification-refresh 950ms ease-in-out infinite alternate; }
+  @keyframes notification-refresh {
+    to { transform: translateX(200%); }
+  }
+}

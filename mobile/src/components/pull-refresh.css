@@ -1,4 +1,6 @@
-.pull-flight{position:fixed;z-index:34;top:calc(76px + env(safe-area-inset-top));left:50%;display:flex;align-items:center;gap:10px;max-width:calc(100vw - 32px);min-height:52px;padding:7px 16px 7px 8px;border:1px solid var(--theme-border,#dce5ef);border-radius:999px;background:var(--theme-surface,#fff);color:var(--theme-ink,#17304d);box-shadow:0 8px 24px #071b3326;font-size:13px;font-weight:750;pointer-events:none;opacity:0;transform:translate(-50%,-10px);transition:opacity 180ms ease,transform 180ms ease}
+.pull-flight{position:fixed;z-index:34;top:calc(76px + env(safe-area-inset-top));left:50%;display:flex;align-items:center;gap:10px;width:max-content;max-width:calc(100vw - 32px);min-height:52px;padding:7px 16px 7px 8px;border:1px solid var(--theme-border,#dce5ef);border-radius:999px;background:var(--theme-surface,#fff);color:var(--theme-ink,#17304d);box-shadow:0 8px 24px #071b3326;font-size:13px;font-weight:750;pointer-events:none;opacity:0;transform:translate(-50%,-10px);transition:opacity 180ms ease,transform 180ms ease}
+/* Use the static vertical position after the translated notice. */
+.offline-banner + .pull-flight{top:auto}
 /* During a pull the finger is the animation clock. A transition on each
    sampled transform trails behind and restarts on every touchmove. */
 .pull-flight[data-visible]{opacity:1;transform:translate(-50%,calc(var(--pull-progress,0)*18px));transition:opacity 120ms ease}

@@ -2,7 +2,7 @@ import { DATE_LOCALES } from "../lib/locale";
 import { rememberWalk } from '../lib/homeWalking';
 import { translateTuple } from "../lib/locale";
 import { formatAppDate } from '../lib/localeFormatting';
-import { useEffect, useMemo, useRef, useState, type PointerEvent as PanelPointerEvent, type MouseEvent as PanelClickEvent, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as PanelPointerEvent, type MouseEvent as PanelClickEvent, type DragEvent as PanelDragEvent, type RefObject, type CSSProperties } from 'react';
 import { useI18n } from '../lib/i18n';
 import { Icon } from './Icon';
 import { RouteAllowance } from './RouteAllowance';
@@ -32,6 +32,7 @@ import type { JourneyArea } from '../lib/mapJourneyClient';
 import type { NoticeAction } from '../lib/notices';
 import { JourneyLiveGuide } from './JourneyLiveGuide';
 import { JourneyTour } from './JourneyTour';
+import { useJourneyDayStrip } from './useJourneyDayStrip';
 import { usesOpenJourneyMap } from '../lib/journeyMapRequest';
 import { resumeJourneyDay } from '../lib/journeyProgress';
 import type { JourneyMapProps } from './journeyMapTypes';
@@ -54,6 +55,52 @@ function photoBatchKey(places:JourneyPlace[]) {
     .map(({id,name,latitude,longitude,sourceUrl})=>({id,name,latitude,longitude,sourceUrl})));
 }
 function guideSnapshot(value:MapJourney) { return JSON.stringify(value,(_key,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item); }
+
+type PanelGlide = {panel:HTMLElement; frame:number; height:number};
+type PanelPosition = {
+  top:number; tab:'plan'|'discover'; day:number|null;
+  place?:string; edit?:boolean; offset?:number; original?:MapJourney;
+};
+// A fast swipe on a handle can start a browser fling which eats the next
+// button tap. Listen only on the active handle, never on the scroll body.
+function guardPanelSwipe(handle:HTMLElement, startY:number){
+  const move=(event:TouchEvent)=>{
+    if(event.cancelable && event.touches.length===1 && Math.abs(event.touches[0].clientY-startY)>=4)event.preventDefault();
+  };
+  handle.addEventListener('touchmove',move,{passive:false});
+  return ()=>handle.removeEventListener('touchmove',move);
+}
+function clearPanelLayer(panel:HTMLElement){
+  panel.classList.remove('is-dragging');
+  panel.style.removeProperty('--mj-drag-y');
+}
+// Share the finger's transform with the native map clip. A CSS height transition
+// would reflow the itinerary on every frame and leave the map a frame behind.
+function glidePanel(panel:HTMLElement,from:number,glide:RefObject<PanelGlide|null>,measurePanel:RefObject<(()=>void)|null>){
+  if(!window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches)return;
+  const to=panel.getBoundingClientRect().height;
+  if(Math.abs(to-from)<1)return;
+  panel.classList.add('is-dragging');
+  const max=panel.getBoundingClientRect().height;
+  const motion={panel,frame:0,height:from};
+  glide.current=motion;
+  const start=performance.now();
+  const duration=Math.min(210,120+Math.abs(to-from)*.2);
+  const draw=(now:number)=>{
+    if(glide.current!==motion)return;
+    const progress=Math.max(0,(now-start)/duration);
+    if(progress>=1){
+      glide.current=null;
+      clearPanelLayer(panel);
+      measurePanel.current?.();
+      return;
+    }
+    motion.height=to+(from-to)*(1-progress)**3;
+    panel.style.setProperty('--mj-drag-y',Math.max(0,max-motion.height)+'px');
+    motion.frame=requestAnimationFrame(draw);
+  };
+  draw(start);
+}
 
 export function MapJourneyPlanner(props:Props) {
   // An account switch remounts the complete editor, including all async fences.
@@ -112,6 +159,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   const [presentation,setPresentation]=useState<'preview'|'ready'|'editor'>('ready');
   const useOpenMap = usesOpenJourneyMap();
   const showTour=!!journey?.planning && presentation!=='editor' && !!activeDay;
+  const dayStrip=useJourneyDayStrip(activeDay,step==='map'&&!showTour,locale);
   const [tab,setTab] = useState<'plan'|'discover'>('plan');
   const [category,setCategory] = useState<DiscoveryGroup>('shopping');
   const [kind,setKind] = useState('');
@@ -139,6 +187,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   const editorRoot = useRef<HTMLDivElement>(null);
   const pendingAction = useRef<(()=>void)|null>(null);
   const stayButton = useRef<HTMLButtonElement>(null);
+  const promptOpener = useRef<HTMLElement|null>(null);
   const viewport = useRef<Coordinates>(mapCenter);
   const alive = useRef(true);
   const operation = useRef(0);
@@ -147,13 +196,71 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   const saving = useRef(false);
   const workspace = useRef<HTMLDivElement>(null);
   const panelScroll = useRef<HTMLDivElement>(null);
-  const returnToList = useRef<{top:number;id:string;tab:string;day:number|null}|null>(null);
+  const returnToList = useRef<PanelPosition|null>(null);
+  const previousTab = useRef<PanelPosition|null>(null);
+  const restorePanel = useRef<PanelPosition|null>(null);
   const drag = useRef<{
-    panel:HTMLElement; pointer:number; y:number; height:number; limit:number; live:number; frame:number; max:number;
+    panel:HTMLElement; pointer:number; y:number; height:number; limit:number; live:number; painted:number; frame:number; max:number; interrupted:boolean;
+    releaseTouch?:()=>void;
   }|null>(null);
   const suppressRowTap = useRef(false);
   const measurePanel = useRef<(()=>void)|null>(null);
   const releasedAtLimit = useRef(false);
+
+  const glide=useRef<PanelGlide|null>(null);
+  const glideFrom=useRef(0);
+
+  function changePanelHeight(next:number,from?:number){
+    if(next===panelHeight)return;
+    const panel=workspace.current?.querySelector<HTMLElement>('.mj-panel');
+    if(panel && !showTour && !drag.current)glideFrom.current=from??glide.current?.height??panel.getBoundingClientRect().height;
+    setPanelHeight(next);
+  }
+
+  function promptToSave(action:(()=>void)|null){
+    const focused=typeof document!=='undefined' ? document.activeElement : null;
+    const root=workspace.current || editorRoot.current;
+    promptOpener.current=focused && focused instanceof HTMLElement && root?.contains(focused)
+      ? focused : root?.querySelector<HTMLButtonElement>('.mj-exit') ?? null;
+    pendingAction.current=action;
+    setCloseError('');
+    setConfirmClose(true);
+  }
+
+  function closePlace(){
+    const list=returnToList.current;
+    returnToList.current=null;
+    restorePanel.current=list;
+    // Only an entry opened from the all-days list returns to Overview.
+    // Map selections and moves between individual days follow the pin.
+    if(list?.tab==='plan' && list.day===null && list.offset!==undefined)setActiveDay(null);
+    setSelectedId(null);
+    setPanelHeight(height=>height||49);
+  }
+
+  function selectPanelTab(next:typeof tab){
+    if(next!==tab){
+      restorePanel.current=previousTab.current;
+      previousTab.current={top:panelScroll.current?.scrollTop??0,tab,day:activeDay};
+    }
+    setTab(next);
+    // Open a compact panel, but never move an expanded tab row out from
+    // under the finger and put the floating map search in its place.
+    if(panelHeight<49)changePanelHeight(49);
+  }
+  useLayoutEffect(()=>{
+    const from=glideFrom.current;
+    glideFrom.current=0;
+    const panel=from && !showTour && workspace.current?.querySelector<HTMLElement>('.mj-panel');
+    if(panel)glidePanel(panel,from,glide,measurePanel);
+    return ()=>{
+      const motion=glide.current;
+      if(!motion)return;
+      cancelAnimationFrame(motion.frame);
+      clearPanelLayer(motion.panel);
+      glide.current=null;
+    };
+  },[panelHeight,showTour,step]);
 
   // Lay out the scroll area once, then slide the same layer under the finger.
   // Neither the photo nor the itinerary needs to reflow for each pointer sample.
@@ -161,10 +268,14 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     const panel=e.currentTarget.parentElement;
     if(!panel || drag.current || !e.isPrimary || e.button!==0)return;
     suppressRowTap.current=false;
-    const height=panel.getBoundingClientRect().height;
+    // A new touch takes over at the visible edge, not the full-size drag layer.
+    const interrupted=glide.current;
+    if(interrupted){cancelAnimationFrame(interrupted.frame);glide.current=null;}
+    const height=interrupted?.height??panel.getBoundingClientRect().height;
     const target=(e.target as Element).closest('button')??e.currentTarget;
     target.setPointerCapture(e.pointerId);
-    drag.current={panel,pointer:e.pointerId,y:e.clientY,height,live:height,limit:workspace.current?.clientHeight||600,frame:0,max:0};
+    const releaseTouch=e.pointerType==='touch'?guardPanelSwipe(e.currentTarget,e.clientY):undefined;
+    drag.current={panel,pointer:e.pointerId,y:e.clientY,height,live:height,painted:height,limit:workspace.current?.clientHeight||600,frame:0,max:0,interrupted:!!interrupted,releaseTouch};
   }
   function resizePanel(e:PanelPointerEvent<HTMLDivElement>){
     const d=drag.current;
@@ -180,30 +291,47 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
         d.max=d.panel.getBoundingClientRect().height;
         suppressRowTap.current=true;
       }
-      d.panel.style.setProperty('--mj-drag-y',Math.max(0,d.max-d.live)+'px');
+      d.painted=Math.min(d.max,d.live);
+      d.panel.style.setProperty('--mj-drag-y',(d.max-d.painted)+'px');
     });
   }
   function finishDrag(e:PanelPointerEvent<HTMLDivElement>){
     const d=drag.current;
     if(!d || d.pointer!==e.pointerId)return;
     drag.current=null;
+    d.releaseTouch?.();
     if(d.frame)cancelAnimationFrame(d.frame);
-    d.panel.classList.remove('is-dragging');
-    d.panel.style.removeProperty('--mj-drag-y');
+    clearPanelLayer(d.panel);
     if(e.type==='pointerup'){
       if(!d.max && Math.abs(e.clientY-d.y)<4){
-        if(e.currentTarget.classList.contains('mj-drag'))setPanelHeight(v=>v?0:62);
+        if(e.currentTarget.classList.contains('mj-drag')){
+          changePanelHeight(panelHeight?0:62,d.height);
+          return;
+        }
       }
       else {
         suppressRowTap.current=true;
         const px=Math.min(d.max||d.limit*.86,d.height+d.y-e.clientY);
-        releasedAtLimit.current=!!d.max && d.max-px<.5;
-        setPanelHeight(px<112 ? 0 : 100*px/d.limit);
+        const next=px<112 ? 0 : 100*px/d.limit;
+        if(next!==panelHeight){
+          releasedAtLimit.current=!!d.max && d.max-px<.5;
+          // The final pointer sample may never have reached the display.
+          // Settle from the painted edge, including at CSS height limits.
+          changePanelHeight(next,d.painted);
+          return;
+        }
       }
     }
+    if(d.max||d.interrupted)glidePanel(d.panel,d.painted,glide,measurePanel);
   }
-  const dragHandlers={
+  const gripHandlers={
     onPointerDown:beginDrag,onPointerMove:resizePanel,onPointerUp:finishDrag,onPointerCancel:finishDrag,onLostPointerCapture:finishDrag,
+    // WebKit can start dragging a stray selection before the first frame,
+    // stealing both the remaining moves and the release from this handle.
+    onDragStart(event:PanelDragEvent<HTMLDivElement>){event.preventDefault();},
+  };
+  const dragHandlers={
+    ...gripHandlers,
     onClickCapture(event:PanelClickEvent<HTMLDivElement>){
       // Dragging across a tab or Back must not also activate it. Keyboard clicks have detail 0.
       if(suppressRowTap.current && event.detail>0){event.preventDefault();event.stopPropagation();}
@@ -214,7 +342,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   useEffect(()=>{
     const root=workspace.current;if(step!=='map'||!root)return;
     const measure=()=>{
-      if(drag.current?.panel.classList.contains('is-dragging'))return;
+      if(glide.current||drag.current?.panel.classList.contains('is-dragging'))return;
       const box=root.getBoundingClientRect();if(!box.width||!box.height)return;
       const toolbar=root.querySelector('.mj-topbar')?.getBoundingClientRect();
       const tabs=root.querySelector('.mj-day-tabs')?.getBoundingClientRect();
@@ -241,6 +369,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
       controls?.disconnect();observer?.disconnect();window.removeEventListener('resize',measure);
       measurePanel.current=null;releasedAtLimit.current=false;
       if(drag.current?.frame)cancelAnimationFrame(drag.current.frame);
+      drag.current?.releaseTouch?.();
       drag.current=null;
     };
   },[step,showTour]);
@@ -258,13 +387,28 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   useEffect(()=>{
     const sheet=(step==='map'?workspace.current:editorRoot.current)?.closest('.sheet');
     const beforeClose=(event:Event)=>{
-      if(event.target!==sheet||!dirty)return;
-      event.preventDefault();pendingAction.current=onClose || null;setCloseError('');setConfirmClose(true);
+      if(event.target!==sheet)return;
+      if(step==='map' && !showTour && selectedId && !confirmClose){
+        event.preventDefault();
+        closePlace();
+        return;
+      }
+      if(!dirty)return;
+      event.preventDefault();
+      if(!confirmClose)promptToSave(onClose || null);
     };
     sheet?.addEventListener('sheet:before-close',beforeClose);
     return()=>sheet?.removeEventListener('sheet:before-close',beforeClose);
-  },[dirty,onClose,step]);
-  useEffect(()=>{if(confirmClose)stayButton.current?.focus({preventScroll:true});},[confirmClose]);
+  },[dirty,onClose,step,showTour,selectedId,confirmClose]);
+  useLayoutEffect(()=>{
+    if(confirmClose){
+      stayButton.current?.focus({preventScroll:true});
+      return;
+    }
+    const opener=promptOpener.current;
+    promptOpener.current=null;
+    if(opener?.isConnected)opener.focus({preventScroll:true});
+  },[confirmClose]);
   useEffect(()=>{
     if(!dirty)return;
     const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};
@@ -397,6 +541,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
 
   function openJourney(next:MapJourney,saved=false) {
     operation.current++;request.current?.abort();setBusy(false);
+    returnToList.current=previousTab.current=restorePanel.current=null;
     setRoutes({});setRouteStatus('idle');
     viewport.current=next.center;
     setJourney(next);setUndo(null);setStep('map');setMapCenter(next.center);setActiveDay(saved&&next.planning?resumeJourneyDay(ownerId,next):1);setPresentation(saved?'ready':'preview');
@@ -407,9 +552,10 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
 
   function guard(action:()=>void) {
     if(!dirty){action();return;}
-    pendingAction.current=action;setCloseError('');setConfirmClose(true);
+    promptToSave(action);
   }
   function finishClose(discard=false) {
+    promptOpener.current=null;
     if(discard){
       if(!onUpdateTrip){if(baselineRef.current)drafts.set(draftOwner,baselineRef.current);else drafts.delete(draftOwner);}
       setJourney(baselineRef.current);setUndo(null);
@@ -523,9 +669,32 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     return isStored();
   };
   const editOnOpen=useRef(false);
-  useEffect(()=>{
+  // The panel body is keyed by the current list or place. Restore its
+  // position before paint, never in a frame that might belong to a new tab.
+  useLayoutEffect(()=>{
+    const list=restorePanel.current;
+    restorePanel.current=null;
+    const root=panelScroll.current;
+    if(!root || selectedId || !list || list.tab!==tab || showTour)return;
+    if(list.day===activeDay)root.scrollTop=list.top;
+    if(!list.place)return;
+    const row=Array.from(root.querySelectorAll<HTMLButtonElement>('[data-journey-place]'))
+      .find(button=>button.dataset.journeyPlace===list.place);
+    const edit=list.edit && row?.closest('.mj-stop')?.querySelector<HTMLButtonElement>('.mj-stop-actions [data-guide="journey-edit"]');
+    const target=edit || row;
+    if(target && list.offset!==undefined && (list.original!==journey || list.day!==activeDay)){
+      // Re-anchor after an edit or move. In an unchanged list keep the
+      // saved scroll position while translations regain their final size.
+      root.scrollTop+=target.getBoundingClientRect().top-root.getBoundingClientRect().top-list.offset;
+    }
+    target?.focus({preventScroll:true});
+    root.setAttribute?.('data-place-return','');
+  },[activeDay,selectedId,showTour,tab,journey]);
+
+  useLayoutEffect(()=>{
     if(!selectedId || !panelScroll.current)return;
     const scroll=panelScroll.current;
+    scroll.scrollTop=0;
     const editor=editOnOpen.current ? scroll.querySelector<HTMLDetailsElement>('.mj-place-options') : null;
     editOnOpen.current=false;
     if(editor){
@@ -536,28 +705,34 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
       scroll.querySelector<HTMLElement>('.mj-place-heading h3')?.focus({preventScroll:true});
     }
   },[selectedId]);
-  function selectPlace(id:string,day?:number,edit=false){
+  // A mobile keyboard may resize the panel several frames after focus.
+  // Native focus scrolling has already run against the old viewport.
+  useEffect(()=>{
+    const scroll=panelScroll.current;
+    if(!selectedId || !scroll || typeof ResizeObserver==='undefined')return;
+    const keepFieldVisible=()=>{
+      const field=document.activeElement;
+      if(!field || !scroll.contains(field) || !field.matches('.mj-stop-editor input,.mj-stop-editor select'))return;
+      const bounds=scroll.getBoundingClientRect(), box=field.getBoundingClientRect();
+      if(box.top<bounds.top+6 || box.bottom>bounds.bottom-6){
+        scroll.scrollTop+=box.top-bounds.top-(bounds.height-box.height)/2;
+      }
+    };
+    const observer=new ResizeObserver(keepFieldVisible);
+    observer.observe(scroll);
+    return ()=>observer.disconnect();
+  },[selectedId]);
+  function selectPlace(id:string,day?:number,edit=false,opener?:HTMLButtonElement){
     editOnOpen.current=edit;
-    if(!selectedId)returnToList.current={top:panelScroll.current?.scrollTop??0,id,day:activeDay,tab};
+    const scroll=panelScroll.current;
+    if(!selectedId)returnToList.current={
+      top:scroll?.scrollTop??0,place:id,day:activeDay,tab,edit,original:journey??undefined,
+      offset:opener && scroll ? opener.getBoundingClientRect().top-scroll.getBoundingClientRect().top : undefined,
+    };
     setNotice('');
     if(day)setActiveDay(day);
-    if(panelScroll.current)panelScroll.current.scrollTop=0;
     setSelectedId(id);
-    setPanelHeight(58);
-  }
-  function closePlace(){
-    const list=returnToList.current;
-    returnToList.current=null;
-    setSelectedId(null);
-    if(!panelHeight)setPanelHeight(49);
-    requestAnimationFrame(()=>{
-      const root=panelScroll.current;
-      if(!root || !list)return;
-      if(list.day===activeDay && list.tab===tab)root.scrollTop=list.top;
-      const row=Array.from(root.querySelectorAll<HTMLButtonElement>('[data-journey-place]'))
-        .find(button=>button.dataset.journeyPlace===list.id);
-      row?.focus({preventScroll:true});
-    });
+    changePanelHeight(58);
   }
   const issueLabel=(issue:ScheduleIssue)=>({
     'travel-unknown':copy('Yol süresi bilinmiyor; saat yaklaşık.','Travel time unknown; time is provisional.','Koha e udhëtimit nuk dihet; ora është e përafërt.'),
@@ -650,24 +825,23 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   const mapBack=journey.planning ? returnToTour : onClose ? ()=>guard(onClose):undefined;
   return <div className="mj-workspace" ref={workspace} style={{'--mj-panel-height':!panelHeight?'88px':`${panelHeight}%`} as CSSProperties}>
     <div className="mj-topbar" inert={confirmClose || undefined}>{(journey.planning||onClose)&&<button className="mj-exit" data-autofocus aria-label={journey.planning?(locale==='ro'?'Înapoi la traseu':copy('Rotaya dön','Back to route','Kthehu te rruga')):copy('Haritayı kapat','Close map','Mbyll hartën')} onClick={mapBack}><Icon name="back" size={21}/></button>}<div className="mj-title"><small>{journey.dayCount} {copy('gün','days','ditë')} · {journey.stops.length} {copy('durak','stops','ndalesa')}</small><strong title={journey.city}>{journey.city}</strong>{dirty&&<span className="mj-unsaved">{copy('Kaydedilmemiş değişiklikler','Unsaved changes','Ndryshime të paruajtura')}</span>}</div><button className="mj-undo" disabled={!undo} title={copy('Son değişikliği geri al','Undo last change','Zhbëj ndryshimin e fundit')} aria-label={copy('Son değişikliği geri al','Undo last change','Zhbëj ndryshimin e fundit')} onClick={()=>{if(undo){setJourney(undo);setUndo(null);setSaveStatus('');setSelectedId(null);}}}><Icon name="back" size={18}/></button><button data-guide="journey-save" className="mj-save" disabled={saveBusy} onClick={()=>void save()}>{saveBusy?copy('Kaydediliyor…','Saving…','Duke ruajtur…'):onUpdateTrip&&initialJourney?.id===journey.id?copy('Bu seyahati güncelle','Update this trip','Përditëso këtë udhëtim'):copy('Kaydet','Save','Ruaj')}</button></div>
-    <div className="mj-day-tabs" inert={confirmClose || undefined} data-guide="journey-days" aria-label={copy('Plan günleri','Plan days','Ditët e planit')}><div className="mj-day-scroll"><button aria-pressed={activeDay===null} onClick={()=>{setActiveDay(null);setSelectedId(null);}}>{copy('Genel','Overview','Përmbledhje')}</button>{daysArray.map(day=><button key={day} aria-pressed={activeDay===day} onClick={()=>{setActiveDay(day);setSelectedId(null);}}><i style={{background:dayColors[(day-1)%dayColors.length]}}/>{dayName(day)}</button>)}</div><label className="mj-day-picker"><span>{copy('Gün seç','Choose day','Zgjidh ditën')}</span><select aria-label={copy('Gün seç','Choose day','Zgjidh ditën')} value={activeDay??'all'} onChange={event=>{setActiveDay(event.target.value==='all'?null:Number(event.target.value));setSelectedId(null);}}><option value="all">{copy('Tüm günler','All days','Të gjitha ditët')}</option>{daysArray.map(day=><option key={day} value={day}>{dayName(day)} / {journey.dayCount}</option>)}</select></label></div>
+    <div className="mj-day-tabs" inert={confirmClose || undefined} data-guide="journey-days" aria-label={copy('Plan günleri','Plan days','Ditët e planit')}><div className="mj-day-scroll" ref={dayStrip}><button aria-pressed={activeDay===null} onClick={()=>{setActiveDay(null);setSelectedId(null);}}>{copy('Genel','Overview','Përmbledhje')}</button>{daysArray.map(day=><button key={day} aria-pressed={activeDay===day} onClick={()=>{setActiveDay(day);setSelectedId(null);}}><i style={{background:dayColors[(day-1)%dayColors.length]}}/>{dayName(day)}</button>)}</div><label className="mj-day-picker"><span>{copy('Gün seç','Choose day','Zgjidh ditën')}</span><select aria-label={copy('Gün seç','Choose day','Zgjidh ditën')} value={activeDay??'all'} onChange={event=>{setActiveDay(event.target.value==='all'?null:Number(event.target.value));setSelectedId(null);}}><option value="all">{copy('Tüm günler','All days','Të gjitha ditët')}</option>{daysArray.map(day=><option key={day} value={day}>{dayName(day)} / {journey.dayCount}</option>)}</select></label></div>
     <div className="mj-map-stage" inert={confirmClose || undefined}><JourneyMap {...mapProps} onSearchArea={()=>void discover('area')} searchEnabled={showAreaSearch&&!busy}
       searchAreaLabel={copy('Bu bölgede ara','Search this area','Kërko në këtë zonë')} discoveredPlaces={displayed}/>
       {showAreaSearch&&<button className="mj-area-search" disabled={busy} onClick={()=>void discover('area')}>{busy?copy('Aranıyor…','Searching…','Duke kërkuar…'):copy('Bu bölgede ara','Search this area','Kërko në këtë zonë')}</button>}
       <section className={`mj-panel ${!panelHeight?'is-collapsed':''}`} style={{height:!panelHeight?'auto':`${panelHeight}%`}} aria-label={copy('Günlük program paneli','Daily itinerary panel','Paneli i programit ditor')}>
-        <div className="mj-drag" onPointerDown={beginDrag} onPointerMove={resizePanel}
-          onPointerUp={finishDrag} onPointerCancel={finishDrag} onLostPointerCapture={finishDrag}>
+        <div className="mj-drag" {...gripHandlers}>
           <span/>
           <button type="button" onPointerDown={event=>event.stopPropagation()} aria-expanded={!!panelHeight}
             aria-label={copy('Program panelini büyüt veya küçült','Expand or collapse itinerary panel','Zgjero ose zvogëlo panelin')}
-            onClick={()=>setPanelHeight(value=>value?0:62)}><Icon name="chevron" size={18}/></button>
+            onClick={()=>changePanelHeight(panelHeight?0:62)}><Icon name="chevron" size={18}/></button>
         </div>
         {selectedPlace ? <div className="mj-back-row" {...dragHandlers}>
           <button type="button" aria-label={copy('Mekân ayrıntısını kapat','Close place details','Mbyll hollësitë')} onClick={closePlace}>
             <Icon name="back" size={17}/>{tab==='plan'?copy('Programım','My itinerary','Programi im'):copy('Mekânları keşfet','Discover places','Zbulo vende')}
           </button>
           {selectedStop&&<span>{dayName(selectedStop.day)} · {selectedStop.order+1}. {copy('durak','stop','ndalesë')}</span>}
-        </div> : <div className="mj-panel-tabs" {...dragHandlers}><button aria-pressed={tab==='plan'} onClick={()=>{setTab('plan');setPanelHeight(49);}}>{copy('Programım','My itinerary','Programi im')}</button><button data-guide="journey-discover" aria-pressed={tab==='discover'} onClick={()=>{setTab('discover');setPanelHeight(49);}}>{copy('Mekânları keşfet','Discover places','Zbulo vende')}</button></div>}
+        </div> : <div className="mj-panel-tabs" {...dragHandlers}><button aria-pressed={tab==='plan'} onClick={()=>selectPanelTab('plan')}>{copy('Programım','My itinerary','Programi im')}</button><button data-guide="journey-discover" aria-pressed={tab==='discover'} onClick={()=>selectPanelTab('discover')}>{copy('Mekânları keşfet','Discover places','Zbulo vende')}</button></div>}
         <div key={selectedPlace?.id??tab+'-'+activeDay} ref={panelScroll} className="mj-panel-scroll">
           {error&&<p className="mj-error" role="alert">{error}</p>}{notice&&<p className="mj-notice" role="status">{notice}</p>}{saveStatus&&<p data-guide="journey-saved" className="mj-saved-status" role="status">{saveStatus}</p>}
           {selectedPlace?<article className="mj-place-detail">
@@ -685,9 +859,10 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
               </button>
               <button aria-pressed={bookmarks.items.some(item=>item.place.id===selectedPlace.id)} onClick={()=>{try{saveTravelPlace(selectedRaw!,ownerId);setBookmarks(readSavedPlaces(ownerId));setNotice(copy('Mekân Kaydedilenler’e eklendi.','Place added to Saved.','Vendi u shtua te Të ruajturat.'));}catch{setError(copy('Mekân kaydedilemedi.','Place could not be saved.','Vendi nuk u ruajt.'));}}}><Icon name="bookmark" size={17}/>{bookmarks.items.some(item=>item.place.id===selectedPlace.id)?copy('Kaydedildi','Saved','Ruajtur'):copy('Kaydet','Save','Ruaj')}</button>
             </div>
+            {/* Keep the editor and its focused control mounted when applying this stop’s own changes. */}
             {selectedStop?<details className="mj-place-options" name={'mj-place-'+journey.id}>
               <summary><Icon name="calendar" size={18}/>{copy('Durağı düzenle','Edit stop','Ndrysho ndalesën')}<Icon name="chevron" size={16}/></summary>
-              <StopEditor key={`${selectedStop.id}:${selectedStop.durationMinutes}:${selectedStop.fixedTime}:${selectedStop.note}:${selectedStop.priority}`} stop={selectedStop} dayCount={journey.dayCount} onChange={(patch)=>safeChange(()=>updateJourneyStop(journey,selectedStop.id,patch))} onMove={day=>{safeChange(()=>moveJourneyStop(journey,selectedStop.id,day));setActiveDay(day);}} onRemove={()=>{safeChange(()=>removeJourneyStop(journey,selectedStop.id));setSelectedId(null);}}/>
+              <StopEditor key={selectedStop.id} stop={selectedStop} dayCount={journey.dayCount} onChange={(patch)=>safeChange(()=>updateJourneyStop(journey,selectedStop.id,patch))} onMove={day=>{safeChange(()=>moveJourneyStop(journey,selectedStop.id,day));setActiveDay(day);}} onRemove={()=>{safeChange(()=>removeJourneyStop(journey,selectedStop.id));setSelectedId(null);}}/>
             </details>:<AddPlace key={selectedPlace.id} dayCount={journey.dayCount} initialDay={activeDay||1} onAdd={(day,duration,note)=>{safeChange(()=>addJourneyStop(journey,selectedRaw!,day,{durationMinutes:duration,note}));setActiveDay(day);setTab('plan');}}/>}
             <details className="mj-place-options" name={'mj-place-'+journey.id}>
               <summary><Icon name="info" size={18}/>{copy('Saatler ve kaynak','Hours and source','Orari dhe burimi')}<Icon name="chevron" size={16}/></summary>
@@ -699,7 +874,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
             <div className="mj-action-row"><button disabled={busy} onClick={()=>void discover('nearby')}>{copy('Yakınımda','Near me','Pranë meje')}</button><button disabled={busy} onClick={()=>void discover('route')}>{copy('Rotamın çevresinde','Around my route','Rreth itinerarit')}</button></div>
             {found.length>0&&<label className="mj-subfilter">{copy('Tür','Type','Lloji')}<select value={kind} onChange={e=>setKind(e.target.value)}><option value="">{copy('Tümü','All','Të gjitha')}</option>{[...new Set(found.map(p=>p.category))].map(key=><option key={key} value={key}>{translateTuple(locale, CATEGORY_LABELS[key])||key}</option>)}</select></label>}
             {searchMeta&&<p className="mj-meta">{searchMeta}</p>}{!busy&&!found.length&&<p className="mj-empty">{copy('Mağazalar, kafeler ve daha fazlası. Bir kategori seç veya haritayı taşıyıp bu bölgede ara.','Shops, cafés and more. Choose a category or move the map and search this area.','Dyqane, kafene dhe më shumë. Zgjidh kategori ose lëviz hartën dhe kërko.')}</p>}
-            {displayed.map(place=><button className={`mj-place-row ${selectedId===place.id?'selected':''}`} key={place.id} data-journey-place={place.id} onClick={()=>selectPlace(place.id)}><span className="mj-discovery-dot">{groupIcons[category]}</span><span><strong>{place.name||label(place)}</strong><small>{label(place)}{journey.stops.some(s=>s.place.id===place.id)?` · ${copy('Planında','In your plan','Në planin tënd')}`:''}</small></span><Icon name="chevron" size={16}/></button>)}
+            {displayed.map(place=><button className={`mj-place-row ${selectedId===place.id?'selected':''}`} key={place.id} data-journey-place={place.id} onClick={event=>selectPlace(place.id,undefined,false,event?.currentTarget)}><span className="mj-discovery-dot">{groupIcons[category]}</span><span><strong>{place.name||label(place)}</strong><small>{label(place)}{journey.stops.some(s=>s.place.id===place.id)?` · ${copy('Planında','In your plan','Në planin tënd')}`:''}</small></span><Icon name="chevron" size={16}/></button>)}
           </>:<>
             {journey.planning&&<details className="mj-ai-summary">
               <summary><Icon name="sparkles" size={17}/>{copy('Sana özel plan','Your personal itinerary','Itinerari yt personal')}<Icon name="chevron" size={16}/></summary>
@@ -725,7 +900,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
             </small>}
             <p className="mj-route-status" role="status">{!eligibleDays.length?copy('Yürüyüş rotasını görmek için aynı güne en az iki mekân ekle.','Add at least two places to the same day to see a walking route.','Shto të paktën dy vende në të njëjtën ditë për të parë rrugën në këmbë.'):routeStatus==='loading'?copy('Yürüme yolları kontrol ediliyor…','Checking walking routes…','Duke kontrolluar rrugët në këmbë…'):routeStatus==='unavailable'&&visibleRoutes.length<eligibleDays.length?copy('Bazı yürüme güzergâhları hesaplanamadı. Eksik yollar ve süreleri gösterilmiyor; ilgili program saatleri yaklaşık.','Some walking routes are unavailable. Missing paths and travel times are omitted; affected itinerary times are provisional.','Disa rrugë në këmbë nuk u llogaritën. Rrugët dhe kohët që mungojnë nuk shfaqen; oraret përkatëse janë të përafërta.'):copy('Yürüme süresine ziyaretler ve molalar dahil değil.','Walking time excludes visits and breaks.','Koha e ecjes nuk përfshin vizitat dhe pushimet.')}</p>
             {routeStatus==='unavailable'&&visibleRoutes.length<eligibleDays.length&&<button className="mj-text-button" onClick={()=>setRouteRetry(value=>value+1)}>{copy('Yolu tekrar hesapla','Retry walking route','Provo rrugën sërish')}</button>}
-            {(activeDay?[activeDay]:daysArray).map(day=>{const stops=journeyDayStops(journey,day);const schedule=schedules.get(day)!;return <div key={day} className="mj-day-list">{activeDay===null&&<h4 style={{color:dayColors[(day-1)%dayColors.length]}}>{dayName(day)}</h4>}{!stops.length&&<p className="mj-empty">{copy('Bu gün boş. Keşfettiğin bir mekânı ekle.','This day is empty. Add a place you discover.','Kjo ditë është bosh. Shto një vend të zbuluar.')}</p>}{stops.map((stop,index)=>{const timing=schedule.stops.find(s=>s.stopId===stop.id);return <article key={stop.id} className={`mj-stop ${selectedId===stop.place.id?'selected':''}`}><JourneyPlacePhoto place={withPhoto(stop.place)} compact/><button className="mj-stop-main" data-journey-place={stop.place.id} data-guide="journey-edit" onClick={()=>selectPlace(stop.place.id,day)}><span className="mj-stop-number" style={{background:dayColors[(day-1)%dayColors.length]}}>{index+1}</span><span><small>{timing?`${timing.timing==='provisional'?'≈ ':''}${formatJourneyTime(timing.startMinutes)}`:''} · {stop.durationMinutes} {copy('dk','min','min')}{stop.fixedTime?` · ${copy('Sabit saat','Fixed time','Orë fikse')}`:''}</small><strong>{stop.place.name||label(stop.place)}</strong><small>{label(stop.place)}</small>{stop.note&&<small className="mj-stop-reason"><RouteTranslation text={stop.note} sourceLocale={journeyStopNoteLocale(journey, stop)} accessToken={accessToken}/></small>}</span><Icon name="chevron" size={16}/></button>{timing&&timing.travelMinutes!==null&&index>0&&<p className="mj-travel-time">↗ {Math.ceil(timing.travelMinutes)} {copy('dk yürüme','min walk','min ecje')} · {routes[day]?.sourceUrl==='https://maps.apple.com/'?'Apple Maps':routes[day]?.sourceUrl==='https://routing.openstreetmap.de/'?'OSRM · FOSSGIS':'OpenRouteService'}</p>}{timing?.issues.filter(issue=>issue!=='hours-unknown'&&issue!=='travel-unknown').map(issue=><p className="mj-warning" key={issue}>{issueLabel(issue)}</p>)}<div className="mj-stop-actions"><button aria-label={`${stop.place.name}: ${copy('Yukarı taşı','Move up','Lëviz lart')}`} disabled={index===0} onClick={()=>safeChange(()=>reorderJourneyStop(journey,stop.id,-1))}>↑</button><button aria-label={`${stop.place.name}: ${copy('Aşağı taşı','Move down','Lëviz poshtë')}`} disabled={index===stops.length-1} onClick={()=>safeChange(()=>reorderJourneyStop(journey,stop.id,1))}>↓</button><button data-guide="journey-edit" onClick={()=>selectPlace(stop.place.id,day,true)}>{copy('Düzenle / başka güne taşı','Edit / move to another day','Ndrysho / lëviz në ditë tjetër')}</button></div>{schedule.breaks.filter(rest=>rest.afterStopId===stop.id).map((rest,i)=><p key={i} className="mj-break">☕ {rest.durationMinutes} {copy('dk','min','min')} · {rest.kind==='meal'?copy('Yemek molası','Meal break','Pushim për ushqim'):copy('Dinlenme','Rest','Pushim')}</p>)}</article>;})}</div>;})}
+            {(activeDay?[activeDay]:daysArray).map(day=>{const stops=journeyDayStops(journey,day);const schedule=schedules.get(day)!;return <div key={day} className="mj-day-list">{activeDay===null&&<h4 style={{color:dayColors[(day-1)%dayColors.length]}}>{dayName(day)}</h4>}{!stops.length&&<p className="mj-empty">{copy('Bu gün boş. Keşfettiğin bir mekânı ekle.','This day is empty. Add a place you discover.','Kjo ditë është bosh. Shto një vend të zbuluar.')}</p>}{stops.map((stop,index)=>{const timing=schedule.stops.find(s=>s.stopId===stop.id);return <article key={stop.id} className={`mj-stop ${selectedId===stop.place.id?'selected':''}`}><JourneyPlacePhoto place={withPhoto(stop.place)} compact/><button className="mj-stop-main" data-journey-place={stop.place.id} data-guide="journey-edit" onClick={event=>selectPlace(stop.place.id,day,false,event?.currentTarget)}><span className="mj-stop-number" style={{background:dayColors[(day-1)%dayColors.length]}}>{index+1}</span><span><small>{timing?`${timing.timing==='provisional'?'≈ ':''}${formatJourneyTime(timing.startMinutes)}`:''} · {stop.durationMinutes} {copy('dk','min','min')}{stop.fixedTime?` · ${copy('Sabit saat','Fixed time','Orë fikse')}`:''}</small><strong>{stop.place.name||label(stop.place)}</strong><small>{label(stop.place)}</small>{stop.note&&<small className="mj-stop-reason"><RouteTranslation text={stop.note} sourceLocale={journeyStopNoteLocale(journey, stop)} accessToken={accessToken}/></small>}</span><Icon name="chevron" size={16}/></button>{timing&&timing.travelMinutes!==null&&index>0&&<p className="mj-travel-time">↗ {Math.ceil(timing.travelMinutes)} {copy('dk yürüme','min walk','min ecje')} · {routes[day]?.sourceUrl==='https://maps.apple.com/'?'Apple Maps':routes[day]?.sourceUrl==='https://routing.openstreetmap.de/'?'OSRM · FOSSGIS':'OpenRouteService'}</p>}{timing?.issues.filter(issue=>issue!=='hours-unknown'&&issue!=='travel-unknown').map(issue=><p className="mj-warning" key={issue}>{issueLabel(issue)}</p>)}<div className="mj-stop-actions"><button aria-label={`${stop.place.name}: ${copy('Yukarı taşı','Move up','Lëviz lart')}`} disabled={index===0} onClick={()=>safeChange(()=>reorderJourneyStop(journey,stop.id,-1))}>↑</button><button aria-label={`${stop.place.name}: ${copy('Aşağı taşı','Move down','Lëviz poshtë')}`} disabled={index===stops.length-1} onClick={()=>safeChange(()=>reorderJourneyStop(journey,stop.id,1))}>↓</button><button data-guide="journey-edit" onClick={event=>selectPlace(stop.place.id,day,true,event?.currentTarget)}>{copy('Düzenle / başka güne taşı','Edit / move to another day','Ndrysho / lëviz në ditë tjetër')}</button></div>{schedule.breaks.filter(rest=>rest.afterStopId===stop.id).map((rest,i)=><p key={i} className="mj-break">☕ {rest.durationMinutes} {copy('dk','min','min')} · {rest.kind==='meal'?copy('Yemek molası','Meal break','Pushim për ushqim'):copy('Dinlenme','Rest','Pushim')}</p>)}</article>;})}</div>;})}
             <button className="mj-add-stop" onClick={()=>void discover('route')}>＋ {copy('Yeni mekân ekle','Add a place','Shto një vend')}</button>{onUpdateTrip&&initialJourney?.id===journey.id&&<button className="mj-text-button" disabled={saveBusy} onClick={()=>void save(true)}>{copy('Planlarıma kopya kaydet','Save a copy to my plans','Ruaj një kopje te planet')}</button>}<button className="mj-text-button" onClick={()=>{setStep('setup');setSurveyScope('new');setSurveyValues(undefined);setGenerationError('');setSavedJourneys(readMapJourneys(ownerId));}}>{copy('Başka bir plan oluştur veya aç','Create or open another plan','Krijo ose hap një plan tjetër')}</button>
             {journey.planning&&<button className="jt-open" onClick={returnToTour}><Icon name="route" size={18}/>{locale==='ro'?'Înapoi la traseu':copy('Rotaya dön','Back to route','Kthehu te rruga')}</button>}
           </>}

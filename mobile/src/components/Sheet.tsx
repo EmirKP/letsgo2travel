@@ -67,12 +67,14 @@ function sheetTabBounds(sheet: HTMLElement) {
   return first ? { first, last: candidates.reverse().find(isTabStop) ?? first } : null;
 }
 
-export function Sheet({ open, title, onClose, children, size = "normal", dismissible = true, className = "", renderHeader }: {
+export function Sheet({ open, title, onClose, children, size = "normal", step, dismissible = true, className = "", renderHeader, role = "dialog" }: {
   open: boolean;
+  role?: "dialog" | "alertdialog";
   title: string;
   onClose: () => void;
   children: ReactNode;
   size?: "normal" | "large";
+  step?: string;
   dismissible?: boolean;
   className?: string;
   renderHeader?: (close: () => void) => ReactNode;
@@ -81,6 +83,7 @@ export function Sheet({ open, title, onClose, children, size = "normal", dismiss
   const sheetRef = useRef<HTMLElement>(null);
   const onCloseRef = useRef(onClose);
   const sheetToken = useRef(Symbol("sheet"));
+  const previousStep = useRef(step);
   const titleId = useId();
   const [topSheet, setTopSheet] = useState(open);
   const requestClose = useCallback(() => {
@@ -160,15 +163,32 @@ export function Sheet({ open, title, onClose, children, size = "normal", dismiss
     };
   }, [open]);
 
+  // A new form step starts at the top. Keep the sheet mounted so focus,
+  // scroll lock and the original return target survive the change.
+  useLayoutEffect(() => {
+    const changed = previousStep.current !== step;
+    previousStep.current = step;
+    const sheet = sheetRef.current;
+    if (!open || !changed || !step || !sheet || !isTopSheet(sheetToken.current)) return;
+    const body = sheet.querySelector<HTMLElement>(":scope > .sheet-body");
+    if (body) {
+      body.scrollTop = 0;
+      // Only an in-place step change animates the form. Opening the
+      // dialog already has its own transition.
+      body.dataset.step = step;
+    }
+    sheet.querySelector<HTMLElement>(":scope > .sheet-header h2")?.focus({ preventScroll: true });
+  }, [open, step]);
+
   if (!open) return null;
   return createPortal(
     <div className="sheet-layer" role="presentation" style={{ zIndex: topSheet ? 131 : 130 }} inert={!topSheet || undefined} aria-hidden={!topSheet || undefined} onMouseDown={(event) => {
       if (event.currentTarget === event.target) onCloseRef.current();
     }}>
-      <section ref={sheetRef} className={`sheet ${size === "large" ? "sheet-large" : ""} ${className}`} role="dialog" aria-modal={topSheet || undefined} aria-labelledby={titleId}>
+      <section ref={sheetRef} className={`sheet ${size === "large" ? "sheet-large" : ""} ${className}`} role={role} aria-modal={topSheet || undefined} aria-labelledby={titleId}>
         <div className="sheet-handle" aria-hidden="true" />
         <header className="sheet-header">
-          <h2 id={titleId} className={renderHeader ? "sr-only" : undefined}>{title}</h2>
+          <h2 key={step} id={titleId} tabIndex={step ? -1 : undefined} className={renderHeader ? "sr-only" : undefined}>{title}</h2>
           {renderHeader ? renderHeader(requestClose) : <button className="icon-button compact" disabled={!dismissible} onClick={requestClose} aria-label={copy("Kapat", "Close")}><Icon name="close" size={20} /></button>}
         </header>
         <div className="sheet-body">{children}</div>

@@ -1,4 +1,4 @@
-import { translateCopy } from "../lib/locale";
+import { appRegionName } from "../lib/localeFormatting";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CountryPicker } from "./CountryPicker";
 import { Icon } from "./Icon";
@@ -26,8 +26,7 @@ type VerificationFormProps = {
 };
 
 export function VerificationForm({ accessToken, onSubmitted, onNotice }: VerificationFormProps) {
-  const { copy, locale, dateLocale } = useI18n();
-  const regionNames = useMemo(() => new Intl.DisplayNames(dateLocale, { type: "region" }), [dateLocale]);
+  const { copy, locale } = useI18n();
   const [countries, setCountries] = useState<VerificationCountry[]>([]);
   const [countriesError, setCountriesError] = useState(false);
   const [countryCode, setCountryCode] = useState("");
@@ -40,8 +39,8 @@ export function VerificationForm({ accessToken, onSubmitted, onNotice }: Verific
   const countryOptions = useMemo(() => countries.map((country) => ({
     code: country.code,
     flagCode: country.code,
-    name: country.code === "XK" ? (translateCopy(locale, "Kosova", "Kosovo", "Kosova")) : regionNames.of(country.code) || country.name,
-  })), [countries, locale, regionNames]);
+    name: appRegionName(country.code, locale, country.name),
+  })), [countries, locale]);
 
   useEffect(() => {
     let active = true;

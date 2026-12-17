@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon } from '../components/Icon';
 import { DestinationPhoto } from '../components/DestinationPhoto';
 import { CityHeartButton } from '../components/CityHeartButton';
@@ -29,6 +29,31 @@ type Props = {
 
 type Detail = { kind: 'place'; id: string } | { kind: 'route' };
 
+// Native Tab scrolling ignores both fixed bars. Wait for the browser to
+// choose the next control, without intercepting Tab or changing touch scroll.
+function revealCityControl(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== 'Tab' || event.defaultPrevented) return;
+  const page = event.currentTarget;
+  window.requestAnimationFrame(() => {
+    const control = document.activeElement;
+    if (!(control instanceof HTMLElement) || !page.contains(control)) return;
+    const top = (document.querySelector('.shared-topbar')?.getBoundingClientRect().bottom ?? 0) + 6;
+    const bottom = (document.querySelector('.bottom-nav')?.getBoundingClientRect().top ?? window.innerHeight) - 6;
+    const card = control.closest('.city-place-card');
+    const target = card && card.getBoundingClientRect().height <= bottom - top ? card : control;
+    const bounds = target.getBoundingClientRect();
+    let start = bounds.top, end = bounds.bottom;
+    if (card && target !== card) {
+      // A landscape screen may only fit the name, description and map action.
+      const label = card.querySelector('.city-destination-highlight-name')?.getBoundingClientRect();
+      if (label && end - label.top <= bottom - top) start = label.top;
+      else if (label && bounds.height > bottom - top) { start = label.top; end = label.bottom; }
+    }
+    if (start >= top && end <= bottom) return;
+    window.scrollBy({ top: (start + end - top - bottom) / 2, behavior: 'instant' });
+  });
+}
+
 function ItinerarySteps({ steps, compact = false }: { steps: readonly string[]; compact?: boolean }) {
   return <ol className={`city-route-steps${compact ? ' is-compact' : ''}`}>{steps.map((step, index) => {
     const separator = step.indexOf(':');
@@ -45,64 +70,93 @@ export function CityDestinationScreen({ destination, saved, onToggleSaved, onPla
   const [panel, setPanel] = useState<{ city: string; detail: Detail | null }>(() => ({ city: destination.code, detail: null }));
   const [sourceFailure, setSourceFailure] = useState<{ city: string; source: string; locale: string; panel: typeof panel } | null>(null);
   const sourceRequest = useRef(0);
+  const sourceButton = useRef<HTMLButtonElement>(null);
+  const sourceAlert = useRef<HTMLDivElement>(null);
+  const pendingLaunch = useRef<'source' | 'retry' | null>(null);
+  const [launching, setLaunching] = useState(false);
   const currentCity = panel.city === destination.code;
   // A new city must discard the old panel, including a quick return to it.
   if (!currentCity) setPanel({ city: destination.code, detail: null });
   const highlights = destination.highlights;
-  const essentials = cityEssentials(destination.code, locale);
-  // Map providers recognise the reviewed international venue names more
-  // reliably than translated editorial labels. Keep the page in its locale.
-  const mapPlaces = locale === 'en' ? essentials?.places : cityEssentials(destination.code, 'en')?.places;
-  const essentialPhotos = !highlights.length && essentials ? essentials.places.flatMap(place => {
-    const image = cityEssentialPhoto(destination.code, place.id);
-    return image ? [{ code: place.id, name: place.name, ...image }] : [];
-  }) : [];
   const route = destination.route;
-  // Every destination uses this one card contract. A venue photo is never
-  // substituted with the destination panorama or another landmark.
-  const cards = highlights.length ? highlights.map(point => {
-    const details = cityHighlightDetails(point.id, locale);
-    return { id: point.id, name: point.name, photo: point.photo, photoCredit: point.photoCredit,
-      category: details?.category, summary: details?.summary, point, essential: undefined };
-  }) : (essentials?.places || []).map(place => {
-    const image = essentialPhotos.find(photo => photo.code === place.id);
-    return { id: place.id, name: place.name, photo: image?.photo, photoCredit: image?.photoCredit,
-      category: place.category, summary: cityEssentialDescription(place.id, locale), point: undefined, essential: place };
-  });
+  const { essentials, essentialPhotos, cards } = useMemo(() => {
+    const essentials = cityEssentials(destination.code, locale);
+    const essentialPhotos = !highlights.length && essentials ? essentials.places.flatMap(place => {
+      const image = cityEssentialPhoto(destination.code, place.id);
+      return image ? [{ code: place.id, name: place.name, ...image }] : [];
+    }) : [];
+    // Keep the venue photo, attribution and map identity together across sheet renders.
+    const cards = highlights.length ? highlights.map(point => {
+      const details = cityHighlightDetails(point.id, locale);
+      return { id: point.id, name: point.name, photo: point.photo, photoCredit: point.photoCredit,
+        category: details?.category, summary: details?.summary, point, details, essential: undefined };
+    }) : (essentials?.places || []).map(place => {
+      const image = essentialPhotos.find(photo => photo.code === place.id);
+      return { id: place.id, name: place.name, photo: image?.photo, photoCredit: image?.photoCredit,
+        category: place.category, summary: cityEssentialDescription(place.id, locale), point: undefined, details: undefined, essential: place };
+    });
+    return { essentials, essentialPhotos, cards };
+  }, [destination.code, highlights, locale]);
   const routeTitle = label(`${destination.name} rotası`, `${destination.name} route`, `Itinerar në ${destination.name}`, `Traseu în ${destination.name}`);
   const activeDetail = currentCity ? panel.detail : null;
-  const selectedPlace = activeDetail?.kind === 'place' ? highlights.find(point => point.id === activeDetail.id) : undefined;
   const selectedCard = activeDetail?.kind === 'place' ? cards.find(card => card.id === activeDetail.id) : undefined;
-  const placeDetails = selectedPlace ? cityHighlightDetails(selectedPlace.id, locale) : undefined;
+  const placeDetails = selectedCard?.details;
   const selectedSource = placeDetails?.source || selectedCard?.essential?.source;
-  const selectedSourceKey = selectedPlace ? `highlight:${selectedPlace.id}` : `essential:${selectedCard?.id}`;
+  const selectedSourceKey = selectedCard?.point ? `highlight:${selectedCard.id}` : `essential:${selectedCard?.id}`;
   const selectedRoute = activeDetail?.kind === 'route' ? route : null;
   const openPlace = (id: string) => setPanel({ city: destination.code, detail: { kind: 'place', id } });
   const closeDetail = () => setPanel({ city: destination.code, detail: null });
   const openCardMap = (card: typeof cards[number]) => {
     if (card.point) onMap(card.point);
-    else if (onSearchPlace) onSearchPlace(mapPlaces?.find(point => point.id === card.id)?.name || card.name);
-    else onMap();
+    else if (onSearchPlace) {
+      // Only map searches need the reviewed international venue names.
+      const names = locale === 'en' ? essentials : cityEssentials(destination.code, 'en');
+      onSearchPlace(names?.places.find(point => point.id === card.id)?.name || card.name);
+    } else onMap();
   };
   useEffect(() => {
     setSourceFailure(null);
-    return () => { sourceRequest.current++; };
+    setLaunching(false);
+    return () => {
+      sourceRequest.current++;
+      pendingLaunch.current = null;
+    };
   }, [destination.code, panel, locale]);
-  const openSource = async (url: string, source: string) => {
+  useEffect(() => {
+    const alert = sourceAlert.current;
+    const button = sourceButton.current;
+    const body = alert?.closest('.sheet-body');
+    if (!alert || !button || !body || document.activeElement !== button) return;
+    const bounds = body.getBoundingClientRect();
+    const origin = button.getBoundingClientRect();
+    // A delayed reply must not pull the reader away from another part of the sheet.
+    if (origin.bottom <= bounds.top || origin.top >= bounds.bottom) return;
+    const gap = Math.ceil(alert.getBoundingClientRect().bottom - bounds.bottom + 12);
+    if (gap > 0) body.scrollBy({ top: gap, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  }, [sourceFailure]);
+  const openSource = async (url: string, source: string, action: 'source' | 'retry' = 'source') => {
+    // WebKit may blur on each tap, and the retry button disappears during launch.
+    sourceButton.current?.focus({ preventScroll: true });
+    if (pendingLaunch.current === action) return;
+    pendingLaunch.current = action;
     const request = ++sourceRequest.current;
     setSourceFailure(null);
+    setLaunching(true);
     let opened = false;
     try { opened = await openExternal(url); } catch { /* Failed native handoffs remain explicitly retryable. */ }
-    if (request === sourceRequest.current && !opened) setSourceFailure({ city: destination.code, source, locale, panel });
+    if (request !== sourceRequest.current) return;
+    pendingLaunch.current = null;
+    setLaunching(false);
+    if (!opened) setSourceFailure({ city: destination.code, source, locale, panel });
   };
   const sourceNotice = (source: string, url: string) => currentCity && sourceFailure?.city === destination.code
     && sourceFailure.panel === panel && sourceFailure.locale === locale && sourceFailure.source === source
-    ? <div className="info-box" role="alert"><Icon name="info" size={19}/><div>
+    ? <div ref={sourceAlert} className="info-box" role="alert"><Icon name="info" size={19}/><div>
       <p>{copy('Resmî sayfa açılamadı. İnternet bağlantını kontrol et.', 'The official page could not open. Check your connection.', 'Faqja zyrtare nuk u hap. Kontrollo lidhjen.')}</p>
-      <button className="city-detail-secondary" type="button" onClick={() => void openSource(url, source)}>{copy('Tekrar dene', 'Try again', 'Provo sërish')}</button>
+      <button className="city-detail-secondary" type="button" onClick={() => void openSource(url, source, 'retry')}>{copy('Tekrar dene', 'Try again', 'Provo sërish')}</button>
     </div></div> : null;
 
-  return <section className="screen city-destination" aria-labelledby="city-destination-title">
+  return <section className="screen city-destination" onKeyDown={revealCityControl} aria-labelledby="city-destination-title">
     <div className="city-destination-hero">
       <DestinationPhoto src={destination.heroPhoto || destination.photo} code={destination.code} countryCode={destination.countryCode} label={destination.name}/>
       <div className="city-destination-hero-shade" aria-hidden="true"/>
@@ -139,7 +193,7 @@ export function CityDestinationScreen({ destination, saved, onToggleSaved, onPla
         <div className="city-destination-highlights">
           {cards.map(card => {
             return <article key={card.id} className="city-place-card">
-              <button className="city-place-open" type="button" onClick={() => openPlace(card.id)} aria-label={label(`${card.name} ayrıntılarını aç`, `Open ${card.name} details`, `Hap detajet për ${card.name}`, `Deschide detaliile pentru ${card.name}`)}>
+              <button className="city-place-open" type="button" aria-haspopup="dialog" onClick={() => openPlace(card.id)} aria-label={label(`${card.name} ayrıntılarını aç`, `Open ${card.name} details`, `Hap detajet për ${card.name}`, `Deschide detaliile pentru ${card.name}`)}>
                 <DestinationPhoto src={card.photo} countryCode={destination.countryCode} label={card.name}/>
                 <span className="city-place-card-copy">
                   {card.category && <small className="city-place-category">{card.category}</small>}
@@ -161,7 +215,7 @@ export function CityDestinationScreen({ destination, saved, onToggleSaved, onPla
         {route.idealDuration && <p className="city-ready-duration"><Icon name="clock" size={16}/>{route.idealDuration}</p>}
         <ItinerarySteps steps={route.dailyPlan.slice(0, 2)} compact/>
         <div className="city-ready-actions">
-          {route.dailyPlan.length > 0 && <button type="button" className="city-detail-secondary" onClick={() => setPanel({ city: destination.code, detail: { kind: 'route' } })}>{label('Tüm planı gör', 'View full plan', 'Shiko planin e plotë', 'Vezi planul complet')}</button>}
+          {route.dailyPlan.length > 0 && <button type="button" className="city-detail-secondary" aria-haspopup="dialog" onClick={() => setPanel({ city: destination.code, detail: { kind: 'route' } })}>{label('Tüm planı gör', 'View full plan', 'Shiko planin e plotë', 'Vezi planul complet')}</button>}
           <button type="button" className="city-detail-primary" onClick={onOpenReadyRoute}>{label('Rotayı aç', 'Open route', 'Hap itinerarin', 'Deschide traseul')}<Icon name="chevron" size={17}/></button>
         </div>
       </section>}
@@ -177,7 +231,7 @@ export function CityDestinationScreen({ destination, saved, onToggleSaved, onPla
           <div className="city-place-tip"><Icon name="compass" size={21}/><div><h3>{label('Ziyaret notu', 'Visit note', 'Shënim për vizitën', 'Notă de vizitare')}</h3><p>{placeDetails.tip}</p></div></div>
         </>}
         <button type="button" className="city-detail-primary" onClick={() => { closeDetail(); openCardMap(selectedCard); }}><Icon name="map" size={19}/>{label('Haritada gör', 'See on map', 'Shih në hartë', 'Vezi pe hartă')}</button>
-        {selectedSource && <><button type="button" className="city-place-source" onClick={() => void openSource(selectedSource.url, selectedSourceKey)}><span><small>{label('Resmî kaynak', 'Official source', 'Burimi zyrtar', 'Sursa oficială')}</small><strong>{selectedSource.title}</strong></span><Icon name="external" size={17}/></button>
+        {selectedSource && <><button ref={sourceButton} type="button" className="city-place-source" aria-busy={launching || undefined} onClick={() => void openSource(selectedSource.url, selectedSourceKey)}><span><small>{label('Resmî kaynak', 'Official source', 'Burimi zyrtar', 'Sursa oficială')}</small><strong>{selectedSource.title}</strong></span><Icon name="external" size={17}/></button>
           {sourceNotice(selectedSourceKey, selectedSource.url)}</>}
         <CityPhotoCredits compact destinations={[{ code: selectedCard.id, name: selectedCard.name, photoCredit: selectedCard.photoCredit }]}/>
       </div>}

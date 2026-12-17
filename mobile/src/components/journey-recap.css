@@ -1,5 +1,5 @@
 .jr-recap {display:grid;gap:10px;color:var(--mj-ink);overflow-wrap:anywhere;padding-bottom:6px}
-.jr-recap>header,.jr-expenses,.jr-rendering {display:flex;align-items:center;gap:10px}
+.jr-recap>header,.jr-expenses {display:flex;align-items:center;gap:10px}
 .jr-recap>header strong {flex:1;font-size:19px;line-height:1.15}
 .jr-recap>header span {font-size:13px;color:var(--mj-muted)}
 .jt-panel .jr-recap button {display:flex;align-items:center;justify-content:center;gap:8px;background:var(--mj-soft);min-height:44px;border:0;border-radius:14px;padding:8px;color:var(--mj-blue);font-size:14px;font-weight:700}
@@ -16,11 +16,47 @@
 .jr-expenses b {margin-left:auto;color:var(--mj-ink)}
 .jt-panel .jr-recap button.jr-primary {min-height:50px;font-size:16px;color:var(--jt-navy);background:var(--jt-sun)}
 .jr-recap small {text-align:center;font-size:12px;line-height:1.35;color:var(--mj-muted)}
-.jr-recap video {margin:auto;display:block;aspect-ratio:9/16;max-height:30dvh;max-width:90%;border-radius:15px;background:var(--jt-navy)}
-.jr-recap .jr-canvas {position:absolute;pointer-events:none;opacity:0;width:1px;height:1px}
-@media (prefers-reduced-motion:no-preference) {
-  .jr-recap:has(.jr-rendering) .jr-canvas {position:static;display:block;margin-inline:auto;opacity:1;width:auto;max-width:95%;height:26dvh;aspect-ratio:9/16;border-radius:14px}
+.jr-stage,.jr-actions,.jr-rendering {display:grid;gap:10px;min-width:0}
+.jr-stage {scroll-margin-block:6px}
+.jr-stage [role=alert] {margin:0}
+/* Reserve the same row for creating, stopping and previewing a film.
+   The controls remain beside it, including on a short map panel. */
+.jr-film {
+  --jr-height:clamp(108px,17dvh,144px);
+  display:flex;gap:12px;min-height:var(--jr-height);min-width:0;
 }
-.jr-rendering {flex-wrap:wrap;font-size:13px;font-weight:660}
-.jr-rendering progress {flex:1;min-width:40px;height:10px;accent-color:var(--jt-blue)}
-@media(max-width:360px){.jr-ticket{padding:10px;gap:8px}.jr-ticket .l2t-stamp strong{font-size:13px}}
+.jr-film video,.jr-film .jr-canvas {
+  /* Keep native playback controls out of the overflow menu. */
+  flex:none;align-self:center;width:min(50%,150px);height:var(--jr-height);
+  object-fit:contain;border-radius:14px;background:var(--jt-navy);
+}
+.jr-film video:focus-visible {outline:3px solid var(--mj-blue);outline-offset:1px}
+.jr-actions,.jr-rendering {flex:1}
+.jt-panel .jr-actions button {line-height:1.2;padding-block:6px}
+.jr-actions svg {flex:none}
+.jr-rendering {align-content:center;font-size:14px;font-weight:660;font-variant-numeric:tabular-nums}
+.jr-rendering progress {width:100%;min-width:0;height:10px;accent-color:var(--jt-blue)}
+.jr-film .jr-canvas {position:absolute;pointer-events:none;opacity:0}
+@media (prefers-reduced-motion:no-preference) {
+  .jr-film:has(.jr-rendering) .jr-canvas {position:static;opacity:1}
+  .jr-film:has(.jr-rendering) .jr-canvas,.jr-film video,.jr-rendering {animation:jr-enter 180ms ease-out}
+}
+@keyframes jr-enter {from{opacity:.72;transform:translateY(5px)}to{opacity:1;transform:none}}
+@media(min-width:540px) and (max-height:560px){
+  .jr-recap:has(.jr-stage) {grid-template-columns:minmax(0,45%) minmax(0,1fr);align-content:center}
+  .jr-recap .jr-stage {grid-column:2;grid-row:1/4;align-self:center}
+  .jr-recap .jr-ticket {padding:8px;gap:6px;grid-template-columns:minmax(0,1fr) 42%}
+  .jr-recap .l2t-stamp {padding:8px}
+  .jr-recap .l2t-stamp strong {font-size:13px}
+  .jr-recap .jr-film {gap:8px}
+}
+@media(min-height:561px) {
+  .jr-recap>header {position:sticky;top:0;z-index:1;background:var(--mj-bg)}
+}
+@media(max-width:360px){
+  .jr-recap,.jr-stage,.jr-actions {gap:6px}
+  .jr-ticket {padding:8px;gap:8px}
+  .jr-ticket .l2t-stamp strong {font-size:13px}
+  .jr-film {gap:8px}
+  .jt-panel .jr-actions button {padding:5px}
+}

@@ -27,7 +27,13 @@
 .app-shell.editorial-app .shared-topbar .language-toggle strong { color: #fff; font-size: 10px; }
 .app-shell.editorial-app .shared-topbar .icon-button svg { width: 21px; height: 21px; }
 .app-shell.editorial-app .shared-topbar button:focus-visible { outline: 3px solid #ffda24; outline-offset: 3px; }
-.app-shell.editorial-app.shared-shell .offline-banner { position: relative; top: auto; margin-top: 0; }
+.app-shell.editorial-app.shared-shell .offline-banner {
+  /* Scroll under the sticky header, never across its buttons. */
+  position: static;
+  z-index: auto;
+  margin-top: 0;
+}
+.shared-shell .offline-banner > svg { flex: none; }
 .menu-language { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
 .menu-language > span { flex: 1; color: var(--theme-muted, #53647c); font-size: 14px; }
 .menu-language > button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--theme-border, #e0e9f5); border-radius: 14px; background: var(--theme-soft, #f3f7ff); color: var(--theme-ink, #153860); font-size: 14px; }
@@ -137,37 +143,12 @@
   font-size: 10px;
 }
 .app-shell.editorial-app.shared-shell.view-home .bottom-nav {
-  max-width: 850px;
-  min-height: calc(78px + env(safe-area-inset-bottom));
-  padding: 6px max(10px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
-  border: 1px solid #e7edf6;
-  border-bottom: 0;
-  border-radius: 22px 22px 0 0;
+  border-color: #e7edf6;
   background: rgb(255 255 255 / 98%);
   box-shadow: 0 -3px 18px rgb(19 55 98 / 4%);
 }
 .app-shell.editorial-app.shared-shell.view-home .bottom-nav button {
-  min-height: 62px;
-  padding: 1px 2px 8px;
-  gap: 2px;
-  border-radius: 12px;
   color: #53607d;
-}
-.app-shell.editorial-app.shared-shell.view-home .bottom-nav button > span {
-  width: 36px;
-  height: 30px;
-  background: transparent;
-  color: inherit;
-}
-.app-shell.editorial-app.shared-shell.view-home .bottom-nav button svg {
-  width: 26px;
-  height: 26px;
-  stroke-width: 1.65;
-}
-.app-shell.editorial-app.shared-shell.view-home .bottom-nav button small {
-  font-size: clamp(10px, 2.9vw, 14px);
-  line-height: 1.35;
-  font-weight: 500;
 }
 .app-shell.editorial-app.shared-shell.view-home .bottom-nav button.active {
   color: #0066ff;
@@ -175,9 +156,6 @@
 .app-shell.editorial-app.shared-shell.view-home .bottom-nav button.active > span {
   background: transparent;
   color: inherit;
-}
-.app-shell.editorial-app.shared-shell.view-home .bottom-nav button.active small {
-  font-weight: 750;
 }
 .app-shell.editorial-app.shared-shell.view-home .bottom-nav button.active::after {
   content: "";

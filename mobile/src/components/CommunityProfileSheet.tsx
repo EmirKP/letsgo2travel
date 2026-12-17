@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../lib/api";
 import type { CommunitySafetyTarget } from "../lib/community";
 import {
@@ -67,16 +67,27 @@ function InlineProfileNavigation(props: InlineProfileProps) {
   </div>;
 }
 
+type PeopleSection = "followers" | "following";
+type ReturnTarget = { section: PeopleSection; person: string };
+type ProfileEntry = { key: string; returnTo?: ReturnTarget };
+
 function ProfileNavigation(props: ProfileSheetProps & { profileKey: string }) {
   const { copy } = useI18n();
-  const [history, setHistory] = useState([props.profileKey]);
-  const key = history.at(-1)!;
-  return <Sheet open title={copy("Gezgin profili", "Traveller profile", "Profili i udhëtarit")} size="large" className="community-profile-sheet" onClose={props.onClose}>
+  const [history, setHistory] = useState<ProfileEntry[]>([{ key: props.profileKey }]);
+  const { key, returnTo } = history.at(-1)!;
+  // Keep only a return address. The previous list is always read afresh,
+  // including any follow, block or visibility changes made while away.
+  const visit = (next: string, section?: PeopleSection) => {
+    if (next === key) return;
+    const parent = { key, returnTo: section ? { section, person: next } : undefined };
+    setHistory(value => [...value.slice(0, -1), parent, { key: next }]);
+  };
+  return <Sheet open title={copy("Gezgin profili", "Traveller profile", "Profili i udhëtarit")} size="large" className="community-profile-sheet" step={String(history.length)} onClose={props.onClose}>
     <div className="community-profile">
       {history.length > 1 && <button className="community-profile-back" type="button" onClick={() => setHistory(value => value.slice(0, -1))}>
         <Icon name="back" size={18} />{copy("Önceki profil", "Previous profile", "Profili i mëparshëm")}
       </button>}
-      <ProfileContent key={key} {...props} profileKey={key} onOpenProfile={next => { if (next !== key) setHistory(value => [...value, next]); }} />
+      <ProfileContent key={key} {...props} profileKey={key} returnTo={returnTo} onOpenProfile={visit} />
     </div>
   </Sheet>;
 }
@@ -84,12 +95,17 @@ function ProfileNavigation(props: ProfileSheetProps & { profileKey: string }) {
 type SectionState = Pick<CommunityProfilePage, "items" | "nextOffset">;
 type ProfileMutationError = string | { validation: "full-name" | "username" | "missing-identity" };
 
-function ProfileContent({ profileKey, accessToken, userId, onOpenProfile, onOpenQuestion, onOpenAccount, onEditProfile, identityFullName = "", identityNeedsCompletion = false, onSaveIdentity, editRequest = 0, onEditRequestHandled, onEditingChange, onSafety, onFollowChanged, onProfileChanged, onAddPlace, onBlocked, inline = false, externalRevision = 0 }: ProfileSheetProps & { profileKey: string; onOpenProfile: (key: string) => void; inline?: boolean; externalRevision?: number }) {
+function ProfileContent({ profileKey, returnTo, accessToken, userId, onOpenProfile, onOpenQuestion, onOpenAccount, onEditProfile, identityFullName = "", identityNeedsCompletion = false, onSaveIdentity, editRequest = 0, onEditRequestHandled, onEditingChange, onSafety, onFollowChanged, onProfileChanged, onAddPlace, onBlocked, inline = false, externalRevision = 0 }: ProfileSheetProps & { profileKey: string; returnTo?: ReturnTarget; onOpenProfile: (key: string, section?: PeopleSection) => void; inline?: boolean; externalRevision?: number }) {
   const { copy, dateLocale, locale } = useI18n();
   const id = useId();
   const [profile, setProfile] = useState<CommunityProfile | null>(null);
-  const [section, setSection] = useState<CommunityProfileSection>("posts");
-  const [gallery, setGallery] = useState(true);
+  const [section, setSection] = useState<CommunityProfileSection>(returnTo?.section || "posts");
+  const [gallery, setGallery] = useState(!returnTo);
+  const peopleTitle = useRef<HTMLHeadingElement>(null);
+  const previousPerson = useRef<HTMLButtonElement>(null);
+  const restorePerson = useRef(!!returnTo);
+  const appendStart = useRef<number | null>(null);
+  const showPeople = useRef(false);
   const [compose, setCompose] = useState(false);
   const [socialRevision, setSocialRevision] = useState(0);
   const [pages, setPages] = useState<Partial<Record<CommunityProfileSection, SectionState>>>({});
@@ -162,7 +178,7 @@ function ProfileContent({ profileKey, accessToken, userId, onOpenProfile, onOpen
     return () => controller.abort();
   }, [profileKey, section, accessToken, revision, externalRevision]);
 
-  const loadMore = async () => {
+  const loadMore = async (keyboard = false) => {
     const nextOffset = pages[section]?.nextOffset;
     if (nextOffset == null || loading || moreRequest.current) return;
     const controller = new AbortController();
@@ -173,6 +189,9 @@ function ProfileContent({ profileKey, accessToken, userId, onOpenProfile, onOpen
     try {
       const page = await getCommunityProfile(profileKey, section, accessToken, nextOffset, controller.signal);
       if (!alive.current || controller.signal.aborted || generation !== readGeneration.current) return;
+      if ((section === "followers" || section === "following") && (keyboard || restorePerson.current)) {
+        appendStart.current = pages[section]?.items.length ?? 0;
+      }
       setPages(previous => ({ ...previous, [section]: { items: mergeProfileItems(previous[section]?.items || [], page.items), nextOffset: page.nextOffset } }));
     } catch (error) {
       if (alive.current && !controller.signal.aborted && generation === readGeneration.current) {
@@ -292,11 +311,75 @@ function ProfileContent({ profileKey, accessToken, userId, onOpenProfile, onOpen
   const page = pages[section];
   const title = gallery ? copy("Gönderiler", "Posts", "Postimet") : section === "posts" ? copy("Forum", "Forum", "Forumi") : section === "answers" ? copy("Cevaplar", "Answers", "Përgjigjet") : section === "followers" ? copy("Takipçiler", "Followers", "Ndjekësit") : copy("Takip edilenler", "Following", "Të ndjekurit");
   const empty = section === "posts" ? copy("Henüz bir paylaşım yok.", "No posts yet.", "Nuk ka ende postime.") : section === "answers" ? copy("Henüz bir cevap yok.", "No answers yet.", "Nuk ka ende përgjigje.") : section === "followers" ? copy("Henüz takipçi yok.", "No followers yet.", "Nuk ka ende ndjekës.") : copy("Henüz kimseyi takip etmiyor.", "Not following anyone yet.", "Nuk ndjek ende askënd.");
-  const date = (value: string) => {
-    const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? "" : formatAppDate(parsed, dateLocale, { day: "numeric", month: "short", year: "numeric" });
+  // Form keystrokes and busy states must not rebuild the list behind it.
+  const items = useMemo(() => {
+    if (gallery || !page) return null;
+    const date = (value: string) => {
+      const parsed = new Date(value);
+      return Number.isNaN(parsed.getTime()) ? "" : formatAppDate(parsed, dateLocale, { day: "numeric", month: "short", year: "numeric" });
+    };
+    return page.items.map((item: CommunityProfileItem) => "key" in item
+        ? <button type="button" className="community-profile-person" key={profileItemKey(item)}
+          ref={item.key === returnTo?.person ? previousPerson : undefined}
+          aria-haspopup={inline ? "dialog" : undefined}
+          onClick={() => onOpenProfile(item.key, section === "followers" || section === "following" ? section : undefined)}><CommunityAvatar username={item.username} avatarUrl={item.avatarUrl} size="medium" /><strong>@{item.username}<OfficialBadge isOfficial={item.isOfficial} /></strong><Icon name="chevron" size={18} /></button>
+        : <article className="community-profile-post" key={profileItemKey(item)}>
+          <span className="community-profile-post-meta"><span><Icon name={"questionId" in item ? "message" : "book"} size={15} />{"questionId" in item ? copy("Cevap", "Answer", "Përgjigje") : copy("Paylaşım", "Post", "Postim")}</span><time dateTime={item.createdAt}>{date(item.createdAt)}</time></span>
+          {!("questionId" in item) && item.photoUrl && <CommunityPostPhoto photoUrl={item.photoUrl} accessToken={accessToken || ""} alt={item.title}/>}
+          <ForumTranslation text={item.body} title={"questionTitle" in item ? item.questionTitle : item.title} accessToken={accessToken || ""}>{(display, displayTitle) => <div className="community-profile-post-copy"><strong>{displayTitle}</strong><p>{display}</p></div>}</ForumTranslation>
+          {!("questionId" in item) && item.status && item.status !== "published"
+            ? <p className="community-profile-notice" role="status">{item.status === "rejected" ? copy("Reddedildi · Bu paylaşım yayımlanmadı.", "Rejected · This post was not published.", "U refuzua · Ky postim nuk u publikua.")
+              : item.status === "hidden" ? copy("Gizlendi · Bu paylaşım artık yayında değil.", "Hidden · This post is no longer published.", "U fsheh · Ky postim nuk është më i publikuar.")
+                : item.status === "closed" ? copy("Kapatıldı · Bu sohbet artık açık değil.", "Closed · This discussion is no longer open.", "U mbyll · Kjo bisedë nuk është më e hapur.")
+                  : copy("İncelemede · Şimdilik yalnızca sen görebilirsin.", "In review · Only you can see this for now.", "Në shqyrtim · Për momentin vetëm ti mund ta shohësh.")}</p>
+            : <button type="button" className="community-profile-post-cta" onClick={() => onOpenQuestion("questionId" in item ? item.questionId : item.id)}>{copy("Sohbeti görüntüle", "View discussion", "Shiko bisedën")}<Icon name="chevron" size={16} /></button>}
+        </article>);
+  }, [gallery, page, dateLocale, copy, section, accessToken, inline, returnTo, onOpenProfile, onOpenQuestion]);
+
+  const switchSection = (next: CommunityProfileSection | "gallery") => {
+    restorePerson.current = false;
+    appendStart.current = null;
+    setGallery(next === "gallery");
+    if (next !== "gallery" && next !== section) setSection(next);
   };
-  const switchSection = (next: CommunityProfileSection | "gallery") => { setGallery(next === "gallery"); if (next !== "gallery" && next !== section) setSection(next); };
+  const revealPeople = () => {
+    const heading = peopleTitle.current;
+    if (!heading) return;
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  };
+  const openPeople = (next: PeopleSection) => {
+    if (section === next && !gallery) {
+      revealPeople();
+      return;
+    }
+    showPeople.current = true;
+    switchSection(next);
+  };
+  useLayoutEffect(() => {
+    const heading = peopleTitle.current;
+    if (showPeople.current && heading) {
+      showPeople.current = false;
+      revealPeople();
+    }
+    if ((!restorePerson.current && appendStart.current === null) || loading || loadingMore || !page || !heading) return;
+    const start = appendStart.current;
+    appendStart.current = null;
+    const current = document.activeElement;
+    const parent = heading.parentElement;
+    const more = parent?.querySelector<HTMLButtonElement>(".community-profile-more");
+    // Only restore after revalidation. If a later page is needed, let the user
+    // request it explicitly rather than replaying an entire contact list.
+    const returning = restorePerson.current;
+    const previous = returning ? previousPerson.current : null;
+    restorePerson.current = false;
+    if (current !== document.body && current !== more && current !== heading.closest(".sheet")?.querySelector(".sheet-header h2")) return;
+    const added = start === null ? null : parent?.querySelectorAll<HTMLButtonElement>(".community-profile-person")[start];
+    restorePerson.current = returning && !previous && !!more;
+    const target = previous || added || more || heading;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "center", behavior: "instant" });
+  }, [gallery, loading, loadingMore, page, section]);
   const tabs = ["gallery", "posts", "answers"] as const;
   const activeSection = gallery ? "gallery" : section;
   const moveTab = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -306,7 +389,7 @@ function ProfileContent({ profileKey, accessToken, userId, onOpenProfile, onOpen
     switchSection(tabs[next]);
     document.getElementById(`${id}-${tabs[next]}`)?.focus();
   };
-  const failureNotice = failure?.section === section && !missingOwnProfile && <div className="community-profile-error" role="alert"><p>{failure.unavailable ? copy("Bu profil şu anda görüntülenemiyor.", "This profile is currently unavailable.", "Ky profil nuk është i disponueshëm tani.") : copy("Bağlantı kurulamadı. Tekrar deneyebilirsin.", "Could not connect. You can try again.", "Nuk u krijua lidhja. Mund të provosh sërish.")}</p><button type="button" disabled={loading || loadingMore} onClick={() => failure.more ? void loadMore() : setRevision(value => value + 1)}><Icon name="refresh" size={17} />{copy("Tekrar dene", "Try again", "Provo sërish")}</button></div>;
+  const failureNotice = failure?.section === section && !missingOwnProfile && <div className="community-profile-error" role="alert"><p>{failure.unavailable ? copy("Bu profil şu anda görüntülenemiyor.", "This profile is currently unavailable.", "Ky profil nuk është i disponueshëm tani.") : copy("Bağlantı kurulamadı. Tekrar deneyebilirsin.", "Could not connect. You can try again.", "Nuk u krijua lidhja. Mund të provosh sërish.")}</p><button type="button" disabled={loading || loadingMore} onClick={event => failure.more ? void loadMore(event?.detail === 0) : setRevision(value => value + 1)}><Icon name="refresh" size={17} />{copy("Tekrar dene", "Try again", "Provo sërish")}</button></div>;
 
   return <>
     {missingOwnProfile && <form className="community-profile-editor community-profile-recovery" onSubmit={event => { event.preventDefault(); void completeMissingProfile(); }}>
@@ -332,8 +415,8 @@ function ProfileContent({ profileKey, accessToken, userId, onOpenProfile, onOpen
             <p className="community-profile-role">{profile.isOfficial ? copy("Resmî uygulama hesabı", "Official application account", "Llogaria zyrtare e aplikacionit") : copy("Gezgin", "Traveller", "Udhëtar")}</p>
           </div>}
           <div className="community-profile-stats">
-            <button type="button" aria-pressed={!gallery && section === "followers"} onClick={() => switchSection("followers")}><strong>{profile.followerCount.toLocaleString(dateLocale)}</strong><span>{copy("Takipçi", "Followers", "Ndjekës")}</span></button>
-            <button type="button" aria-pressed={!gallery && section === "following"} onClick={() => switchSection("following")}><strong>{profile.followingCount.toLocaleString(dateLocale)}</strong><span>{copy("Takip edilen", "Following", "Të ndjekur")}</span></button>
+            <button type="button" aria-controls={`${id}-content`} aria-pressed={!gallery && section === "followers"} onClick={() => openPeople("followers")}><strong>{profile.followerCount.toLocaleString(dateLocale)}</strong><span>{copy("Takipçi", "Followers", "Ndjekës")}</span></button>
+            <button type="button" aria-controls={`${id}-content`} aria-pressed={!gallery && section === "following"} onClick={() => openPeople("following")}><strong>{profile.followingCount.toLocaleString(dateLocale)}</strong><span>{copy("Takip edilen", "Following", "Të ndjekur")}</span></button>
             <div><strong>{(profile.postCount + profile.answerCount).toLocaleString(dateLocale)}</strong><span>{copy("Forum katkısı", "Forum contributions", "Kontribute në forum")}</span></div>
           </div>
           {profile.bio && <p className="community-profile-bio">{profile.bio}</p>}
@@ -341,10 +424,10 @@ function ProfileContent({ profileKey, accessToken, userId, onOpenProfile, onOpen
         <div className="community-profile-actions">
           {ownProfile ? <button className="community-profile-edit" type="button" disabled={busy} aria-expanded={editing} onClick={() => { setEditing(value => !value); setFullName(identityFullName); setUsername(profile.username); setBio(profile.bio); setShowAvatar(profile.showAvatar === true); setMutationError(""); setSaved(false); }}><Icon name="user" size={18} />{copy("Profili düzenle", "Edit profile", "Ndrysho profilin")}</button>
             : <button className={`community-profile-follow${profile.isFollowing ? " is-following" : ""}`} type="button" aria-pressed={profile.isFollowing} disabled={busy} onClick={() => void follow()}><Icon name={profile.isFollowing ? "check" : "plus"} size={18} />{busy ? copy("Güncelleniyor…", "Updating…", "Po përditësohet…") : profile.isFollowing ? copy("Takip ediliyor", "Following", "Po e ndjek") : copy("Takip et", "Follow", "Ndiq")}</button>}
-          {onSafety && profile.safetyTarget && !ownProfile && <button type="button" className="community-profile-options" onClick={() => onSafety(profile.safetyTarget!)} aria-label={copy("Kullanıcı seçenekleri", "User options", "Opsionet e përdoruesit")}><span aria-hidden="true">•••</span></button>}
+          {onSafety && profile.safetyTarget && !ownProfile && <button type="button" className="community-profile-options" aria-haspopup="dialog" onClick={() => onSafety(profile.safetyTarget!)} aria-label={copy("Kullanıcı seçenekleri", "User options", "Opsionet e përdoruesit")}><span aria-hidden="true">•••</span></button>}
         </div>
       </div>
-      {ownProfile && <button type="button" className="primary-wide community-profile-share" onClick={() => setCompose(true)}><Icon name="camera" size={20}/>{copy("Gönderi paylaş", "Share a post", "Ndaj një postim")}</button>}
+      {ownProfile && <button type="button" className="primary-wide community-profile-share" aria-haspopup="dialog" onClick={() => setCompose(true)}><Icon name="camera" size={20}/>{copy("Gönderi paylaş", "Share a post", "Ndaj një postim")}</button>}
       {editing && ownProfile && <form className="community-profile-editor" onSubmit={event => { event.preventDefault(); void saveBio(); }}>
         {onSaveIdentity && <>
           <label htmlFor={`${id}-full-name`}>{copy("Ad soyad", "Full name", "Emri i plotë")}</label>
@@ -366,8 +449,8 @@ function ProfileContent({ profileKey, accessToken, userId, onOpenProfile, onOpen
         {tabs.map((tab, index) => <button id={`${id}-${tab}`} key={tab} type="button" role="tab" aria-selected={activeSection === tab} aria-controls={`${id}-content`} tabIndex={activeSection === tab || (index === 0 && !tabs.some(value => value === activeSection)) ? 0 : -1} onKeyDown={event => moveTab(event, index)} onClick={() => switchSection(tab)}>{tab === "gallery" ? copy("Gönderiler", "Posts", "Postimet") : tab === "posts" ? copy("Forum", "Forum", "Forumi") : copy("Cevaplar", "Answers", "Përgjigjet")}{tab !== "gallery" && <span>{tab === "posts" ? profile.postCount : profile.answerCount}</span>}</button>)}
       </div>
     </>}
-    {gallery && profile ? <section id={`${id}-content`} className="community-profile-content" role="tabpanel" aria-labelledby={`${id}-gallery`}>{!failure?.more && failureNotice}<SocialGallery authorRef={profileKey} accessToken={accessToken} userId={userId} onOpenAccount={onOpenAccount} onOpenProfile={onOpenProfile} onAddPlace={onAddPlace} onBlocked={onBlocked} revision={socialRevision + revision + externalRevision}/></section> : <section id={`${id}-content`} className="community-profile-content" aria-label={title} role={section === "posts" || section === "answers" ? "tabpanel" : "region"} aria-labelledby={section === "posts" || section === "answers" ? `${id}-${section}` : undefined} aria-busy={loading || loadingMore}>
-      {profile && (section === "followers" || section === "following") && <h3>{title}</h3>}
+    {gallery && profile ? <section id={`${id}-content`} className="community-profile-content" role="tabpanel" aria-labelledby={`${id}-gallery`}>{!failure?.more && failureNotice}<SocialGallery authorRef={profileKey} accessToken={accessToken} userId={userId} onOpenAccount={onOpenAccount} onOpenProfile={onOpenProfile} onAddPlace={onAddPlace} onBlocked={onBlocked} revision={socialRevision + revision + externalRevision}/></section> : <section id={`${id}-content`} className="community-profile-content" aria-label={title} data-waiting={!page && !failure || undefined} role={section === "posts" || section === "answers" ? "tabpanel" : "region"} aria-labelledby={section === "posts" || section === "answers" ? `${id}-${section}` : undefined} aria-busy={loading || loadingMore}>
+      {profile && (section === "followers" || section === "following") && <h3 ref={peopleTitle} tabIndex={-1}>{title}</h3>}
       {loading && !page && <div className="community-profile-empty" role="status"><Icon name="user" size={28} /><p>{copy("Profil yükleniyor…", "Loading profile…", "Po ngarkohet profili…")}</p></div>}
       {!loading && !failure && page?.items.length === 0 && (section === "posts" ? <div className="community-profile-empty community-profile-empty-posts">
         <svg className="community-profile-empty-art" viewBox="0 0 100 90" fill="none" aria-hidden="true" focusable="false">
@@ -385,21 +468,9 @@ function ProfileContent({ profileKey, accessToken, userId, onOpenProfile, onOpen
           </button>}
         </div>
       </div> : <div className="community-profile-empty"><Icon name={section === "followers" || section === "following" ? "users" : "message"} size={28} /><p>{empty}</p></div>)}
-      <div className="community-profile-items">{page?.items.map((item: CommunityProfileItem) => "key" in item
-        ? <button type="button" className="community-profile-person" key={profileItemKey(item)} onClick={() => onOpenProfile(item.key)}><CommunityAvatar username={item.username} avatarUrl={item.avatarUrl} size="medium" /><strong>@{item.username}<OfficialBadge isOfficial={item.isOfficial} /></strong><Icon name="chevron" size={18} /></button>
-        : <article className="community-profile-post" key={profileItemKey(item)}>
-          <span className="community-profile-post-meta"><span><Icon name={"questionId" in item ? "message" : "book"} size={15} />{"questionId" in item ? copy("Cevap", "Answer", "Përgjigje") : copy("Paylaşım", "Post", "Postim")}</span><time dateTime={item.createdAt}>{date(item.createdAt)}</time></span>
-          {!("questionId" in item) && item.photoUrl && <CommunityPostPhoto photoUrl={item.photoUrl} accessToken={accessToken || ""} alt={item.title}/>}
-          <ForumTranslation text={item.body} title={"questionTitle" in item ? item.questionTitle : item.title} accessToken={accessToken || ""}>{(display, displayTitle) => <div className="community-profile-post-copy"><strong>{displayTitle}</strong><p>{display}</p></div>}</ForumTranslation>
-          {!("questionId" in item) && item.status && item.status !== "published"
-            ? <p className="community-profile-notice" role="status">{item.status === "rejected" ? copy("Reddedildi · Bu paylaşım yayımlanmadı.", "Rejected · This post was not published.", "U refuzua · Ky postim nuk u publikua.")
-              : item.status === "hidden" ? copy("Gizlendi · Bu paylaşım artık yayında değil.", "Hidden · This post is no longer published.", "U fsheh · Ky postim nuk është më i publikuar.")
-                : item.status === "closed" ? copy("Kapatıldı · Bu sohbet artık açık değil.", "Closed · This discussion is no longer open.", "U mbyll · Kjo bisedë nuk është më e hapur.")
-                  : copy("İncelemede · Şimdilik yalnızca sen görebilirsin.", "In review · Only you can see this for now.", "Në shqyrtim · Për momentin vetëm ti mund ta shohësh.")}</p>
-            : <button type="button" className="community-profile-post-cta" onClick={() => onOpenQuestion("questionId" in item ? item.questionId : item.id)}>{copy("Sohbeti görüntüle", "View discussion", "Shiko bisedën")}<Icon name="chevron" size={16} /></button>}
-        </article>)}</div>
+      <div className="community-profile-items">{items}</div>
       {failureNotice}
-      {page?.nextOffset != null && !failure?.more && <button className="community-profile-more" type="button" disabled={loading || loadingMore} onClick={() => void loadMore()}>{loadingMore ? copy("Yükleniyor…", "Loading…", "Po ngarkohet…") : copy("Daha fazla göster", "Show more", "Shfaq më shumë")}</button>}
+      {page?.nextOffset != null && !failure?.more && <button className="community-profile-more" type="button" disabled={loading || loadingMore} onClick={event => void loadMore(event?.detail === 0)}>{loadingMore ? copy("Yükleniyor…", "Loading…", "Po ngarkohet…") : copy("Daha fazla göster", "Show more", "Shfaq më shumë")}</button>}
     </section>}
     {compose && ownProfile && userId && accessToken && <SocialComposer ownerId={userId} accessToken={accessToken} onClose={() => setCompose(false)} onPublished={() => { setCompose(false); setGallery(true); setSocialRevision(value => value + 1); }}/>}
   </>;

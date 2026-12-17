@@ -107,6 +107,30 @@ test('Keyboard Search moves to a visible result without navigating, while IME an
   } finally { f.close(); }
 });
 
+test('A new query or Clear reveals the first results without scrolling the search field or navigating', async () => {
+  const f = await fixture({ initialQuery: 'a' });
+  try {
+    const results = () => find(f.tree(), 'div', p => p.className === 'global-search-results');
+    assert.equal(f.tree().props.size, 'large');
+    assert.equal(f.tree().props.className, 'global-search-sheet');
+    assert.ok(find(results(), 'section'));
+    assert.equal(find(results(), 'input'), undefined);
+    const list = results().props.ref.current;
+    list.scrollTop = 640;
+    find(f.tree(), 'input').props.onChange({ target: { value: 'Paris' } });
+    assert.equal(list.scrollTop, 0);
+    f.render();
+    assert.match(text(results()), /Paris/);
+    const updated = results().props.ref.current;
+    updated.scrollTop = 126;
+    find(f.tree(), 'button', p => p['aria-label'] === 'Clear search').props.onClick();
+    assert.equal(updated.scrollTop, 0);
+    assert.equal(find(f.render(), 'input').props.value, '');
+    assert.equal(f.focus.at(-1).type, 'input');
+    assert.deepEqual(f.calls, []);
+  } finally { f.close(); }
+});
+
 test('A signed-out saved-trip search shows sign-in guidance rather than a false no-result summary', async () => {
   const f = await fixture();
   try {
@@ -132,9 +156,14 @@ test('Private loading and read failures never claim the unavailable category was
 
 test('The first-use search and scoped sign-in guidance follow all four selected languages', async () => {
   const cases = { tr: ['Kayıtlı seyahatler', 'giriş yap'], en: ['Saved trips', 'Sign in'], sq: ['Udhëtimet e ruajtura', 'Hyr për'], ro: ['Călătorii salvate', 'Conectează-te'] };
+  const single = { tr: '1 sonuç gösteriliyor.', en: 'Showing 1 result.', sq: 'Po shfaqet 1 rezultat.', ro: 'Se afișează un rezultat.' };
   for (const [locale, [label, hint]] of Object.entries(cases)) {
     const f = await fixture({ locale });
-    try { button(f.tree(), label).props.onClick(); assert(text(f.render()).includes(hint), `${locale}: localized sign-in help`); } finally { f.close(); }
+    try {
+      assert.equal(text(find(f.tree(), 'p', p => p.role === 'status')), single[locale]);
+      button(f.tree(), label).props.onClick();
+      assert(text(f.render()).includes(hint), `${locale}: localized sign-in help`);
+    } finally { f.close(); }
   }
 });
 

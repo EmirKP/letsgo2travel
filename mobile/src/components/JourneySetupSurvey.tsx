@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { useI18n } from '../lib/i18n';
 import { knownJourneyArea, searchJourneyArea, type JourneyArea } from '../lib/mapJourneyClient';
 import { Icon, type IconName } from './Icon';
@@ -8,6 +8,11 @@ import { journeyInterestsFromWelcome, readJourneySurveyDraft, saveJourneySurveyD
 import { localJourneyAreaSuggestions, mergeJourneyAreaSuggestions } from '../lib/journeyAreaSuggestions';
 import './journey-setup-survey.css';
 import { observeSurveyKeyboard } from '../lib/surveyKeyboard';
+
+const wheelRowHeight = 60;
+function dayAtOffset(offset: number) {
+  return String(Math.min(14, Math.max(1, Math.round(offset / wheelRowHeight) + 1)));
+}
 
 export type JourneySurveyValues = {
   area: JourneyArea;
@@ -106,6 +111,7 @@ function SurveyForm({ ownerId = null, draftScope = 'new', cityRequestId, cityNam
   const [restored] = useState(() => restoreSurvey(ownerId, draftScope, cityRequestId, initialArea, initialDraft, cityNames));
   const draft = restored.draft || initialDraft;
   const [step, setStep] = useState(draft?.step ?? 0);
+  const [entry, setEntry] = useState<'forward' | 'back'>();
   const [query, setQuery] = useState(draft?.query ?? initialValues?.area.name ?? initialArea?.name ?? initialCity);
   const [area, setArea] = useState<JourneyArea | null>(() => draft ? draft.area : initialValues?.area || initialArea || knownJourneyArea(initialCity));
   const [results, setResults] = useState<JourneyArea[]>([]);
@@ -133,7 +139,9 @@ function SurveyForm({ ownerId = null, draftScope = 'new', cityRequestId, cityNam
   const dateInput = useRef<HTMLInputElement>(null);
   const timeInput = useRef<HTMLInputElement>(null);
   const wheel = useRef<HTMLDivElement>(null);
-  const wheelTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wheelTimer = useRef<{ timer: ReturnType<typeof setTimeout>; day: string } | null>(null);
+  const savedTiming = useRef<string | null>(null);
+  const footerTap = useRef<{ step: number; x: number; y: number; at: number } | null>(null);
   const interestsField = useRef<HTMLFieldSetElement>(null);
   const notesInput = useRef<HTMLTextAreaElement>(null);
   const request = useRef<AbortController | null>(null);
@@ -145,19 +153,24 @@ function SurveyForm({ ownerId = null, draftScope = 'new', cityRequestId, cityNam
     if (shell.current && typeof document !== 'undefined') return observeSurveyKeyboard(shell.current);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true });
     if (scroll.current) scroll.current.scrollTop = 0;
     // Some small WebViews let the sheet's own body scroll as well.
     const sheetBody = scroll.current?.closest<HTMLElement>('.sheet-body');
     if (sheetBody) sheetBody.scrollTop = 0;
   }, [step]);
+  useLayoutEffect(() => {
+    if ((busy || error) && scroll.current) scroll.current.scrollTop = 0;
+  }, [busy, error]);
   useEffect(() => {
     const next: JourneySurveyDraft = { step, query, area, dayText, dateMode, startDate, firstDayStartTime, party, budget, pace, walking, interests, notes };
     const snapshot = JSON.stringify(next);
     if (explicitCityEntry && (lastDraft.current === null || lastDraft.current === snapshot)) { lastDraft.current = snapshot; return; }
     lastDraft.current = snapshot;
-    setStorageError(!saveJourneySurveyDraft(ownerId, next, restored.scope));
+    const saved = saveJourneySurveyDraft(ownerId, next, restored.scope);
+    setStorageError(!saved);
+    savedTiming.current = step === 1 && saved ? JSON.stringify(readJourneySurveyDraft(ownerId, restored.scope).draft) : null;
   }, [ownerId, restored.scope, explicitCityEntry, step, query, area, dayText, dateMode, startDate, firstDayStartTime, party, budget, pace, walking, interests, notes]);
   useEffect(() => {
     sequence.current++;
@@ -185,10 +198,21 @@ function SurveyForm({ ownerId = null, draftScope = 'new', cityRequestId, cityNam
     }, 300);
     return () => { clearTimeout(timer); sequence.current++; controller.abort(); request.current = null; };
   }, [locale, query, area, step, busy, searchRetry]);
-  useEffect(() => {
-    if (step === 1 && wheel.current && /^\d+$/.test(dayText) && Number(dayText) >= 1 && Number(dayText) <= 14) wheel.current.scrollTop = (Number(dayText) - 1) * 60;
-    return () => { if (wheelTimer.current) clearTimeout(wheelTimer.current); };
-  }, [dayText, step]);
+  useLayoutEffect(() => {
+    if (step === 1 && wheel.current && /^\d+$/.test(dayText) && Number(dayText) >= 1 && Number(dayText) <= 14) wheel.current.scrollTop = (Number(dayText) - 1) * wheelRowHeight;
+    return () => {
+      const pending = wheelTimer.current;
+      cancelWheelTimer();
+      // The sheet can close before the 90 ms wheel debounce. A normal step
+      // change or typed value already consumes the timer. Never revive a
+      // deleted draft or overwrite a newer edit from another screen.
+      if (!pending || !savedTiming.current) return;
+      const { draft } = readJourneySurveyDraft(ownerId, restored.scope);
+      if (draft && JSON.stringify(draft) === savedTiming.current) {
+        saveJourneySurveyDraft(ownerId, { ...draft, dayText: pending.day }, restored.scope);
+      }
+    };
+  }, [dayText, step, ownerId, restored.scope]);
   useEffect(() => { if (!busy) submitted.current = false; }, [busy, error]);
 
   const steps = [copy('Nereye', 'Where', 'Ku'), copy('Ne zaman', 'When', 'Kur'), copy('Gezi tarzın', 'Your style', 'Stili yt'), copy('İlgi alanların', 'Your interests', 'Interesat')];
@@ -274,14 +298,15 @@ function SurveyForm({ ownerId = null, draftScope = 'new', cityRequestId, cityNam
     event.preventDefault();
     if (busy || submitted.current || currentStep.current !== step) return;
     if (step === 0 && !area) { fail('destination'); return; }
-    const dayCount = Number(dayText);
-    if (step >= 1 && (!/^\d{1,2}$/.test(dayText) || dayCount < 1 || dayCount > 14)) { fail('days'); return; }
+    const days = settleDayWheel();
+    const dayCount = Number(days);
+    if (step >= 1 && (!/^\d{1,2}$/.test(days) || dayCount < 1 || dayCount > 14)) { fail('days'); return; }
     if (step >= 1 && dateMode === 'specific' && (!startDate || !validDate(startDate))) { fail('date'); return; }
     if (step >= 1 && firstDayStartTime && (!/^([01]\d|2[0-2]):[0-5]\d$/.test(firstDayStartTime) || firstDayStartTime > '22:00')) { fail('time'); return; }
-    if (step < 3) { clearSearch(); setFieldError(null); currentStep.current = step + 1; setStep(step + 1); return; }
+    if (step < 3) { goToStep(step + 1); return; }
     if (!interests.length) { fail('interests'); return; }
     if (notes.length > 1000) { fail('notes'); return; }
-    if (!area) { currentStep.current = 0; setStep(0); setFieldError('destination'); return; }
+    if (!area) { goToStep(0); setFieldError('destination'); return; }
     if(generationDisabled)return;
     const values={ area, dayCount, startDate: dateMode === 'specific' ? startDate : null, ...(firstDayStartTime ? { firstDayStartTime } : {}), party, budget, pace, walking, interests: [...interests], notes: notes.trim() };
     if(onSignIn){onSignIn(values);return;}
@@ -290,26 +315,59 @@ function SurveyForm({ ownerId = null, draftScope = 'new', cityRequestId, cityNam
     onGenerate(values);
   }
 
+  // The footer stays in place as the question slides in. Ignore the
+  // trailing tap only at that same spot, never a keyboard activation.
+  function guardFooterTap(event: MouseEvent<HTMLElement>) {
+    if (!event.detail || !(event.target as Element).closest('button')) return;
+    const previous = footerTap.current;
+    if (previous && previous.step !== step && event.timeStamp >= previous.at && event.timeStamp - previous.at < 290
+      && Math.hypot(event.clientX - previous.x, event.clientY - previous.y) < 28) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    footerTap.current = { step, x: event.clientX, y: event.clientY, at: event.timeStamp };
+  }
   function goToStep(next: number) {
-    if (busy || submitted.current) return;
+    if (busy || submitted.current || currentStep.current !== step || next === step) return;
+    if (next < step) settleDayWheel();
+    setEntry(next > step ? 'forward' : 'back');
     clearSearch(); setFieldError(null); currentStep.current = next; setStep(next);
   }
-  function changeDay(value: string) { setDayText(value); setFieldError(null); }
+  function cancelWheelTimer() {
+    if (wheelTimer.current !== null) clearTimeout(wheelTimer.current.timer);
+    wheelTimer.current = null;
+  }
+  function changeDay(value: string) { cancelWheelTimer(); setDayText(value); setFieldError(null); }
+  // A quick Continue or Back can arrive before the wheel's settle timer.
+  // Validate the visible row even if the number input was previously empty.
+  function settleDayWheel() {
+    if (step !== 1 || !wheel.current || wheelTimer.current === null) return dayText;
+    const value = dayAtOffset(wheel.current.scrollTop);
+    changeDay(value);
+    return value;
+  }
+
+  // The sign-in reminder has no actions and is already shown on the first
+  // step. Keep actionable quota and recovery controls before the question.
+  const guestReminderBelow = step > 0 && !!onSignIn && !generationDisabled;
 
   return <section ref={shell} className="jsv-shell" aria-label={copy('Sana özel rota', 'Your personal itinerary', 'Itinerari yt personal')} aria-busy={busy}>
     <div className="jsv-topline"><span><Icon name="sparkles" size={16} />{copy('SANA ÖZEL ROTA', 'YOUR PERSONAL ITINERARY', 'ITINERARI YT PERSONAL')}</span><span>{copy(`${step + 1} / 4 adım`, `Step ${step + 1} of 4`, `Hapi ${step + 1} nga 4`)}</span></div>
     <ol className="jsv-progress" aria-label={copy('Planlama adımları', 'Planning steps', 'Hapat e planifikimit')}>
-      {steps.map((name, index) => <li key={index} className={index <= step ? 'is-reached' : ''} aria-current={index === step ? 'step' : undefined}><span aria-hidden="true" /><span>{name}</span></li>)}
+      {steps.map((name, index) => <li key={index} className={index <= step ? 'is-reached' : ''} aria-current={index === step ? 'step' : undefined}>
+        <span aria-hidden="true" />
+        {index < step
+          ? <button type="button" disabled={busy} onClick={() => goToStep(index)}><Icon name="check" size={12} />{name}</button>
+          : <span>{name}</span>}
+      </li>)}
     </ol>
     <form className="jsv-form" noValidate onSubmit={advance}>
       <div className="jsv-scroll" ref={scroll}>
-        {allowance}
-        {step > 0 && <div className="jsv-completed">
-          <button type="button" disabled={busy} onClick={() => goToStep(0)}><span>{steps[0]}</span><strong>{area?.name}<small>{area?.address && area.address !== area.name ? area.address : copy('Değiştir', 'Edit', 'Ndrysho')}</small></strong><Icon name="chevron" size={16} /></button>
-          {step > 1 && <button type="button" disabled={busy} onClick={() => goToStep(1)}><span>{steps[1]}</span><strong>{copy(`${dayText} gün`, `${dayText} days`, `${dayText} ditë`)}<small>{dateMode === 'specific' ? startDate : copy('Tarihlerim esnek', 'Flexible dates', 'Data fleksibël')}{firstDayStartTime ? ` · ${copy('İlk gün', 'First day', 'Dita e parë')} ${firstDayStartTime}` : ''}</small></strong><Icon name="chevron" size={16} /></button>}
-          {step > 2 && <button type="button" disabled={busy} onClick={() => goToStep(2)}><span>{steps[2]}</span><strong>{partyChoices.find(choice => choice.value === party)?.label}<small>{paceChoices.find(choice => choice.value === pace)?.label} · {budgetChoices.find(choice => choice.value === budget)?.label}</small></strong><Icon name="chevron" size={16} /></button>}
-        </div>}
-        <div className="jsv-card">
+        {error && <p className="jsv-error" role="alert">{error}</p>}
+        {busy && <div className="jsv-generating" role="status"><span className="jsv-spinner" aria-hidden="true" /><div><strong>{copy('Sana özel rota hazırlanıyor', 'Creating your personal itinerary', 'Po krijohet itinerari yt personal')}</strong><p>{copy('Mekânlar ve gün planın değerlendiriliyor. Bu işlem biraz sürebilir.', 'Reviewing places and your day plan. This may take a moment.', 'Po vlerësohen vendet dhe plani ditor. Kjo mund të zgjasë pak.')}</p></div></div>}
+        {!guestReminderBelow && allowance}
+        <div className="jsv-card" key={step} data-entry={entry}>
         <div className="jsv-heading">
           <h3 ref={heading} tabIndex={-1}>{titles[step]}</h3>
           <p>{descriptions[step]}</p>
@@ -350,9 +408,9 @@ function SurveyForm({ ownerId = null, draftScope = 'new', cityRequestId, cityNam
             if (!busy && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) { event.preventDefault(); changeDay(String(event.key === 'Home' ? 1 : event.key === 'End' ? 14 : Math.min(14, Math.max(1, (Number(dayText) || 1) + (event.key === 'ArrowUp' ? -1 : 1))))); }
           }} onScroll={event => {
             if (busy) return;
-            const offset = event.currentTarget.scrollTop;
-            if (wheelTimer.current) clearTimeout(wheelTimer.current);
-            wheelTimer.current = setTimeout(() => changeDay(String(Math.min(14, Math.max(1, Math.round(offset / 60) + 1)))), 90);
+            const next = dayAtOffset(event.currentTarget.scrollTop);
+            cancelWheelTimer();
+            if (next !== dayText) wheelTimer.current = { timer: setTimeout(() => changeDay(next), 90), day: next };
           }}>{Array.from({ length: 14 }, (_, index) => index + 1).map(count => <button id={`jsv-day-${count}`} role="option" aria-selected={dayText === String(count)} tabIndex={-1} key={count} type="button" disabled={busy} onClick={() => changeDay(String(count))}>{count}</button>)}</div></div>
           <div className="jsv-days-input"><input ref={daysInput} id="jsv-days" type="number" inputMode="numeric" min={1} max={14} step={1} value={dayText} disabled={busy} aria-invalid={fieldError === 'days'} aria-describedby={fieldError === 'days' ? 'jsv-validation' : 'jsv-days-hint'} onChange={event => changeDay(event.target.value)} /><span>{copy('gün', 'days', 'ditë')}</span></div>
           <p className="jsv-hint" id="jsv-days-hint">{copy('Kaydır veya sayıyı yaz · 1–14 gün', 'Scroll or type a number · 1–14 days', 'Lëviz ose shkruaj numrin · 1–14 ditë')}</p>
@@ -390,13 +448,17 @@ function SurveyForm({ ownerId = null, draftScope = 'new', cityRequestId, cityNam
         </div>
         {storageError && <p className="jsv-draft-warning" role="status">{copy('Bu cihaz yanıtlarını saklayamıyor. Kaybetmemek için planın hazır olana kadar bu ekranı açık tut.', 'This device cannot keep your answers. Keep this screen open until your plan is ready.', 'Pajisja nuk mund t’i ruajë përgjigjet. Mbaje ekranin hapur derisa plani të jetë gati.')}</p>}
         {validationText && <p className="jsv-error" id="jsv-validation" role="alert">{validationText}</p>}
-        {error && <p className="jsv-error" role="alert">{error}</p>}
-        {busy && <div className="jsv-generating" role="status"><span className="jsv-spinner" aria-hidden="true" /><div><strong>{copy('Sana özel rota hazırlanıyor', 'Creating your personal itinerary', 'Po krijohet itinerari yt personal')}</strong><p>{copy('Mekânlar ve gün planın değerlendiriliyor. Bu işlem biraz sürebilir.', 'Reviewing places and your day plan. This may take a moment.', 'Po vlerësohen vendet dhe plani ditor. Kjo mund të zgjasë pak.')}</p></div></div>}
+        {step > 0 && <div className="jsv-completed">
+          <button type="button" disabled={busy} onClick={() => goToStep(0)}><span>{steps[0]}</span><strong>{area?.name}<small>{area?.address && area.address !== area.name ? area.address : copy('Değiştir', 'Edit', 'Ndrysho')}</small></strong><Icon name="chevron" size={16} /></button>
+          {step > 1 && <button type="button" disabled={busy} onClick={() => goToStep(1)}><span>{steps[1]}</span><strong>{copy(`${dayText} gün`, `${dayText} days`, `${dayText} ditë`)}<small>{dateMode === 'specific' ? startDate : copy('Tarihlerim esnek', 'Flexible dates', 'Data fleksibël')}{firstDayStartTime ? ` · ${copy('İlk gün', 'First day', 'Dita e parë')} ${firstDayStartTime}` : ''}</small></strong><Icon name="chevron" size={16} /></button>}
+          {step > 2 && <button type="button" disabled={busy} onClick={() => goToStep(2)}><span>{steps[2]}</span><strong>{partyChoices.find(choice => choice.value === party)?.label}<small>{paceChoices.find(choice => choice.value === pace)?.label} · {budgetChoices.find(choice => choice.value === budget)?.label}</small></strong><Icon name="chevron" size={16} /></button>}
+        </div>}
+        {guestReminderBelow && allowance}
       </div>
 
-      <footer className="jsv-footer">
+      <footer className="jsv-footer" onClickCapture={guardFooterTap}>
         {busy ? onCancel && <button type="button" className="jsv-cancel" onClick={() => { submitted.current = false; onCancel(); }}>{copy('Durdur ve tercihleri düzenle', 'Stop and edit my choices', 'Ndalo dhe ndrysho zgjedhjet')}</button> : <>
-          {step > 0 && <button type="button" className="jsv-back" onClick={() => { if (submitted.current || currentStep.current !== step) return; setFieldError(null); currentStep.current = step - 1; setStep(step - 1); }}><Icon name="back" size={19} /><span>{copy('Geri', 'Back', 'Prapa')}</span></button>}
+          {step > 0 && <button type="button" className="jsv-back" onClick={() => goToStep(step - 1)}><Icon name="back" size={19} /><span>{copy('Geri', 'Back', 'Prapa')}</span></button>}
           <button type="submit" className="jsv-primary" disabled={step===3&&generationDisabled}>{step === 3 && <Icon name="sparkles" size={19} />}<span>{step === 3 ? generationLabel || copy('AI rotamı oluştur', 'Create my AI itinerary', 'Krijo itinerarin me AI') : copy('Devam et', 'Continue', 'Vazhdo')}</span>{step < 3 && <Icon name="chevron" size={19} />}</button>
         </>}
         {step === 3 && !busy && <small>{copy('Yürüyüş süreleri yalnız yolda geçen süredir; ziyaret ve molalar ayrıdır.', 'Walking times cover travel only; visits and breaks are separate.', 'Koha e ecjes përfshin vetëm rrugën; vizitat dhe pushimet janë veçmas.')}</small>}

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Icon } from "./Icon";
 import { airportTitle, searchAirports, type AirportOption } from "../lib/airports";
 import { useI18n } from "../lib/i18n";
@@ -17,6 +17,68 @@ type AirportFieldProps = {
   error?: string;
 };
 
+// aria-activedescendant keeps focus on the input. Reveal its option without
+// scrolling the entire form or interfering with a finger's drag.
+function revealOption(list: HTMLElement) {
+  const row = list.querySelector('[aria-selected="true"]');
+  if (!row) return;
+  const box = row.getBoundingClientRect();
+  const bounds = list.getBoundingClientRect();
+  if (box.top < bounds.top + 6) list.scrollTop += box.top - bounds.top - 6;
+  else if (box.bottom > bounds.bottom - 6) list.scrollTop += box.bottom - bounds.bottom + 6;
+}
+
+// Keep the form stationary. Fit the popup on the side with room for results
+// inside the keyboard's visual viewport and, when present, the editor sheet.
+function positionOptions(field: HTMLElement, list: HTMLElement, keyboardMove: RefObject<boolean>) {
+  const sheet = field.closest(".sheet-body");
+  const viewport = window.visualViewport;
+  const scrollRoot = sheet ?? window;
+  const shell = !sheet ? field.closest(".app-shell") : null;
+  const topBar = shell?.querySelector(".shared-topbar");
+  const bottomBar = shell?.querySelector(".bottom-nav");
+  const place = () => {
+    const box = field.getBoundingClientRect();
+    const bounds = sheet?.getBoundingClientRect();
+    const top = viewport?.offsetTop ?? 0;
+    const bottom = top + (viewport?.height ?? window.innerHeight);
+    const nav = bottomBar?.getBoundingClientRect();
+    const above = box.top - Math.max(top, bounds?.top ?? topBar?.getBoundingClientRect().bottom ?? top);
+    const below = Math.min(bottom, bounds?.bottom ?? (nav?.height ? nav.top : bottom)) - box.bottom;
+    const up = below < 180 && above > below;
+    list.style.top = up ? "auto" : "";
+    list.style.bottom = up ? "calc(100% + 6px)" : "";
+    const height = `${Math.max(76, Math.min(300, Math.floor(up ? above : below) - 12))}px`;
+    if (height !== list.style.maxHeight) {
+      list.style.maxHeight = height;
+      if (keyboardMove.current) revealOption(list);
+    }
+  };
+  const resize = () => {
+    // A rotation can leave the focused input entirely below the sheet.
+    // Keep it reachable, but do not pull it back during manual scrolling.
+    if (sheet && field.contains(document.activeElement)) {
+      document.activeElement?.scrollIntoView({ block: "nearest" });
+    }
+    place();
+    if (keyboardMove.current) revealOption(list);
+  };
+  place();
+  if (window.matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+    list.animate?.([{ opacity: .65 }, { opacity: 1 }], { duration: 130, easing: "ease-out" });
+  }
+  scrollRoot.addEventListener("scroll", place, { passive: true });
+  window.addEventListener("resize", resize);
+  viewport?.addEventListener("resize", resize);
+  viewport?.addEventListener("scroll", place);
+  return () => {
+    scrollRoot.removeEventListener("scroll", place);
+    window.removeEventListener("resize", resize);
+    viewport?.removeEventListener("resize", resize);
+    viewport?.removeEventListener("scroll", place);
+  };
+}
+
 export function AirportField({ label, value, onChange, placeholder, required = false, error }: AirportFieldProps) {
   const { copy } = useI18n();
   const lifecycleLabel = copy("Artık kapalı · tarihî havalimanı", "Now closed · historical airport", "Tani i mbyllur · aeroport historik");
@@ -32,9 +94,20 @@ export function AirportField({ label, value, onChange, placeholder, required = f
   const wantsOpen = useRef(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const selectedRef = useRef<HTMLButtonElement>(null);
+  const keyboardMove = useRef(false);
   const inputId = useId();
   const listId = useId();
   const options = result?.query === query.trim() ? result.rows : [];
+
+  useEffect(() => {
+    if (open && wrapperRef.current && listRef.current) return positionOptions(wrapperRef.current, listRef.current, keyboardMove);
+  }, [open]);
+
+  useEffect(() => {
+    if (keyboardMove.current && listRef.current) revealOption(listRef.current);
+  }, [open, activeIndex]);
 
   useEffect(() => {
     // Alan temizlendiğinde veya seçim yapıldığında da önceki ağ cevabını
@@ -108,14 +181,23 @@ export function AirportField({ label, value, onChange, placeholder, required = f
     setActiveIndex(-1);
   };
 
+  const reopen = () => {
+    keyboardMove.current = false;
+    wantsOpen.current = query.trim().length >= 2;
+    setOpen(wantsOpen.current);
+    setActiveIndex(options.length ? 0 : -1);
+  };
+
   const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Tab") {
-      wantsOpen.current = false;
-      setOpen(false);
-      setActiveIndex(-1);
+    if (event.nativeEvent?.isComposing) {
+      if (event.key === "Escape") event.stopPropagation();
       return;
     }
-    if (event.key === "Escape") {
+    if (event.key === "Tab" || event.key === "Escape") {
+      if (event.key === "Escape" && open) {
+        event.preventDefault();
+        event.stopPropagation?.();
+      }
       wantsOpen.current = false;
       setOpen(false);
       setActiveIndex(-1);
@@ -127,10 +209,17 @@ export function AirportField({ label, value, onChange, placeholder, required = f
       if (open && activeIndex >= 0) {
         event.preventDefault();
         selectOption(options[activeIndex]);
+        window.requestAnimationFrame(() => {
+          const button = selectedRef.current;
+          if (!button || document.activeElement !== document.body) return;
+          button.focus({ preventScroll: true });
+          button.scrollIntoView({ block: "nearest" });
+        });
       }
       return;
     }
     event.preventDefault();
+    keyboardMove.current = true;
     wantsOpen.current = true;
     setOpen(true);
     setActiveIndex((current) => event.key === "ArrowDown"
@@ -143,9 +232,23 @@ export function AirportField({ label, value, onChange, placeholder, required = f
       <label htmlFor={!value ? inputId : undefined}>
         <span>{label}{required && <em className="required-mark"> · {copy("zorunlu", "required")}</em>}</span>
         {value ? (
-          <button type="button" className="airport-field-selected" aria-invalid={!!error} aria-describedby={error ? `${inputId}-error` : undefined} onClick={() => { onChange(null); setQuery(""); window.requestAnimationFrame(() => inputRef.current?.focus()); }} aria-label={`${copy(`${airportTitle(value)} seçimini değiştir`, `Change ${airportTitle(value)} selection`, `Ndrysho zgjedhjen ${airportTitle(value)}`)}${selectedLifecycle ? `. ${lifecycleLabel}` : ""}`}>
+          <button
+            ref={selectedRef}
+            type="button"
+            className="airport-field-selected"
+            aria-invalid={!!error}
+            aria-describedby={error ? `${inputId}-error` : undefined}
+            onClick={() => {
+              onChange(null);
+              setQuery("");
+              window.requestAnimationFrame(() => {
+                if (document.activeElement === document.body) inputRef.current?.focus();
+              });
+            }}
+            aria-label={`${copy(`${airportTitle(value)} seçimini değiştir`, `Change ${airportTitle(value)} selection`, `Ndrysho zgjedhjen ${airportTitle(value)}`)}${selectedLifecycle ? `. ${lifecycleLabel}` : ""}`}
+          >
             <span>
-              <strong>{airportTitle(value)} <em>{value.iata}</em></strong>
+              <strong>{airportTitle(value)} <em style={{ whiteSpace: "nowrap" }}>{value.iata}</em></strong>
               <small>{value.name} · {value.country}</small>
               {selectedLifecycle && <small>{lifecycleLabel}</small>}
             </span>
@@ -172,6 +275,7 @@ export function AirportField({ label, value, onChange, placeholder, required = f
             onChange={(event) => {
               const next = event.target.value;
               if (next === query) return;
+              keyboardMove.current = false;
               generation.current += 1;
               currentQuery.current = next.trim();
               wantsOpen.current = currentQuery.current.length >= 2;
@@ -182,18 +286,27 @@ export function AirportField({ label, value, onChange, placeholder, required = f
               setLoading(wantsOpen.current);
               setFailed(false);
             }}
-            onFocus={() => {
-              wantsOpen.current = query.trim().length >= 2;
-              setOpen(wantsOpen.current);
-              setActiveIndex(options.length ? 0 : -1);
-            }}
+            onFocus={reopen}
+            onClick={() => { if (!open) reopen(); }}
             onKeyDown={onInputKeyDown}
           />
         )}
       </label>
       {error && <p id={`${inputId}-error`} className="planner-field-error" role="alert">{error}</p>}
       {open && !value && (
-        <div className="airport-field-options" id={listId} role="listbox" aria-busy={loading || undefined} aria-label={copy(`${label} sonuçları`, `${label} results`, `Rezultatet për ${label}`)}>
+        <div
+          ref={listRef}
+          className="airport-field-options"
+          // Geometry has to settle before scrolling to the keyboard selection,
+          // even with the app's reduced-motion transition-duration override.
+          style={{ overscrollBehaviorY: "contain", transitionProperty: "none" }}
+          onPointerDown={() => { keyboardMove.current = false; }}
+          onWheel={() => { keyboardMove.current = false; }}
+          id={listId}
+          role="listbox"
+          aria-busy={loading || undefined}
+          aria-label={copy(`${label} sonuçları`, `${label} results`, `Rezultatet për ${label}`)}
+        >
           {loading && !options.length && <p className="airport-field-note" role="status">{copy("Aranıyor…", "Searching…")}</p>}
           {failed && !loading && <p className="airport-field-note">{copy("Arama şu an yapılamadı. Bağlantını kontrol edip tekrar yaz.", "Search is unavailable. Check your connection and try again.")}</p>}
           {!loading && !failed && !options.length && query.trim().length >= 2 && (
@@ -205,12 +318,17 @@ export function AirportField({ label, value, onChange, placeholder, required = f
               key={option.iata}
               id={`${listId}-option-${index}`}
               role="option"
+              tabIndex={-1}
               aria-selected={activeIndex === index}
               className={activeIndex === index ? "active" : ""}
-              onPointerMove={() => setActiveIndex(index)}
+              onPointerMove={event => {
+                if (event.pointerType !== "mouse" || event.buttons) return;
+                keyboardMove.current = false;
+                setActiveIndex(index);
+              }}
               onClick={() => selectOption(option)}
             >
-              <strong>{airportTitle(option)} <em>{option.iata}</em></strong>
+              <strong>{airportTitle(option)} <em style={{ whiteSpace: "nowrap" }}>{option.iata}</em></strong>
               <small>{option.name} · {option.country}</small>
               {airportLifecycle(option.iata, option.countryCode) && <small>{lifecycleLabel}</small>}
             </button>

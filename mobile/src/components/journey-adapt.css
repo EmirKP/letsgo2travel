@@ -1,3 +1,8 @@
+/* Let the guide's existing portrait and landscape limits cap a single
+   stable surface as the grid, preview, and retry states replace each other. */
+.jt-stage .jt-panel.jt-expanded:has(.jt-adapt) { height:min(100%,512px) }
+.jt-stage .jt-inner:has(> .jt-adapt) { align-content:start }
+.jt-stage :is(.jt-panel,.jt-inner):has(.jt-adapt) { scroll-padding-top:70px }
 .jt-panel .jt-adapt {
   min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:10px;
   color:var(--mj-ink); padding-bottom:8px; overflow-wrap:anywhere;
@@ -7,7 +12,12 @@
   padding:8px 12px; font-size:14px; line-height:1.32; color:var(--mj-ink); font-weight:680;
   background:var(--mj-soft); border:1px solid var(--mj-line); border-radius:14px;
 }
-.jt-adapt .ja-title { display:flex; align-items:center; gap:9px }
+.jt-adapt .ja-title {
+  display:flex; align-items:center; gap:9px;
+  position:sticky; top:0; z-index:1; background:var(--mj-bg);
+  box-shadow:0 -12px 0 var(--mj-bg),0 4px 0 var(--mj-bg);
+}
+.jt-adapt .ja-title h3:focus-visible { outline:2px solid var(--mj-blue); outline-offset:3px; border-radius:4px }
 .ja-title h3 { margin:0; padding:0; font-size:20px; font-weight:780; line-height:1.22; letter-spacing:-.03em }
 .ja-title button { width:44px; flex:none; color:var(--mj-blue); border-radius:50%; background:none; border:none }
 .jt-adapt :is(p,small,.ja-target) { margin:0; font-size:13px; line-height:1.42; color:var(--mj-muted) }
@@ -47,6 +57,8 @@
   background:var(--mj-soft);border:1px solid var(--mj-line)
 }
 .jt-adapt .ja-prompt:focus-within {border-color:var(--mj-blue);box-shadow:0 0 0 2px var(--mj-tint)}
+.jt-adapt .ja-prompt:has(input:focus-visible) {outline:2px solid var(--mj-blue);outline-offset:2px}
+.jt-stage .jt-adapt .ja-prompt input:focus-visible {outline:none;box-shadow:none}
 .ja-prompt input {
   min-width:0;width:100%;min-height:40px;font:inherit;font-size:16px;color:var(--mj-ink);
   outline:none;background:none;border:0;padding:0;margin:0
@@ -71,3 +83,12 @@
 .jt-adapt .ja-place strong {margin-top:3px}
 .jt-adapt .ja-short li {flex-wrap:wrap}
 .jt-adapt .ja-short b {margin-left:auto}
+@media (prefers-reduced-motion: no-preference) {
+  .jt-adapt :is(.ja-grid,.ja-chips,.ja-target,.ja-place,.ja-short,.ja-clarify) {
+    animation:ja-reveal 180ms cubic-bezier(.2,.7,.2,1)
+  }
+}
+@keyframes ja-reveal {
+  from { opacity:.72; transform:translateY(5px) }
+  to { opacity:1; transform:none }
+}

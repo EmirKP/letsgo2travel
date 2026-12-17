@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { CITY_BENCHMARKS, CITY_PRICE_SOURCE, type CityBenchmark } from "../../../lib/country-intelligence/city-benchmarks";
 import { budgetCityLabel } from "../data/budgetCityLabels";
 import { BUDGET_CURRENCIES, type BudgetCurrency } from "../../../lib/country-intelligence/trip-budget";
@@ -48,16 +48,18 @@ export function CityPriceCatalog({ onOpenCountryNews, ownerId, onPrepareCockpitB
   const resultsHeading = useRef<HTMLHeadingElement>(null);
   const suggestionsList = useRef<HTMLDivElement>(null);
   const durationControl = useRef<HTMLButtonElement>(null);
+  const daysField = useRef<HTMLInputElement>(null);
   const configSection = useRef<HTMLElement>(null);
   const actionBar = useRef<HTMLDivElement>(null);
   const [configInView, setConfigInView] = useState(true);
+  const [entryCovered, setEntryCovered] = useState(false);
   const [resultsInView, setResultsInView] = useState(false);
   useEffect(() => {
     const section = configSection.current;
     if (!section || typeof IntersectionObserver === 'undefined' || !document.querySelector('.editorial-app.view-costs')) return;
-    const observer = new IntersectionObserver(([entry]) => setConfigInView(entry.isIntersecting), { rootMargin: '-80px 0px -164px 0px' });
+    const observer = new IntersectionObserver(entries => setConfigInView(entries[entries.length - 1].isIntersecting), { rootMargin: '-80px 0px -164px 0px' });
     observer.observe(section);
-    const resultsObserver = new IntersectionObserver(([entry]) => setResultsInView(entry.isIntersecting), { rootMargin: '-80px 0px -164px 0px' });
+    const resultsObserver = new IntersectionObserver(entries => setResultsInView(entries[entries.length - 1].isIntersecting), { rootMargin: '-80px 0px -164px 0px' });
     if (resultsHeading.current) resultsObserver.observe(resultsHeading.current);
     return () => { observer.disconnect(); resultsObserver.disconnect(); };
   }, []);
@@ -66,12 +68,27 @@ export function CityPriceCatalog({ onOpenCountryNews, ownerId, onPrepareCockpitB
     if (!bar) return;
     const navigation = document.querySelector('.editorial-app .bottom-nav');
     if (!navigation) return;
-    const updateOffset = () => bar.style.setProperty('--budget-navigation-offset', `${Math.ceil(navigation.getBoundingClientRect().height) + 8}px`);
-    updateOffset();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(updateOffset);
-    observer.observe(navigation);
-    return () => observer.disconnect();
+    // Keep the dock off the trip controls and search results on small screens.
+    const entry = durationControl.current;
+    let visibility: IntersectionObserver | undefined;
+    const updateOffset = () => {
+      const offset = Math.ceil(navigation.getBoundingClientRect().height) + 8;
+      bar.style.setProperty('--budget-navigation-offset', `${offset}px`);
+      if (!entry || typeof IntersectionObserver === 'undefined') return;
+      const inset = offset + (window.matchMedia('(max-height: 460px)').matches ? 64 : 94);
+      visibility?.disconnect();
+      visibility = new IntersectionObserver(entries => {
+        // Fast selection can queue multiple positions before the notification.
+        const row = entries[entries.length - 1];
+        // Fractional pixels on enlarged text can keep the ratio just below 1.
+        setEntryCovered(row.boundingClientRect.top > 0 && row.intersectionRatio < 0.95);
+      }, { threshold: [0, 0.95], rootMargin: `0px 0px -${inset}px 0px` });
+      visibility.observe(entry);
+    };
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateOffset) : null;
+    if (observer) observer.observe(navigation);
+    else updateOffset();
+    return () => { observer?.disconnect(); visibility?.disconnect(); };
   }, []);
   const activeTrip = useActiveTripContext(ownerId);
   const { quote, rate, loading: rateLoading, failed: rateFailed } = useDailyBudgetRate(preferences.currency);
@@ -79,8 +96,10 @@ export function CityPriceCatalog({ onOpenCountryNews, ownerId, onPrepareCockpitB
   const activityRate = rate ?? 1;
   const activityAmount = activityDraft?.canonical === preferences.activityAllowance && activityDraft.currency === activityCurrency && activityDraft.rate === activityRate ? activityDraft.value : activityAllowanceFromGbp(preferences.activityAllowance, activityRate);
   const cityLabel = (row: CityBenchmark) => budgetCityLabel(row, locale);
-  const money = (value: number, currency = "GBP") => new Intl.NumberFormat(locale, { style: "currency", currency, maximumFractionDigits: 0 }).format(value);
-  const displayMoney = (value: number) => money(value * (rate ?? 1), rate === null ? "GBP" : preferences.currency);
+  const money = useMemo(() => new Intl.NumberFormat(locale, {
+    style: "currency", currency: activityCurrency, maximumFractionDigits: 0,
+  }), [locale, activityCurrency]);
+  const displayMoney = (value: number) => money.format(value * activityRate);
   const displayRange = (range: BudgetRange) => `${displayMoney(range.low)} – ${displayMoney(range.high)}`;
   const update = (next: Partial<PersonalBudgetPreferences>, recalculateRooms = false) => setPreferences(previous => {
     const value = { ...previous, ...next };
@@ -118,18 +137,35 @@ export function CityPriceCatalog({ onOpenCountryNews, ownerId, onPrepareCockpitB
     editorSnapshot.current = null;
     setEditing(null);
   };
-  const rows = CITY_BENCHMARKS.filter(row => (!quickCity || row.id === quickCity) && (!quickCountry || row.code === quickCountry) && matchesBudgetDestination(row.id, query))
-    .map(row => ({ row, budget: personalTripBudget(row, preferences) }))
-    .sort((a, b) => sort === "name" ? cityLabel(a.row).localeCompare(cityLabel(b.row), locale) : ((a.budget?.total ?? 0) - (b.budget?.total ?? 0)) * (sort === "high" ? -1 : 1));
+  const matches = useMemo(() => CITY_BENCHMARKS.filter(row =>
+    (!quickCity || row.id === quickCity) && (!quickCountry || row.code === quickCountry) && matchesBudgetDestination(row.id, query)
+  ), [quickCity, quickCountry, query]);
+  const estimates = useMemo(() => matches.map(row => ({
+    row, budget: personalTripBudget(row, preferences),
+  })), [matches, preferences]);
+  const rows = useMemo(() => [...estimates].sort((a, b) => sort === "name"
+    ? budgetCityLabel(a.row, locale).localeCompare(budgetCityLabel(b.row, locale), locale)
+    : ((a.budget?.total ?? 0) - (b.budget?.total ?? 0)) * (sort === "high" ? -1 : 1)
+  ), [estimates, sort, locale]);
   const visible = rows.slice(0, limit);
-  const selected = CITY_BENCHMARKS.find(row => row.id === selectedId);
+  const detail = rows.find(({ row }) => row.id === selectedId);
+  const selected = detail?.row;
   const selectedPhoto = selected ? BUDGET_CITY_PHOTOS[selected.id] : undefined;
-  const selectedBudget = selected ? personalTripBudget(selected, preferences) : null;
+  const selectedBudget = detail?.budget;
   const activeCityId = activeTrip ? exactBudgetCityId(activeTrip.city || activeTrip.title) : null;
   const activeBenchmark = activeTrip ? CITY_BENCHMARKS.find(row => row.id === activeCityId && row.code === activeTrip.countryCode)
     || routeCityBenchmark({ name: activeTrip.city || activeTrip.title, cityOrRegion: activeTrip.city, country: activeTrip.countryCode }) : null;
   const hasDates = !!(preferences.startDate || preferences.endDate);
-  const automaticSeason = personalTripBudget(CITY_BENCHMARKS[0], { ...preferences, season: "auto" })?.season;
+  const showDateSummary = editing === "dates" && hasDates && duration;
+  const clearDates = () => {
+    const pendingDays = personalBudgetDuration({ ...preferences, startDate: "", endDate: "" });
+    update({ startDate: "", endDate: "", days: String(duration?.days || pendingDays?.days || 3) });
+    requestAnimationFrame(() => {
+      daysField.current?.focus({ preventScroll: true });
+      daysField.current?.scrollIntoView({ behavior: "instant", block: "nearest" });
+    });
+  };
+  const automaticSeason = useMemo(() => personalTripBudget(CITY_BENCHMARKS[0], { ...preferences, season: "auto" })?.season, [preferences]);
   const automaticSeasonName = automaticSeason === "low" ? copy("Sakin", "Quiet", "E qetë") : automaticSeason === "high" ? copy("Yoğun", "Busy", "E ngarkuar") : automaticSeason === "normal" ? "Normal" : "";
   const dateLabel = (value: string) => formatAppDate(new Date(`${value}T12:00:00Z`), locale, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const durationSummary = duration ? hasDates
@@ -166,8 +202,28 @@ export function CityPriceCatalog({ onOpenCountryNews, ownerId, onPrepareCockpitB
     preferences.food === "self-catering" ? copy("Market", "Groceries", "Ushqimore") : preferences.food === "restaurants" ? copy("Restoran", "Restaurants", "Restorante") : copy("Yerel yemek", "Local food", "Ushqim lokal"),
     preferences.transport === "walk" ? copy("Yürüyüş", "Walking", "Ecje") : preferences.transport === "taxi" ? copy("Taksi", "Taxis", "Taksi") : copy("Toplu taşıma", "Public transport", "Transport publik"),
   ].join(" · ");
-  const suggestions = budgetDestinationSuggestions(query, locale);
+  const suggestions = useMemo(() => budgetDestinationSuggestions(query, locale), [query, locale]);
   const suggestionsOpen = searchOpen && query.trim().length > 0;
+  useEffect(() => {
+    const list = suggestionsList.current;
+    if (!suggestionsOpen || !list) return;
+    list.scrollTop = 0;
+    list.parentElement?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [suggestionsOpen, query]);
+  useEffect(() => {
+    // Only scroll the list. Page-wide focus margins can push a short list past its active row.
+    const list = suggestionsList.current;
+    if (!list || activeSuggestion < 0) return;
+    const option = list.querySelector('[aria-selected="true"]')?.getBoundingClientRect();
+    if (!option) return;
+    const bounds = list.getBoundingClientRect();
+    if (option.bottom > bounds.bottom) list.scrollTop += Math.ceil(option.bottom - bounds.bottom);
+    else if (option.top < bounds.top) list.scrollTop -= Math.ceil(bounds.top - option.top);
+  }, [activeSuggestion]);
+  const focusDuration = () => requestAnimationFrame(() => {
+    durationControl.current?.focus({ preventScroll: true });
+    durationControl.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+  });
   const chooseDestination = (suggestion: BudgetDestinationSuggestion) => {
     setQuery(suggestion.label);
     setQuickCity(suggestion.cityId ?? null);
@@ -175,9 +231,7 @@ export function CityPriceCatalog({ onOpenCountryNews, ownerId, onPrepareCockpitB
     setLimit(8);
     setSearchOpen(false);
     setActiveSuggestion(-1);
-    requestAnimationFrame(() => {
-      durationControl.current?.focus({ preventScroll: true });
-    });
+    focusDuration();
   };
   const missingBudgetText = (budget: NonNullable<ReturnType<typeof personalTripBudget>>) => budget.activities === null && budget.unpricedTaxi
     ? copy("Etkinlik ve taksi bütçesi eksik", "Activity and taxi budgets missing", "Mungojnë buxhetet e aktiviteteve dhe taksisë")
@@ -194,7 +248,6 @@ export function CityPriceCatalog({ onOpenCountryNews, ownerId, onPrepareCockpitB
       event.preventDefault(); setSearchOpen(true);
       const next = event.key === "ArrowDown" ? !suggestionsOpen || activeSuggestion < 0 ? 0 : (activeSuggestion + 1) % suggestions.length : !suggestionsOpen || activeSuggestion < 0 ? suggestions.length - 1 : (activeSuggestion + suggestions.length - 1) % suggestions.length;
       setActiveSuggestion(next);
-      requestAnimationFrame(() => suggestionsList.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }));
     } else if (event.key === "Enter" && suggestionsOpen) {
       const option = suggestions[activeSuggestion] ?? (suggestions.length === 1 ? suggestions[0] : undefined);
       if (option) { event.preventDefault(); chooseDestination(option); }
@@ -213,7 +266,7 @@ export function CityPriceCatalog({ onOpenCountryNews, ownerId, onPrepareCockpitB
           const city = CITY_BENCHMARKS.find(row => row.id === cityId);
           if (!city) return null;
           const name = cityLabel(city);
-          return <button type="button" key={cityId} onClick={() => { setQuery(name); setQuickCity(cityId); setQuickCountry(null); setSearchOpen(false); setActiveSuggestion(-1); setLimit(8); }}><span aria-hidden="true"><CountryFlag code={city.code} label=""/></span>{name}<Icon name="chevron" size={12}/></button>;
+          return <button type="button" key={cityId} onClick={() => { setQuery(name); setQuickCity(cityId); setQuickCountry(null); setSearchOpen(false); setActiveSuggestion(-1); setLimit(8); focusDuration(); }}><span aria-hidden="true"><CountryFlag code={city.code} label=""/></span>{name}<Icon name="chevron" size={12}/></button>;
         })}</div>}
         {activeTrip && <div className="budget-active-trip"><span><Icon name="calendar" size={19}/><strong>{activeTrip.title}</strong><small>{copy("Seçili seyahatin", "Your selected trip", "Udhëtimi yt i zgjedhur")}</small></span><button type="button" onClick={() => {
           const next: Partial<PersonalBudgetPreferences> = { startDate: activeTrip.startDate, endDate: activeTrip.endDate };
@@ -226,10 +279,10 @@ export function CityPriceCatalog({ onOpenCountryNews, ownerId, onPrepareCockpitB
         }}>{copy("Bilgilerimi kullan", "Use trip details", "Përdor të dhënat")}</button></div>}
         {activeTrip && appliedTripId === activeTrip.tripId && <p className="budget-small-note" role="status">{copy("Seyahat bilgileri eklendi; tercihlerini değiştirebilirsin.", "Trip details applied; you can adjust your preferences.", "Të dhënat u shtuan; mund të ndryshosh preferencat.")}{!activeBenchmark && <> {copy("Bu şehir için araştırılmış fiyat yok. Karşılaştırma için başka bir şehir seç.", "No researched prices for this city. Choose another city for comparison.", "Nuk ka çmime të studiuara për këtë qytet. Zgjidh një tjetër për krahasim.")}</>}</p>}
         <div className="budget-config-choices" aria-label={copy("Hesaplamada kullanılacak seyahat bilgileri", "Trip details used in the estimate", "Të dhënat që përdoren në vlerësim")}>
-          <button type="button" ref={durationControl} className="budget-config-row" onClick={() => openEditor("dates")} aria-label={copy("Süreyi ve tarihleri düzenle", "Edit duration and dates", "Ndrysho kohëzgjatjen dhe datat")} aria-describedby="budget-duration-summary">
+          <button type="button" ref={durationControl} className="budget-config-row" onClick={event => { event?.currentTarget?.focus({ preventScroll: true }); openEditor("dates"); }} aria-label={copy("Süreyi ve tarihleri düzenle", "Edit duration and dates", "Ndrysho kohëzgjatjen dhe datat")} aria-describedby="budget-duration-summary">
             <span className="budget-config-text"><span><Icon name="calendar" size={15}/>{copy("Süre", "Duration", "Kohëzgjatja")}</span><strong id="budget-duration-summary">{durationSummary}</strong>{hasDates && duration && <small>{copy(`${duration.days} gün · ${duration.nights} gece`, `${duration.days} days · ${duration.nights} nights`, `${duration.days} ditë · ${duration.nights} net`)}</small>}</span><Icon name="chevron" size={18}/>
           </button>
-          <button type="button" className="budget-config-row" onClick={() => openEditor("party")} aria-label={copy("Kişi ve odaları düzenle", "Edit travellers and rooms", "Ndrysho udhëtarët dhe dhomat")} aria-describedby="budget-party-summary">
+          <button type="button" className="budget-config-row" onClick={event => { event?.currentTarget?.focus({ preventScroll: true }); openEditor("party"); }} aria-label={copy("Kişi ve odaları düzenle", "Edit travellers and rooms", "Ndrysho udhëtarët dhe dhomat")} aria-describedby="budget-party-summary">
             <span className="budget-config-text"><span><Icon name="users" size={15}/>{copy("Kişi / oda", "Guests / rooms", "Persona / dhoma")}</span><strong id="budget-party-summary">{partySummary}</strong></span><Icon name="chevron" size={18}/>
           </button>
         </div>
@@ -280,7 +333,7 @@ export function CityPriceCatalog({ onOpenCountryNews, ownerId, onPrepareCockpitB
         {errorText && <p className="budget-input-error" role="alert">{errorText}</p>}
         {query.trim() && !rows.length && <p className="budget-small-note" role="status">{copy("Bu arama için fiyat verimiz yok. Başka bir şehir veya ülke dene.", "We have no price data for this search. Try another city or country.", "Nuk kemi të dhëna çmimesh për këtë kërkim. Provo një qytet ose shtet tjetër.")}</p>}
       </section>
-      <div ref={actionBar} className="budget-action-bar" hidden={!configInView || resultsInView}>
+      <div ref={actionBar} className="budget-action-bar" hidden={!configInView || resultsInView || entryCovered}>
         <div className="budget-action-summary" aria-live="polite"><small>{errorText ? copy("Bilgileri tamamla", "Complete the details", "Plotëso të dhënat") : rows.length === 1 ? cityLabel(rows[0].row) : copy(`${rows.length} şehir`, `${rows.length} cities`, `${rows.length} qytete`)}</small><strong>{errorText ? '—' : rows.length === 1 && rows[0].budget ? displayRange(rows[0].budget.totalRange) : duration ? copy(`${duration.days} gün · ${adultCount + childCount} kişi`, `${duration.days} days · ${adultCount + childCount} people`, `${duration.days} ditë · ${adultCount + childCount} persona`) : '—'}</strong></div>
         <button type="button" className="budget-calculate" disabled={!!errorText || !rows.length} onClick={() => { resultsHeading.current?.focus({ preventScroll: true }); resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' }); }}><Icon name="wallet" size={19}/>{rows.length === 1 ? copy("Bütçemi göster", "Show my budget", "Shiko buxhetin") : copy("Bütçeleri göster", "Show budgets", "Shiko buxhetet")}<Icon name="chevron" size={18}/></button>
       </div>
@@ -290,7 +343,7 @@ export function CityPriceCatalog({ onOpenCountryNews, ownerId, onPrepareCockpitB
         {rate === null && !rateLoading && <p className="budget-rate-warning" role="status">{copy("Seçtiğin para biriminin kuru alınamadı. Tahminler GBP olarak gösteriliyor; bağlantı geldiğinde otomatik yenilenir.", "Your selected currency rate is unavailable. Estimates are shown in GBP and update automatically when the connection returns.", "Kursi i monedhës së zgjedhur mungon. Vlerësimet shfaqen në GBP dhe përditësohen automatikisht kur rikthehet lidhja.")}</p>}
         {rateFailed && rate !== null && <p className="budget-small-note" role="status">{copy("Kur güncellenemedi; son kullanılabilir kurla hesaplandı.", "The rate could not be updated; the last usable rate is applied.", "Kursi nuk u përditësua; përdoret kursi i fundit i vlefshëm.")}</p>}
         {rows.length > 1 && <div className="budget-results-sort"><small>{rows.length} {copy("şehir karşılaştırılıyor", "cities to compare", "qytete për krahasim")}</small><select aria-label={copy("Şehir sırası", "City order", "Renditja e qyteteve")} value={sort} onChange={e => setSort(e.target.value)}><option value="price">{copy("Önce ekonomik", "Lowest budget first", "Buxheti më i ulët")}</option><option value="high">{copy("Bütçe: yüksekten", "Highest budget first", "Buxheti më i lartë")}</option><option value="name">{copy("Şehir adı", "City name", "Emri i qytetit")}</option></select></div>}
-        <div className="ci-cost-list">{visible.map(({ row, budget }) => <button type="button" className="budget-city-row has-photo" key={row.id} onClick={() => setSelectedId(row.id)}>
+        <div className="ci-cost-list">{visible.map(({ row, budget }) => <button type="button" className="budget-city-row has-photo" key={row.id} onClick={event => { event?.currentTarget?.focus({ preventScroll: true }); setSelectedId(row.id); }}>
           <span className="budget-city-top"><span className="budget-city-identity"><CountryFlag code={row.code} label=""/><span><strong>{cityLabel(row)}</strong><small>{appRegionName(row.code, locale)}</small></span></span><span className="budget-estimate-tag">{budget ? missingBudgetText(budget) : copy("Tahmini bütçe", "Estimated budget", "Buxhet i vlerësuar")}</span></span>
           <span className="budget-city-photo"><DestinationPhoto code={CITY_PHOTOS[row.id]} src={BUDGET_CITY_PHOTOS[row.id]?.src} countryCode={row.code} label={cityLabel(row)}/></span>
           <span className="budget-row-total"><span>{budget ? copy(`${budget.days} gün · ${budget.nights} gece · ${budget.people} kişi`, `${budget.days} days · ${budget.nights} nights · ${budget.people} people`, `${budget.days} ditë · ${budget.nights} net · ${budget.people} persona`) : "—"}</span><strong>{budget ? displayRange(budget.totalRange) : "—"}</strong><small>{budget ? copy(`${budget.people} kişi için toplam · uçuş hariç`, `Total for ${budget.people} people · flights excluded`, `Totali për ${budget.people} persona · pa fluturime`) : copy("Toplam bütçe · uçuş hariç", "Trip total · flights excluded", "Totali · pa fluturime")}</small></span>
@@ -304,10 +357,19 @@ export function CityPriceCatalog({ onOpenCountryNews, ownerId, onPrepareCockpitB
     </div>
     <Sheet open={editing !== null} title={editing === "dates" ? copy("Süre ve tarihler", "Duration and dates", "Kohëzgjatja dhe datat") : copy("Kimlerle gidiyorsun?", "Who's coming along?", "Me kë po shkon?")} onClose={closeEditor} className="budget-options-sheet">
       <div className="budget-editor">
-        {editing === "dates" && <><p>{copy("Tarihlerin belli değilse yalnızca gün sayısıyla devam edebilirsin.", "You can use just the number of days if your dates aren't set.", "Mund të përdorësh vetëm numrin e ditëve nëse datat nuk janë caktuar.")}</p><div className="budget-controls budget-date-controls"><label>{copy("Gün", "Days", "Ditë")}<input type="number" inputMode="numeric" min="1" max="30" value={hasDates ? duration?.days ?? "" : preferences.days} disabled={hasDates} onChange={e => update({ days: e.target.value })}/></label><label>{copy("Gidiş · isteğe bağlı", "Departure · optional", "Nisja · opsionale")}<input type="date" value={preferences.startDate} onChange={e => update({ startDate: e.target.value })}/></label><label>{copy("Dönüş", "Return", "Kthimi")}<input type="date" min={preferences.startDate || undefined} value={preferences.endDate} onChange={e => update({ endDate: e.target.value })}/></label></div>{hasDates && <p className="budget-small-note">{duration && copy(`${duration.days} gün · ${duration.nights} gece. Gidiş ve dönüş günleri dahil.`, `${duration.days} days · ${duration.nights} nights. Both travel days included.`, `${duration.days} ditë · ${duration.nights} net. Përfshihen të dyja ditët e udhëtimit.`)} <button type="button" className="ci-text-button" onClick={() => update({ startDate: "", endDate: "", days: String(duration?.days || personalBudgetDuration({ ...preferences, startDate: "", endDate: "" })?.days || 3) })}>{copy("Tarihleri kaldır", "Clear dates", "Hiq datat")}</button></p>}</>}
-        {editing === "party" && <><p>{copy("Kişi sayısı değişince gerekli oda sayısını da hesaplarız. Dilersen daha fazla oda seçebilirsin.", "We work out the rooms needed when your party changes. You can choose more rooms if you like.", "Llogarisim dhomat e nevojshme kur ndryshon grupi. Mund të zgjedhësh më shumë dhoma.")}</p><div className="budget-controls budget-party-controls"><label>{copy("Yetişkin", "Adults", "Të rritur")}<input type="number" inputMode="numeric" min="1" max="20" value={preferences.adults} onChange={e => update({ adults: e.target.value }, true)}/></label><label>{copy("Çocuk", "Children", "Fëmijë")}<input type="number" inputMode="numeric" min="0" max="19" value={preferences.children} onChange={e => update({ children: e.target.value }, true)}/></label>{preferences.accommodation !== "hostel" && <label>{copy("Oda / daire", "Rooms / units", "Dhoma / njësi")}<input type="number" inputMode="numeric" min={minimumBudgetRooms(preferences) || 1} max="20" value={preferences.rooms} onChange={e => update({ rooms: e.target.value })}/></label>}</div></>}
-        {editorError && <p className="budget-input-error" role="alert">{describeError(editorError)}</p>}
-        <button type="button" className="budget-editor-done" disabled={editorInvalid} onClick={finishEditor}>{copy("Tamam", "Done", "U krye")}<Icon name="check" size={18}/></button>
+        <div className="budget-editor-feedback">
+          <p aria-hidden={editorInvalid || !!showDateSummary || undefined}>{editing === "dates"
+            ? copy("Tarihlerin belli değilse yalnızca gün sayısıyla devam edebilirsin.", "You can use just the number of days if your dates aren't set.", "Mund të përdorësh vetëm numrin e ditëve nëse datat nuk janë caktuar.")
+            : copy("Kişi sayısı değişince gerekli oda sayısını da hesaplarız. Dilersen daha fazla oda seçebilirsin.", "We work out the rooms needed when your party changes. You can choose more rooms if you like.", "Llogarisim dhomat e nevojshme kur ndryshon grupi. Mund të zgjedhësh më shumë dhoma.")}</p>
+          {showDateSummary && <p role="status">{copy(`${duration.days} gün · ${duration.nights} gece. Gidiş ve dönüş günleri dahil.`, `${duration.days} days · ${duration.nights} nights. Both travel days included.`, `${duration.days} ditë · ${duration.nights} net. Përfshihen të dyja ditët e udhëtimit.`)}</p>}
+          {editorError && <p className="budget-input-error" role="alert">{describeError(editorError)}</p>}
+        </div>
+        {editing === "dates" && <><div className="budget-controls budget-date-controls"><label>{copy("Gün", "Days", "Ditë")}<input ref={daysField} type="number" inputMode="numeric" min="1" max="30" value={hasDates ? duration?.days ?? "" : preferences.days} disabled={hasDates} onChange={e => update({ days: e.target.value })}/></label><label>{copy("Gidiş · isteğe bağlı", "Departure · optional", "Nisja · opsionale")}<input type="date" value={preferences.startDate} onChange={e => update({ startDate: e.target.value })}/></label><label>{copy("Dönüş", "Return", "Kthimi")}<input type="date" min={preferences.startDate || undefined} value={preferences.endDate} onChange={e => update({ endDate: e.target.value })}/></label></div></>}
+        {editing === "party" && <><div className="budget-controls budget-party-controls"><label>{copy("Yetişkin", "Adults", "Të rritur")}<input type="number" inputMode="numeric" min="1" max="20" value={preferences.adults} onChange={e => update({ adults: e.target.value }, true)}/></label><label>{copy("Çocuk", "Children", "Fëmijë")}<input type="number" inputMode="numeric" min="0" max="19" value={preferences.children} onChange={e => update({ children: e.target.value }, true)}/></label>{preferences.accommodation !== "hostel" && <label>{copy("Oda / daire", "Rooms / units", "Dhoma / njësi")}<input type="number" inputMode="numeric" min={minimumBudgetRooms(preferences) || 1} max="20" value={preferences.rooms} onChange={e => update({ rooms: e.target.value })}/></label>}</div></>}
+        <div className="budget-editor-actions">
+          {editing === "dates" && hasDates && <div className="budget-small-note"><button type="button" className="ci-text-button" onClick={clearDates}>{copy("Tarihleri kaldır", "Clear dates", "Hiq datat")}</button></div>}
+          <button type="button" className="budget-editor-done" disabled={editorInvalid} onClick={finishEditor}>{copy("Tamam", "Done", "U krye")}<Icon name="check" size={18}/></button>
+        </div>
       </div>
     </Sheet>
     <Sheet open={!!selected} title={selected ? cityLabel(selected) : ""} onClose={() => setSelectedId(null)}>{selected && <div className="ci-content ci-details">

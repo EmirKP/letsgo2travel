@@ -166,6 +166,13 @@ test('Changing either translation language, swapping, or switching app locale re
   const react = {
     useState(initial) { const i = index++; if (!(i in hooks)) hooks[i] = typeof initial === 'function' ? initial() : initial; return [hooks[i], value => { hooks[i] = typeof value === 'function' ? value(hooks[i]) : value; }]; },
     useRef(initial) { const i = index++; if (!(i in hooks)) hooks[i] = { current: initial }; return hooks[i]; },
+    useEffect(effect, deps) {
+      const i = index++, previous = hooks[i];
+      if (!previous || deps.some((value, j) => !Object.is(value, previous.deps[j]))) {
+        previous?.cleanup?.();
+        hooks[i] = { deps, cleanup: effect() };
+      }
+    },
   };
   const output = { exports: {} };
   const imports = {
@@ -173,7 +180,7 @@ test('Changing either translation language, swapping, or switching app locale re
     '../lib/i18n': { useI18n: () => ({ copy: (tr, en) => en, locale }) },
     '../lib/capacitor': { isIOSNative: () => false },
     '../lib/offlineTranslation': { TRANSLATION_LANGUAGES: languages, translationLanguageOptions: () => languages },
-    '../lib/savedTranslations': { readSavedTranslationState: () => ({ items: [], error: null }) },
+    '../lib/savedTranslations': { pendingTranslationChanges: () => null, readSavedTranslationState: () => ({ items: [], error: null }) },
   };
   vm.runInNewContext(`(function(require,module,exports){${transpile('mobile/src/components/TravelTranslation.tsx')}\n})`, {})(name => imports[name] || {}, output, output.exports);
   const render = () => { index = 0; return output.exports.TravelTranslation({ onPhrases() {} }); };

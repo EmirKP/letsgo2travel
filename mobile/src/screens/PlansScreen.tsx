@@ -124,6 +124,40 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
   const [favorites, setFavorites] = useState(initialLibrary.favorites.items);
   const [libraryTab, setLibraryTab] = useState<LibrarySection>(inviteCode ? "shared" : initialTool ? "travel" : initialSection || "all");
   const [query, setQuery] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
+  const clearQuery = () => {
+    setQuery("");
+    const input = searchInput.current;
+    input?.focus({ preventScroll: true });
+    input?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  };
+  const origin = useRef<{ entry: LibrarySection | "journal"; top: number; width: number; height: number } | null>(null);
+  const pendingSection = useRef<LibrarySection | null>(null);
+  // Library sections share the same navigation pane. Position the new content
+  // before paint, only for a local choice, never for tab resumes or deep links.
+  const positionSection = useCallback((screen: HTMLDivElement | null) => {
+    if (!screen || pendingSection.current !== libraryTab) return;
+    pendingSection.current = null;
+    const previous = libraryTab === "all" ? origin.current : null;
+    if (libraryTab === "all") origin.current = null;
+    const target = previous && screen.querySelector<HTMLButtonElement>(`button[data-section="${previous.entry}"]`);
+    const heading = screen.querySelector<HTMLElement>(".plans-category-heading > button, .plans-page-heading h1");
+    if (target && previous && (previous.width !== window.innerWidth || previous.height !== window.innerHeight)) {
+      target.scrollIntoView({ block: "center", behavior: "instant" });
+    } else {
+      window.scrollTo({ top: target && previous ? previous.top : 0, behavior: "instant" });
+    }
+    (target || heading)?.focus({ preventScroll: true });
+    if (window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches) {
+      // Keep map surfaces and interactive hit areas fixed.
+      const artwork = target?.querySelector(".plans-category-icon, .plans-tool-icon, svg");
+      const title = screen.querySelector(".plans-category-heading > div");
+      (artwork || title)?.animate?.([
+        { opacity: 0.55, transform: artwork ? "scale(.9)" : "translateX(10px)" },
+        { opacity: 1, transform: "none" },
+      ], { duration: 210, easing: "cubic-bezier(.2,.76,.24,1)" });
+    }
+  }, [libraryTab]);
   const [sharedEntry, setSharedEntry] = useState<"create" | "join" | undefined>();
   const localToolRequestCounter = useRef(0);
   const [consumedToolRequest, setConsumedToolRequest] = useState<{ tool: JourneyToolId; id: number } | null>(null);
@@ -384,14 +418,18 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
   const selectedCategory = categories.find(item => item.id === libraryTab);
   const selectedCategoryUnavailable = libraryTab === "routes" ? localReadError.routes || Boolean(cloudError) || cloudLoading : libraryTab === "events" ? localReadError.events : libraryTab === "countries" && localReadError.favorites;
   const visibleCount = libraryTab === "routes" ? visibleRoutes.length + visibleCloudRoutes.length : libraryTab === "events" ? visibleEvents.length : visibleFavorites.length;
-  const chooseSection = (section: LibrarySection) => {
+  const chooseSection = (section: LibrarySection, entry: LibrarySection | "journal" = section) => {
+    if (section !== "all") {
+      origin.current = { entry, top: window.scrollY, width: window.innerWidth, height: window.innerHeight };
+    }
+    pendingSection.current = section;
     // A manual section choice finishes the old deep-link request. Opening the
     // general tool collection later must not reopen that previous sheet.
     if (initialTool) setConsumedToolRequest({ tool: initialTool, id: toolRequestId });
     setLocalToolRequest(null); setQuery(""); setLibraryTab(section);
   };
   const openJournal = () => {
-    chooseSection("travel");
+    chooseSection("travel", "journal");
     setLocalToolRequest({
       tool: "journal", requestId: --localToolRequestCounter.current,
       sourceTool: initialTool, sourceRequestId: toolRequestId,
@@ -401,13 +439,13 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
   };
 
   return (
-    <div className="screen saved-screen daily-saved plans-library">
+    <div ref={positionSection} className="screen saved-screen daily-saved plans-library">
       {libraryTab === "all" ? <>
-        <header className="plans-page-heading"><div><span>{copy("HAYALDEN YOLCULUĞA", "FROM IDEAS TO ADVENTURES")}</span><h1>{copy("Planların", "Your Plans")}</h1></div><button type="button" className="plans-new-route" onClick={() => onNavigate("route")}><Icon name="plus" size={17}/>{copy("Yeni rota", "New route", "Itinerar i ri")}</button></header>
+        <header className="plans-page-heading"><div><span>{copy("HAYALDEN YOLCULUĞA", "FROM IDEAS TO ADVENTURES")}</span><h1 tabIndex={-1}>{copy("Planların", "Your Plans")}</h1></div><button type="button" className="plans-new-route" onClick={() => onNavigate("route")}><Icon name="plus" size={17}/>{copy("Yeni rota", "New route", "Itinerar i ri")}</button></header>
         <nav className="plans-primary-actions" aria-label={copy("Planlarına eriş", "Open your plans", "Hap planet e tua")}>
           <button type="button" onClick={() => onNavigate("cockpit")}><TravelToolArtwork kind="trips" size={37}/><strong>{copy("Seyahatler", "My trips", "Udhëtimet")}</strong></button>
           <button type="button" onClick={() => { const heading = document.getElementById("plans-collections-title"); heading?.focus({ preventScroll: true }); heading?.scrollIntoView({ block: "start", behavior: "instant" }); }}><TravelToolArtwork kind="saved" size={37}/><strong>{copy("Kayıtlar", "Saved items", "Të ruajturat")}</strong></button>
-          <button type="button" onClick={() => { setSharedEntry(undefined); chooseSection("shared"); }}><TravelToolArtwork kind="community" size={37}/><strong>{copy("Ortak planlar", "Shared plans", "Planet e përbashkëta")}</strong></button>
+          <button type="button" data-section="shared" onClick={() => { setSharedEntry(undefined); chooseSection("shared"); }}><TravelToolArtwork kind="community" size={37}/><strong>{copy("Ortak planlar", "Shared plans", "Planet e përbashkëta")}</strong></button>
         </nav>
         <section className="plans-collections" aria-labelledby="plans-collections-title"><div className="plans-section-heading"><div><h2 id="plans-collections-title" tabIndex={-1}>{copy("Kaydettiklerin", "Your saved discoveries")}</h2><p>{copy("Aklında kalan her şey, elinin altında.", "All the ideas you want to come back to.")}</p></div><Icon name="bookmark" size={20}/></div>
           <div className="plans-category-grid">{categories.map(item => {
@@ -426,8 +464,8 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
         <section className="plans-essentials" aria-labelledby="plans-essentials-title">
           <div className="plans-section-heading"><div><h2 id="plans-essentials-title">{copy("Yolculukta yanında", "Ready for the journey")}</h2><p>{copy("Küçük hazırlıklar, daha rahat bir seyahat.", "A little preparation goes a long way.")}</p></div></div>
           <div className="plans-tool-list">
-            <button type="button" onClick={() => chooseSection("travel")}><span className="plans-tool-icon"><TravelToolArtwork kind="offline" size={56}/></span><span><strong>{copy("Kişisel kartlar ve seyahat araçları", "Personal cards & travel tools", "Kartat personale dhe mjetet e udhëtimit")}</strong><small>{copy("Otel kartın, dünya haritan ve güvenlik araçların", "Your hotel card, world map and safety tools", "Karta e hotelit, harta e botës dhe mjetet e sigurisë")}</small></span><Icon name="chevron" size={18}/></button>
-            <button type="button" onClick={openJournal}><span className="plans-tool-icon"><TravelToolArtwork kind="guide" size={56}/></span><span><strong>{copy("Seyahat günlüğüm", "Travel journal", "Ditari im i udhëtimit")}</strong><small>{copy("Anılarını ve gezi notlarını yaz", "Write your memories and travel notes", "Shkruaj kujtimet dhe shënimet e udhëtimit")}</small></span><Icon name="chevron" size={18}/></button>
+            <button type="button" data-section="travel" onClick={() => chooseSection("travel")}><span className="plans-tool-icon"><TravelToolArtwork kind="offline" size={56}/></span><span><strong>{copy("Kişisel kartlar ve seyahat araçları", "Personal cards & travel tools", "Kartat personale dhe mjetet e udhëtimit")}</strong><small>{copy("Otel kartın, dünya haritan ve güvenlik araçların", "Your hotel card, world map and safety tools", "Karta e hotelit, harta e botës dhe mjetet e sigurisë")}</small></span><Icon name="chevron" size={18}/></button>
+            <button type="button" data-section="journal" onClick={openJournal}><span className="plans-tool-icon"><TravelToolArtwork kind="guide" size={56}/></span><span><strong>{copy("Seyahat günlüğüm", "Travel journal", "Ditari im i udhëtimit")}</strong><small>{copy("Anılarını ve gezi notlarını yaz", "Write your memories and travel notes", "Shkruaj kujtimet dhe shënimet e udhëtimit")}</small></span><Icon name="chevron" size={18}/></button>
           </div>
         </section>
         <p className="plans-storage-note"><Icon name="offline" size={16}/>{copy("Bu cihazdaki rotalarını, yerlerini ve etkinliklerini internetsiz de açabilirsin.", "Routes, places and events on this device can also be opened offline.")}</p>
@@ -435,8 +473,16 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
       {undo && undo.owner === (ownerId || null) && <div className="daily-undo" role="status"><span>{copy("Kayıt kaldırıldı.", "Item removed.")}</span><button type="button" disabled={undo.pending.kind === "route" && localReadError.routes} onClick={undoDelete}>{copy("Geri al", "Undo")}</button><button type="button" aria-label={copy("Geri almayı kapat", "Dismiss undo")} onClick={() => setUndo(null)}><Icon name="close" size={17}/></button></div>}
       {cloudError && (libraryTab === "all" || libraryTab === "routes") && <div className="daily-load-error" role="status"><p>{cloudError}</p><button type="button" onClick={() => setCloudRetry(value => value + 1)}>{copy("Yeniden dene", "Retry")}</button></div>}
       {((localReadError.routes && (libraryTab === "all" || libraryTab === "routes")) || (localReadError.favorites && (libraryTab === "all" || libraryTab === "countries")) || (localReadError.events && (libraryTab === "all" || libraryTab === "events"))) && <div className="daily-load-error" role="status"><p>{copy("Cihazdaki kayıtların kontrol edilemedi. Kayıtların değiştirilmedi; yeniden okuyabilirsin.", "On-device records could not be checked. Nothing was changed; you can retry reading them.", "Regjistrimet në pajisje nuk u kontrolluan. Asgjë nuk u ndryshua; provo t’i lexosh përsëri.")}</p><button type="button" onClick={refreshLocal}>{copy("Yeniden oku", "Read again", "Lexo përsëri")}</button></div>}
-      {selectedCategory && libraryTab !== "places" && selectedCategory.count > 0 && <label className="daily-library-search"><Icon name="search" size={20}/><span className="sr-only">{copy("Kayıtlarında ara", "Search saved items")}</span><input type="search" value={query} placeholder={copy("Kayıtlarında ara…", "Search your saved items…")} onChange={event => setQuery(event.target.value)}/>{query && <button type="button" onClick={() => setQuery("")} aria-label={copy("Aramayı temizle", "Clear search")}><Icon name="close" size={17}/></button>}</label>}
-      {selectedCategory && libraryTab !== "places" && !selectedCategoryUnavailable && searchText && visibleCount === 0 && <div className="daily-search-empty" role="status"><p>{copy("Bu aramayla eşleşen kaydın yok.", "No saved items match this search.")}</p><button type="button" onClick={() => setQuery("")}>{copy("Aramayı temizle", "Clear search")}</button></div>}
+      {selectedCategory && libraryTab !== "places" && selectedCategory.count > 0 && <label className="daily-library-search">
+        <Icon name="search" size={20}/>
+        <span className="sr-only">{copy("Kayıtlarında ara", "Search saved items")}</span>
+        <input ref={searchInput} type="search" value={query} placeholder={copy("Ara", "Search", "Kërko") + "…"} onChange={event => setQuery(event.target.value)}/>
+        {query && <button type="button" onClick={clearQuery} aria-label={copy("Aramayı temizle", "Clear search")}><Icon name="close" size={17}/></button>}
+      </label>}
+      {selectedCategory && libraryTab !== "places" && !selectedCategoryUnavailable && searchText && visibleCount === 0 && <div className="daily-search-empty" role="status">
+        <p>{copy("Bu aramayla eşleşen kaydın yok.", "No saved items match this search.")}</p>
+        <button type="button" onClick={clearQuery}>{copy("Aramayı temizle", "Clear search")}</button>
+      </div>}
       {libraryTab === "places" && <div className="travel-assistant"><Suspense fallback={<p role="status">{copy("Yerlerin açılıyor…", "Opening your places…", "Po hapen vendet e tua…")}</p>}><TravelMap key={ownerId || "guest"} ownerId={ownerId} initialSection="saved"/></Suspense></div>}
       {(libraryTab === "travel" || libraryTab === "shared") && <section className="saved-travel-tools">
       {libraryTab === "travel" && <PersonalTravelCards ownerId={ownerId} trips={cardTrips.map(trip => ({ id: trip.id, title: trip.destinationCity || trip.destinationCountry, startDate: trip.startDate }))}/>}

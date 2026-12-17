@@ -226,8 +226,8 @@ export function OpenJourneyMap(props: JourneyMapProps) {
 
   useEffect(()=>{
     interrupted.current=false;
-    if(!map || (!preview && tour?.mode!=='active'))return;
-    if(tour?.mode==='active'){
+    if(!map)return;
+    if(!preview){
       const moved=({originalEvent}:{originalEvent?:unknown})=>{if(originalEvent)interrupted.current=true;};
       map.on('movestart',moved);
       return ()=>{map.off('movestart',moved);};
@@ -258,11 +258,11 @@ export function OpenJourneyMap(props: JourneyMapProps) {
   },[map,cinematicTrack,following,track,progress,clock,selected?.id,contentInsets,revision]);
 
   // Long polling, a new photo, GPS fixes or a frame tick must not undo a manual pan.
-  const frameKey = JSON.stringify([activeDay, tour?.mode, tour?.focusKey, tilt, reduce, intro, cinematicTrack,
-    contentInsets, revision, selected?.id, selected?.longitude, selected?.latitude, next?.id]);
-  const cameraKey = JSON.stringify([frameKey,bounds]);
+  const frameKey = JSON.stringify([activeDay, tour?.mode, tour?.focusKey, tilt, reduce, cinematicTrack,
+    selected?.id, selected?.longitude, selected?.latitude, next?.id]);
+  const cameraKey = JSON.stringify([frameKey,bounds,contentInsets,revision,intro]);
   const centerKey = JSON.stringify([props.center.latitude, props.center.longitude]);
-  const previous = useRef<{camera:string;center:string;frame:string} | null>(null);
+  const previous = useRef<{camera:string;center:string;frame:string;stops:JourneyMapStop[];padding:string} | null>(null);
   useEffect(() => {
     if (!map || !host.current) return;
     if (cinematicTrack && !selected) { previous.current=null; return; }
@@ -271,10 +271,31 @@ export function OpenJourneyMap(props: JourneyMapProps) {
     const padding = cameraPadding(contentInsets,width,height,editing);
     const last=previous.current;
     const explicit = last?.camera === cameraKey && last.center !== centerKey;
-    previous.current = {camera:cameraKey,center:centerKey,frame:frameKey};
-    // Late route geometry can extend the bounds after a pinch. Keep the user's
-    // viewport until the focus, selection, day or walking target changes.
-    if(tour?.mode==='active' && interrupted.current && last?.frame===frameKey && last.center===centerKey)return;
+    const paddingKey = JSON.stringify(padding);
+    const frame = {camera:cameraKey,center:centerKey,frame:frameKey,stops,padding:paddingKey};
+    previous.current = frame;
+    // A delayed walking line must not undo a pinch. When the sheet moves,
+    // keep the user's zoom and shift only the usable part of the viewport.
+    if(interrupted.current && last?.frame===frameKey && last.center===centerKey
+      && last.stops.length===stops.length && stops.every((stop,i)=>stop.id===last.stops[i].id
+        && stop.latitude===last.stops[i].latitude && stop.longitude===last.stops[i].longitude)){
+      if(last.padding===paddingKey)return;
+      let cancelled = false;
+      const adjust = () => {
+        if(cancelled)return;
+        frame.padding=paddingKey;
+        map.easeTo({padding,duration:reduce?0:210});
+      };
+      // Even a padding-only ease interrupts a pinch. Leave the old padding
+      // marked as applied so a later route update can reschedule this work.
+      if(map.isMoving()){
+        frame.padding=last.padding;
+        map.once('moveend',adjust);
+        return ()=>{cancelled=true;map.off('moveend',adjust);};
+      }
+      adjust();
+      return;
+    }
     const target = selected ?? (intro ? stops[0] : explicit ? props.center : tour?.mode === 'active'
       ? (usablePoint(tour.location) ? tour.location : next) : undefined);
     const pitch = tilt ? (intro || tour?.mode === 'active' ? 45 : 33) : 0;

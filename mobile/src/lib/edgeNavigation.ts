@@ -44,37 +44,65 @@ export function beginBackDrag(target: Element, touch: StartTouch, time: number, 
   if (!pane || !shell || !rail || !ownsDrag(target, pane) || (window.visualViewport?.scale ?? 1) > 1) return;
   const width = window.innerWidth;
   const scrollTop = window.scrollY;
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let reduced = motion.matches;
   const origin = { x:touch.clientX, y:touch.clientY, id:touch.identifier };
   let claimed = false;
   let done = false;
   let frame = 0;
   let cleanup = 0;
   let offset = 0;
+  let entryX = 0;
   let last = time;
   let velocity = 0;
 
   const draw = () => {
     frame = 0;
-    pane.style.transform = 'translate3d(' + offset + 'px,0,0)';
-    rail.style.transform = 'translate3d(' + (offset - width) + 'px,0,0)';
+    // Entry movement is visual only. Decisions still use finger travel.
+    const x = Math.min(width, entryX + offset);
+    pane.style.transform = 'translate3d(' + x + 'px,0,0)';
+    rail.style.transform = 'translate3d(' + (x - width) + 'px,0,0)';
+  };
+  const cancelDraw = () => {
+    if (frame) window.cancelAnimationFrame(frame);
+    frame = 0;
+  };
+  const clearVisuals = () => {
+    if (!claimed || reduced) return;
+    pane.removeEventListener('transitionend', finishReturn);
+    pane.removeEventListener('transitioncancel', finishReturn);
+    delete shell.dataset.edgeDrag;
+    pane.style.removeProperty('transform');
+    rail.style.removeProperty('transform');
+  };
+  const onMotionChange = () => {
+    if (!motion.matches) return;
+    // Keep measuring the swipe, but never restart the slide under the finger.
+    cancelDraw();
+    clearVisuals();
+    reduced = true;
+  };
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') dispose();
   };
   const stopTracking = () => {
     document.removeEventListener('touchmove', move, true);
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('pagehide', dispose);
     window.removeEventListener('blur', dispose);
     window.removeEventListener('resize', dispose);
-    if (frame) window.cancelAnimationFrame(frame);
-    frame = 0;
+    motion.removeEventListener?.('change', onMotionChange);
+    cancelDraw();
     done = true;
   };
   const dispose = () => {
     stopTracking();
     if (cleanup) window.clearTimeout(cleanup);
-    if (!claimed || reduced) return;
-    delete shell.dataset.edgeDrag;
-    pane.style.removeProperty('transform');
-    rail.style.removeProperty('transform');
+    clearVisuals();
   };
+  function finishReturn(event: TransitionEvent) {
+    if (event.target === pane && event.propertyName === 'transform') dispose();
+  }
   const update = (x: number, at: number) => {
     const next = Math.max(0, Math.min(width, x - origin.x));
     const delta = at - last;
@@ -87,21 +115,28 @@ export function beginBackDrag(target: Element, touch: StartTouch, time: number, 
     const point = event.touches[0];
     if (event.touches.length !== 1 || point.identifier !== origin.id || !event.cancelable
       || Math.abs(window.scrollY - scrollTop) > 3 || blocked()) return dispose();
+    const interrupting = !claimed && !reduced && pane!.dataset.sliding !== undefined;
     if (!claimed) {
       const axis = dragAxis(point.clientX - origin.x, point.clientY - origin.y);
       if (axis === 'pending') return;
       if (axis === 'native') return dispose();
       claimed = true;
       if (!reduced) {
-        // A quick reversal can catch the incoming screen mid-slide. Stop
-        // its independent offset once the finger owns horizontal movement.
-        delete pane!.dataset.sliding;
+        // Sample the actual entry position once, before cancelling its CSS
+        // animation. Transfer it to the drag in this same paint.
+        if (interrupting) {
+          const screen = pane!.querySelector(':scope > .screen');
+          const transform = screen && getComputedStyle(screen).transform;
+          if (transform && transform !== 'none') entryX = new DOMMatrixReadOnly(transform).m41;
+          delete pane!.dataset.sliding;
+        }
         shell!.dataset.edgeDrag = 'moving';
       }
     }
     event.preventDefault();
     update(point.clientX, event.timeStamp);
-    if (!reduced && !frame) frame = window.requestAnimationFrame(draw);
+    if (interrupting) draw();
+    else if (!reduced && !frame) frame = window.requestAnimationFrame(draw);
   }
   function end(event: TouchEvent) {
     if (done) return false;
@@ -122,16 +157,25 @@ export function beginBackDrag(target: Element, touch: StartTouch, time: number, 
       draw();
       cleanup = window.setTimeout(dispose, 420);
     } else {
+      pane!.addEventListener('transitionend', finishReturn);
+      pane!.addEventListener('transitioncancel', finishReturn);
       shell!.dataset.edgeDrag = 'returning';
+      entryX = 0;
       offset = 0;
       draw();
-      cleanup = window.setTimeout(dispose, 200);
+      // A delayed first paint must not truncate the return. The timer is
+      // only for a transition suppressed before it starts.
+      cleanup = window.setTimeout(dispose, 600);
     }
     return accept;
   }
   // No scroll-blocking move listener while idle or outside the left edge.
   document.addEventListener('touchmove', move, {capture:true, passive:false});
+  // A suspended WebView can lose the final touch without a blur or cancel.
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pagehide', dispose);
   window.addEventListener('blur', dispose);
   window.addEventListener('resize', dispose);
+  if (!reduced) motion.addEventListener?.('change', onMotionChange);
   return { claimed: () => claimed, dispose, end };
 }

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { Sheet } from "./Sheet";
 import { CountryFlag } from "./CountryFlag";
@@ -26,6 +26,16 @@ export function CountryPicker({ value, options, onChange, label, placeholder, se
   const { copy } = useI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  function search(text: string) {
+    if (list.current) list.current.scrollTop = 0;
+    setQuery(text);
+  }
+  function clearSearch() {
+    search("");
+    input.current?.focus({ preventScroll: true });
+  }
   const selected = options.find((option) => option.code === value);
   const normalizedQuery = normalizeSearchText(query);
   const choose = useCallback((code: string) => {
@@ -56,18 +66,20 @@ export function CountryPicker({ value, options, onChange, label, placeholder, se
         <Icon name="chevron" size={18} />
       </button>
     </label>
-    <Sheet open={open} title={label} onClose={() => { setOpen(false); setQuery(""); }} size="large">
+    <Sheet open={open} title={label} onClose={() => { setOpen(false); setQuery(""); }} size="large" className="country-picker-dialog">
       <div className="country-picker-sheet">
         <label className="country-picker-search">
           <Icon name="search" size={18} />
-          <input data-autofocus type="search" autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} aria-label={searchPlaceholder || copy("Ülke ara", "Search countries")} placeholder={searchPlaceholder || copy("Ülke ara", "Search countries")} />
-          {query && <button type="button" onClick={() => setQuery("")} aria-label={copy("Aramayı temizle", "Clear search")}><Icon name="close" size={17} /></button>}
+          <input ref={input} data-autofocus type="search" autoComplete="off" value={query} onChange={(event) => search(event.target.value)} aria-label={searchPlaceholder || copy("Ülke ara", "Search countries")} placeholder={searchPlaceholder || copy("Ülke ara", "Search countries")} />
+          {query && <button type="button" onClick={clearSearch} aria-label={copy("Aramayı temizle", "Clear search")}><Icon name="close" size={17} /></button>}
         </label>
-        <p className="country-picker-result-count" role="status">{copy(`${filtered.length} ülke`, `${filtered.length} countries`, `${filtered.length} shtete`)}</p>
-        <div className="country-picker-options" role="listbox" aria-label={label}>
+        <p className="country-picker-result-count" role="status">{filtered.length === 1
+          ? copy("1 ülke", "1 country", "1 shtet")
+          : copy(`${filtered.length} ülke`, `${filtered.length} countries`, `${filtered.length} shtete`)}</p>
+        <div ref={list} className="country-picker-options" role="listbox" aria-label={label}>
           {includeWorldwide && !normalizedQuery && <button type="button" role="option" aria-selected={!value} className={!value ? "selected" : ""} onClick={() => choose("")}><span className="country-picker-world"><Icon name="globe" size={20} /></span><span><strong>{copy("Tüm dünya", "Worldwide")}</strong><small>{copy("Ülke filtresi olmadan ara", "Search without a country filter")}</small></span>{!value && <Icon name="check" size={19} />}</button>}
           {filtered.map(item => item.row)}
-          {!filtered.length && <div className="country-picker-empty"><Icon name="search" size={23} /><strong>{copy("Eşleşen ülke bulunamadı", "No matching country")}</strong><small>{copy("Ülke adını veya ülke kodunu dene.", "Try a country name or country code.")}</small>{query && <button type="button" className="secondary-button" onClick={() => setQuery("")}>{copy("Aramayı temizle", "Clear search")}</button>}</div>}
+          {!filtered.length && <div className="country-picker-empty"><Icon name="search" size={23} /><strong>{copy("Eşleşen ülke bulunamadı", "No matching country")}</strong><small>{copy("Ülke adını veya ülke kodunu dene.", "Try a country name or country code.")}</small>{query && <button type="button" className="secondary-button" onClick={clearSearch}>{copy("Aramayı temizle", "Clear search")}</button>}</div>}
         </div>
       </div>
     </Sheet>

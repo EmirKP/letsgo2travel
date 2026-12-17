@@ -207,6 +207,10 @@
 .editorial-app.shared-shell.view-community .screen.community-social .cs-hero-tools>p{display:none}
 .editorial-app.shared-shell.view-community .screen.community-social .cs-hero-copy{margin:0;max-width:calc(100% - 50px);width:auto}
 .editorial-app.shared-shell.view-community .screen.community-social .cs-hero-copy h1{font-size:36px;letter-spacing:-1px}
+@media (max-width: 350px) {
+  /* Keep enlarged headings clear of the 44px search button. */
+  html[data-text-size="large"] .editorial-app.shared-shell.view-community .screen.community-social .cs-hero-copy h1 { font-size: 10.25vw; }
+}
 .editorial-app.shared-shell.view-community .screen.community-social .cs-hero-copy p{font-size:14px;line-height:1.5;max-width:480px}
 .editorial-app.shared-shell.view-community .screen.community-social .cs-hero-tools{position:absolute;right:20px;top:16px}
 .editorial-app.shared-shell.view-community .screen.community-social .cs-handwritten,.editorial-app.shared-shell.view-community .screen.community-social .cs-stats{display:none}
@@ -224,8 +228,9 @@
 @media(min-width:700px){.editorial-app.shared-shell.view-community .screen.community-social .cs-hero{min-height:168px;padding-inline:25px}.editorial-app.shared-shell.view-community .screen.community-social .cs-hero-copy h1{font-size:40px}}
 
 .cs-search-entry{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;margin:0 0 14px;padding:11px 14px;border:1px solid var(--theme-border,#dce7f4);border-radius:15px;background:var(--theme-soft,#f1f6fc);color:var(--theme-muted,#63718c);text-align:left;font:inherit;font-size:14px}.cs-search-entry svg{color:var(--theme-link,#0066ff)}
-.community-social .community-mode-switch>button{padding-inline:7px;min-height:46px;overflow-wrap:normal}
+.community-social .community-mode-switch>button{min-width:min-content;padding-inline:7px;min-height:46px;overflow-wrap:normal}
 .community-social .community-mode-switch>button:focus-visible{outline:2px solid var(--theme-link,#0066ff);outline-offset:2px}
+.community-social .event-joined-chats>.event-companions-heading{flex-wrap:wrap}
 
 /* One byline for feed posts, question details and replies, including portaled sheets. */
 .community-meta-header,

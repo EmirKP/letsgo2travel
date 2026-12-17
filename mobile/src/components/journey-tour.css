@@ -28,10 +28,17 @@
   width:calc(100% - 28px);max-width:430px;margin:auto;padding:4px;
   border:0;border-radius:19px;box-shadow:var(--jt-shadow);background:var(--mj-bg);overflow:hidden;
 }
-.jt-days>div {display:flex;position:relative;flex:1;overflow-x:auto;scrollbar-width:none}
+.jt-days>div {
+  display:flex;position:relative;flex:1;overflow-x:auto;overscroll-behavior-x:contain;
+  scrollbar-width:none;scroll-snap-type:x mandatory;
+}
 .jt-days>div::-webkit-scrollbar {display:none}
-.jt-stage .jt-days button {flex:1 0 32%;min-width:max-content;justify-content:center;color:var(--mj-ink);font-size:14px;font-weight:720;border:0;border-radius:15px;min-height:40px;padding:7px 11px}
+.jt-stage .jt-days button {
+  flex:1 0 calc(100% / 3);min-width:max-content;justify-content:center;scroll-snap-align:start;
+  color:var(--mj-ink);font-size:14px;font-weight:720;border:0;border-radius:15px;min-height:40px;padding:7px;
+}
 .jt-stage .jt-days button[aria-pressed=true] {color:white;background:var(--jt-blue)}
+.jt-stage .jt-days button[aria-pressed=true]:focus-visible {outline-color:white}
 .jt-days label {position:relative;display:grid;place-items:center;flex:0 0 43px;color:var(--mj-ink);border-radius:16px}
 .jt-days label svg {transform:rotate(90deg)}
 .jt-days select {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}
@@ -93,16 +100,35 @@
 .jt-pause {box-sizing:content-box;height:17px;width:5px;border-inline:4px solid currentColor;border-radius:1px}
 .mj-workspace .jt-open {width:100%;margin:8px 0 12px;min-height:44px;font-size:15px}
 @media(prefers-reduced-motion:no-preference) {
+  /* Animate only the selection plate. The tap target, label and the native
+     map cutout stay in their final positions throughout the change. */
+  .jt-stage .jt-days button[aria-pressed=true] {position:relative;isolation:isolate;background:transparent}
+  .jt-stage .jt-days button[aria-pressed=true]::before {
+    content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:var(--jt-blue);
+    animation:jt-select-day 190ms cubic-bezier(.2,.78,.24,1);
+  }
+  @keyframes jt-select-day {from{transform:scale(.89,.93)}to{transform:none}}
   .jt-inner .jt-primary {transition:transform .14s ease}
   .jt-inner .jt-primary:active {transform:scale(.98)}
-  .jt-place>div,.jt-heading {animation:jt-rise .24s ease-out}
+  .jt-place>div,.jt-heading,.jt-inner .jr-recap {animation:jt-rise .24s ease-out}
   @keyframes jt-rise {from{opacity:.15;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+}
+@media(prefers-reduced-motion:reduce) {
+  /* The global .01ms transition leaves the expanded height in place when
+     the recap closes, so the browser clamps the restored scroll to zero. */
+  .jt-stage .jt-panel {transition-property:none!important}
+}
+@media(max-height:560px) and (min-width:420px) {
+  /* Use the space between the two 44px controls, including notch insets. */
+  .jt-stage .jt-days {
+    top:6px;left:max(60px,calc(env(safe-area-inset-left) + 52px));
+    right:max(60px,calc(env(safe-area-inset-right) + 52px));width:auto;margin:0 auto;
+  }
+  .jt-stage:has(.jt-days) .jt-city {visibility:hidden}
 }
 @media(max-height:560px) {
   .jt-stage .jt-panel {max-height:46%;padding-bottom:6px}
   .jt-stage .jt-top {top:6px;left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right))}
-  .jt-stage .jt-days {top:6px;max-width:35%;margin:0 auto}
-  .jt-stage:has(.jt-days) .jt-city {visibility:hidden}
   .jt-stage .jt-tools {bottom:calc(var(--mj-panel-size,180px) + 10px);right:max(12px,env(safe-area-inset-right));display:flex}
   .jt-inner {grid-template-columns:1fr 1fr;align-items:center;column-gap:14px}
   .jt-inner>:not(.jt-heading,.jt-primary,.jt-place) {grid-column:1/-1}

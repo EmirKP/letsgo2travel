@@ -29,7 +29,9 @@ function harness(view = 'home', { task, intent, navigationTop, initialProgress, 
   class Observer { constructor(fn){this.fn=fn;}observe(){observers.add(this);}disconnect(){observers.delete(this);} }
   const {AppGuide}=load('mobile/src/components/AppGuide.tsx',{react,'react/jsx-runtime':{jsx,jsxs:jsx},'react-dom':{createPortal:(children,host)=>({type:'portal',props:{children,host}})},'../lib/appGuide':progress,'../lib/i18n':{useI18n:()=>({copy:(tr,en)=>en})},'./Icon':{Icon:'Icon'}},{document:doc,window:win,MutationObserver:Observer});
   const h={progress,targets,sheet,body,observers,windowEvents,docEvents,examples,get tree(){return tree;},render(){for(let n=0;n<25;n++){cursor=0;dirty=false;effects=[];tree=AppGuide({active,revision,paused,keyboardOpen,view,task,intent,onOpenExample:()=>examples.push('example'),onStop:()=>{active=false;progress.saveGuideProgress({...progress.readGuideProgress(),active:false});}});effects.forEach(fn=>fn());if(!dirty)return tree;}throw Error('render loop');},
-    mutate(){for(const observer of observers)observer.fn();const pending=frames;frames=[];pending.forEach(fn=>fn());return h.render();},
+    mutate(){for(const observer of observers)observer.fn();return h.flush();},
+    queued(){return frames.length;},
+    flush(){const pending=frames;frames=[];pending.forEach(fn=>fn());return h.render();},
     target(guide,{inert=false,insideSheet=false,top=180,hidden=false}={}){const events=new Map(),classes=new Set(),attrs=new Map([['aria-describedby','existing-description'],['data-guide',guide]]);const t={guide,inert,top,hidden,insideSheet,actions:0,scrolls:0,classes,attrs,
       closest:selector=>selector==='.event-search-card'&&t.filterControl?{querySelector:()=>t.filterControl}:selector==='[data-guide="event-save"]'&&guide==='event-save'?t:selector.startsWith('[inert]')?(t.inert?{}:null):(t.insideSheet?sheet:null),getClientRects:()=>t.hidden?[]:[{}],getBoundingClientRect:()=>({left:30,top:t.top,width:300,height:48,bottom:t.top+48}),classList:{add:v=>classes.add(v),remove:v=>classes.delete(v)},getAttribute:key=>attrs.get(key)||null,setAttribute:(key,v)=>attrs.set(key,v),removeAttribute:key=>attrs.delete(key),addEventListener:(key,fn)=>events.set(key,fn),removeEventListener:key=>events.delete(key),focus(){t.focused=true;},scrollIntoView(options){t.scrolls++;t.scrollOptions=options;t.top=180;},act(key){t.actions++;events.get(key)?.();}};targets.push(t);return t;},
     click(label){const b=nodes(tree).find(n=>n.type==='button'&&(text(n)===label||n.props['aria-label']===label));assert.ok(b,label);assert.notEqual(b.props.disabled,true);b.props.onClick();h.render();},keyboard(value,height=400){keyboardOpen=value;win.visualViewport={height:value?height:844,offsetTop:0,addEventListener(){},removeEventListener(){}};return h.mutate();},pause(value){paused=value;return h.render();},reopen(){active=true;progress.saveGuideProgress({active:true,seen:[]});revision++;return h.render();},dispose(){slots.forEach(slot=>slot?.cleanup?.());},
@@ -351,5 +353,83 @@ test('Empty-event filter recovery focuses the real field and minimizes the card 
     const card=nodes(h.tree).find(node=>node.type==='aside');assert.match(card.props.className,/app-guide-minimized/);assert.equal(card.props.style.top,undefined);assert.equal(card.props.style.bottom,156);
     search.inert=true;h.mutate();assert.equal(h.tree,null,'The country picker temporarily makes the page inert');search.inert=false;h.mutate();assert.match(nodes(h.tree).find(node=>node.type==='aside').props.className,/app-guide-minimized/,'Closing the picker must not reopen a card over the next date field');
     h.click('Show guide');assert.match(text(h.tree),/Your last search found no events/);assert.deepEqual([...h.progress.readGuideProgress().seen],['eventSearch']);
+  }finally{h.dispose();}
+});
+
+test('The guide and its collapsed controls stay clear of a field near the tab bar when reading large text',()=>{
+  const h=harness('explore',{task:'inspiration',navigationTop:490});try{
+    const search=h.target('explore-search',{top:427});
+    h.render();
+    const style=()=>nodes(h.tree).find(n=>n.type==='aside').props.style;
+    const bottom=()=>844-style().bottom;
+    assert.ok(bottom()<=search.top-8 && bottom()-style().maxHeight>=0);
+    h.click('Let me try');
+    assert.ok(bottom()<=search.top-8);
+    search.top=110;h.mutate();
+    assert.ok(bottom()<=490 && bottom()-96>search.top+48);
+    h.click('Show guide');
+    assert.ok(style().top>=search.top+48+8);
+    assert.ok(style().top+style().maxHeight<490);
+    assert.deepEqual([...h.progress.readGuideProgress().seen],[]);
+  }finally{h.dispose();}
+});
+
+test('A partly hidden control below the tab bar is revealed only on request, including after the page finishes sliding',()=>{
+  const h=harness('explore',{task:'inspiration',navigationTop:490});try{
+    const search=h.target('explore-search',{top:455});h.render();
+    assert.match(text(h.tree),/Show the step/);
+    assert.equal(search.classes.size,0);
+    assert.equal(search.scrolls,0);
+    h.click('Show the step');
+    assert.equal(search.scrolls,1);
+    h.docEvents.get('animationend')({target:{matches:()=>true}});
+    h.flush();
+    assert.ok(search.classes.has('app-guide-target'));
+    assert.match(text(h.tree),/Let me try/);
+    h.keyboard(true,200);
+    assert.ok(!search.classes.size);
+    h.keyboard(false);
+    assert.ok(search.classes.has('app-guide-target'));
+    assert.equal(search.actions,0);
+  }finally{h.dispose();}
+});
+
+test('Following an onscreen task coalesces scroll events and does not rebuild input handlers or descriptions',()=>{
+  const h=harness('explore',{task:'inspiration'});try{
+    const search=h.target('explore-search',{top:530});
+    const calls=[],describe=search.setAttribute,bind=search.addEventListener;
+    search.setAttribute=(key,...rest)=>{calls.push(key);describe(key,...rest);};
+    search.addEventListener=(key,...rest)=>{calls.push(key);bind(key,...rest);};
+    h.render();
+    assert.deepEqual(calls,['aria-describedby','input']);
+    const scroll=h.docEvents.get('scroll');
+    for(let i=1;i<=16;i++){
+      search.top-=4;scroll({target:{}});scroll({target:{}});
+      assert.equal(h.queued(),1);
+      h.flush();
+    }
+    scroll({target:{closest:()=>({})}});
+    assert.equal(h.queued(),0);
+    assert.deepEqual(calls,['aria-describedby','input']);
+    h.click('Close tour');
+    assert.equal(search.getAttribute('aria-describedby'),'existing-description');
+    assert.equal(h.docEvents.size,0);
+  }finally{h.dispose();}
+});
+
+test('Sheet hints reserve its header, its real return control and the space for a favourite confirmation',()=>{
+  const h=harness('explore',{task:'inspiration',initialProgress:{active:true,task:'inspiration',seen:['exploreSearch','explorePlace','exploreSave']}});try{
+    h.sheet.getBoundingClientRect=()=>({top:45,left:0,width:320,height:523});
+    h.sheet.querySelector=()=>({getBoundingClientRect:()=>({top:119,bottom:568})});
+    const back=h.target('explore-back',{top:307,insideSheet:true});h.render();
+    const card=()=>nodes(h.tree).find(n=>n.type==='aside');
+    assert.match(card().props.className,/app-guide-tight/);
+    const style=card().props.style,edge=568-style.bottom;
+    assert.ok(edge<=back.top-8);
+    assert.ok(edge-style.maxHeight>=119+8);
+    h.click('Let me try');back.top=512;h.mutate();
+    assert.ok(568-card().props.style.bottom<=back.top-8);
+    assert.equal(back.actions,0);
+    assert.deepEqual([...h.progress.readGuideProgress().seen],['exploreSearch','explorePlace','exploreSave']);
   }finally{h.dispose();}
 });

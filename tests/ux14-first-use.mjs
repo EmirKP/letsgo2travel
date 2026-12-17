@@ -12,11 +12,11 @@ const find=(tree,type,predicate=()=>true)=>nodes(tree).find(n=>n.type===type&&pr
 const button=(tree,label)=>find(tree,'button',p=>text(p.children).trim()===label||p['aria-label']===label);
 function hooks(){const slots=[];let cursor=0,dirty=false,effects=[],component,props;const changed=(a,b)=>!a||!b||a.length!==b.length||b.some((v,i)=>!Object.is(v,a[i]));const memo=(fn,deps)=>{const i=cursor++;if(!slots[i]||changed(slots[i].deps,deps))slots[i]={value:fn(),deps};return slots[i].value;};return{react:{useState(initial){const i=cursor++;slots[i]||={value:typeof initial==='function'?initial():initial};return[slots[i].value,next=>{const v=typeof next==='function'?next(slots[i].value):next;if(!Object.is(v,slots[i].value)){slots[i].value=v;dirty=true;}}];},useRef(initial){const i=cursor++;return slots[i]||={current:initial};},useMemo:memo,useEffect(fn,deps){const i=cursor++,old=slots[i];if(changed(old?.deps,deps)){slots[i]={deps};effects.push(()=>{old?.cleanup?.();slots[i].cleanup=fn();});}}},start(fn,initial){component=fn;props=initial;return this.render();},render(next){props={...props,...next};for(let n=0;n<25;n++){cursor=0;dirty=false;effects=[];const tree=component(props);effects.forEach(fn=>fn());if(!dirty)return tree;}throw Error('Unstable render');},dispose(){slots.forEach(s=>s?.cleanup?.());}};}
 function loader(imports={},globals={}){const cache=new Map();const load=file=>{const absolute=path.resolve(file);if(cache.has(absolute))return cache.get(absolute).exports;if(absolute.endsWith('.json'))return JSON.parse(fs.readFileSync(absolute,'utf8'));const out={exports:{}};cache.set(absolute,out);const code=ts.transpileModule(fs.readFileSync(absolute,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;vm.runInNewContext(`(function(require,module,exports){${code}\n})`,{Date,Intl,Map,Set,URL,...globals})(name=>{if(Object.hasOwn(imports,name))return imports[name];if(name==='react/jsx-runtime')return{jsx,jsxs:jsx,Fragment:'fragment'};if(name.endsWith('.css'))return{};if(/\.(webp|png|jpg|svg)$/.test(name))return name;if(!name.startsWith('.'))throw Error(`Unexpected ${name}`);const base=path.resolve(path.dirname(absolute),name),target=[base,base+'.ts',base+'.tsx'].find(p=>fs.existsSync(p));if(!target)throw Error(`Missing ${name}`);return load(target);},out,out.exports);return out.exports;};return load;}
-function explore({destination='TIA',savedRouteIds=[]}={}){
+function explore({destination='TIA',savedRouteIds=[],intl=Intl}={}){
  const h=hooks(),saved=[],savedPassports=[],opened=[],notices=[],countryWrites=[];let favorites=[],canWrite=true;
  const preference={country:'',type:'',setPreference(country,type){if(!canWrite)return false;this.country=country;this.type=type;return true;}};
  const i18n={locale:'tr',copy:(tr)=>tr};const noop=()=>{};
- const load=loader({react:h.react,'../lib/i18n':{useI18n:()=>i18n},'../hooks/usePassportPreference':{usePassportPreference:()=>preference},'../lib/activeTripContext':{useActiveTripContext:()=>null},'../lib/accountResume':{onAccountResume:()=>()=>{}},'../lib/supabaseData':{},'../lib/storage':{getFavoriteDestinations:()=>favorites,getPendingGuestDataSync:()=>null,addRecentDestination:noop,setFavoriteDestinations:value=>{favorites=value;},toggleFavoriteDestination:country=>{countryWrites.push(country);favorites=favorites.length?[]:[country];return favorites;}},...Object.fromEntries(['Icon','TravelToolArtwork','PageHero','CountryFlag','CountryPicker','DestinationSearchFallback','DestinationPhoto','Sheet'].map(name=>['../components/'+name,{[name]:name}]))},{window:{addEventListener:noop,removeEventListener:noop},document:{addEventListener:noop,removeEventListener:noop,visibilityState:'visible'}});
+ const load=loader({react:h.react,'../lib/i18n':{useI18n:()=>i18n},'../hooks/usePassportPreference':{usePassportPreference:()=>preference},'../lib/activeTripContext':{useActiveTripContext:()=>null},'../lib/accountResume':{onAccountResume:()=>()=>{}},'../lib/supabaseData':{},'../lib/storage':{getFavoriteDestinations:()=>favorites,getPendingGuestDataSync:()=>null,addRecentDestination:noop,setFavoriteDestinations:value=>{favorites=value;},toggleFavoriteDestination:country=>{countryWrites.push(country);favorites=favorites.length?[]:[country];return favorites;}},...Object.fromEntries(['Icon','TravelToolArtwork','PageHero','CountryFlag','CountryPicker','DestinationSearchFallback','DestinationPhoto','Sheet'].map(name=>['../components/'+name,{[name]:name}]))},{Intl:intl,window:{addEventListener:noop,removeEventListener:noop},document:{addEventListener:noop,removeEventListener:noop,visibilityState:'visible'}});
  const {ExploreScreen}=load('mobile/src/screens/ExploreScreen.tsx');
  h.start(ExploreScreen,{initialDestinationCode:destination,accessToken:'',onNavigate:noop,onSurprise:noop,onBuildRoute:noop,onNotice:value=>notices.push(value),savedRouteIds,onToggleSaved:(route,passport)=>{saved.push(route);savedPassports.push(passport);},onOpenSavedRoute:code=>opened.push(code)});
  return{h,preference,load,saved,savedPassports,opened,notices,countryWrites,setCanWrite:value=>{canWrite=value;}};
@@ -34,6 +34,23 @@ test('City itinerary save and country favourite are explicit independent actions
 
 test('A discovery-only city cannot create a fabricated saved itinerary before a real plan exists',()=>{
  const x=explore({destination:'TYO'});try{const view=x.h.render();assert.equal(button(view,'Rotayı kaydet'),undefined);assert.ok(button(view,'Bu rotayı planla'));assert.ok(button(view,'Japonya ülkesini favorilere ekle'));assert.equal(x.saved.length,0);}finally{x.h.dispose();}
+});
+
+test('Guest discovery defers passport regions until editing and keeps countries usable without Intl.DisplayNames',()=>{
+ let reads=0;
+ const intl=Object.create(Intl,{DisplayNames:{get(){reads++;return undefined;}}});
+ const x=explore({intl});
+ try{
+  const view=x.h.render();
+  assert.equal(reads,0);
+  button(view,'Pasaport seç').props.onClick();
+  const picker=find(x.h.render(),'CountryPicker');
+  assert.ok(picker.props.options.some(option=>option.code==='TR'&&option.name==='TR'));
+  const initialReads=reads;
+  picker.props.onChange('TR');
+  assert.equal(find(x.h.render(),'CountryPicker').props.value,'TR');
+  assert.equal(reads,initialReads);
+ }finally{x.h.dispose();}
 });
 
 test('Missing passport is explained in details and can be selected inline without navigation or loss of destination',()=>{

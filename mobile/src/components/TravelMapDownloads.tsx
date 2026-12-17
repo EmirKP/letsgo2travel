@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Coordinates, Place } from '../../../lib/travel-assistant/types';
 import type { OfflineMapPack } from '../../../lib/travel-assistant/offline-map';
 import { OPEN_MAP_MAX_BYTES } from '../../../lib/maps/open-map-resources';
@@ -9,18 +9,30 @@ import {
 import { readOfflineMaps } from '../lib/offlineMaps';
 import { useI18n } from '../lib/i18n';
 import { formatAppDate } from '../lib/localeFormatting';
+import { Sheet } from './Sheet';
 import { Icon } from './Icon';
 import './travel-map-downloads.css';
 
 type DownloadProps = {
-  center: Coordinates; places: Place[]; name: string;
+  online: boolean; center: Coordinates; places: Place[]; name: string;
   onOpenPack: (pack: OpenMapPack) => void;
   onOpenLegacy: (pack: OfflineMapPack) => void;
 };
 const megabytes = (bytes: number) => `${(bytes / 1_000_000).toFixed(bytes < 1_000_000 ? 2 : 1)} MB`;
 
-export function TravelMapDownloads({ center, places, name, onOpenPack, onOpenLegacy }: DownloadProps) {
-  const { copy, locale } = useI18n(), headingId = useId(), confirmId = useId();
+// Only move enough to clear the app bars. A slow storage read must not
+// pull the user back from a different part of the page.
+function reveal(target: HTMLElement) {
+  if (!target.isConnected || target.closest('[inert]')) return;
+  const rect = target.getBoundingClientRect();
+  const top = (document.querySelector('.shared-topbar')?.getBoundingClientRect().bottom ?? 0) + 8;
+  const bottom = (document.querySelector('.bottom-nav')?.getBoundingClientRect().top ?? window.innerHeight) - 8;
+  const shift = rect.top < top ? rect.top - top : Math.min(rect.top - top, Math.max(0, rect.bottom - bottom));
+  if (Math.abs(shift) > 1) window.scrollBy({ top: shift, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+}
+
+export function TravelMapDownloads({ online, center, places, name, onOpenPack, onOpenLegacy }: DownloadProps) {
+  const { copy, locale } = useI18n(), headingId = useId();
   const [packs, setPacks] = useState<OpenMapPackSummary[]>([]);
   const [legacy] = useState(readOfflineMaps);
   const [loading, setLoading] = useState(true), [listError, setListError] = useState('');
@@ -30,11 +42,52 @@ export function TravelMapDownloads({ center, places, name, onOpenPack, onOpenLeg
   const [status, setStatus] = useState(''), [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<OpenMapPackSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [openFailure, setOpenFailure] = useState<{id: string; text: string} | null>(null);
+  const [deleteError, setDeleteError] = useState(''), [removed, setRemoved] = useState('');
+  const section = useRef<HTMLElement>(null), removedNotice = useRef<HTMLParagraphElement>(null);
+  const pending = useRef<'open' | 'delete' | null>(null);
   const controller = useRef<AbortController | null>(null), alive = useRef(true), listRevision = useRef(0);
   const currentName = name.trim() || copy('Haritadaki bölge', 'Current map region', 'Zona në hartë');
   const currentPackId = `${center.latitude.toFixed(3)}:${center.longitude.toFixed(3)}:${radius}`;
-  const onlineOnlyPlaces = places.filter(place => place.id.startsWith('apple/')).length;
+  const hasOnlinePlaces = useMemo(() => places.some(place => place.id.startsWith('apple/')), [places]);
   const atLimit = packs.length >= 3 && !packs.some(pack => pack.id === currentPackId);
+
+  // A single region can fetch hundreds of tiles. Do not reformat every
+  // existing map's date for every progress event.
+  const dates = useMemo(() => {
+    const day = (value: string) => formatAppDate(new Date(value), locale, { day: 'numeric', month: 'short' });
+    return { current: packs.map(p => day(p.createdAt)), legacy: legacy.map(p => day(p.downloadedAt)) };
+  }, [packs, legacy, locale]);
+
+  useLayoutEffect(() => {
+    const root = section.current;
+    if (!root || loading) return;
+    const first = root.querySelector<HTMLElement>('.tmd-open-pack, .tmd-legacy button');
+    if (!first || root.getBoundingClientRect().top < 0) return;
+    const scroll = window.scrollY;
+    const frame = requestAnimationFrame(() => {
+      if (window.scrollY === scroll && !root.contains(document.activeElement)) reveal(first);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [loading]);
+
+  useLayoutEffect(() => {
+    const target = removed ? removedNotice.current : section.current?.querySelector<HTMLElement>('.tmd-packs [role="alert"]');
+    if (!target) return;
+    if (removed) target.focus({ preventScroll: true });
+    reveal(target);
+  }, [removed, openFailure]);
+
+  // Completing a download may insert a new row above the form. Keep the
+  // result above the bottom bar if the user is still at the download button.
+  useLayoutEffect(() => {
+    if (busy || (!status && !error)) return;
+    const action = section.current?.querySelector('.tmd-download-button');
+    const message = action?.nextElementSibling;
+    if (!action || !(message instanceof HTMLElement)) return;
+    const rect = action.getBoundingClientRect();
+    if (rect.top < window.innerHeight && rect.bottom > 0) reveal(message);
+  }, [status, error, busy, packs]);
 
   async function refresh() {
     const revision = ++listRevision.current;
@@ -56,8 +109,9 @@ export function TravelMapDownloads({ center, places, name, onOpenPack, onOpenLeg
   }, []);
 
   async function download() {
-    if (controller.current || deleting || atLimit || listError || loading) return;
+    if (!online || controller.current || pending.current || confirmDelete || atLimit || listError || loading) return;
     const request = new AbortController(); controller.current = request;
+    setRemoved(''); setOpenFailure(null);
     setBusy(true); setError(''); setStatus(''); setProgress({ bytes: 0, count: 0, name: currentName });
     try {
       const completed = await downloadOpenMapRegion({ center: { ...center }, name: currentName, radiusKm: radius, places,
@@ -66,7 +120,7 @@ export function TravelMapDownloads({ center, places, name, onOpenPack, onOpenLeg
         } });
       if (!alive.current || controller.current !== request) return;
       setStatus(copy(`${completed.name} indirildi · ${megabytes(completed.bytes)}`, `${completed.name} downloaded · ${megabytes(completed.bytes)}`, `${completed.name} u shkarkua · ${megabytes(completed.bytes)}`));
-      await refresh();
+      // The store notifies all subscribers after committing the region.
     } catch (failure) {
       if (!alive.current || controller.current !== request) return;
       const code = failure instanceof Error ? failure.message : '';
@@ -81,44 +135,88 @@ export function TravelMapDownloads({ center, places, name, onOpenPack, onOpenLeg
     }
   }
   async function open(pack: OpenMapPackSummary) {
-    if (opening) return;
-    setOpening(pack.id); setError('');
+    if (pending.current || controller.current || confirmDelete) return;
+    pending.current = 'open';
+    setOpening(pack.id); setOpenFailure(null); setRemoved('');
     try {
       const stored = await readOpenMapPack(pack.id);
       if (!alive.current) return;
-      if (!stored) { setError(copy('Bu harita açılamadı. Tekrar indirmeyi deneyebilirsin.', 'This map could not be opened. Try downloading it again.', 'Kjo hartë nuk u hap. Provo ta shkarkosh sërish.')); return; }
+      if (!stored) { setOpenFailure({id: pack.id, text: copy('Bu harita açılamadı. Tekrar indirmeyi deneyebilirsin.', 'This map could not be opened. Try downloading it again.', 'Kjo hartë nuk u hap. Provo ta shkarkosh sërish.')}); return; }
       onOpenPack(stored);
-    } catch { if (alive.current) setError(copy('Haritaya erişilemiyor. Önceki indirmeler silinmedi.', 'The map is unavailable. Previous downloads were not deleted.', 'Harta nuk është e disponueshme. Shkarkimet e mëparshme nuk u fshinë.')); }
-    finally { if (alive.current) setOpening(''); }
+    } catch { if (alive.current) setOpenFailure({id: pack.id, text: copy('Haritaya erişilemiyor. Önceki indirmeler silinmedi.', 'The map is unavailable. Previous downloads were not deleted.', 'Harta nuk është e disponueshme. Shkarkimet e mëparshme nuk u fshinë.')}); }
+    finally { pending.current = null; if (alive.current) setOpening(''); }
   }
   async function remove() {
-    if (!confirmDelete || deleting || busy) return;
-    setDeleting(true); setError('');
+    if (!confirmDelete || pending.current || controller.current) return;
+    pending.current = 'delete';
+    setDeleting(true); setDeleteError('');
     try {
       await deleteOpenMapPack(confirmDelete.id);
       if (!alive.current) return;
-      setConfirmDelete(null); setStatus(copy('İndirilen bölge kaldırıldı. Kayıtlı yerlerin ve notların duruyor.', 'Downloaded region removed. Your saved places and notes are preserved.', 'Zona e shkarkuar u hoq. Vendet dhe shënimet e ruajtura mbeten.'));
-      await refresh();
-    } catch { if (alive.current) setError(copy('Harita kaldırılamadı. Tekrar dene.', 'The map could not be removed. Try again.', 'Harta nuk u hoq. Provo sërish.')); }
-    finally { if (alive.current) setDeleting(false); }
+      setPacks(rows => rows.filter(row => row.id !== confirmDelete.id));
+      setConfirmDelete(null); setRemoved(copy('İndirilen bölge kaldırıldı. Kayıtlı yerlerin ve notların duruyor.', 'Downloaded region removed. Your saved places and notes are preserved.', 'Zona e shkarkuar u hoq. Vendet dhe shënimet e ruajtura mbeten.'));
+    } catch { if (alive.current) setDeleteError(copy('Harita kaldırılamadı. Tekrar dene.', 'The map could not be removed. Try again.', 'Harta nuk u hoq. Provo sërish.')); }
+    finally { pending.current = null; if (alive.current) setDeleting(false); }
   }
 
-  return <section className="tmd-downloads" aria-labelledby={headingId}>
-    <header className="tmd-heading"><span><Icon name="map" size={21}/></span><div><h3 id={headingId}>{copy('İnternetsiz haritam', 'My offline maps', 'Hartat e mia pa internet')}</h3><p>{copy('İndirdiğin bölge, yolculukta yanında.', 'Keep a region with you on your trip.', 'Mbaje një zonë me vete në udhëtim.')}</p></div><strong>{packs.length}/3</strong></header>
-    <div className="tmd-region"><Icon name="map" size={20}/><div><span>{copy('İndirilecek bölge', 'Region to download', 'Zona për shkarkim')}</span><strong>{currentName}</strong><small>{center.latitude.toFixed(3)}, {center.longitude.toFixed(3)}</small></div></div>
-    <fieldset className="tmd-radius" disabled={busy || deleting}><legend>{copy('Çevresindeki alan', 'Area around it', 'Zona përreth')}</legend><div>{([1, 2, 3] as const).map(value => <button key={value} type="button" aria-pressed={radius === value} onClick={() => setRadius(value)}>{value} km</button>)}</div></fieldset>
-    <p className="tmd-contents">{copy('Sokak haritası ve bu bölgedeki yer bilgileri cihazına indirilir. Konumun GPS ile görünür. Güncel çalışma saatleri ve yeni yol tarifleri için internet gerekir.', 'The street map and place snapshots in this region are saved on your device. GPS can show your location. Live opening hours and new directions need internet.', 'Harta e rrugëve dhe informacioni i vendeve në këtë zonë ruhen në pajisje. GPS mund të tregojë vendndodhjen tënde. Oraret aktuale dhe udhëzimet e reja kërkojnë internet.')}</p>
-    {onlineOnlyPlaces>0&&<p className="tmd-contents">{copy('İndirmede OpenStreetMap yerleri kullanılır. Apple Maps arama ayrıntıları bu pakete eklenmez.', 'Downloads use OpenStreetMap places. Apple Maps search details are not included in this pack.', 'Shkarkimet përdorin vendet e OpenStreetMap. Hollësitë e kërkimit Apple Maps nuk përfshihen në paketë.')}</p>}
-    <div className="tmd-limit"><span>{copy('Bölge başına en fazla 50 MB', 'Up to 50 MB per region', 'Deri në 50 MB për zonë')}</span><span>{copy('En fazla 3 bölge', 'Up to 3 regions', 'Deri në 3 zona')}</span></div>
-    {listError && <div className="tmd-warning" role="alert"><p>{listError}</p><button type="button" disabled={busy} onClick={() => { void refresh(); }}>{copy('Tekrar dene', 'Retry', 'Provo sërish')}</button></div>}
-    {atLimit && <p className="tmd-warning">{copy('3 bölge dolu. Yenisi için aşağıdan bir indirmeyi kaldır.', 'All 3 regions are used. Remove a download below to add another.', 'Të 3 zonat janë përdorur. Hiq një shkarkim më poshtë për të shtuar një tjetër.')}</p>}
-    {busy ? <div className="tmd-progress" role="status" aria-live="polite"><strong>{progress.name}</strong><div><span>{megabytes(progress.bytes)} · {progress.count} {copy('dosya', 'files', 'skedarë')}</span><button type="button" onClick={() => controller.current?.abort()}>{copy('İptal et', 'Cancel', 'Anulo')}</button></div><progress value={progress.bytes} max={OPEN_MAP_MAX_BYTES} aria-label={copy('İndirilen veri, 50 MB sınırı', 'Downloaded data, 50 MB limit', 'Të dhënat e shkarkuara, kufiri 50 MB')}/></div>
-      : <button type="button" className="tmd-download-button" disabled={atLimit || loading || !!listError || deleting} onClick={() => { void download(); }}><Icon name="cloud" size={19}/>{error ? copy('Tekrar indir', 'Retry download', 'Provo shkarkimin sërish') : copy('Bu bölgeyi indir', 'Download this region', 'Shkarko këtë zonë')}</button>}
-    {error && <p className="tmd-warning" role="alert">{error}</p>}
-    <p className="tmd-status" role="status" aria-live="polite">{status}</p>
+  function askToRemove(pack: OpenMapPackSummary) {
+    if (pending.current || controller.current) return;
+    setStatus('');
+    setDeleteError(''); setRemoved(''); setOpenFailure(null);
+    setConfirmDelete(pack);
+  }
+
+  return <section ref={section} className="tmd-downloads" aria-labelledby={headingId}>
+    <header className="tmd-heading">
+      <span><Icon name="map" size={21}/></span>
+      <div>
+        <h3 id={headingId}>{copy('İnternetsiz haritam', 'My offline maps', 'Hartat e mia pa internet')}</h3>
+        {!loading && !packs.length && !legacy.length && <p>{copy('İndirdiğin bölge, yolculukta yanında.', 'Keep a region with you on your trip.', 'Mbaje një zonë me vete në udhëtim.')}</p>}
+      </div>
+      <strong>{loading || listError ? '…' : packs.length}/3</strong>
+    </header>
     {loading && <p className="tmd-contents" role="status">{copy('İndirilen haritalar açılıyor…', 'Loading downloaded maps…', 'Po ngarkohen hartat e shkarkuara…')}</p>}
-    {packs.length > 0 && <ul className="tmd-packs">{packs.map(pack => <li key={pack.id}><button type="button" className="tmd-open-pack" disabled={!!opening || deleting} onClick={() => { void open(pack); }}><Icon name="map" size={21}/><span><strong>{pack.name}</strong><small>{pack.radiusKm} km · {megabytes(pack.bytes)} · {formatAppDate(new Date(pack.createdAt), locale, { day: 'numeric', month: 'short' })}</small></span><Icon name="chevron" size={17}/></button><button type="button" className="tmd-remove" disabled={busy || deleting} onClick={() => setConfirmDelete(pack)} aria-label={copy(`${pack.name} indirmesini kaldır`, `Remove download ${pack.name}`, `Hiq shkarkimin ${pack.name}`)}><Icon name="trash" size={18}/></button></li>)}</ul>}
-    {confirmDelete && <div className="tmd-confirm" role="alertdialog" aria-labelledby={confirmId}><strong id={confirmId}>{copy(`${confirmDelete.name} indirilenlerden kaldırılsın mı?`, `Remove ${confirmDelete.name} from downloads?`, `Të hiqet ${confirmDelete.name} nga shkarkimet?`)}</strong><p>{copy('Bu bölgenin internetsiz haritası silinir. Kayıtlı yerlerin ve notların korunur.', 'The offline map for this region is deleted. Your saved places and notes are kept.', 'Harta pa internet për këtë zonë fshihet. Vendet dhe shënimet e ruajtura mbeten.')}</p><div><button type="button" disabled={deleting} onClick={() => setConfirmDelete(null)}>{copy('Vazgeç', 'Cancel', 'Anulo')}</button><button type="button" disabled={deleting} onClick={() => { void remove(); }}>{deleting ? copy('Kaldırılıyor…', 'Removing…', 'Po hiqet…') : copy('İndirmeyi kaldır', 'Remove download', 'Hiq shkarkimin')}</button></div></div>}
-    {legacy.length > 0 && <div className="tmd-legacy"><h4>{copy('Önceki haritaların', 'Your previous maps', 'Hartat e mëparshme')}</h4><p>{copy('Önceden indirdiklerin de korunuyor.', 'Your previous downloads are kept too.', 'Shkarkimet e mëparshme ruhen gjithashtu.')}</p>{legacy.map(pack => <button key={pack.id} type="button" onClick={() => onOpenLegacy(pack)}><Icon name="map" size={18}/><span>{pack.center.latitude.toFixed(2)}, {pack.center.longitude.toFixed(2)}<small>{formatAppDate(new Date(pack.downloadedAt), locale, { day: 'numeric', month: 'short' })} · {pack.places.length} {copy('yer', 'places', 'vende')}</small></span><Icon name="chevron" size={16}/></button>)}</div>}
+    {listError && <div className="tmd-warning" role="alert"><p>{listError}</p><button type="button" disabled={busy} onClick={() => { void refresh(); }}>{copy('Tekrar dene', 'Retry', 'Provo sërish')}</button></div>}
+    <p ref={removedNotice} tabIndex={-1} className="tmd-status" role="status">{removed}</p>
+    {packs.length > 0 && <ul className="tmd-packs">{packs.map((pack, index) => <li key={pack.id}>
+      <button type="button" className="tmd-open-pack" aria-busy={opening === pack.id} disabled={!!opening || deleting || busy} onClick={() => { void open(pack); }}>
+        <Icon name="map" size={21}/>
+        <span>
+          <strong>{pack.name}</strong>
+          <small>{pack.radiusKm} km · {megabytes(pack.bytes)} · {dates.current[index]}</small>
+        </span>
+        {opening === pack.id ? <span className="button-loader" role="status" aria-label={copy('Harita açılıyor…', 'Opening map…', 'Po hapet harta…')}/> : <Icon name="chevron" size={17}/>}
+      </button>
+      <button type="button" className="tmd-remove" disabled={busy || deleting || !!opening} aria-haspopup="dialog"
+        onClick={() => askToRemove(pack)} aria-label={copy(`${pack.name} indirmesini kaldır`, `Remove download ${pack.name}`, `Hiq shkarkimin ${pack.name}`)}><Icon name="trash" size={18}/></button>
+      {openFailure?.id === pack.id && <p className="tmd-warning" role="alert">{openFailure.text}</p>}
+    </li>)}</ul>}
+    {legacy.length > 0 && <div className="tmd-legacy"><h4>{copy('Önceki haritaların', 'Your previous maps', 'Hartat e mëparshme')}</h4><p>{copy('Önceden indirdiklerin de korunuyor.', 'Your previous downloads are kept too.', 'Shkarkimet e mëparshme ruhen gjithashtu.')}</p>{legacy.map((pack, index) => <button key={pack.id} type="button" disabled={!!opening || deleting || busy} onClick={() => onOpenLegacy(pack)}><Icon name="map" size={18}/><span>{pack.center.latitude.toFixed(2)}, {pack.center.longitude.toFixed(2)}<small>{dates.legacy[index]} · {pack.places.length} {copy('yer', 'places', 'vende')}</small></span><Icon name="chevron" size={16}/></button>)}</div>}
+    {/* Don't place controls under a pending map list and then shift them under the user's finger. */}
+    {!loading && <>
+      <div className="tmd-region"><Icon name="map" size={20}/><div><span>{copy('İndirilecek bölge', 'Region to download', 'Zona për shkarkim')}</span><strong>{currentName}</strong><small>{center.latitude.toFixed(3)}, {center.longitude.toFixed(3)}</small></div></div>
+      <fieldset className="tmd-radius" disabled={busy || deleting}><legend>{copy('Çevresindeki alan', 'Area around it', 'Zona përreth')}</legend><div>{([1, 2, 3] as const).map(value => <button key={value} type="button" aria-pressed={radius === value} onClick={() => setRadius(value)}>{value} km</button>)}</div></fieldset>
+      <p className="tmd-contents">{copy('Sokak haritası ve bu bölgedeki yer bilgileri cihazına indirilir. Konumun GPS ile görünür. Güncel çalışma saatleri ve yeni yol tarifleri için internet gerekir.', 'The street map and place snapshots in this region are saved on your device. GPS can show your location. Live opening hours and new directions need internet.', 'Harta e rrugëve dhe informacioni i vendeve në këtë zonë ruhen në pajisje. GPS mund të tregojë vendndodhjen tënde. Oraret aktuale dhe udhëzimet e reja kërkojnë internet.')}</p>
+      {hasOnlinePlaces&&<p className="tmd-contents">{copy('İndirmede OpenStreetMap yerleri kullanılır. Apple Maps arama ayrıntıları bu pakete eklenmez.', 'Downloads use OpenStreetMap places. Apple Maps search details are not included in this pack.', 'Shkarkimet përdorin vendet e OpenStreetMap. Hollësitë e kërkimit Apple Maps nuk përfshihen në paketë.')}</p>}
+      <div className="tmd-limit"><span>{copy('Bölge başına en fazla 50 MB', 'Up to 50 MB per region', 'Deri në 50 MB për zonë')}</span><span>{copy('En fazla 3 bölge', 'Up to 3 regions', 'Deri në 3 zona')}</span></div>
+      {!online && !busy && <p className="tmd-warning">{copy('Yeni bir bölge indirmek için internete bağlan.', 'Connect to download a new region.', 'Lidhu me internetin për të shkarkuar një zonë të re.')}</p>}
+      {online && atLimit && <p className="tmd-warning">{copy('3 bölge dolu. Yenisi için bir indirmeyi kaldır.', 'All 3 regions are used. Remove a download to add another.', 'Të 3 zonat janë përdorur. Hiq një shkarkim për të shtuar një tjetër.')}</p>}
+      {busy ? <div className="tmd-progress" role="status" aria-live="polite"><strong>{progress.name}</strong><div><span>{megabytes(progress.bytes)} · {progress.count} {copy('dosya', 'files', 'skedarë')}</span><button type="button" onClick={() => controller.current?.abort()}>{copy('İptal et', 'Cancel', 'Anulo')}</button></div><progress value={progress.bytes} max={OPEN_MAP_MAX_BYTES} aria-label={copy('İndirilen veri, 50 MB sınırı', 'Downloaded data, 50 MB limit', 'Të dhënat e shkarkuara, kufiri 50 MB')}/></div>
+        : <button type="button" className="tmd-download-button" disabled={!online || atLimit || !!listError || !!opening || deleting} onClick={() => { void download(); }}><Icon name="cloud" size={19}/>{error ? copy('Tekrar indir', 'Retry download', 'Provo shkarkimin sërish') : copy('Bu bölgeyi indir', 'Download this region', 'Shkarko këtë zonë')}</button>}
+      {error && <p className="tmd-warning" role="alert">{error}</p>}
+      <p className="tmd-status" role="status" aria-live="polite">{status}</p>
+    </>}
+    {confirmDelete && <Sheet open role="alertdialog" className="tmd-delete-sheet" dismissible={!deleting}
+      title={copy('İndirmeyi kaldır', 'Remove download', 'Hiq shkarkimin')} onClose={() => setConfirmDelete(null)}>
+      <div className="tmd-confirm">
+        <strong>{copy(`${confirmDelete.name} indirilenlerden kaldırılsın mı?`, `Remove ${confirmDelete.name} from downloads?`, `Të hiqet ${confirmDelete.name} nga shkarkimet?`)}</strong>
+        <p>{copy('Bu bölgenin internetsiz haritası silinir. Kayıtlı yerlerin ve notların korunur.', 'The offline map for this region is deleted. Your saved places and notes are kept.', 'Harta pa internet për këtë zonë fshihet. Vendet dhe shënimet e ruajtura mbeten.')}</p>
+        {deleteError && <p className="tmd-warning" role="alert">{deleteError}</p>}
+        <div>
+          <button type="button" data-autofocus disabled={deleting} onClick={() => setConfirmDelete(null)}>{copy('Vazgeç', 'Cancel', 'Anulo')}</button>
+          <button type="button" disabled={deleting} onClick={() => { void remove(); }}>{deleting ? copy('Kaldırılıyor…', 'Removing…', 'Po hiqet…') : copy('İndirmeyi kaldır', 'Remove download', 'Hiq shkarkimin')}</button>
+        </div>
+      </div>
+    </Sheet>}
   </section>;
 }

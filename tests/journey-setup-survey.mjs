@@ -42,6 +42,7 @@ function fixture(options = {}) {
     useRef(initial) { const i = active.cursor++; if (!active.slots[i]) active.slots[i] = { current: initial }; return active.slots[i]; },
     useEffect(fn, deps) { const fiber = active, i = fiber.cursor++, old = fiber.slots[i]; if (!old || changed(old.deps, deps)) { fiber.slots[i] = { ...old, deps }; effects.push(() => { old?.cleanup?.(); fiber.slots[i].cleanup = fn(); }); } },
   };
+  react.useLayoutEffect = react.useEffect;
   const fixtureModule = { exports: {} };
   const source = ts.transpileModule(readFileSync('mobile/src/components/JourneySetupSurvey.tsx', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -316,6 +317,66 @@ test('The day wheel supports keyboard and direct entry; summary cards return to 
   } finally { app.dispose(); }
 });
 
+test('Leaving the day wheel before it settles keeps the visible day and never overrides newer typed input', async () => {
+  for (const action of ['continue', 'back', 'type', 'wheel-after-clear']) {
+    const app = fixture();
+    try {
+      app.click('Paris'); app.submit();
+      if (action === 'wheel-after-clear') app.input('jsv-days', '');
+      const wheel = find(app.tree, 'div', p => p.className === 'jsv-wheel');
+      const target = wheel.props.ref.current;
+      target.scrollTop = 360;
+      wheel.props.onScroll({currentTarget:target});
+      if (action === 'type') app.input('jsv-days', '5');
+      if (action === 'back') { app.click('Back'); app.submit(); }
+      else { app.submit(); assert.ok(find(app.tree, 'input', p => p.name === 'jsv-party'), action); app.click('Back'); }
+      await app.advance(180);
+      assert.equal(find(app.tree, 'input', p => p.id === 'jsv-days').props.value, action === 'type' ? '5' : '7', action);
+    } finally { app.dispose(); }
+  }
+});
+
+test('Survey direction changes only with the question, and progress returns to an editable answer', () => {
+  const app = fixture();
+  const card = () => find(app.tree, 'div', p => p.className === 'jsv-card');
+  try {
+    assert.equal(card().props['data-entry'], undefined);
+    app.click('Paris'); app.submit();
+    assert.equal(card().props['data-entry'], 'forward');
+    app.input('jsv-days', '8'); app.submit(); app.submit();
+    const controls = find(app.tree,'ol', p => p.className === 'jsv-progress');
+    const edit = find(controls, 'button', p => text(p.children).includes('When'));
+    assert.ok(edit);
+    assert.equal(edit.props.type, 'button');
+    edit.props.onClick(); app.render();
+    assert.equal(card().props['data-entry'], 'back');
+    assert.equal(find(app.tree, 'input', p => p.id === 'jsv-days').props.value, '8');
+    assert.equal(app.calls.focus.at(-1),'h3');
+    assert.equal(app.calls.generate.length,0);
+  } finally { app.dispose(); }
+});
+
+test('The active question stays ahead of the review and noninteractive reminder without burying recovery controls', () => {
+  const app = fixture();
+  const order = () => nodes(find(app.tree, 'div', p => p.className === 'jsv-scroll'))
+    .map(n => n.props.className)
+    .filter(name => ['jsv-generating','jsv-error','route-allowance','jsv-completed','jsv-card'].includes(name));
+  try {
+    app.render({allowance:jsx('aside',{className:'route-allowance'}), onSignIn() {}});
+    assert.deepEqual(order(), ['route-allowance','jsv-card']);
+    app.click('Paris'); app.submit(); app.submit(); app.submit();
+    assert.deepEqual(order(), ['jsv-card','jsv-completed','route-allowance']);
+    app.render({onSignIn:undefined, generationDisabled:true});
+    assert.deepEqual(order(), ['route-allowance','jsv-card','jsv-completed']);
+    app.render({generationDisabled:false, busy:true});
+    assert.equal(order()[0],'jsv-generating');
+    assert.ok(nodes(find(app.tree,'ol')).filter(n => n.type === 'button').every(n=>n.props.disabled));
+    app.render({busy:false, error:'Temporary failure'});
+    assert.equal(order()[0],'jsv-error');
+    assert.equal(find(app.tree,'div', p=>p.className === 'jsv-scroll').props.ref.current.scrollTop,0);
+  } finally { app.dispose(); }
+});
+
 test('Unreadable and future drafts are preserved, storage failure remains usable, and explicit account cleanup is exact', () => {
   const prefix = 'l2t.journey-survey.v1:';
   const storage = new Map([[`${prefix}owner:a:new`, '{broken'], [`${prefix}owner:ab:new`, '{other'], [`${prefix}guest:new`, '{guest'], [`${prefix}owner:a:edit%3A1`, '{owned']]);
@@ -367,4 +428,46 @@ test('Animated mobile keyboard keeps the focused destination visible, frees sugg
   document.activeElement=null;root.listeners.get('focusout')();flush();assert.equal(root.dataset.keyboard,'false');
   viewport.listeners.get('resize')();cleanup();flush();
   assert.equal(root.dataset.keyboard,undefined);assert.equal(viewport.listeners.size,0);assert.equal(root.listeners.size,0);assert.equal(window.listeners.size,0);
+});
+
+test('A second tap at the same footer position cannot skip a new question or trigger generation', () => {
+  const app = fixture();
+  try {
+    const tap = (timeStamp, clientX, detail = 1, back = false) => {
+      let stopped = false, prevented = false;
+      find(app.tree, 'footer').props.onClickCapture({
+        detail, clientX, clientY: 640, timeStamp, target: { closest: () => true },
+        preventDefault() { prevented = true; }, stopPropagation() { stopped = true; },
+      });
+      assert.equal(stopped, prevented);
+      if (!stopped) { if (back) app.click('Back'); else app.submit(); }
+    };
+    app.click('Paris');
+    tap(100, 212); tap(245, 215);
+    assert.ok(find(app.tree, 'input', p => p.id === 'jsv-days'));
+    tap(440, 212); tap(560, 211, 0);
+    assert.ok(find(app.tree, 'textarea', p => p.id === 'jsv-notes'));
+    tap(590, 50, 1, true); tap(730, 52, 1, true);
+    assert.ok(find(app.tree, 'input', p => p.name === 'jsv-party'));
+    tap(750, 212); tap(865, 211);
+    assert.equal(app.calls.generate.length, 0);
+    tap(1100, 212);
+    assert.equal(app.calls.generate.length, 1);
+  } finally { app.dispose(); }
+});
+
+test('Closing during a day wheel scroll keeps the last visible row without recreating or overriding another draft', () => {
+  for (const action of ['close', 'clear', 'replace', 'type']) {
+    const app = fixture({ownerId: 'sample'});
+    app.click('Paris'); app.submit();
+    const wheel = find(app.tree, 'div', p => p.className === 'jsv-wheel');
+    for (const scrollTop of [180, 600]) wheel.props.onScroll({currentTarget:{scrollTop}});
+    const draft = () => app.draftLib.readJourneySurveyDraft('sample').draft;
+    if (action === 'clear') app.draftLib.clearJourneySurveyDraft('sample');
+    if (action === 'replace') app.draftLib.saveJourneySurveyDraft('sample', {...draft(), dayText:'12'});
+    if (action === 'type') app.input('jsv-days', '5');
+    app.dispose();
+    assert.equal(draft()?.dayText, {close:'11',clear:undefined,replace:'12',type:'5'}[action], action);
+    assert.equal(app.draftLib.readJourneySurveyDraft(null).draft, null);
+  }
 });

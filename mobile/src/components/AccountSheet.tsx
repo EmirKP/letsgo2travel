@@ -210,7 +210,7 @@ export function AccountSheet({ open, onClose, onAuthenticated, onEditProfile, au
     </Sheet>;
   }
 
-  return <Sheet open={open} title={mode === "login" ? copy("Giriş yap", "Sign in") : mode === "register" ? copy("Hesap oluştur", "Create account") : copy("Şifremi unuttum", "Forgot password")} onClose={handleClose}>
+  return <Sheet open={open} size="large" className="account-access-sheet" step={mode} title={mode === "login" ? copy("Giriş yap", "Sign in") : mode === "register" ? copy("Hesap oluştur", "Create account") : copy("Şifremi unuttum", "Forgot password")} onClose={handleClose}>
     <div className="auth-form">
       {!auth.configured && <div className="info-box error"><Icon name="alert" size={20} /><p>{copy("Mobil pakette Supabase genel anahtarları bulunmuyor. Kök .env.local dosyanı geri koyup yeniden derle.", "Supabase public keys are missing from the mobile package. Restore the root .env.local file and rebuild.")}</p></div>}
       {mode !== "reset" && showApple && <button className="apple-button" disabled={busy || auth.loading || !auth.configured} onClick={() => {
@@ -236,7 +236,7 @@ export function AccountSheet({ open, onClose, onAuthenticated, onEditProfile, au
         <p className="field-hint">{copy("Yerleri ve hazır rotaları hesapsız keşfedebilirsin. AI rotası oluşturmak için doğrulanmış ücretsiz hesabın gerekir; seçimlerin burada kalır.", "Explore places and ready-made routes without an account. Creating an AI route requires a verified free account; your selections stay here.", "Eksploro vende dhe itinerare të gatshme pa llogari. Për një itinerar AI duhet një llogari falas e verifikuar; zgjedhjet e tua ruhen këtu.")}</p>
       </>}
       {auth.authError && <p className="form-error">{auth.authError}</p>}
-      {mode === "register" && <p className="auth-legal">{copy("Hesap oluşturarak", "By creating an account, you accept the")} <button onClick={() => setLegalSlug("kullanim-sartlari")}>{copy("Kullanım Şartları", "Terms of Use")}</button> {copy("ve", "and")} <button onClick={() => setLegalSlug("gizlilik-politikasi")}>{copy("Gizlilik Politikası", "Privacy Policy")}</button>{copy("'nı kabul etmiş olursun.", ".")}</p>}
+      {mode === "register" && <p className="auth-legal">{copy("Hesap oluşturarak", "By creating an account, you accept the")} <button aria-haspopup="dialog" onClick={() => setLegalSlug("kullanim-sartlari")}>{copy("Kullanım Şartları", "Terms of Use")}</button> {copy("ve", "and")} <button aria-haspopup="dialog" onClick={() => setLegalSlug("gizlilik-politikasi")}>{copy("Gizlilik Politikası", "Privacy Policy")}</button>{copy("'nı kabul etmiş olursun.", ".")}</p>}
       {legalSlug && <LegalSheet open={Boolean(legalSlug)} slug={legalSlug} onClose={() => setLegalSlug(null)} />}
       <div className="auth-links">
         {mode === "login" && <><button onClick={() => { auth.clearAuthError(); setMode("register"); }}>{copy("Hesabın yok mu? Kayıt ol", "No account? Sign up")}</button><button onClick={() => { auth.clearAuthError(); setMode("reset"); }}>{copy("Şifremi unuttum", "Forgot password")}</button></>}

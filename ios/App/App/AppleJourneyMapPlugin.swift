@@ -452,7 +452,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
                MKMapPoint(fix).distance(to: MKMapPoint(target.coordinate)) <= 100 {
                 map.setCamera(MKMapCamera(lookingAtCenter: target.coordinate, fromDistance: 350,
                                           pitch: tour.tilt ? 42 : 0, heading: map.camera.heading), animated: true)
-            } else if stopsChanged || controlsChanged || old?.mode != tour.mode || old?.tilt != tour.tilt
+            } else if stopsChanged || (controlsChanged && !userFramedWalk) || old?.mode != tour.mode || old?.tilt != tour.tilt
                 || focus || old?.nextId != tour.nextId || (!userFramedWalk && (firstFix || routesChanged)) {
                 frameTour(tour, recenter: focus, animate: !controlsChanged || tour.mode == "preview")
             }
@@ -777,18 +777,24 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
 
     @objc private func manualFraming(_ gesture: UIGestureRecognizer) {
         guard gesture.state == .began else { return }
-        if self.state?.tour?.mode == "active" { self.userFramedWalk = true }
+        keepManualCamera()
     }
     @objc private func zoomInTapped() { zoom(by: 0.5) }
     @objc private func zoomOutTapped() { zoom(by: 2) }
     private func zoom(by factor: Double) {
         guard let map = map else { return }
         mapTouch.touch?()
-        if state?.tour?.mode == "active" { userFramedWalk = true }
+        keepManualCamera()
         var region = map.region
         region.span.latitudeDelta = min(170, max(0.0005, region.span.latitudeDelta * factor))
         region.span.longitudeDelta = min(360, max(0.0005, region.span.longitudeDelta * factor))
         map.setRegion(region, animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    // A late path or a taller sheet must not re-fit the route the user is
+    // inspecting. Preview interruption and editor framing are handled separately.
+    private func keepManualCamera() {
+        if self.state?.tour?.mode == "ready" || self.state?.tour?.mode == "active" { self.userFramedWalk = true }
     }
 
     public func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {

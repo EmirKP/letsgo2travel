@@ -16,7 +16,7 @@ const lineage = element => {
 class Element extends EventTarget {
   constructor(tag, attributes = {}, children = []) {
     super(); this.tagName = tag.toUpperCase(); this.attributes = new Map(Object.entries(attributes));
-    this.children = []; this.parentElement = null; this.isConnected = true;
+    this.children = []; this.dataset = {}; this.parentElement = null; this.isConnected = true;
     this.rects = 1; this.visibility = 'visible'; children.forEach(child => this.append(child));
   }
   append(child) { child.parentElement = this; child.document = this.document; this.children.push(child); return child; }
@@ -47,7 +47,7 @@ class Element extends EventTarget {
       }
       if (value.startsWith('.sheet-header ')) return this.matches(value.slice(14)) && Boolean(this.closest('.sheet-header'));
       if (value.startsWith('.')) return (this.getAttribute('class') || '').split(' ').includes(value.slice(1));
-      const tag = value.match(/^[a-z]+/i)?.[0];
+      const tag = value.match(/^[a-z][a-z0-9]*/i)?.[0];
       if (tag && this.tagName !== tag.toUpperCase()) return false;
       const notDisabled = value.includes(':not([disabled])');
       if (notDisabled && this.hasAttribute('disabled')) return false;
@@ -58,7 +58,11 @@ class Element extends EventTarget {
   }
   closest(selector) { return lineage(this).find(node => node.matches(selector)) || null; }
   querySelectorAll(selector) { return this.children.flatMap(child => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]); }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  querySelector(selector) {
+    if (selector === ':scope > .sheet-body') return this.children.find(child => child.matches('.sheet-body')) || null;
+    if (selector === ':scope > .sheet-header h2') return this.children.find(child => child.matches('.sheet-header'))?.querySelector('h2') || null;
+    return this.querySelectorAll(selector)[0] || null;
+  }
   focus() {
     for (const node of lineage(this)) {
       if (node.hasAttribute('hidden') || node.inert || !node.rects || ['hidden', 'collapse'].includes(node.visibility)) return;
@@ -91,24 +95,40 @@ function harness() {
   const stack = load('mobile/src/lib/sheetStack.ts', {}, globals);
   const jsx = (type, props) => ({ type, props });
   const { Sheet } = load('mobile/src/components/Sheet.tsx', {
-    react: { useCallback: callback => callback, useLayoutEffect: callback => rendering.effects.push(callback),
-      useRef: value => { const ref = { current: value }; rendering.refs.push(ref); return ref; },
-      useState: value => [value, () => {}], useId: () => `test-sheet-${++nextTitle}` },
+    react: { useCallback: callback => callback,
+      useLayoutEffect: (callback, deps) => {
+        rendering.deps.push(deps);
+        rendering.effects.push(callback);
+      },
+      useRef: value => rendering.refs[rendering.cursor++] ??= { current: value },
+      useState: value => [value, () => {}], useId: () => rendering.titleId },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'react-dom': { createPortal: value => value },
     '../lib/sheetStack': stack, './Icon': { Icon: 'Icon' }, '../lib/i18n': { useI18n: () => ({ copy: (_tr, en) => en }) },
   }, globals);
-  function mount(contents = [], { dismissible = true } = {}) {
-    rendering = { effects: [], refs: [] }; let closed = 0;
-    const tree = Sheet({ open: true, title: 'Place details', children: null, dismissible, onClose: () => closed++ });
+  function mount(contents = [], { dismissible = true, step } = {}) {
+    const state = rendering = { effects: [], deps: [], cursor: 0, refs: [], titleId: `test-sheet-${++nextTitle}` };
+    let closed = 0;
+    const props = { open: true, title: 'Place details', children: null, dismissible, onClose: () => closed++ };
+    const tree = Sheet({ ...props, step });
     const section = tree.props.children;
     const close = node('button', dismissible ? {} : { disabled: '' });
     const title = node('h2', { id: section.props['aria-labelledby'] });
     const sheet = body.append(node('section', { class: 'sheet' }, [node('header', { class: 'sheet-header' }, [title, close]), ...contents])); assign(sheet);
     rendering.refs[0].current = sheet;
-    const effects = rendering.effects;
-    let cleanup = effects.map(effect => effect());
-    return { tree, sheet, close, get closed() { return closed; },
-      reconnect() { cleanup.forEach(callback => callback?.()); cleanup = effects.map(effect => effect()); },
+    let cleanup = state.effects.map(effect => effect());
+    return { tree, sheet, close, title, get closed() { return closed; },
+      updateStep(next) {
+        const old = state.deps;
+        rendering = state;
+        state.effects = []; state.deps = []; state.cursor = 0;
+        Sheet({ ...props, step: next });
+        state.effects.forEach((effect, i) => {
+          if (state.deps[i]?.every((item, j) => Object.is(item, old[i]?.[j]))) return;
+          cleanup[i]?.();
+          cleanup[i] = effect();
+        });
+      },
+      reconnect() { cleanup.forEach(callback => callback?.()); cleanup = state.effects.map(effect => effect()); },
       dispose() { cleanup.forEach(callback => callback?.()); sheet.parentElement.children = sheet.parentElement.children.filter(item => item !== sheet); sheet.isConnected = false; } };
   }
   const flush = () => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(callback => callback()); };
@@ -116,6 +136,39 @@ function harness() {
     key(key = 'Tab', shiftKey = false) { let prevented = false; const event = { key, shiftKey, preventDefault() { prevented = true; } }; [...listeners].forEach(handler => handler(event)); return prevented; },
     focus(element) { element.focus(); assert.equal(document.activeElement, element); } };
 }
+test('Only a new visible step moves focus and scroll, without replacing the original opener', () => {
+  const h = harness(), opener = h.root.append(node('button')), field = node('input');
+  h.focus(opener);
+  const body = node('div', { class: 'sheet-body' }, [field]);
+  const sheet = h.mount([body], { step: 'login' });
+  h.flush();
+  try {
+    assert.equal(body.dataset.step, undefined, 'First paint only has the dialog transition');
+    h.focus(field); body.scrollTop = 410;
+    sheet.updateStep('login');
+    assert.equal(body.scrollTop, 410);
+    assert.equal(h.document.activeElement, field);
+    sheet.updateStep('register');
+    assert.equal(body.scrollTop, 0);
+    assert.equal(body.dataset.step, 'register');
+    assert.equal(h.document.activeElement, sheet.title);
+    body.scrollTop = 210;
+    const legal = h.mount(); h.flush();
+    try {
+      sheet.updateStep('reset');
+      assert.equal(body.scrollTop, 210);
+      assert.equal(h.document.activeElement, legal.close);
+    } finally { legal.dispose(); h.flush(); }
+    sheet.updateStep('login');
+    assert.equal(body.scrollTop, 0);
+    assert.equal(body.dataset.step, 'login');
+    assert.equal(h.document.activeElement, sheet.title);
+    assert.equal(h.root.inert, true);
+  } finally { sheet.dispose(); h.flush(); }
+  assert.equal(h.root.inert, false);
+  assert.equal(h.document.activeElement, opener);
+});
+
 function credits(open = false) {
   const summary = node('summary'), source = node('button'), license = node('button');
   return { summary, source, license, details: node('details', open ? { open: '' } : {}, [summary, node('div', {}, [source, license])]) };

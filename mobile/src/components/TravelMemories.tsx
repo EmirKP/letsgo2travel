@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { COUNTRY_LIST } from '../data/countries';
 import { alpha2FromAlpha3 } from '../data/countryIso';
 import { useI18n } from '../lib/i18n';
@@ -15,13 +15,12 @@ import { Icon } from './Icon';
 import { Sheet } from './Sheet';
 import TravelStory from './TravelStory';
 import { CountrySeal } from './CountrySeal';
-import './travel-memories.css';
 
 const MemoryWalkMap=lazy(()=>import('./MemoryWalkMap'));
 
 function useLabels(){
   const {locale,copy}=useI18n();
-  return (tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
+  return useCallback((tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq),[copy,locale]);
 }
 
 type Props={ownerId?:string|null;visited:string[];onEdit:()=>void};
@@ -38,9 +37,14 @@ export default function TravelMemories({ownerId,visited,onEdit}:Props){
   const root=useRef<HTMLDivElement>(null);
   const [map,setMap]=useState(!result.years.length&&passport.codes.length>0);
   const [year,setYear]=useState<number>();
+  // Keep the current album selection when visiting the map. A new year
+  // starts with its own city list and first page.
+  const [city,setCity]=useState('');
+  const [limit,show]=useState(8);
+  const [dayIndex,selectDay]=useState(0);
   const selected=result.years.find(s=>s.stats.year===year)||result.years[0];
   return <div className="mt-memories" ref={root}>
-    <div className="mt-switch">
+    <div className="mt-switch" data-map={map}>
       <button type="button" aria-pressed={!map} onClick={()=>setMap(false)}><Icon name="camera" size={18}/>{t('Albümüm','My album','Albumi im','Albumul meu')}</button>
       <button type="button" aria-pressed={map} onClick={()=>setMap(true)}><Icon name="map" size={18}/>{t('Haritam','My map','Harta ime','Harta mea')}</button>
     </div>
@@ -52,11 +56,13 @@ export default function TravelMemories({ownerId,visited,onEdit}:Props){
         <p>{t('Rotanda bir durağı tamamla. Duraklar ve mevcut fotoğrafları otomatik olarak burada birikir.','Finish a stop on your route. Completed stops and available photos appear here automatically.','Përfundo një ndalesë. Ndalesat dhe fotot e disponueshme shfaqen këtu automatikisht.','Finalizează o oprire. Opririle și fotografiile disponibile apar aici automat.')}</p>
       </div>:<>
         {result.years.length>1&&<label className="mt-year">{t('Yıl','Year','Viti','Anul')}
-          <select value={selected.stats.year} onChange={e=>setYear(Number(e.target.value))}>
+          <select value={selected.stats.year} onChange={e=>{setYear(Number(e.target.value));setCity('');show(8);selectDay(0);}}>
             {result.years.map(y=><option key={y.stats.year}>{y.stats.year}</option>)}
           </select>
         </label>}
-        <Year key={selected.stats.year} data={selected} journeys={result.items} ownerId={ownerId}/>
+        <Year key={selected.stats.year} data={selected} journeys={result.items} ownerId={ownerId}
+          city={city} onCity={next=>{if(next!==city){setCity(next);show(8);selectDay(0);}}}
+          dayIndex={dayIndex} onDay={selectDay} limit={limit} onMore={()=>show(n=>n+8)}/>
       </>}
       {!!totals.cities&&<p className="mt-all-time">
         {t('Tüm yıllar','All years','Të gjitha vitet','Toți anii')} · <b>{totals.cities} {t('şehir',totals.cities===1?'city':'cities',totals.cities===1?'qytet':'qytete',totals.cities===1?'oraș':'orașe')}</b>
@@ -76,14 +82,25 @@ export default function TravelMemories({ownerId,visited,onEdit}:Props){
   </div>;
 }
 
-function Year({data,journeys,ownerId}:{data:MemoryYear;journeys:MapJourney[];ownerId?:string|null}){
+type YearProps={
+  data:MemoryYear; journeys:MapJourney[]; ownerId?:string|null;
+  city:string; onCity:(city:string)=>void; limit:number; onMore:()=>void;
+  dayIndex:number; onDay:(index:number)=>void;
+};
+function Year({data,journeys,ownerId,city,onCity,dayIndex,onDay,limit,onMore}:YearProps){
+  const citiesRow=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    const row=citiesRow.current;
+    const selected=row?.querySelector<HTMLButtonElement>('button[aria-pressed=true]');
+    if(!row||!selected)return;
+    // Reveal the active chip after returning from the map, without scrolling the sheet.
+    const left=selected.getBoundingClientRect().left-row.getBoundingClientRect().left;
+    row.scrollLeft+=left<0?left:Math.max(0,left+selected.offsetWidth-row.clientWidth);
+  },[city]);
   const {stats,stops,trips,stamps}=data;
-  const [limit,show]=useState(8);
-  const [photo,view]=useState<string>();
-  const [city,setCity]=useState('');
   const cities=useMemo(()=>cityCollections(stops),[stops]);
-  const visible=city?stops.filter(s=>s.cityKey===city):stops;
-  const walks=city?data.walks.filter(s=>s.cityKey===city):data.walks;
+  const visible=useMemo(()=>city?stops.filter(s=>s.cityKey===city):stops,[stops,city]);
+  const walks=useMemo(()=>city?data.walks.filter(s=>s.cityKey===city):data.walks,[data.walks,city]);
   const t=useLabels();
   const rows:[string,number][]=[
     [t('Seyahat','Trips','Udhëtime','Călătorii'),stats.trips],
@@ -109,14 +126,12 @@ function Year({data,journeys,ownerId}:{data:MemoryYear;journeys:MapJourney[];own
     {!!stops.length&&<section>
       <h3>{t('Tamamladığım duraklar','Stops I completed','Ndalesat e përfunduara','Opriri finalizate')}</h3>
       <p>{t('Bu cihazdaki rota geçmişinden. Mekân fotoğrafları herkese açık kaynaklardan gelir.','From your route history on this device. Place photos come from public sources.','Nga historiku i rrugëve në këtë pajisje. Fotot vijnë nga burime publike.','Din istoricul traseelor de pe acest dispozitiv. Fotografiile provin din surse publice.')}</p>
-      {cities.length>1&&<div className="mt-cities" role="group" aria-label={t('Şehirler','Cities','Qytetet','Orașe')}>
+      {cities.length>1&&<div className="mt-cities" ref={citiesRow} role="group" aria-label={t('Şehirler','Cities','Qytetet','Orașe')}>
         {[{key:'',name:t('Tümü','All','Të gjitha','Toate'),count:stops.length},...cities].map(c=>
-          <button type="button" key={c.key} aria-pressed={city===c.key} onClick={()=>{setCity(c.key);show(8);}}>{c.name} · {c.count}</button>)}
+          <button type="button" key={c.key} aria-pressed={city===c.key} onClick={()=>onCity(c.key)}>{c.name} · {c.count}</button>)}
       </div>}
-      {!!walks.length&&<Walks key={city} walks={walks} journeys={journeys} ownerId={ownerId}/>}
-      <div className="mt-gallery">{visible.slice(0,limit).map(stop=><Stop key={stop.key} stop={stop} open={()=>view(stop.key)}/>)}</div>
-      {photo&&<AlbumPhotos stops={visible.filter(s=>s.image)} current={photo} view={view}/>}
-      {visible.length>limit&&<button type="button" className="secondary-wide" onClick={()=>show(n=>n+8)}>{t('Daha fazla göster','Show more','Shfaq më shumë','Arată mai mult')}</button>}
+      {!!walks.length&&<Walks index={dayIndex} choose={onDay} walks={walks} journeys={journeys} ownerId={ownerId}/>}
+      <Gallery key={'gallery:'+city} stops={visible} limit={limit} onMore={onMore}/>
     </section>}
     {!!trips.length&&<section>
       <h3>{t('Seyahatlerim','My trips','Udhëtimet e mia','Călătoriile mele')}</h3>
@@ -128,23 +143,50 @@ function Year({data,journeys,ownerId}:{data:MemoryYear;journeys:MapJourney[];own
   </>;
 }
 
+function Gallery({stops,limit,onMore}:{stops:MemoryStop[];limit:number;onMore:()=>void}){
+  const t=useLabels();
+  const grid=useRef<HTMLDivElement>(null);
+  const [photo,view]=useState<string>();
+  // Keep only one viewer mounted. Changing its image must not rebuild
+  // every thumbnail or the completed-day selector under the dialog.
+  const photos=useMemo(()=>stops.filter(stop=>stop.image),[stops]);
+  const cards=useMemo(()=>stops.slice(0,limit).map(stop=>
+    <Stop key={stop.key} stop={stop} open={()=>view(stop.key)}/>),[stops,limit]);
+  const more=()=>{
+    onMore();
+    window.requestAnimationFrame(()=>{
+      const first=grid.current?.children[limit];
+      if(first instanceof HTMLElement){
+        first.focus({preventScroll:true});
+        first.scrollIntoView({block:'center',behavior:'instant'});
+      }
+    });
+  };
+  return <>
+    <div className="mt-gallery" ref={grid}>{cards}</div>
+    {photo&&<AlbumPhotos stops={photos} initial={photo} close={()=>view(undefined)}/>}
+    {stops.length>limit&&<button type="button" className="secondary-wide" onClick={more}>{t('Daha fazla göster','Show more','Shfaq më shumë','Arată mai mult')}</button>}
+  </>;
+}
+
 type WalkProps={walks:MemoryWalk[];journeys:MapJourney[];ownerId?:string|null};
-function Walks({walks,journeys,ownerId}:WalkProps){
+function Walks({walks,journeys,ownerId,index,choose}:WalkProps&{index:number;choose:(index:number)=>void}){
   const t=useLabels();
   const {dateLocale}=useI18n();
-  const [index,choose]=useState(0);
   const [open,setOpen]=useState(false);
   const walk=walks[index];
   const journey=journeys.find(j=>j.id===walk.journeyId);
-  const name=(w:typeof walk)=>[w.city,t(w.day+'. gün','Day '+w.day,'Dita '+w.day,'Ziua '+w.day),
-    formatAppDate(new Date(w.date+'T12:00:00Z'),dateLocale,{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'})].join(' · ');
+  const days=useMemo(()=>walks.length>1&&walks.map((w,i)=>
+    <option key={i} value={i}>{[w.city,t(w.day+'. gün','Day '+w.day,'Dita '+w.day,'Ziua '+w.day),
+      formatAppDate(new Date(w.date+'T12:00:00Z'),dateLocale,{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'})].join(' · ')}</option>
+  ),[walks,t,dateLocale]);
   const label=t('Rotayı haritada gör','View route on map','Shiko rrugën në hartë','Vezi traseul pe hartă');
   if(!journey)return null;
   return <div className="mt-walks">
     {walks.length>1&&<select aria-label={t('Tamamlanan gün','Completed day','Dita e përfunduar','Zi finalizată')} value={index} onChange={e=>choose(Number(e.target.value))}>
-      {walks.map((w,i)=><option key={i} value={i}>{name(w)}</option>)}
+      {days}
     </select>}
-    <button type="button" onClick={()=>setOpen(true)}><Icon name="map" size={18}/>{label}{walks.length===1?' · '+walk.city:''}</button>
+    <button type="button" aria-haspopup="dialog" onClick={()=>setOpen(true)}><Icon name="map" size={18}/>{label}{walks.length===1?' · '+walk.city:''}</button>
     {open&&<WalkSheet walk={walk} journey={journey} ownerId={ownerId} close={()=>setOpen(false)}/>}
   </div>;
 }
@@ -167,32 +209,53 @@ function Stop({stop,open}:{stop:MemoryStop;open:()=>void}){
   const {image,name,date,city}=stop;
   const when=formatAppDate(new Date(date+'T12:00:00Z'),dateLocale,{day:'numeric',month:'short',timeZone:'UTC'});
   const details=<div><strong>{name}</strong><small>{city} · <time dateTime={date}>{when}</time></small></div>;
-  if(!image||failed)return <article className="mt-plain"><Icon name="compass" size={18}/>{details}</article>;
-  return <button type="button" className="mt-photo" onClick={open}>
-      <img loading="lazy" decoding="async" referrerPolicy="no-referrer" src={image.url} alt="" onError={()=>setFailed(true)}/>
+  if(!image)return <article className="mt-plain" tabIndex={-1}><Icon name="compass" size={18}/>{details}</article>;
+  return <button type="button" className="mt-photo" aria-haspopup="dialog" onClick={open}>
+      {failed?<span className="mt-missing" aria-hidden="true"><Icon name="compass" size={28}/></span>:
+        <img loading="lazy" decoding="async" referrerPolicy="no-referrer" src={image.url} alt="" onError={()=>setFailed(true)}/>}
       {details}
     </button>;
 }
 
-function AlbumPhotos({stops,current,view}:{stops:MemoryStop[];current:string;view:(key?:string)=>void}){
+function AlbumPhotos({stops,initial,close}:{stops:MemoryStop[];initial:string;close:()=>void}){
   const t=useLabels();
   const {dateLocale}=useI18n();
+  const [index,choose]=useState(()=>stops.findIndex(s=>s.key===initial));
   const [failed,setFailed]=useState<string>();
-  const index=stops.findIndex(s=>s.key===current);
+  const content=useRef<HTMLDivElement>(null);
+  const move=useCallback((step:number)=>{
+    choose(previous=>(previous+step+stops.length)%stops.length);
+    const body=content.current?.closest('.sheet-body');
+    if(body)body.scrollTop=0;
+  },[stops.length]);
+  useEffect(()=>{
+    if(stops.length<2)return;
+    const navigate=(event:KeyboardEvent)=>{
+      if(event.defaultPrevented||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey||event.isComposing)return;
+      if(!content.current?.closest('.sheet[aria-modal="true"]'))return;
+      if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+      event.preventDefault();
+      move(event.key==='ArrowLeft'?-1:1);
+    };
+    window.addEventListener('keydown',navigate);
+    return ()=>window.removeEventListener('keydown',navigate);
+  },[move,stops.length]);
   const stop=stops[index];
   if(!stop?.image)return null;
   const {image,name,date,city}=stop;
   const when=formatAppDate(new Date(date+'T12:00:00Z'),dateLocale,{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
-  const move=(step:number)=>view(stops[(index+step+stops.length)%stops.length].key);
-  return <Sheet open title={name} onClose={()=>view()}>
-      <div className="mt-credit">
-        {failed===current?<p role="status">{t('Fotoğraf yüklenemedi.','Photo unavailable.','Fotoja nuk u ngarkua.','Fotografia nu s-a încărcat.')}</p>:
-          <img key={current} referrerPolicy="no-referrer" src={image.url} alt={name} onError={()=>setFailed(current)}/>}
+  return <Sheet open className="mt-photo-sheet" title={t('Fotoğraf','Photo','Foto','Fotografie')} onClose={close}>
+      <div className="mt-credit" ref={content}>
+        <div className="mt-frame">
+          {failed===stop.key?<p role="status">{t('Fotoğraf yüklenemedi.','Photo unavailable.','Fotoja nuk u ngarkua.','Fotografia nu s-a încărcat.')}</p>:
+            <img key={stop.key} referrerPolicy="no-referrer" src={image.url} alt={name} onError={()=>setFailed(stop.key)}/>}
+        </div>
         {stops.length>1&&<div className="mt-photo-nav">
           <button type="button" onClick={()=>move(-1)} aria-label={t('Önceki fotoğraf','Previous photo','Fotoja e mëparshme','Fotografia precedentă')}><Icon name="back"/></button>
           <span role="status">{index+1} / {stops.length}<span className="sr-only"> · {name}</span></span>
           <button type="button" onClick={()=>move(1)} aria-label={t('Sonraki fotoğraf','Next photo','Fotoja tjetër','Fotografia următoare')}><Icon name="chevron"/></button>
         </div>}
+        <h3>{name}</h3>
         <strong>{city} · {when}</strong>
         <small>{t('Fotoğraf','Photo','Foto','Fotografie')} · {image.credit}</small>
         <button type="button" onClick={()=>void openExternal(image.source)}>Wikimedia Commons <Icon name="external" size={15}/></button>
@@ -206,6 +269,7 @@ function World({passport,onEdit,walks,journeys,ownerId}:WalkProps&{passport:Retu
   const {countryName,dateLocale}=useI18n();
   const [selected,setSelected]=useState<string|null>(null);
   const [walk,pick]=useState<MemoryWalk>();
+  const [dayIndex,selectDay]=useState(0);
   const journey=walk&&journeys.find(j=>j.id===walk.journeyId);
   const markers=useMemo(()=>{
     const seen=new Set<string>();
@@ -240,7 +304,7 @@ function World({passport,onEdit,walks,journeys,ownerId}:WalkProps&{passport:Retu
           'Tap a number to zoom or a yellow check to open your last route there.',
           'Prek numrin për zmadhim ose shenjën e verdhë për rrugën e fundit atje.',
           'Apasă numărul pentru zoom sau bifa galbenă pentru ultimul traseu de acolo.')}</p>
-        <Walks walks={walks} journeys={journeys} ownerId={ownerId}/>
+        <Walks index={dayIndex} choose={selectDay} walks={walks} journeys={journeys} ownerId={ownerId}/>
         {walk&&journey&&<WalkSheet walk={walk} journey={journey} ownerId={ownerId} close={()=>pick(undefined)}/>}
       </>}
       {selected&&<div className="mt-country" role="status"><CountryFlag code={alpha2FromAlpha3(selected)} label={name(selected)}/>

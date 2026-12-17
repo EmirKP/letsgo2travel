@@ -41,6 +41,7 @@ import bali from "../assets/home-reference/bali.webp";
 import tokyo from "../assets/destination-artwork/tokyo.webp";
 import "./reference-community-profile.css";
 import "./reference-community.css";
+import "./community-motion.css";
 import "../components/feature-entry-artwork.css";
 
 type CommunityTab = "feed" | "following" | "groups";
@@ -158,22 +159,39 @@ function initials(username: string) {
     .map(part => part.slice(0, 1).toLocaleUpperCase("tr-TR")).join("") || "K";
 }
 
+type CountryLocale = Pick<ReturnType<typeof useI18n>, "locale" | "countryName">;
+
+function buildCountryDirectory({ locale, countryName }: CountryLocale) {
+  const countryIndex = COUNTRY_LIST.map(country => {
+    const name = countryName(country.alpha3, country.name);
+    return { name, alpha2: alpha2FromAlpha3(country.alpha3), searchName: name.toLocaleLowerCase(locale) };
+  }).filter(country => /^[A-Z]{2}$/.test(country.alpha2))
+    .sort((a, b) => a.name.localeCompare(b.name, locale));
+  return {
+    locale, countryName, countryIndex,
+    questionCountryOptions: countryIndex.map(({ alpha2, name }) => ({ code: alpha2, flagCode: alpha2, name })),
+    questionCountryLabels: new Map(countryIndex.map(country => [country.alpha2, country.name])),
+  };
+}
+
+// Only the public directory survives a tab switch. Follows and feed rows
+// stay inside the component keyed to the current account.
+let lastDirectory: ReturnType<typeof buildCountryDirectory> | undefined;
+function countryDirectory(language: CountryLocale) {
+  if (lastDirectory?.locale !== language.locale || lastDirectory.countryName !== language.countryName) {
+    lastDirectory = buildCountryDirectory(language);
+  }
+  return lastDirectory;
+}
+
 export function CommunityScreen(props: CommunityScreenProps) {
   return <CommunityScreenForAccount key={props.user?.id || "guest"} {...props} />;
 }
 
 function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "", initialLeagueRequest = 0, onLeagueRequestHandled, onOpenAccount, onNotice, onNavigate, onSearchDestination, onAddSocialPlace, initialSocialPostId, initialSocialCommentId, initialSocialProfileKey, onSocialIntentHandled, initialQuestionId, onQuestionIntentHandled, onCompleteProfile, profileChat, onProfileChatHandled }: CommunityScreenProps) {
-  const { copy, countryName, dateLocale, locale } = useI18n();
-  const questionCountries = useMemo(() => [...COUNTRY_LIST]
-    .map((country) => ({ name: countryName(country.alpha3, country.name), alpha2: alpha2FromAlpha3(country.alpha3) }))
-    .filter((country) => /^[A-Z]{2}$/.test(country.alpha2))
-    .sort((a, b) => a.name.localeCompare(b.name, locale)), [countryName, locale]);
-  const questionCountryOptions = useMemo(() => questionCountries.map((country) => ({
-    code: country.alpha2,
-    flagCode: country.alpha2,
-    name: country.name,
-  })), [questionCountries]);
-  const questionCountryLabels = useMemo(() => new Map(questionCountries.map(country => [country.alpha2, country.name])), [questionCountries]);
+  const language = useI18n();
+  const { copy, dateLocale, locale } = language;
+  const { countryIndex, questionCountryOptions, questionCountryLabels } = countryDirectory(language);
   const [tab, setTab] = useState<CommunityTab>("feed");
   const [mode, setMode] = useState<"social" | "forum" | "chats">(() => profileChat ? "chats" : initialSocialPostId ? "social" : "forum");
   const [socialRevision, setSocialRevision] = useState(0);
@@ -205,6 +223,7 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
   const [answersLoading, setAnswersLoading] = useState(false);
   const [answersError, setAnswersError] = useState("");
   const [feedError, setFeedError] = useState("");
+  const [moreError, setMoreError] = useState("");
   const [countryFilter, setCountryFilter] = useState(() => /^[A-Z]{2}$/.test(initialCountryCode) ? initialCountryCode : "");
   const [questionOpen, setQuestionOpen] = useState(false);
   const [countryCode, setCountryCode] = useState("");
@@ -241,6 +260,7 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
   const profileRefreshGeneration = useRef(0);
   const requestGeneration = useRef(0);
   const feedGeneration = useRef(0);
+  const feedController = useRef<AbortController | null>(null);
   const currentUsername = useMemo(() => userName(user).toLocaleLowerCase("tr-TR"), [user]);
   const shownAnswerCount = detail?.answers.length || 0;
   const answerRemaining = 4000 - answerBody.length;
@@ -254,6 +274,9 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
     if (countryFilter && !codes.includes(countryFilter)) codes.unshift(countryFilter);
     return codes.slice(0, 8);
   }, [countryFilter, questions]);
+  const searchableQuestions = useMemo(() => new Map(questions.map(question => [
+    question, [question.title, question.body, question.username, questionCountryLabels.get(question.countryCode)].join(" ").toLocaleLowerCase(locale),
+  ])), [locale, questionCountryLabels, questions]);
   const filteredQuestions = useMemo(() => {
     if (followingPeople !== feedForPeople) return [];
     const query = search.trim().toLocaleLowerCase(locale);
@@ -261,12 +284,15 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
       && matchesCommunityRegion(question.countryCode, region)
       && (tab !== "following" || followingKind !== "countries" || followedCountries.includes(question.countryCode))
       && (sort !== "unanswered" || question.answerCount === 0)
-      && (!query || serverSearch === search || [question.title, question.body, question.username, questionCountryLabels.get(question.countryCode)].join(" ").toLocaleLowerCase(locale).includes(query)))
+      && (!query || serverSearch === search || searchableQuestions.get(question)?.includes(query)))
       .sort((a, b) => sort === "answered" ? b.answerCount - a.answerCount || b.createdAt.localeCompare(a.createdAt) : b.createdAt.localeCompare(a.createdAt));
-  }, [countryFilter, feedForPeople, followedCountries, followingKind, followingPeople, locale, questionCountryLabels, questions, region, search, serverSearch, sort, tab]);
+  }, [countryFilter, feedForPeople, followedCountries, followingKind, followingPeople, locale, questions, region, search, searchableQuestions, serverSearch, sort, tab]);
   const regions = useMemo(() => communityRegions(locale), [locale]);
-  const groups = useMemo(() => questionCountries.filter(country => matchesCommunityRegion(country.alpha2, region)
-    && country.name.toLocaleLowerCase(locale).includes(groupSearch.trim().toLocaleLowerCase(locale))), [groupSearch, locale, questionCountries, region]);
+  const groups = useMemo(() => {
+    if (mode !== "forum" || tab !== "groups") return [];
+    const query = groupSearch.trim().toLocaleLowerCase(locale);
+    return countryIndex.filter(country => matchesCommunityRegion(country.alpha2, region) && country.searchName.includes(query));
+  }, [countryIndex, groupSearch, locale, mode, region, tab]);
   const tabs: { id: CommunityTab; label: string; icon: IconName }[] = [
     { id: "feed", label: copy("Soru & Cevap", "Questions & Answers", "Pyetje & Përgjigje"), icon: "info" },
     { id: "following", label: copy("Takip Ettiklerim", "Following"), icon: "users" },
@@ -295,7 +321,23 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
     : mode === "social" ? copy("Gönderilerde ara", "Search posts", "Kërko postime")
       : groupScope ? locale === "ro" ? "Caută grupuri de țară" : copy("Ülke gruplarında ara", "Search country groups", "Kërko grupe vendesh")
         : copy("Soru ve cevaplarda ara", "Search questions and answers", "Kërko pyetje dhe përgjigje");
-  useEffect(() => { if (searchOpen) searchInput.current?.focus(); }, [searchOpen, mode, groupScope]);
+  const searchEntry = useRef<HTMLButtonElement>(null);
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setScopedSearch("");
+    window.requestAnimationFrame(() => searchEntry.current?.focus({ preventScroll: true }));
+  };
+  // Switching sections updates the query without summoning the keyboard again.
+  useEffect(() => { if (searchOpen) searchInput.current?.focus(); }, [searchOpen]);
+  useEffect(() => {
+    if (mode !== "forum") return;
+    const selected = document.getElementById(`community-tab-${tab}`);
+    const strip = selected?.parentElement;
+    if (!selected || !strip || strip.scrollWidth <= strip.clientWidth) return;
+    const left = selected.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+    const clipped = left < 0 ? left : Math.max(0, left + selected.offsetWidth - strip.clientWidth);
+    if (clipped) strip.scrollBy({ left: clipped, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  }, [mode, tab, locale]);
   useEffect(() => { if (profileChat) setMode("chats"); }, [profileChat]);
 
   useEffect(() => {
@@ -313,6 +355,19 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
     if (initialSocialProfileKey) { setProfileKey(initialSocialProfileKey); onSocialIntentHandled?.(); }
     if (initialSocialPostId) setMode("social");
   }, [initialSocialProfileKey, initialSocialPostId]);
+
+  const openGroup = (code: string) => {
+    setCountryFilter(code);
+    setRegion("all");
+    setSearch("");
+    setTab("feed");
+    // The previous scroll offset may be hundreds of groups down the page.
+    window.requestAnimationFrame(() => {
+      const context = document.getElementById("community-selected-country");
+      context?.focus({ preventScroll: true });
+      context?.scrollIntoView?.({ block: "center", behavior: "instant" });
+    });
+  };
 
   const selectTab = (nextTab: CommunityTab) => {
     setTab(nextTab);
@@ -356,16 +411,31 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
 
   const feedCountriesKey = useMemo(() => {
     if (!countryFilter && region === "all" && (tab !== "following" || followingKind !== "countries")) return "";
-    return [...questionCountries.map(country => country.alpha2), "ZZ"].filter(code => (!countryFilter || code === countryFilter)
+    return [...countryIndex.map(country => country.alpha2), "ZZ"].filter(code => (!countryFilter || code === countryFilter)
       && matchesCommunityRegion(code, region) && (tab !== "following" || followingKind !== "countries" || followedCountries.includes(code))).join(",") || "NONE";
-  }, [countryFilter, region, tab, followingKind, questionCountries, followedCountries]);
-  const searchCountryKey = useMemo(() => search.trim() ? questionCountries.filter(country => country.name.toLocaleLowerCase(locale).includes(search.trim().toLocaleLowerCase(locale))).map(country => country.alpha2).join(",") : "", [questionCountries, search, locale]);
+  }, [countryFilter, region, tab, followingKind, countryIndex, followedCountries]);
+  const searchCountryKey = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase(locale);
+    return query ? countryIndex.filter(country => country.searchName.includes(query)).map(country => country.alpha2).join(",") : "";
+  }, [countryIndex, search, locale]);
+  const cancelFeed = useCallback(() => {
+    feedGeneration.current += 1;
+    feedController.current?.abort();
+    feedController.current = null;
+  }, []);
   const loadFeed = useCallback(async (offset = 0) => {
-    const generation = ++feedGeneration.current;
+    if (!active.current) return;
+    cancelFeed();
+    const generation = feedGeneration.current;
+    const controller = new AbortController();
+    feedController.current = controller;
     setFeedLoading(true);
     setFeedError("");
+    setMoreError("");
+    if (!offset) setFeedNextOffset(null);
     try {
       const next = feedCountriesKey === "NONE" || (followingPeople && !accessToken) ? { data: [], nextOffset: null } : await listCommunityPage(accessToken, {
+        signal: controller.signal,
         countries: feedCountriesKey ? feedCountriesKey.split(",") : undefined, searchCountries: searchCountryKey ? searchCountryKey.split(",") : undefined, search, offset, following: followingPeople,
       });
       if (generation !== feedGeneration.current) return;
@@ -374,28 +444,46 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
       setFeedNextOffset(next.nextOffset);
       setServerSearch(search);
     } catch {
-      if (generation === feedGeneration.current) setFeedError(copy("Topluluk akışı şu anda yüklenemedi. Bağlantını kontrol edip tekrar dene.", "The community feed could not be loaded. Check your connection and try again."));
+      if (generation === feedGeneration.current) {
+        const showError = offset ? setMoreError : setFeedError;
+        showError(copy("Topluluk akışı şu anda yüklenemedi. Bağlantını kontrol edip tekrar dene.", "The community feed could not be loaded. Check your connection and try again."));
+      }
     } finally {
-      if (generation === feedGeneration.current) setFeedLoading(false);
+      if (generation === feedGeneration.current) {
+        feedController.current = null;
+        setFeedLoading(false);
+      }
     }
-  }, [accessToken, copy, feedCountriesKey, followingPeople, search, searchCountryKey]);
+  }, [accessToken, cancelFeed, copy, feedCountriesKey, followingPeople, search, searchCountryKey]);
 
   useEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
       requestGeneration.current += 1;
-      feedGeneration.current += 1;
+      cancelFeed();
       detailGeneration.current += 1;
     };
-  }, []);
+  }, [cancelFeed]);
 
+  const feedVisible = mode === "forum" && !groupScope;
   useEffect(() => {
-    void loadFeed();
-    // Feed refreshes must not invalidate an in-flight detail or league request.
-    // Account changes still remount the keyed screen and invalidate all three.
-    return () => { feedGeneration.current += 1; };
-  }, [loadFeed, mode]);
+    if (!feedVisible) return;
+    // Local results update immediately. Invalidate the previous page while
+    // waiting for typing to settle so its offset cannot leak into this query.
+    let timer: number | undefined;
+    if (search.trim()) {
+      setFeedLoading(true);
+      setFeedError("");
+      setMoreError("");
+      setFeedNextOffset(null);
+      timer = window.setTimeout(() => void loadFeed(), 220);
+    } else void loadFeed();
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      cancelFeed();
+    };
+  }, [cancelFeed, feedVisible, loadFeed, search]);
 
   useEffect(() => {
     // Lig verisi, kullanıcı yalnız akışa bakarken gereksiz bir ağ ve veri
@@ -486,25 +574,38 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
     setUnlocking(false);
   };
 
-  const openSafety = (target: CommunitySafetyTarget) => {
+  const openSafety = useCallback((target: CommunitySafetyTarget) => {
     if (!user || !accessToken) return onOpenAccount();
     if (target.authorId === user.id) return;
     setSafetyTarget(target);
-  };
+  }, [user, accessToken, onOpenAccount, setSafetyTarget]);
 
-  const authorButton = (item: CommunityAnswer | CommunityQuestion) => {
+  const authorButton = useCallback((item: CommunityAnswer | CommunityQuestion) => {
     const key = communityProfileKey(item);
     const content = <><CommunityAvatar username={item.username} avatarUrl={item.avatarUrl}/><strong>@{item.username}<OfficialBadge isOfficial={item.isOfficial} /></strong></>;
     return key ? <button type="button" className="community-author-button" aria-haspopup="dialog"
       onClick={() => setProfileKey(key)}
       aria-label={copy(`@${item.username} profilini aç`, `Open @${item.username}'s profile`, `Hap profilin e @${item.username}`)}
     >{content}</button> : <span className="community-author-self">{content}</span>;
-  };
+  }, [copy]);
 
-  const postByline = (item: CommunityAnswer | CommunityQuestion, scopeCountry: string) => <div className="community-post-byline cs-post-identity">
+  const postByline = useCallback((item: CommunityAnswer | CommunityQuestion, scopeCountry: string) => <div className="community-post-byline cs-post-identity">
     {authorButton(item)}
     <p className="community-post-context"><time dateTime={item.createdAt}>{formatQuestionDate(item.createdAt, dateLocale)}</time><span className="community-meta-separator" aria-hidden="true">·</span><span className="community-post-country" aria-label={locale === "ro" ? "Țara subiectului" : copy("Konu ülkesi", "Topic country", "Vendi i temës")}>{questionScopeLabel(scopeCountry, questionCountryLabels, copy("Genel", "General"))}</span></p>
-  </div>;
+  </div>, [authorButton, copy, dateLocale, locale, questionCountryLabels]);
+
+  // Filtering and sorting only select existing elements. Opening a discussion or
+  // typing a draft must not rebuild the list or reformat every date behind it.
+  const cardsByQuestion = useMemo(() => feedVisible ? new Map(questions.map(question => [question, <article key={question.id}>
+    <header className="community-meta-header">{postByline(question, question.countryCode)}
+      {question.authorId !== user?.id && <button type="button" className="cs-post-options" aria-haspopup="dialog" aria-label={copy(`@${question.username} için kullanıcı seçenekleri`, `User options for @${question.username}`, `Veprimet për përdoruesin @${question.username}`)} onClick={() => openSafety({ targetType: "question", targetId: question.id, authorId: question.authorId, username: question.username })}><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg></button>}
+    </header>
+    {question.photoUrl && <CommunityPostPhoto photoUrl={question.photoUrl} accessToken={accessToken} alt={copy(`${question.username} tarafından paylaşılan fotoğraf: ${question.title}`, `Photo shared by ${question.username}: ${question.title}`, `Fotografi e ndarë nga ${question.username}: ${question.title}`)}/>}
+    <ForumTranslation text={question.body} title={question.title} accessToken={accessToken}>{(display, displayTitle) => <button type="button" className="community-question-open" aria-haspopup="dialog" onClick={() => void openDetail(question.id)} aria-label={copy(`Soruyu aç: ${displayTitle}`, `Open question: ${displayTitle}`, `Hap pyetjen: ${displayTitle}`)}><h3>{displayTitle}</h3><p>{display}</p></button>}</ForumTranslation>
+    <footer><button type="button" className="cs-post-answers" aria-haspopup="dialog" aria-label={copy(`${question.answerCount} yanıt: ${question.title}`, `${question.answerCount} replies: ${question.title}`, `${question.answerCount} përgjigje: ${question.title}`)} onClick={() => void openDetail(question.id)}><Icon name="message" size={18}/><span>{copy(`${question.answerCount} yanıt`, `${question.answerCount} replies`, `${question.answerCount} përgjigje`)}</span><Icon name="chevron" size={17}/></button></footer>
+  </article>])) : null,
+    [accessToken, copy, feedVisible, questions, openDetail, openSafety, postByline, user?.id]);
+  const feedCards = useMemo(() => filteredQuestions.map(question => cardsByQuestion?.get(question)), [cardsByQuestion, filteredQuestions]);
 
   const contentOptions = (item: CommunityAnswer | CommunityQuestion, targetType: "question" | "answer") => item.authorId !== user?.id && <button type="button" className="community-content-options" aria-haspopup="dialog"
     aria-label={targetType === "answer"
@@ -700,18 +801,26 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
       <p className="cs-handwritten" aria-hidden="true">{copy("Daha Fazla", "More")}<br/>{copy("Hikâye", "Stories")}<br/><span>{copy("Daha Fazla Sen", "More You")}</span></p>
       <div className="cs-stats" aria-label={copy("Son yüklenen topluluk akışı", "Latest loaded community feed")}>
         <div><Icon name="users" size={24}/><span><strong>{feedLoading || feedError ? "—" : new Set(questions.filter(item => !item.isStarter && item.authorId).map(item => item.authorId)).size}</strong><small>{copy("Akışta gezgin", "In this feed")}</small></span></div>
-        <div><Icon name="globe" size={24}/><span><strong>{questionCountries.length}</strong><small>{copy("Ülke grubu", "Country groups")}</small></span></div>
+        <div><Icon name="globe" size={24}/><span><strong>{countryIndex.length}</strong><small>{copy("Ülke grubu", "Country groups")}</small></span></div>
         <div><Icon name="users" size={24}/><span><strong>{feedLoading || feedError ? "—" : questions.length}</strong><small>{copy("Güncel paylaşım", "Recent posts")}</small></span></div>
       </div>
     </section>
 
     <div className="cs-surface">
-      {!searchOpen && <button type="button" className="cs-search-entry" onClick={() => setSearchOpen(true)}><Icon name="search" size={20}/>{searchLabel}</button>}
+      {!searchOpen && <button type="button" className="cs-search-entry" ref={searchEntry} aria-label={searchLabel} aria-describedby={scopedSearch ? "community-current-query" : undefined} onClick={() => setSearchOpen(true)}>
+        <Icon name="search" size={20}/>{scopedSearch ? <strong id="community-current-query">{scopedSearch}</strong> : searchLabel}
+      </button>}
       <div id="community-search" className="cs-search-panel" hidden={!searchOpen}>
-        <label htmlFor="community-search-input">{searchLabel}</label><div><Icon name="search" size={20}/><input ref={searchInput} id="community-search-input" type="search" autoComplete="off" maxLength={120} value={scopedSearch} onChange={event => setScopedSearch(event.target.value)} placeholder={mode === "chats" ? locale === "ro" ? "Eveniment sau oraș…" : copy("Etkinlik veya şehir…", "Event or city…", "Aktivitet ose qytet…") : groupScope ? copy("Ülke ara", "Search countries", "Kërko vende") : mode === "social" ? copy("Yer, gezgin veya fotoğraf açıklaması…", "Place, traveller or photo caption…", "Vend, udhëtar ose përshkrim fotografie…") : copy("Ülke, konu veya gezgin…", "Country, topic or traveller…", "Vend, temë ose udhëtar…")}/><button type="button" aria-label={copy("Aramayı kapat", "Close search")} onClick={() => { setSearchOpen(false); setScopedSearch(""); }}><Icon name="close" size={20}/></button></div>
+        <label htmlFor="community-search-input">{searchLabel}</label><div className="cs-group-search"><Icon name="search" size={20}/><input ref={searchInput} id="community-search-input" type="search" onKeyDown={event => {
+          if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.stopPropagation();
+            closeSearch();
+          }
+        }} autoComplete="off" maxLength={120} value={scopedSearch} onChange={event => setScopedSearch(event.target.value)} placeholder={mode === "chats" ? locale === "ro" ? "Eveniment sau oraș…" : copy("Etkinlik veya şehir…", "Event or city…", "Aktivitet ose qytet…") : groupScope ? copy("Ülke ara", "Search countries", "Kërko vende") : mode === "social" ? copy("Yer, gezgin veya fotoğraf açıklaması…", "Place, traveller or photo caption…", "Vend, udhëtar ose përshkrim fotografie…") : copy("Ülke, konu veya gezgin…", "Country, topic or traveller…", "Vend, temë ose udhëtar…")}/><button type="button" aria-label={copy("Aramayı kapat", "Close search")} onClick={closeSearch}><Icon name="close" size={20}/></button></div>
       </div>
 
-      <div className="community-mode-switch" role="group" aria-label={copy("Topluluk görünümü", "Community view", "Pamja e komunitetit")}><button type="button" aria-pressed={mode === "forum"} onClick={() => setMode("forum")}>{copy("Forum", "Forum", "Forumi")}</button><button type="button" aria-pressed={mode === "social"} onClick={() => setMode("social")}>{copy("Gönderiler", "Posts", "Postimet")}</button><button type="button" aria-pressed={mode === "chats"} onClick={() => setMode("chats")}>{locale === "ro" ? "Conversații" : copy("Sohbetler", "Chats", "Bisedat")}</button></div>
+      <div className="community-mode-switch" data-mode={mode} role="group" aria-label={copy("Topluluk görünümü", "Community view", "Pamja e komunitetit")}><button type="button" aria-pressed={mode === "forum"} onClick={() => setMode("forum")}>{copy("Forum", "Forum", "Forumi")}</button><button type="button" aria-pressed={mode === "social"} onClick={() => setMode("social")}>{copy("Gönderiler", "Posts", "Postimet")}</button><button type="button" aria-pressed={mode === "chats"} onClick={() => setMode("chats")}>{locale === "ro" ? "Conversații" : copy("Sohbetler", "Chats", "Bisedat")}</button></div>
       {mode === "chats" ? <JoinedEventChats initialChat={profileChat} onInitialChatHandled={onProfileChatHandled} onCompleteProfile={onCompleteProfile} ownerId={user?.id} accessToken={accessToken} onOpenAccount={onOpenAccount} onNotice={onNotice} onOpenProfile={setProfileKey} onDiscoverEvents={() => onNavigate("events")} searchQuery={chatSearch}/> : mode === "social" ? <SocialHub searchQuery={socialQuery} userId={user?.id} accessToken={accessToken} onOpenAccount={onOpenAccount} onOpenProfile={setProfileKey} onBlocked={onBlocked} onAddPlace={onAddSocialPlace || (place => onSearchDestination(place.name))} revision={socialRevision} initialPostId={initialSocialPostId} initialCommentId={initialSocialCommentId} onIntentHandled={onSocialIntentHandled}/> : <>
       <div className="cs-tabs" role="tablist" aria-label={copy("Topluluk bölümleri", "Community sections")}>
         {tabs.map(item => <button key={item.id} id={`community-tab-${item.id}`} type="button" role="tab" aria-selected={tab === item.id} aria-controls={`community-panel-${item.id}`} tabIndex={tab === item.id ? 0 : -1} className={tab === item.id ? "active" : ""} onKeyDown={handleTabKeyDown} onClick={() => setTab(item.id)}><Icon name={item.icon} size={20}/>{item.label}</button>)}
@@ -727,7 +836,7 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
 
       {tab === "groups" && <section id="community-panel-groups" role="tabpanel" aria-labelledby="community-tab-groups" className="cs-groups" tabIndex={0}>
         <div className="cs-section-heading"><h2>{copy("Ülke Grupları", "Country Groups")}</h2><span>{groups.length}</span></div><p className="cs-section-intro">{copy("Bir ülke seç, gezginlerin sorularına katıl. Takip ettiğin gruplar bu cihazda saklanır.", "Choose a country and join the conversation. Followed groups are saved on this device.")}</p>
-        <div className="cs-group-grid">{groups.map(country => <article key={country.alpha2}><button type="button" className="cs-group-open" onClick={() => { setCountryFilter(country.alpha2); setRegion("all"); setSearch(""); setTab("feed"); }}><CountryFlag code={country.alpha2} label={country.name}/><span><strong>{country.name}</strong><small>{copy("Soruları gör", "View questions", "Shiko pyetjet")}</small></span></button><button type="button" className="cs-follow" aria-label={copy(`${country.name} grubunu ${followedCountries.includes(country.alpha2) ? "takipten çıkar" : "takip et"}`, `${followedCountries.includes(country.alpha2) ? "Unfollow" : "Follow"} ${country.name} group`, `${followedCountries.includes(country.alpha2) ? "Mos e ndiq më" : "Ndiq"} grupin ${country.name}`)} aria-pressed={followedCountries.includes(country.alpha2)} onClick={() => toggleFollow(country.alpha2)}><Icon name={followedCountries.includes(country.alpha2) ? "check" : "plus"} size={20}/></button></article>)}</div>
+        <div className="cs-group-grid">{groups.map(country => <article key={country.alpha2}><button type="button" className="cs-group-open" onClick={() => openGroup(country.alpha2)}><CountryFlag code={country.alpha2} label={country.name}/><span><strong>{country.name}</strong><small>{copy("Soruları gör", "View questions", "Shiko pyetjet")}</small></span></button><button type="button" className="cs-follow" aria-label={copy(`${country.name} grubunu ${followedCountries.includes(country.alpha2) ? "takipten çıkar" : "takip et"}`, `${followedCountries.includes(country.alpha2) ? "Unfollow" : "Follow"} ${country.name} group`, `${followedCountries.includes(country.alpha2) ? "Mos e ndiq më" : "Ndiq"} grupin ${country.name}`)} aria-pressed={followedCountries.includes(country.alpha2)} onClick={() => toggleFollow(country.alpha2)}><Icon name={followedCountries.includes(country.alpha2) ? "check" : "plus"} size={20}/></button></article>)}</div>
         {!groups.length && <div className="empty-state"><Icon name="search" size={28}/><strong>{copy("Bu aramada ülke bulunamadı", "No countries found")}</strong><button type="button" className="secondary-button" onClick={() => { setGroupSearch(""); setRegion("all"); }}>{copy("Tüm ülkeleri göster", "Show all countries")}</button></div>}
       </section>}
 
@@ -741,25 +850,21 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
           </div>
           <div className="cs-following-info"><p>{followingPeople ? copy("Takip ettiğin kişilerin yeni paylaşımları burada.", "New posts from the people you follow appear here.", "Postimet e reja të personave që ndjek shfaqen këtu.") : copy("Takip ettiğin ülke gruplarının son paylaşımları. Tercihlerin bu cihazda saklanır.", "Latest posts from your followed country groups. Preferences are saved on this device.")}</p>{!followingPeople && <button type="button" onClick={() => setTab("groups")}>{copy("Grupları seç", "Choose groups")}<Icon name="plus" size={16}/></button>}</div>
         </>}
-        {countryFilter && <div className="cs-active-country">{questionScopeLabel(countryFilter, questionCountryLabels, copy("Genel", "General"))}<button type="button" aria-label={copy("Ülke filtresini kaldır", "Clear country filter")} onClick={() => setCountryFilter("")}><Icon name="close" size={16}/></button>{countryFilter !== "ZZ" && <button type="button" className="cs-follow-country" aria-pressed={followedCountries.includes(countryFilter)} onClick={() => toggleFollow(countryFilter)}><Icon name={followedCountries.includes(countryFilter) ? "check" : "plus"} size={16}/>{followedCountries.includes(countryFilter) ? copy("Takip ediliyor", "Following") : copy("Grubu takip et", "Follow group")}</button>}</div>}
+        {countryFilter && <div id="community-selected-country" className="cs-active-country" role="group" tabIndex={-1} aria-label={questionCountryLabels.get(countryFilter) || countryFilter}>{questionScopeLabel(countryFilter, questionCountryLabels, copy("Genel", "General"))}<button type="button" aria-label={copy("Ülke filtresini kaldır", "Clear country filter")} onClick={() => setCountryFilter("")}><Icon name="close" size={16}/></button>{countryFilter !== "ZZ" && <button type="button" className="cs-follow-country" aria-pressed={followedCountries.includes(countryFilter)} onClick={() => toggleFollow(countryFilter)}><Icon name={followedCountries.includes(countryFilter) ? "check" : "plus"} size={16}/>{followedCountries.includes(countryFilter) ? copy("Takip ediliyor", "Following") : copy("Grubu takip et", "Follow group")}</button>}</div>}
         {feedCountries.length > 1 && <div className="community-country-filters" role="group" aria-label={copy("Ülke topluluğunu filtrele", "Filter country community")}><button type="button" className={!countryFilter ? "active" : ""} aria-pressed={!countryFilter} onClick={() => setCountryFilter("")}>{copy("Tümü", "All")}</button>{feedCountries.filter(code => matchesCommunityRegion(code, region)).map(code => <button type="button" key={code} className={countryFilter === code ? "active" : ""} aria-pressed={countryFilter === code} onClick={() => setCountryFilter(code)}>{questionScopeLabel(code, questionCountryLabels, copy("Genel", "General"))}</button>)}</div>}
         {feedError && <div className="info-box error community-native-error" role="alert"><Icon name="alert" size={20}/><p>{feedError}</p><button disabled={feedLoading} onClick={() => void loadFeed()}>{copy("Tekrar dene", "Try again")}</button></div>}
         {feedLoading && !questions.length ? <div className="skeleton-list community-native-loading" role="status" aria-label={copy("Paylaşımlar yükleniyor", "Loading posts")}><div/><div/><div/></div>
-          : filteredQuestions.length ? <div className="cs-posts">{filteredQuestions.map(question => <article key={question.id}>
-            <header className="community-meta-header">{postByline(question, question.countryCode)}
-              {question.authorId !== user?.id && <button type="button" className="cs-post-options" aria-haspopup="dialog" aria-label={copy(`@${question.username} için kullanıcı seçenekleri`, `User options for @${question.username}`, `Veprimet për përdoruesin @${question.username}`)} onClick={() => openSafety({ targetType: "question", targetId: question.id, authorId: question.authorId, username: question.username })}><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg></button>}
-            </header>
-            {question.photoUrl && <CommunityPostPhoto photoUrl={question.photoUrl} accessToken={accessToken} alt={copy(`${question.username} tarafından paylaşılan fotoğraf: ${question.title}`, `Photo shared by ${question.username}: ${question.title}`, `Fotografi e ndarë nga ${question.username}: ${question.title}`)}/>}
-            <ForumTranslation text={question.body} title={question.title} accessToken={accessToken}>{(display, displayTitle) => <button type="button" className="community-question-open" onClick={() => void openDetail(question.id)} aria-label={copy(`Soruyu aç: ${displayTitle}`, `Open question: ${displayTitle}`, `Hap pyetjen: ${displayTitle}`)}><h3>{displayTitle}</h3><p>{display}</p></button>}</ForumTranslation>
-            <footer><button type="button" className="cs-post-answers" aria-label={copy(`${question.answerCount} yanıt: ${question.title}`, `${question.answerCount} replies: ${question.title}`, `${question.answerCount} përgjigje: ${question.title}`)} onClick={() => void openDetail(question.id)}><Icon name="message" size={18}/><span>{copy(`${question.answerCount} yanıt`, `${question.answerCount} replies`, `${question.answerCount} përgjigje`)}</span><Icon name="chevron" size={17}/></button></footer>
-          </article>)}</div>
+          : filteredQuestions.length ? <div className="cs-posts">{feedCards}</div>
           : !feedError && !feedLoading && feedNextOffset === null && <div className="empty-state cs-empty">
             <span><TravelToolArtwork kind={followingPeople ? "community" : tab === "following" ? "globe" : "community"} size={72}/></span>
             <strong>{followingPeople ? !user ? copy("Gezginleri takip etmek için giriş yap", "Sign in to follow travellers", "Hyr për të ndjekur udhëtarët") : copy("Takip akışında henüz paylaşım yok", "No posts in your following feed yet", "Ende nuk ka postime nga ndjekjet") : tab === "following" && !followedCountries.length ? copy("İlgini çeken ülkelerle başla", "Start with countries you love") : copy("Burada henüz paylaşım yok", "No posts here yet")}</strong>
             <p>{followingPeople ? copy("Bir gezginin profilini açıp takip et; yeni paylaşımları burada görünsün.", "Open a traveller's profile and follow them to see their new posts here.", "Hap profilin e një udhëtari dhe ndiqe për të parë postimet e reja këtu.") : tab === "following" && !followedCountries.length ? copy("Ülke gruplarını takip et, yeni sorularını burada bul.", "Follow country groups to find their latest questions here.") : copy("Seçtiğin filtrelere uygun güncel paylaşım bulunamadı. İlk soruyu sen sorabilirsin.", "No recent posts match your filters. You can ask the first question.")}</p>
             <button type="button" className="secondary-button" onClick={() => { if (followingPeople && !user) onOpenAccount(); else if (tab === "following" && !followingPeople && !followedCountries.length) setTab("groups"); else { setCountryFilter(""); setRegion("all"); setSearch(""); setSort("newest"); setTab("feed"); } }}>{followingPeople && !user ? copy("Giriş yap", "Sign in", "Hyr") : tab === "following" && !followingPeople && !followedCountries.length ? copy("Ülke gruplarını keşfet", "Explore country groups") : copy("Tüm paylaşımları gör", "See all posts")}</button>
           </div>}
-        {feedNextOffset !== null && <button type="button" className="secondary-wide" disabled={feedLoading} onClick={() => void loadFeed(feedNextOffset)}>{copy("Daha fazla paylaşım yükle", "Load more posts", "Ngarko më shumë postime")}</button>}
+        {moreError && <div className="info-box error community-native-error cs-more-error" role="alert">
+          <Icon name="alert" size={20}/><p>{moreError}</p>
+        </div>}
+        {feedNextOffset !== null && <button type="button" className="secondary-wide" aria-busy={feedLoading} disabled={feedLoading} onClick={() => void loadFeed(feedNextOffset)}>{copy("Daha fazla paylaşım yükle", "Load more posts", "Ngarko më shumë postime")}</button>}
         {sort !== "newest" && feedNextOffset !== null && <p className="field-hint">{copy("Sıralama yüklenen paylaşımlara uygulanır. Diğer sonuçlar için daha fazla yükle.", "Sorting applies to loaded posts. Load more to see other results.", "Renditja zbatohet për postimet e ngarkuara. Ngarko më shumë për rezultatet e tjera.")}</p>}
       </section>}
       <details className="cs-extras"><summary>{copy("Lig ve seyahat fikirleri", "League and travel ideas", "Liga dhe ide udhëtimi")}<Icon name="chevron" size={17}/></summary>

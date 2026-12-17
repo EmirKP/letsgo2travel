@@ -19,6 +19,7 @@ function fixture({ reducedMotion = false } = {}) {
     cancelAnimationFrame: id => frames.delete(id),
   };
   const react = {
+    useRef(initial) { return state[cursor++] ??= { current: initial }; },
     useState(initial) {
       const index = cursor++;
       if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
@@ -96,6 +97,23 @@ test('The launch artwork stays branded without downloading or decoding video', (
   app.dispose();
 });
 
+test('A late or failed poster cannot flash over the app during the splash fade', () => {
+  for (const mode of ['loaded', 'late', 'failed']) {
+    const app = fixture();
+    const poster = nodes(app.render()).find(node => node.props.className === 'animated-splash-media');
+    const image = { complete: mode !== 'late', naturalWidth: mode === 'loaded' ? 720 : 0, hidden: false };
+    poster.props.ref.current = image;
+    app.paint(); app.paint();
+    assert.equal(image.hidden, mode !== 'loaded');
+    if (mode === 'late') Object.assign(image, { complete: true, naturalWidth: 720 });
+    app.advance(80);
+    assert.equal(image.hidden, mode !== 'loaded', 'Only artwork present at fade start stays visible');
+    app.advance(100);
+    assert.equal(app.finishCount(), 1, 'Artwork readiness cannot delay startup');
+    app.dispose();
+  }
+});
+
 test('Unmount cancels both pending paint and completion callbacks', () => {
   for (const beginExit of [false, true]) {
     const app = fixture();
@@ -139,6 +157,7 @@ test('Unavailable launch URL and network status leave startup and subsequent eve
       return { remove: async () => events.delete(name) };
     },
     navigator: { onLine: false },
+    document: new EventTarget(),
     window: { addEventListener: (name, fn) => events.set(name, fn), removeEventListener: name => events.delete(name) },
     setOnline: value => changes.push(value),
     isJourneyGuideUrl: () => false, viewFromUrl: () => 'plans', tripIdFromUrl: () => null,
@@ -162,6 +181,7 @@ test('Late initial connectivity and listener setup cannot overwrite newer state 
   const changes = [];
   const stop = runStartupEffect('network.getStatus()', {
     plugin: () => ({ getStatus: () => new Promise(resolve => { resolveStatus = resolve; }) }),
+    document: new EventTarget(),
     addPluginListener: (_, name, fn) => { deliver = fn; return new Promise(resolve => { resolveListener = resolve; }); },
     window: { addEventListener() {}, removeEventListener() {} },
     setOnline: value => changes.push(value),
@@ -176,6 +196,60 @@ test('Late initial connectivity and listener setup cannot overwrite newer state 
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(changes, [true]);
   assert.equal(removed, 1);
+});
+
+test('A suspended WebView rechecks the connection on return without trusting a stale read', async () => {
+  const events = new Map(), pending = [], changes = [];
+  const document = new EventTarget();
+  const visibility = state => {
+    document.visibilityState = state;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  const stop = runStartupEffect('network.getStatus()', {
+    document, window: new EventTarget(), navigator: { onLine: true },
+    plugin: () => ({getStatus: () => new Promise(resolve => pending.push(resolve))}),
+    addPluginListener: async (_, key, fn) => { events.set(key, fn); return { remove: async () => events.delete(key) }; },
+    setOnline: value => changes.push(value),
+  });
+  visibility('hidden');
+  assert.equal(pending.length, 1);
+  visibility('visible');
+  assert.equal(pending.length, 2);
+  pending[1]({connected:false}); pending[0]({connected:true});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(changes, [false]);
+  visibility('visible');
+  events.get('networkStatusChange')({connected:true});
+  pending[2]({connected:false});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(changes, [false, true]);
+  visibility('visible');
+  stop();
+  pending[3]({connected:false});
+  visibility('visible');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(changes, [false, true]);
+  assert.equal(pending.length, 4);
+  assert.equal(events.size, 0);
+});
+
+test('Missed browser online and offline events are recovered on visibility, without polling', () => {
+  const document = new EventTarget(), window = new EventTarget();
+  const changes = [], navigator = {onLine:false};
+  const stop = runStartupEffect('network.getStatus()', {
+    document, window, navigator, plugin: () => null, setOnline: value => changes.push(value),
+  });
+  document.visibilityState = 'hidden';
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.deepEqual(changes, []);
+  document.visibilityState = 'visible';
+  document.dispatchEvent(new Event('visibilitychange'));
+  navigator.onLine = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  stop();
+  navigator.onLine = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.deepEqual(changes, [false,true]);
 });
 
 test('A fresh app link wins over a delayed launch URL, but unrecognized input does not cancel it', async () => {

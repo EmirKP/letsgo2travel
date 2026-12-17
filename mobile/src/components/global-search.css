@@ -1,4 +1,18 @@
-.global-search { display: grid; gap: 14px; min-width: 0; color: var(--ink); }
+.sheet.global-search-sheet { position: relative; display: flex; flex-direction: column; container: search-panel / size; }
+.global-search-sheet > :is(.sheet-handle,.sheet-header) { flex: none; }
+.global-search-sheet > .sheet-body { flex: 1; min-height: 0; max-height: none; padding: 0; overflow: hidden; }
+.global-search {
+  --search-left: max(14px,env(safe-area-inset-left));
+  --search-right: max(14px,env(safe-area-inset-right));
+  display: flex; flex-direction: column; min-width: 0; height: 100%; padding-top: 14px;
+  gap: 10px; color: var(--ink);
+}
+.global-search > :is(label,.global-search-field) { margin: 0 var(--search-right) 0 var(--search-left); flex: none; }
+.global-search-results {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 8px;
+  padding: 4px var(--search-right) calc(22px + env(safe-area-inset-bottom)) var(--search-left);
+  display: grid; grid-template-columns: minmax(0,1fr); grid-auto-rows: max-content; align-content: start; gap: 14px;
+}
 .global-search > label { font-size: 14px; font-weight: 750; line-height: 1.5; }
 .global-search-field { display: flex; gap: 10px; align-items: center; min-width: 0; min-height: 52px; padding: 0 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--theme-soft, #f3f7ff); color: var(--theme-link, #0066ff); }
 .global-search-field input { min-width: 0; width: 100%; padding: 12px 0; border: 0; outline-offset: 4px; color: var(--ink); background: transparent; font-size: 16px; }
@@ -30,3 +44,30 @@
 .global-search-plan-place strong { display: block; overflow-wrap: anywhere; font-size: 15px; }
 .global-search-plan-place small { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
 .global-search-art img { width:44px; height:44px; border-radius:12px; object-fit:cover; }
+
+/* Use the remaining sheet height, including when only the visual viewport
+   shrinks for a software keyboard. Keep the label connected to the field. */
+@container search-panel (height < 480px) {
+  .global-search { padding-top: 9px; gap: 6px; }
+  .global-search > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .global-search-results { gap: 8px; }
+  .global-search-filters {
+    position: relative; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+    padding: 4px; margin: -4px; scroll-padding-inline: 4px;
+  }
+  .global-search-filters button { flex: none; white-space: nowrap; padding-inline: 11px; }
+}
+@container search-panel (height < 370px) {
+  /* In landscape the search field and the close button share one row. */
+  .global-search-sheet > .sheet-handle { display: none; }
+  .global-search-sheet > .sheet-header { height: 72px; justify-content: flex-end; padding-block: 0; }
+  .global-search-sheet > .sheet-header h2 { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .global-search-field { position: absolute; top: 9px; left: 0; right: 56px; }
+  .global-search { padding-top: 5px; }
+  .global-search h3 { margin-block: 0 4px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .global-search-filters button { transition: color 150ms ease,background-color 150ms ease,border-color 150ms ease; }
+  .global-search-results > section { animation: search-matches-in 170ms ease-out; }
+  @keyframes search-matches-in { from { opacity: .62; transform: translateY(3px); } }
+}

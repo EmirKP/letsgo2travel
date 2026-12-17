@@ -14,7 +14,7 @@ const fixturePath='tests/community-ui.mjs';
 const fixtureSource=ts.createSourceFile(fixturePath,readFileSync(fixturePath,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
 const firstTest=fixtureSource.statements.findIndex(node=>ts.isExpressionStatement(node)&&ts.isCallExpression(node.expression)&&node.expression.expression.getText(fixtureSource)==='test');
 const declarations=fixtureSource.statements.slice(0,firstTest).filter(node=>!ts.isImportDeclaration(node)).map(node=>node.getText(fixtureSource)).join('\n');
-const f=vm.runInNewContext(`${declarations}\n({harness,nodes,text,find,button,byClass,question,i18n,countryIso,load})`,{assert,readFileSync,vm,ts,realLocaleModule,Date,Intl,URLSearchParams,setImmediate});
+const f=vm.runInNewContext(`${declarations}\n({harness,nodes,text,find,button,byClass,question,i18n,countryIso,load})`,{assert,readFileSync,vm,ts,realLocaleModule,Date,Intl,URLSearchParams,AbortController,setImmediate});
 const ro=f.load('mobile/src/lib/locales/ro.ts',{}).RO_MESSAGES;
 f.i18n.ro={locale:'ro',dateLocale:'ro-RO',copy:(_tr,en)=>ro[en]||en,countryName:(_code,fallback)=>fallback};
 const byClass=(tree,name)=>f.nodes(tree).find(node=>node.props?.className?.split(' ').includes(name));

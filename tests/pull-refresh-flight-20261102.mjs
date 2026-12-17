@@ -35,6 +35,36 @@ test('Short/cancelled pulls never trigger network refresh and navigation blocks 
 test('A pending refresh still allows the existing edge-back gesture without starting another pull',()=>{
  const f=fixture();f.endPull({changedTouches:[]});f.startPull({touches:[{clientX:12,clientY:20}],target:null});assert.equal(f.scope.pullStart.current,null);assert.equal(f.scope.edgeSwipeStart.current.x,12);assert.equal(f.scope.refreshTick,8);
 });
+test('A backgrounded drag cannot refresh on a late release, and a submitted request is not cancelled',()=>{
+ const effect=appNodes.find(node=>ts.isCallExpression(node)&&node.expression.getText(appAst)==='useEffect'
+   && node.arguments[0].getText(appAst).includes('addEventListener("pagehide", cancelPull)'));
+ assert.ok(effect);
+ for(const event of ['visibilitychange','pagehide','blur']){
+   const f=fixture(),document=new EventTarget(),window=new EventTarget();
+   const interrupt=()=>{document.visibilityState='hidden';(event==='visibilitychange'?document:window).dispatchEvent(new Event(event));};
+   const {listen}=evaluate('export const listen='+effect.arguments[0].getText(appAst),{window,document,activeView:'home',cancelPull:f.cancelPull});
+   const stop=listen();
+   document.visibilityState='visible';
+   document.dispatchEvent(new Event('visibilitychange'));
+   assert.equal(f.scope.pullDistance.current,70);
+   interrupt();
+   assert.equal(f.scope.pullStart.current,null);
+   assert.equal(f.scope.pullDistance.current,0);
+   f.endPull({changedTouches:[]});
+   assert.equal(f.scope.refreshTick,7);
+   f.startPull({touches:[{clientX:150,clientY:20}],target:null});
+   f.movePull({touches:[{clientY:250}]});
+   f.endPull({changedTouches:[]});
+   const request=f.scope.pendingPull.current;
+   assert.ok(request);interrupt();
+   assert.equal(f.scope.pendingPull.current,request);
+   assert.equal(f.scope.refreshing,true);
+   f.finishPull(8);
+   assert.equal(f.timers.size,1);
+   stop();f.scope.pullDistance.current=45;interrupt();
+   assert.equal(f.scope.pullDistance.current,45);
+ }
+});
 test('Reversing into page scroll or starting an excluded gesture disarms an old pull',()=>{
  const scrolling=fixture();scrolling.scope.window.scrollY=12;scrolling.movePull({touches:[{clientY:160}]});scrolling.endPull({changedTouches:[]});assert.equal(scrolling.scope.refreshTick,7);assert.equal(scrolling.scope.pullStart.current,null);
  const excluded=fixture();const target=new excluded.scope.Element();target.closest=()=>true;excluded.startPull({touches:[{clientX:100,clientY:20}],target});excluded.endPull({changedTouches:[]});assert.equal(excluded.scope.refreshTick,7);assert.equal(excluded.scope.pullDistance.current,0);

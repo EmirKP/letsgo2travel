@@ -13,20 +13,26 @@ const source = ts.transpileModule(readFileSync(new URL('../../mobile/src/compone
 }).outputText;
 const summary = (id = 'a', name = 'Paris') => ({ version: 1, id, name, center: { latitude: 48.86, longitude: 2.35 }, radiusKm: 1, createdAt: '2026-10-27T08:00:00.000Z', bytes: 1250000, resourceCount: 12, tileCount: 8, bounds: { north: 49, south: 48, east: 3, west: 2 } });
 function harness(options = {}) {
-  const state = { packs: options.packs || [], legacy: options.legacy || [], listFails: options.listFails || false, deleteFails: false, requests: [], reads: [], deletes: [], opens: [], legacyOpens: [] };
+  const state = { formats: 0, lists: 0, packs: options.packs || [], legacy: options.legacy || [], listFails: options.listFails || false, deleteFails: false, requests: [], reads: [], deletes: [], opens: [], legacyOpens: [] };
   let slots = [], cursor = 0, effects = [], dirty = false, tree;
-  let props = { center: { latitude: 48.86, longitude: 2.35 }, places: [{ id: 'node/1', name: 'Museum' }], name: 'Paris', onOpenPack: value => state.opens.push(value), onOpenLegacy: value => state.legacyOpens.push(value) };
+  let props = { online: true, center: { latitude: 48.86, longitude: 2.35 }, places: [{ id: 'node/1', name: 'Museum' }], name: 'Paris', onOpenPack: value => state.opens.push(value), onOpenLegacy: value => state.legacyOpens.push(value) };
   const react = {
     useState(initial) { const at = cursor++; slots[at] ??= { value: typeof initial === 'function' ? initial() : initial }; return [slots[at].value, value => { const next = typeof value === 'function' ? value(slots[at].value) : value; if (slots[at].value !== next) { slots[at].value = next; dirty = true; } }]; },
     useRef(value) { const at = cursor++; slots[at] ??= { current: value }; return slots[at]; },
+    useLayoutEffect(effect, deps) { react.useEffect(effect, deps); },
+    useMemo(make, deps) {
+      const at = cursor++, old = slots[at];
+      if (!old || deps.some((d, i) => d !== old.deps[i])) slots[at] = { deps, value: make() };
+      return slots[at].value;
+    },
     useId() { const at = cursor++; slots[at] ??= { value: `id-${at}` }; return slots[at].value; },
     useEffect(effect, deps) { const at = cursor++, old = slots[at]; if (!old || deps.some((item, index) => item !== old.deps[index])) { slots[at] = { deps }; effects.push(() => { old?.cleanup?.(); slots[at].cleanup = effect(); }); } },
   };
   const listeners = new Set();
   const api = {
-    listOpenMapPacks: async () => { if (state.listFails) throw Error('storage_unavailable'); return [...state.packs]; },
+    listOpenMapPacks: async () => { state.lists++; if (state.listFails) throw Error('storage_unavailable'); return [...state.packs]; },
     subscribeOpenMapPacks: listener => { listeners.add(listener); return () => listeners.delete(listener); },
-    readOpenMapPack: async id => { state.reads.push(id); return state.packs.find(pack => pack.id === id) ? { ...state.packs.find(pack => pack.id === id), places: [], style: {}, resources: [] } : null; },
+    readOpenMapPack: async id => { state.reads.push(id); if (options.read) return options.read(id); return state.packs.find(pack => pack.id === id) ? { ...state.packs.find(pack => pack.id === id), places: [], style: {}, resources: [] } : null; },
     deleteOpenMapPack: async id => { state.deletes.push(id); if (state.deleteFails) throw Error('storage_unavailable'); state.packs = state.packs.filter(pack => pack.id !== id); listeners.forEach(listener => listener()); },
     downloadOpenMapRegion: input => new Promise((resolve, reject) => {
       const request = { input, reject, resolve: pack => { state.packs = [pack, ...state.packs.filter(previous => previous.id !== pack.id)]; listeners.forEach(listener => listener()); resolve(pack); } };
@@ -36,7 +42,7 @@ function harness(options = {}) {
   const out = { exports: {} };
   vm.runInNewContext(`(function(require,module,exports){${source}\n})`, { Date, Error, AbortController })(name => {
     if (name.endsWith('.css')) return {};
-    const imports = { react, 'react/jsx-runtime': { jsx, jsxs: jsx }, '../../../lib/maps/open-map-resources': { OPEN_MAP_MAX_BYTES: 50000000 }, '../lib/openMapOffline': api, '../lib/offlineMaps': { readOfflineMaps: () => state.legacy }, '../lib/i18n': { useI18n: () => ({ copy: (_tr, en) => en, locale: 'en' }) }, '../lib/localeFormatting': { formatAppDate: () => '27 Oct' }, './Icon': { Icon: 'Icon' } };
+    const imports = { react, 'react/jsx-runtime': { jsx, jsxs: jsx }, '../../../lib/maps/open-map-resources': { OPEN_MAP_MAX_BYTES: 50000000 }, '../lib/openMapOffline': api, '../lib/offlineMaps': { readOfflineMaps: () => state.legacy }, '../lib/i18n': { useI18n: () => ({ copy: (_tr, en) => en, locale: 'en' }) }, '../lib/localeFormatting': { formatAppDate: () => { state.formats++; return '27 Oct'; } }, './Sheet': { Sheet: 'Sheet' }, './Icon': { Icon: 'Icon' } };
     assert.ok(Object.hasOwn(imports, name), name); return imports[name];
   }, out, out.exports);
   const app = {
@@ -52,7 +58,10 @@ function harness(options = {}) {
 }
 
 test('Offline downloads explain their contents and limits without starting a download or requesting GPS', async () => {
-  const app = harness(); await app.flush();
+  const app = harness();
+  assert.match(text(app.tree), /Loading downloaded maps/);
+  assert.doesNotMatch(text(app.tree), /Region to download|Download this region/);
+  await app.flush();
   assert.match(text(app.tree), /street map and place snapshots/); assert.match(text(app.tree), /GPS can show your location/);
   assert.match(text(app.tree), /Live opening hours and new directions need internet/); assert.match(text(app.tree), /50 MB per region/);
   assert.match(text(app.tree), /Up to 3 regions/); assert.equal(app.state.requests.length, 0);
@@ -109,6 +118,60 @@ test('Unmounting cancels an in-flight download and late completion cannot open a
   const app = harness(); await app.flush(); app.click('Download this region'); const request = app.state.requests[0];
   app.dispose(); assert.equal(request.input.signal.aborted, true); await Promise.resolve(); await Promise.resolve();
   assert.equal(app.state.opens.length, 0); assert.equal(app.state.packs.length, 0);
+});
+
+test('Offline downloads show existing regions before the form and do not fetch even through an old disabled action', async () => {
+  const app = harness({packs: [summary()]}); await app.flush();
+  app.render({online:false});
+  assert.ok(text(app.tree).indexOf('Paris') < text(app.tree).indexOf('Region to download'));
+  assert.match(text(app.tree),/Connect to download/);
+  const download = app.button('Download this region');
+  assert.ok(download.props.disabled);
+  download.props.onClick(); assert.equal(app.state.requests.length,0);
+  nodes(app.tree).find(n=>n.props?.className==='tmd-open-pack').props.onClick();
+  await app.flush(); assert.equal(app.state.opens[0].id,'a');
+  app.render({online:true}); assert.equal(app.state.requests.length,0);
+  assert.equal(app.button('Download this region').props.disabled,false);
+  app.dispose();
+});
+
+test('One slow offline open owns the row and cannot collide with removal or imply a failed network download', async () => {
+  let reject;
+  const app=harness({packs:[summary()],read:()=>new Promise((_,r)=>{reject=r;})}); await app.flush();
+  const row=()=>nodes(app.tree).find(n=>n.props?.className==='tmd-open-pack');
+  const open=row().props.onClick, remove=app.button('Remove download Paris').props.onClick;
+  open();open();remove();app.render();
+  assert.deepEqual(app.state.reads,['a']);
+  assert.equal(row().props['aria-busy'],true);
+  assert.equal(app.button('Remove download Paris').props.disabled,true);
+  assert.ok(!nodes(app.tree).some(n=>n.props?.role==='alertdialog'));
+  reject(Error('read_error'));await app.flush();
+  assert.match(text(app.tree),/map is unavailable/);
+  assert.equal(row().props['aria-busy'],false);
+  assert.equal(app.button('Download this region').props.disabled,false);
+  assert.doesNotMatch(text(app.tree),/Retry download/);
+  app.click('Remove download Paris');
+  const dialog=nodes(app.tree).find(n=>n.props?.role==='alertdialog');
+  assert.equal(dialog.type,'Sheet'); assert.ok(app.button('Cancel').props['data-autofocus']);
+  const twice=app.button('Remove download').props.onClick;
+  twice();twice();await app.flush();
+  assert.deepEqual(app.state.deletes,['a']); assert.equal(app.state.lists,2);
+  app.dispose();
+});
+
+test('Changing progress does not format saved maps again and a closed view ignores late region reads', async () => {
+  const app=harness({packs:[summary('p'),summary('r','Rome')]}); await app.flush();
+  app.click('Download this region');
+  for(let i=1;i<=60;i++){app.state.requests[0].input.onProgress(i*100000,i);app.render();}
+  assert.equal(app.state.formats,2);assert.match(text(app.tree),/6.0 MB · 60 files/);
+  app.state.requests[0].resolve(summary('b','Berlin'));await app.flush();
+  assert.equal(app.state.lists,2);assert.match(text(app.tree),/Berlin downloaded/);app.dispose();
+
+  let resolve;
+  const pending=harness({packs:[summary()],read:()=>new Promise(r=>{resolve=r;})});await pending.flush();
+  nodes(pending.tree).find(n=>n.props?.className==='tmd-open-pack').props.onClick();
+  pending.dispose();resolve(summary());await new Promise(r=>setImmediate(r));
+  assert.deepEqual(pending.state.opens,[]);
 });
 
 test('Offline download surfaces, badges and all action/status text keep readable contrast in both real theme palettes', () => {

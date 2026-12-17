@@ -199,6 +199,7 @@ test('Tools opens directly without a hero, retains its country and reaches usefu
   const react={...h.react,lazy:()=> 'TravelAssistant',Suspense:'Suspense'};
   const jsx=(type,props)=>({type,props});
   const source=modules({react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'fragment'},
+    '../components/LazyTravelAssistant':{LazyTravelAssistant:'TravelAssistant'},
     '../components/Icon':{Icon:'Icon'},'../components/TravelToolArtwork':{TravelToolArtwork:'TravelToolArtwork'},'../components/CompanionShortcutArtwork':{CompanionShortcutArtwork:'CompanionShortcutArtwork'},
     '../components/CountryPicker':{CountryPicker:'CountryPicker'},'../components/TravelAreaPicker':{TravelAreaPicker:'TravelAreaPicker'},
     '../components/TravelSafety':{EvidenceLine:'EvidenceLine'},'../lib/capacitor':{isNativePlatform:()=>false},

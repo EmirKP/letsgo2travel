@@ -1,7 +1,7 @@
 import type { AppLocale } from "../lib/locale";
 import type { RouteSuggestion } from "../types";
 import { routeByDestinationCode } from "./routes";
-import { homeSearchDestinations } from "./homeDestinations";
+import { homeDraftByCode } from "./homeDestinations";
 import { EXTRA_CITY_DESTINATIONS } from "./cityDestinationExtras";
 import type { BudgetCityPhoto } from "./budgetCityPhotos";
 import paris from "../assets/home-reference/paris-eiffel-v3.webp";
@@ -103,7 +103,6 @@ const DESTINATIONS: Destination[] = [
   ...EXTRA_CITY_DESTINATIONS,
 ];
 
-/** Each caller receives independent map/highlight data and the existing route. */
 /** A saved itinerary can use any supported language, even after a locale change. */
 export function cityNameIndex() {
   return DESTINATIONS.map(({ name, countryCode, center }) => ({
@@ -111,30 +110,46 @@ export function cityNameIndex() {
   }));
 }
 
-export function cityDestinations(locale: AppLocale): CityDestination[] {
-  const startingRoutes = homeSearchDestinations(locale);
-  return DESTINATIONS.map(destination => ({
+function directoryEntry(destination: Destination, locale: AppLocale) {
+  return {
     code: destination.code,
     name: destination.name[locale],
     country: destination.country[locale],
     countryCode: destination.countryCode,
-    alpha3: destination.alpha3,
     photo: destination.photo,
-    ...(destination.heroPhoto ? { heroPhoto: destination.heroPhoto } : {}),
     ...(destination.photoCredit ? { photoCredit: { ...destination.photoCredit } } : {}),
+  };
+}
+
+/** Browsing or matching translated names does not need routes or landmark details. */
+export function cityDirectory(locale: AppLocale) {
+  return DESTINATIONS.map(destination => directoryEntry(destination, locale));
+}
+
+/** Each caller receives independent map/highlight data and the existing route. */
+function presentCity(destination: Destination, locale: AppLocale): CityDestination {
+  return {
+    ...directoryEntry(destination, locale),
+    alpha3: destination.alpha3,
+    ...(destination.heroPhoto ? { heroPhoto: destination.heroPhoto } : {}),
     ...(destination.budgetBenchmarkId ? { budgetBenchmarkId: destination.budgetBenchmarkId } : {}),
     center: { ...destination.center },
     route: routeByDestinationCode(destination.code, locale)
-      || startingRoutes.find(route => route.destinationCode === destination.code) || null,
+      ?? homeDraftByCode(destination.code, locale),
     highlights: destination.highlights.map(highlight => ({
       ...highlight, name: highlight.name[locale],
       ...(highlight.photoCredit ? { photoCredit: { ...highlight.photoCredit } } : {}),
     })),
-  }));
+  };
+}
+
+export function cityDestinations(locale: AppLocale): CityDestination[] {
+  return DESTINATIONS.map(destination => presentCity(destination, locale));
 }
 
 /** Resolve only canonical destination codes; unknown links have no fallback city. */
 export function cityDestination(code: string, locale: AppLocale): CityDestination | null {
   const canonical = code.trim().toUpperCase();
-  return cityDestinations(locale).find(destination => destination.code === canonical) || null;
+  const destination = DESTINATIONS.find(item => item.code === canonical);
+  return destination ? presentCity(destination, locale) : null;
 }

@@ -86,7 +86,7 @@ export function TravelPack({ request, owner, onTool, onClose }: {
   const dayCount = plan?.dayCount || current?.daily?.length || 0;
   const stops = useMemo(() => plan ? journeyDayStops(plan, day) : [], [plan, day]);
   const [busy, setBusy] = useState(false);
-  return <Sheet open size="large" title={copy("İnternetsiz seyahat", "Offline travel", "Udhëtim pa internet")} onClose={onClose}>
+  return <Sheet open size="large" className="travel-pack-sheet" title={copy("İnternetsiz seyahat", "Offline travel", "Udhëtim pa internet")} onClose={onClose}>
     <div className="travel-pack">
       {error && <p role="alert">{copy("Kayıtlı rotalar okunamadı.", "Could not read saved routes.", "Itineraret e ruajtura nuk u lexuan.")}</p>}
       {entries.length > 0 && <div className="travel-pack-selects">
@@ -123,10 +123,10 @@ export function TravelPack({ request, owner, onTool, onClose }: {
         country={country} onTool={onTool} busy={busy} setBusy={setBusy}/>
       {(stops.length > 0 || (!plan && current?.daily?.[day-1])) && <details open>
         <summary>{copy("Günün programı", "Daily itinerary", "Programi i ditës")}<Icon name="chevron" size={16}/></summary>
-        {stops.length ? <ol>{stops.map(stop => <li key={stop.id}>
+        {stops.length ? <ol key={`${selected}-${day}`}>{stops.map(stop => <li key={stop.id}>
           {stop.fixedTime && <time>{stop.fixedTime}</time>}<Address place={stop.place}/>
           {stop.note.trim() && <small>{stop.note}</small>}
-        </li>)}</ol> : <p>{current?.daily?.[day-1]}</p>}
+        </li>)}</ol> : <p key={`${selected}-${day}`}>{current?.daily?.[day-1]}</p>}
       </details>}
       {places.error ? <p role="alert">{copy("Kayıtlı yerler okunamadı.", "Could not read saved places.", "Vendet e ruajtura nuk u lexuan.")}</p>
         : places.items.length > 0 && <details>

@@ -1,5 +1,5 @@
 import { formatAppDate } from "../lib/localeFormatting";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Icon } from "../components/Icon";
 import { CityHeartButton } from "../components/CityHeartButton";
 import { CityPhotoCredits } from "../components/CityPhotoCredits";
@@ -12,7 +12,7 @@ import { listCockpitTrips, type CockpitTrip } from "../lib/supabaseData";
 import { localIsoDate } from "../lib/dates";
 import { homeJourneyStep, nextHomeJourney } from "../lib/homeJourney";
 import { searchApp, type GlobalSearchResult } from "../lib/globalSearch";
-import { cityDestinations } from "../data/cityDestinations";
+import { cityDestinations, type CityDestination } from "../data/cityDestinations";
 import daylight from "../assets/home-reference/santorini-daylight-v3.webp";
 import festival from "../assets/home-reference/event-festival-v3.webp";
 import coastal from "../assets/home-reference/coastal-banner.webp";
@@ -24,7 +24,7 @@ import { TravelDay, TripFinishSheet } from "../components/TravelDay";
 import type { JourneyGuideIntent } from "../lib/journeyGuideIntent";
 import type { AuthUser, RouteSuggestion, ViewId } from "../types";
 
-type CityStripPosition = { code: string | undefined; offset: number; left: number };
+type CityStripPosition = { code: string | undefined; offset: number; left: number; width: number };
 // Only public catalog position lives here, never saved-city/account records.
 // Memory survives a detail/back navigation without writing browser storage.
 const cityStripPositions = new Map<string, CityStripPosition>();
@@ -41,10 +41,17 @@ const countryCatalogLabels = {
 
 function rememberCityStrip(element: HTMLElement | null, scope: string) {
   if (!element) return;
-  const width = element.clientWidth;
-  if (width <= 0) return;
   const left = Math.max(0, element.scrollLeft);
   if (!Number.isFinite(left)) return;
+  // Entering a city without moving the strip needs no anchor. A hidden
+  // row reports zero too, so only clear an old position on a visible row.
+  const saved = cityStripPositions.get(scope);
+  if (!left) {
+    if (saved && element.clientWidth > 0) cityStripPositions.delete(scope);
+    return;
+  }
+  const width = element.clientWidth;
+  if (width <= 0 || (saved?.left === left && saved.width === width)) return;
   let layout = cityStripLayouts.get(element);
   if (layout?.width !== width) {
     const cards = Array.from(element.querySelectorAll<HTMLElement>("[data-home-city-code]"), card => {
@@ -56,7 +63,7 @@ function rememberCityStrip(element: HTMLElement | null, scope: string) {
   }
   const anchor = layout.cards.find(card => card.right > left + 6) ?? layout.cards.at(-1);
   cityStripPositions.delete(scope);
-  cityStripPositions.set(scope, { code: anchor?.code, offset: anchor ? left - anchor.left : 0, left });
+  cityStripPositions.set(scope, { code: anchor?.code, offset: anchor ? left - anchor.left : 0, left, width });
   if (cityStripPositions.size > 12) {
     const oldest = cityStripPositions.keys().next().value;
     if (oldest !== undefined) cityStripPositions.delete(oldest);
@@ -65,10 +72,34 @@ function rememberCityStrip(element: HTMLElement | null, scope: string) {
 
 function restoreCityStrip(element: HTMLElement, scope: string) {
   const saved = cityStripPositions.get(scope);
-  const anchor = saved?.code ? Array.from(element.querySelectorAll<HTMLElement>("[data-home-city-code]")).find(card => card.dataset.homeCityCode === saved.code) : undefined;
-  const left = saved ? anchor ? anchor.offsetLeft + saved.offset : saved.left : 0;
+  if (!saved) {
+    element.scrollLeft = 0;
+    return;
+  }
+  const anchor = saved.code ? Array.from(element.querySelectorAll<HTMLElement>("[data-home-city-code]")).find(card => card.dataset.homeCityCode === saved.code) : undefined;
+  const left = anchor ? anchor.offsetLeft + saved.offset : saved.left;
   element.scrollLeft = Math.max(0, Math.min(element.scrollWidth - element.clientWidth, left));
 }
+
+const HomeCityTile = memo(function HomeCityTile({ city, eager, saved, saveLabel, compactAt, onOpen, onPrepare, onToggle }: {
+  city: CityDestination;
+  eager: boolean;
+  saved: boolean;
+  saveLabel: string;
+  compactAt: number;
+  onOpen: (city: CityDestination) => void;
+  onPrepare?: () => void;
+  onToggle?: (code: string) => void;
+}) {
+  const longName = city.name.split(/\s+/u).some(word => Array.from(word).length >= compactAt);
+  return <article className="rh-city-tile" data-home-city-code={city.code} data-home-long-name={longName ? "true" : undefined}>
+    <button type="button" onPointerDown={onPrepare} onFocus={onPrepare} className={`rh-city-card rh-city-card-v2 rh-city-${city.code.toLowerCase()}`} aria-label={city.name} aria-describedby={`home-city-${city.code}-country`} onClick={() => onOpen(city)}>
+      <img src={city.photo} alt="" width={400} height={600} loading={eager ? "eager" : "lazy"} decoding="async"/>
+      <span className="rh-city-caption rh-city-caption-v2"><span className="rh-city-name-line"><strong>{city.name}</strong></span><small id={`home-city-${city.code}-country`}>{city.country}</small></span>
+    </button>
+    {onToggle && <CityHeartButton className="rh-city-heart" label={`${city.name}: ${saveLabel}`} saved={saved} onToggle={() => onToggle(city.code)}/>}
+  </article>;
+});
 
 function Arrow() {
   return <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 12h15m-6-7 7 7-7 7" /></svg>;
@@ -120,7 +151,7 @@ function HeadingArtwork({ kind }: { kind: "city" | "shortcuts" }) {
   </svg>;
 }
 
-export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId, accessToken, refreshToken, onRefreshSettled, onNavigate, onOpenTool, onOpenJourneyTool, onOpenGuide, onOpenGlobalSearch, onOpenCountry, onOpenTrip, onOpenCommunity, onSearchDestination, onOpenCity, onOpenAllCities, savedCityCodes, onToggleCitySaved, initialSearchQuery }: {
+export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId, accessToken, refreshToken, onRefreshSettled, onNavigate, onOpenTool, onOpenJourneyTool, onOpenGuide, onOpenGlobalSearch, onOpenCountry, onOpenTrip, onOpenCommunity, onSearchDestination, onOpenCity, onOpenAllCities, onPrepareCity, onPrepareCatalogue, savedCityCodes, onToggleCitySaved, initialSearchQuery }: {
   user: AuthUser | null; ownerId?: string | null; accessToken?: string; refreshToken?: number;
   onRefreshSettled?: (token: number) => void;
   onNavigate: (view: ViewId) => void; onOpenCommunity: (countryCode?: string) => void;
@@ -133,6 +164,7 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
   onOpenGlobalSearch?: (query: string) => void; onOpenTool?: (tool: TravelAssistantTool) => void;
   onOpenJourneyTool?: (tool: JourneyToolId) => void; onOpenGuide?: () => void;
   onOpenCountry?: (code: string) => void;
+  onPrepareCity?: () => void; onPrepareCatalogue?: () => void;
   onOpenCity?: (code: string) => void; onOpenAllCities?: () => void;
   savedCityCodes?: string[]; onToggleCitySaved?: (code: string) => void;
   initialSearchQuery?: string;
@@ -214,11 +246,31 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
   },[ownerId,accessToken,online]);
   const nextTrip = trip && trip.owner === ownerId && user ? trip.value : null;
   const dayView = useTravelDay(cities,ownerId,accessToken,trip?.owner===ownerId && user ? trip?.rows : undefined,refreshToken,offline);
-  const today = (user?.id||null)===(ownerId||null) ? dayView : null;
+  const [closing,setClosing]=useState<{owner?:string|null;view:NonNullable<typeof dayView>}>();
+  const homeHero = useRef<HTMLElement>(null);
+  const returningFromTrip = useRef(false);
+  const sameOwner = (user?.id||null)===(ownerId||null);
+  // A successful save removes today's plan. Hold the reviewed card behind
+  // the dialog until dismissal so Discover doesn't jump in underneath it.
+  const review = sameOwner && closing?.owner===ownerId ? closing?.view : undefined;
+  const today = sameOwner ? review ?? dayView : null;
+  useLayoutEffect(() => {
+    if (closing || !returningFromTrip.current) return;
+    returningFromTrip.current = false;
+    const hero = homeHero.current;
+    if (!hero || hero.closest('[inert]')) return;
+    // The opener went away with the finished trip. Give keyboard users a
+    // real return point, including when the old card was scrolled down.
+    window.scrollTo({top:0,behavior:"instant"});
+    hero.closest("main")?.focus({preventScroll:true});
+    if (window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches) {
+      hero.animate?.([{opacity:.72, transform:"translateY(6px)"},{opacity:1,transform:"none"}],
+        {duration:210, easing:"cubic-bezier(.2,.75,.25,1)"});
+    }
+  }, [closing]);
   const saved = !today && !nextTrip && onOpenCity && savedCityCodes?.length
     ? cities.filter(city => savedCityCodes.includes(city.code) && !!(city.heroPhoto || city.photo)) : [];
   const featured = saved.length ? saved[Math.floor(Date.parse(localIsoDate(0)) / 86400000) % saved.length] : undefined;
-  const [closing,setClosing]=useState<{owner?:string|null;view:NonNullable<typeof dayView>}>();
   const closeTrip=(id:string)=>{
     if(ownerId)forgetOfflineTrip(ownerId,id);
     setTrip(snapshot=>{
@@ -262,25 +314,35 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
     passport: copy("Vize", "Visa", "Viza"), trips: copy("Planlar", "Plans", "Planet"),
     companion: copy("Araçlar", "Tools", "Mjete"), costs: copy("Bütçe", "Budget", "Buxheti"),
   };
-  const cityTiles = useMemo(() => cities.map((city, index) => {
-    const saved = savedCityCodes?.includes(city.code) ?? false;
-    const saveLabel = saved
-      ? locale === "ro" ? "Elimină din salvate" : copy("Kaydedilenlerden çıkar", "Remove from saved", "Hiqe nga të ruajturat")
-      : locale === "ro" ? "Salvează orașul" : copy("Şehri kaydet", "Save city", "Ruaj qytetin");
-    return <article className="rh-city-tile" key={city.code} data-home-city-code={city.code} data-home-long-name={city.name.split(/\s+/u).some(word => Array.from(word).length >= (locale === "en" ? 6 : 7)) ? "true" : undefined}>
-      <button type="button" className={`rh-city-card rh-city-card-v2 rh-city-${city.code.toLowerCase()}`} aria-label={city.name} aria-describedby={`home-city-${city.code}-country`} onClick={() => { rememberCityStrip(cityStrip.current, cityScope); if (onOpenCity) onOpenCity(city.code); else search(city.name); }}>
-        <img src={city.photo} alt="" width={400} height={600} loading={index < 4 ? "eager" : "lazy"} decoding="async"/>
-        <span className="rh-city-caption rh-city-caption-v2"><span className="rh-city-name-line"><strong>{city.name}</strong></span><small id={`home-city-${city.code}-country`}>{city.country}</small></span>
-      </button>
-      {onToggleCitySaved && <CityHeartButton className="rh-city-heart" label={`${city.name}: ${saveLabel}`} saved={saved} onToggle={() => onToggleCitySaved(city.code)}/>}
-    </article>;
-  }), [cities, cityScope, copy, locale, onOpenCity, onToggleCitySaved, savedCityCodes, search]);
+  // The shell refreshes these callbacks when unrelated overlays open. Use
+  // only the latest committed actions without changing every tile's props.
+  const cityActions = useRef({ onOpenCity, onToggleCitySaved, search });
+  useLayoutEffect(() => {
+    cityActions.current = { onOpenCity, onToggleCitySaved, search };
+  }, [onOpenCity, onToggleCitySaved, search]);
+  const openFromStrip = useCallback((city: CityDestination) => {
+    rememberCityStrip(cityStrip.current, cityScope);
+    const actions = cityActions.current;
+    if (actions.onOpenCity) actions.onOpenCity(city.code);
+    else actions.search(city.name);
+  }, [cityScope]);
+  const toggleFromStrip = useCallback((code: string) => cityActions.current.onToggleCitySaved?.(code), []);
+  const canSave = Boolean(onToggleCitySaved);
+  const cityTiles = useMemo(() => {
+    const removeLabel = locale === "ro" ? "Elimină din salvate" : copy("Kaydedilenlerden çıkar", "Remove from saved", "Hiqe nga të ruajturat");
+    const saveLabel = locale === "ro" ? "Salvează orașul" : copy("Şehri kaydet", "Save city", "Ruaj qytetin");
+    return cities.map((city, index) => {
+      const saved = savedCityCodes?.includes(city.code) ?? false;
+      return <HomeCityTile key={city.code} city={city} eager={index < 4} compactAt={locale === "en" ? 6 : 7}
+        saved={saved} saveLabel={saved ? removeLabel : saveLabel} onPrepare={onPrepareCity}
+        onOpen={openFromStrip} onToggle={canSave ? toggleFromStrip : undefined}/>;
+    });
+  }, [cities, copy, locale, openFromStrip, onPrepareCity, canSave, toggleFromStrip, savedCityCodes]);
 
   return <div className="screen home-screen reference-home">
-    {closing&&closing.owner===ownerId&&(user?.id||null)===(ownerId||null)&&
-      <TripFinishSheet key={closing.view.finalStart} owner={ownerId} token={accessToken} view={closing.view} offline={offline}
-        onTripClosed={closeTrip} onClose={()=>setClosing(undefined)}/>}
-    <section className={today ? "td-home" : featured ? "rh-hero rh-picked" : "rh-hero"} aria-labelledby="rh-title">
+    {review&&<TripFinishSheet key={review.finalStart} owner={ownerId} token={accessToken} view={review} offline={offline}
+      onTripClosed={closeTrip} onClose={finished=>{returningFromTrip.current=finished;setClosing(undefined);}}/>}
+    <section ref={homeHero} className={today ? "td-home" : featured ? "rh-hero rh-picked" : "rh-hero"} aria-labelledby="rh-title">
       {today ? <TravelDay view={today} user={user} owner={ownerId} cached={cached} onOpenDay={cached ? intent=>onOpenTravelPack?.(intent) : onOpenDay} onFinish={()=>setClosing({owner:ownerId,view:today})}
         onTrip={id=>cached?onOpenTravelPack?.({tripId:id,journeyId:today.plan?.id,day:today.day||undefined}):onOpenTrip?onOpenTrip(id,today.upcoming!==undefined||today.departure||id!==today.trip?.id?undefined:"today"):onNavigate("cockpit")}
         onPack={onOpenTravelPack ? ()=>onOpenTravelPack({journeyId:today.plan?.id,tripId:today.trip?.id,day:today.day||undefined}) : undefined}
@@ -288,7 +350,7 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
       <img className="rh-hero-photo" src={featured?.heroPhoto || featured?.photo || daylight} alt="" fetchPriority="high" width={1536} height={1024}/>
       {featured ? <div className="rh-hero-copy">
         <h1 id="rh-title">{locale==="ro"?"Din favoritele tale":copy("Favorilerinden","From your favorites","Nga të preferuarat")}<span>{featured.name}</span></h1>
-        <button type="button" className="rh-saved-link" onClick={()=>onOpenCity?.(featured.code)}>
+        <button type="button" className="rh-saved-link" onPointerDown={onPrepareCity} onFocus={onPrepareCity} onClick={()=>onOpenCity?.(featured.code)}>
           {locale==="ro"?"Descoperă orașul":copy("Şehri keşfet","Explore the city","Zbulo qytetin")}<Arrow/>
         </button>
       </div> : <div className="rh-hero-copy"><h1 id="rh-title">{copy("Sıradaki hikâyen", "Your next story", "Historia jote e radhës")}<span>{copy("nerede?", "starts where?", "ku fillon?")}</span></h1><p className="rh-hero-subtitle">{copy("Hayal et, planla, keşfet.", "Dream, plan, explore.", "Ëndërro, planifiko, zbulo.")}</p></div>}
@@ -300,7 +362,7 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
             if (event.key === "Escape") { event.preventDefault(); setSearchFocused(false); setActiveSuggestion(-1); }
             else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && suggestions.length) { event.preventDefault(); setSearchFocused(true); setActiveSuggestion(index => event.key === "ArrowDown" ? (index + 1) % suggestions.length : (index <= 0 ? suggestions.length - 1 : index - 1)); }
           }}/>
-          <button type="submit" aria-label={onOpenGlobalSearch ? copy("Uygulamada ara", "Search the app", "Kërko në aplikacion") : copy("Destinasyon ara", "Search destinations", "Kërko destinacione")}><Icon name="search" size={28}/></button>
+          <button type="submit" aria-haspopup={onOpenGlobalSearch ? "dialog" : undefined} aria-label={onOpenGlobalSearch ? copy("Uygulamada ara", "Search the app", "Kërko në aplikacion") : copy("Destinasyon ara", "Search destinations", "Kërko destinacione")}><Icon name="search" size={28}/></button>
         </form>
         {showSuggestions && <div className="rh-search-suggestions">
           <ul id="home-search-options" role="listbox" aria-label={copy("Arama önerileri", "Search suggestions", "Sugjerime kërkimi")}>
@@ -317,11 +379,11 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
       <section className="rh-city-discovery" aria-labelledby="rh-city-title">
         <div className="rh-city-section-bar">
           <div className="rh-city-heading"><HeadingArtwork kind="city"/><h2 id="rh-city-title">{copy("Bir şehirle başla", "Start with a city", "Fillo me një qytet")}</h2></div>
-          <button type="button" className="rh-city-view-all" aria-label={countryCatalogLabels[locale].action} onClick={() => { rememberCityStrip(cityStrip.current, cityScope); if (onOpenAllCities) onOpenAllCities(); else onNavigate("explore"); }}>{countryCatalogLabels[locale].label}<Arrow/></button>
+          <button type="button" className="rh-city-view-all" onPointerDown={onPrepareCatalogue} onFocus={onPrepareCatalogue} aria-label={countryCatalogLabels[locale].action} onClick={() => { rememberCityStrip(cityStrip.current, cityScope); if (onOpenAllCities) onOpenAllCities(); else onNavigate("explore"); }}>{countryCatalogLabels[locale].label}<Arrow/></button>
         </div>
         <nav className="rh-city-chips" ref={bindCityStrip} onScroll={event => rememberCityStrip(event.currentTarget, cityScope)} aria-label={copy("Hızlı keşfet", "Quick discoveries", "Zbulime të shpejta")}>{cityTiles}</nav>
       </section>
-      <div className="rh-shortcuts-heading"><div className="rh-shortcuts-title"><HeadingArtwork kind="shortcuts"/><h2>{copy("Kısayollarım", "My shortcuts", "Shkurtoret e mia")}</h2></div><button type="button" onClick={() => setEditingShortcuts(true)}><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 15l-1 6Z"/></svg>{copy("Düzenle", "Edit", "Ndrysho")}</button></div>
+      <div className="rh-shortcuts-heading"><div className="rh-shortcuts-title"><HeadingArtwork kind="shortcuts"/><h2>{copy("Kısayollarım", "My shortcuts", "Shkurtoret e mia")}</h2></div><button type="button" aria-haspopup="dialog" onClick={() => setEditingShortcuts(true)}><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 15l-1 6Z"/></svg>{copy("Düzenle", "Edit", "Ndrysho")}</button></div>
       <nav className="rh-features" style={{ "--shortcut-count": features.length } as CSSProperties} aria-label={copy("Seyahatini planla", "Plan your journey", "Planifiko udhëtimin")}>{features.map(feature => <button key={feature.id} data-guide={feature.id === "route" ? "home-route" : undefined} type="button" aria-label={`${feature.label} — ${feature.text}`} onClick={() => feature.tool && onOpenTool ? onOpenTool(feature.tool) : onNavigate(feature.view)}><TravelToolArtwork kind={feature.icon} size={68}/><strong><span className="rh-shortcut-full">{feature.label}</span><span className="rh-shortcut-compact">{compactShortcutLabels[feature.id] || feature.label}</span></strong><small>{feature.text}</small></button>)}</nav>
       <button type="button" data-guide="home-events" className="rh-event-radar" onClick={() => onNavigate("events")}><span className="rh-event-copy"><Icon name="calendar" size={27}/><strong>{copy("Etkinlik Radarı", "Event Radar", "Radar aktivitetesh")}</strong><small>{copy("Gideceğin şehirde neler var?", "What's on in your next city?", "Çfarë ka në qytetin ku po shkon?")}</small><span>{copy("Etkinlikleri keşfet", "Explore events", "Eksploro aktivitetet")}<Arrow/></span></span><img className="rh-event-photo" src={festival} alt="" width={900} height={600} loading="lazy" decoding="async"/></button>
       {nextTrip && nextTrip.id !== today?.trip?.id && step && <section className="rh-personal-banner rh-has-trip" aria-labelledby="rh-personal-title" aria-busy={loading}><img src={coastal} alt="" width={1600} height={533} loading="lazy"/><div className="rh-personal-copy"><p className="rh-eyebrow">{copy("SIRADAKİ SEYAHATİN", "YOUR NEXT TRIP", "UDHËTIMI YT I RADHËS")}</p><h2 id="rh-personal-title">{tripTitle}</h2>

@@ -1,0 +1,42 @@
+/* Keep the close button fixed even when a short provider-managed trip
+   switches from a save error to reload and review. */
+.sheet.cockpit-edit-sheet {
+  height: min(100%, var(--sheet-max-height));
+}
+.sheet.cockpit-edit-managed { max-height: min(100%, var(--sheet-max-height), 540px); }
+.cockpit-edit-form > :is(.inline-error, [role="status"]) {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--theme-soft, #edf4ff);
+  color: var(--theme-ink, #102641);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 8px;
+}
+.cockpit-edit-form > .inline-error {
+  border-inline-start: 3px solid var(--theme-danger, #bc344b);
+}
+.cockpit-edit-form > .inline-error:has(+ .primary-wide) { scroll-margin-block-end: 80px; }
+.cockpit-edit-form > .info-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+}
+.cockpit-edit-form > .info-box button {
+  min-height: 48px;
+  width: 100%;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 8px;
+}
+@media (min-width: 520px) {
+  .cockpit-edit-form > .info-box { grid-template-columns: minmax(0, 1fr) minmax(0, 40%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cockpit-edit-form > :is(.inline-error, .info-box, [role="status"]) {
+    animation: cockpit-edit-notice 160ms cubic-bezier(.2, .76, .24, 1);
+  }
+}
+@keyframes cockpit-edit-notice {
+  from { opacity: .65; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}

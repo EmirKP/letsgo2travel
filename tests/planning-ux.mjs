@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { realLocaleModule } from './fixtures/real-locale-modules.mjs';
 
-const jsx = (type, props) => typeof type === 'function' && type.name === 'RouteAllowance' ? type(props) : ({ type, props });
+const jsx = (type, props) => typeof type === 'function' && ['RouteAllowance', 'HomeCityTile'].includes(type.name) ? type(props) : ({ type, props });
 const runtime = { jsx, jsxs: jsx, Fragment: 'fragment' };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const english = { copy: (_tr, en) => en, countryName: (_code, fallback) => fallback, locale: 'en', dateLocale: 'en-GB' };
@@ -158,6 +158,7 @@ function loadCityBrowser(host, locale='en') {
 function loadHome(host, { locale = 'en', listCockpitTrips = () => { throw Error('Guest Home must not request account trips'); },useTravelDay=()=>null,readOfflineTrips=()=>[] } = {}) {
   return load('mobile/src/screens/HomeScreen.tsx', {
     ...common(host), ...homeAssets,
+    react: { ...host.react, memo: component => component, useLayoutEffect: host.react.useEffect },
     '../hooks/useTravelDay': {useTravelDay}, '../components/TravelDay': {TravelDay:'TravelDay'},
     '../lib/offlineTrips': {cacheTripList:()=>true,readOfflineTrips,forgetOfflineTrip:()=>{}},
     '../lib/i18n': { useI18n: () => ({ locale, dateLocale: locale === 'tr' ? 'tr-TR' : 'en-GB', copy: (tr, en, sq) => locale === 'tr' ? tr : locale === 'sq' ? sq || en : en }) },
@@ -1193,7 +1194,7 @@ const costLabels={
   tr:{days:'Gün',adults:'Yetişkin',children:'Çocuk',rooms:'Oda / daire',departure:'Gidiş',return:'Dönüş',currency:'Para birimi',party:'Kişi ve odaları düzenle',dates:'Süreyi ve tarihleri düzenle',clearDates:'Tarihleri kaldır',done:'Tamam',show:'Bütçemi göster',compare:'Bütçeleri göster',details:'Detayı gör',useTrip:'Bilgilerimi kullan',addTrip:'Bu tahmini seyahatlerime ekle',accommodation:'Konaklama türü',stars:'Otel sınıfı',style:'Seyahat tarzı',season:'Sezon',hotel:'Otel',apartment:'Daire',hostel:'Hostel',economical:'Ekonomik',standard:'Standart',comfort:'Konfor',auto:'Tarihe göre',low:'Sakin dönem',normal:'Normal dönem',high:'Yoğun dönem',extra:'Yemek ve ulaşım',roomType:'Oda türü',food:'Yeme içme',transport:'Şehir içi ulaşım',activities:'Etkinlikler',allowance:'Etkinlik payı',buffer:'Yedek bütçe',holiday:'Tatil / büyük etkinlik dönemi',partial:'Etkinlik bütçesi eksik'},
   sq:{days:'Ditë',adults:'Të rritur',children:'Fëmijë',rooms:'Dhoma / njësi',departure:'Nisja',return:'Kthimi',currency:'Monedha',party:'Ndrysho udhëtarët dhe dhomat',dates:'Ndrysho kohëzgjatjen dhe datat',clearDates:'Hiq datat',done:'U krye',show:'Shiko buxhetin',compare:'Shiko buxhetet',details:'Shiko hollësitë',useTrip:'Përdor të dhënat',addTrip:'Shto këtë vlerësim te Udhëtimet e mia',accommodation:'Lloji i akomodimit',stars:'Kategoria e hotelit',style:'Stili i udhëtimit',season:'Sezoni',hotel:'Hotel',apartment:'Apartament',hostel:'Hostel',economical:'Ekonomik',standard:'Standard',comfort:'Rehati',auto:'Sipas datës',low:'Periudhë e qetë',normal:'Periudhë normale',high:'Periudhë e ngarkuar',extra:'Ushqimi dhe transporti',roomType:'Lloji i dhomës',food:'Ushqimi',transport:'Transporti lokal',activities:'Aktivitetet',allowance:'Aktivitete ·',buffer:'Buxhet rezervë',holiday:'Festë / event i madh',partial:'Mungon buxheti i aktiviteteve'},
 };
-function costHarness({preferences={},locale:initialLocale='en',activeTrip=null,dailyFactory,quote=null,ownerId='owner-a',initialCityQuery}={}){
+function costHarness({preferences={},locale:initialLocale='en',activeTrip=null,dailyFactory,quote=null,ownerId='owner-a',initialCityQuery,calls}={}){
   const host=hooks(),intents=[],saved=[],openedNews=[],openedExternal=[];let locale=initialLocale,active=activeTrip;
   const benchmarks=load('lib/country-intelligence/city-benchmarks.ts'),personal=load('lib/country-intelligence/personal-budget.ts'),budget=load('lib/country-intelligence/trip-budget.ts');
   const photos=loadBudgetCityPhotos();
@@ -1206,10 +1207,10 @@ function costHarness({preferences={},locale:initialLocale='en',activeTrip=null,d
   const {CityPriceCatalog}=load('mobile/src/components/CityPriceCatalog.tsx',{
     ...common(host),'../lib/i18n':{useI18n:()=>({locale,copy:(tr,en,sq)=>locale==='tr'?tr:locale==='sq'?sq||en:en})},
     '../data/budgetCityPhotos':photos,
-    '../lib/budgetDestinationSearch':destinationSearch,
+    '../lib/budgetDestinationSearch':calls ? { ...destinationSearch, budgetDestinationSuggestions(...args){ calls.suggestions++; return destinationSearch.budgetDestinationSuggestions(...args); } } : destinationSearch,
     '../lib/budgetActivityInput':activityInput,
     '../lib/bundledImageSource':bundledImages,
-    '../../../lib/country-intelligence/city-benchmarks':benchmarks,'../../../lib/country-intelligence/personal-budget':personal,'../../../lib/country-intelligence/trip-budget':budget,
+    '../../../lib/country-intelligence/city-benchmarks':benchmarks,'../../../lib/country-intelligence/personal-budget':calls ? { ...personal, personalTripBudget(...args){ calls.prices++; return personal.personalTripBudget(...args); } } : personal,'../../../lib/country-intelligence/trip-budget':budget,
     '../../../lib/country-intelligence/route-budget':{routeCityBenchmark:route=>benchmarks.CITY_BENCHMARKS.find(row=>[row.city.en,row.city.tr].includes(route.name)&&row.code===route.country)||null},
     '../lib/activeTripContext':{useActiveTripContext:()=>active},'../lib/useDailyBudgetRate':dailyFactory?dailyFactory(host,budget):fakeDaily,
     '../lib/personalBudgetPreferences':{readPersonalBudgetPreferences:()=>({...personal.DEFAULT_PERSONAL_BUDGET,currency:'GBP',...preferences}),savePersonalBudgetPreferences:(value,owner)=>saved.push({value:{...value},owner})},
@@ -2688,4 +2689,74 @@ test('A handled external tool does not reopen when the user later chooses the ge
     assert.equal(find(view,'LazyComponent',p=>p.initialTool==='journal'),undefined);
     view=h.host.render({toolRequestId:8});assert.equal(find(view,'LazyComponent',p=>p.initialTool==='journal').props.toolRequestId,8,'A new deliberate deep link still opens the tool');
   }finally{h.host.dispose();}
+});
+
+test('Budget sheets, result focus and suggestion keys reuse the estimates and search for the current input', () => {
+  const calls = { prices: 0, suggestions: 0 }, h = costHarness({ calls });
+  try {
+    const initial = calls.prices;
+    assert.ok(initial >= h.benchmarks.CITY_BENCHMARKS.length);
+    h.tap(h.labels.party); h.tap(h.labels.done);
+    h.tap(h.labels.dates); h.close();
+    h.openDetail(); h.close();
+    assert.equal(calls.prices, initial, 'Opening and closing sheets must not reprice the full catalogue');
+    h.focusSearch(); h.query('a');
+    const afterTyping = { ...calls };
+    h.keySearch('ArrowUp'); h.keySearch('ArrowDown'); h.keySearch('Escape');
+    assert.deepEqual(calls, afterTyping);
+    h.query('Paris'); h.chooseSearchOption('Paris');
+    const estimate = h.range(h.rows()[0]);
+    h.tap(h.labels.dates); h.change(h.labels.days, '9'); h.tap(h.labels.done);
+    assert.notEqual(h.range(h.rows()[0]), estimate);
+    assert.equal(h.rows().length, 1);
+    h.openDetail(); assert.equal(h.detailTotal(),h.range(h.rows()[0]));
+    assert.equal(h.intents.length, 0);
+  } finally { h.dispose(); }
+});
+
+test('While choosing a budget destination arrow keys scroll only the list and each editor can restore its opener', () => {
+  const h = costHarness();
+  try {
+    h.focusSearch(); h.query('a');
+    const list = h.nodes().find(n => n.props?.role === 'listbox').props.ref;
+    let top = 420;
+    list.current = {
+      scrollTop: 0, getBoundingClientRect: () => ({ top: 150, bottom: 224 }),
+      querySelector: () => ({ getBoundingClientRect: () => ({ top, bottom: top + 64 }) }),
+    };
+    h.keySearch('ArrowUp');
+    assert.equal(list.current.scrollTop, 260);
+    top = -110;
+    h.keySearch('ArrowDown');
+    assert.equal(list.current.scrollTop, 0);
+    h.keySearch('Escape');
+    list.current = null;
+    for (const trigger of [h.findButton(h.labels.dates), h.findButton(h.labels.party), h.rows()[0]]) {
+      const focus = [];
+      trigger.props.onClick({ currentTarget: { focus: options => focus.push(options.preventScroll) } });
+      assert.deepEqual(focus,[true]);
+      assert.ok(h.openSheet()); h.close();
+    }
+    assert.equal(h.saved.length,0);
+  } finally { h.dispose(); }
+});
+
+test('Removing the budget dates returns focus to the editable number of days and keeps the inclusive duration', () => {
+  const h = costHarness();
+  try {
+    h.tap(h.labels.dates);
+    h.change(h.labels.departure, '2027-01-02');
+    h.change(h.labels.return, '2027-01-09');
+    const actions = [];
+    h.field(h.labels.days).props.ref.current = {
+      focus: options => actions.push(options.preventScroll),
+      scrollIntoView: options => actions.push(options.block),
+    };
+    h.tap(h.labels.clearDates);
+    assert.deepEqual(actions, [true, 'nearest']);
+    assert.equal(h.field(h.labels.days).props.value, '8');
+    assert.equal(h.field(h.labels.days).props.disabled, false);
+    h.tap(h.labels.done);
+    assert.match(h.summary(h.labels.dates), /8 days/);
+  } finally { h.dispose(); }
 });

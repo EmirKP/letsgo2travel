@@ -34,4 +34,25 @@
 .passport-map-disclosure>summary>span { flex:1; }
 .passport-map-disclosure>.passport-map-help { margin-inline:14px; }
 .editorial-app .screen.passport-polished .passport-discovery>.country-results-summary { margin-top:14px; }
-@media(max-width:380px) { .passport-page-heading h1 { font-size:23px; }.editorial-app .screen.passport-polished .passport-travel-date { align-items:flex-start; } }
+@media(max-width:380px) { .editorial-app .passport-page-heading h1 { font-size:23px;line-height:1.27; }.editorial-app .screen.passport-polished .passport-travel-date { align-items:flex-start; } }
+
+/* Keep focused results clear of the sticky toolbar and the tab bar. */
+.passport-polished .country-row,
+.passport-polished .country-load-more,
+.passport-polished .passport-filters button { scroll-margin-block:calc(83px + env(safe-area-inset-top)) calc(86px + env(safe-area-inset-bottom)); }
+.passport-polished .country-load-more { overflow-anchor:none; }
+.passport-polished #passport-country-search {
+  scroll-margin-top:calc(90px + env(safe-area-inset-top));
+  scroll-margin-bottom:min(calc(350px + env(safe-area-inset-bottom)), max(0px, calc(var(--visual-height,100dvh) - 145px - env(safe-area-inset-top))));
+}
+.passport-polished .passport-map-disclosure > summary {
+  scroll-margin-top:calc(84px + env(safe-area-inset-top));
+  scroll-margin-bottom:min(calc(clamp(215px,61vw,300px) + 205px + env(safe-area-inset-bottom)), max(0px, calc(var(--visual-height,100dvh) - 145px - env(safe-area-inset-top))));
+}
+.passport-polished .passport-map-loading { min-height:calc(clamp(215px,61vw,300px) + 59px); }
+@media (prefers-reduced-motion:no-preference) {
+  .passport-polished .passport-map-disclosure > summary > svg:last-child,
+  .passport-polished .passport-overview-extra > summary > svg { transition:transform 175ms ease-out; }
+  .passport-polished .passport-map-disclosure[open] > .passport-map:not(.fullscreen,.passport-map-loading) { animation:passport-map-open 180ms ease-out; }
+}
+@keyframes passport-map-open { from { opacity:.4; transform:translateY(4px); } to { opacity:1; transform:none; } }

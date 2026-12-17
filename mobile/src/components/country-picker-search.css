@@ -6,4 +6,30 @@
 .country-picker-sheet .country-picker-search:has(> input:focus) { border-color: var(--theme-link, #0066ff); outline: 3px solid var(--theme-link, #0066ff); outline-offset: 3px; }
 body:has(.editorial-app) .sheet .country-picker-sheet .country-picker-search > input:focus-visible { outline: none; box-shadow: none; }
 .country-picker-sheet .country-picker-search > input { scroll-margin-block: 12px; }
-body:has(.editorial-app) .sheet .country-picker-sheet .country-picker-search > input { background: transparent; border-radius: 0; }
+/* Override the generic sheet input surface only inside this compound field. */
+:root body:has(.editorial-app) .sheet.country-picker-dialog .country-picker-sheet .country-picker-search > input[type="search"] { background: transparent; border-radius: 0; }
+
+/* Keep only the results scrollable. Filtering must not move the search field. */
+.country-picker-dialog { container: country-picker / size; position: relative; }
+.country-picker-dialog > .sheet-body { flex: 1; max-height: none; padding-bottom: 0; overflow: hidden; }
+.country-picker-dialog .country-picker-sheet { height: 100%; grid-template-rows: auto auto minmax(0,1fr); grid-template-columns: minmax(0,1fr); gap: 8px; }
+.country-picker-dialog .country-picker-result-count { margin: 0; }
+.country-picker-search input::-webkit-search-cancel-button,
+.country-picker-search input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
+.country-picker-dialog .country-picker-options {
+  overflow-y: auto; overscroll-behavior: contain; align-content: start; grid-template-columns: minmax(0,1fr);
+  margin: 0 -5px; padding: 5px 5px calc(22px + env(safe-area-inset-bottom)); scroll-padding-block: 6px;
+}
+.country-picker-options > * :is(strong,small) { white-space: normal; overflow-wrap: anywhere; }
+
+@container country-picker (height < 370px) {
+  .country-picker-dialog > .sheet-handle { display: none; }
+  .country-picker-dialog > .sheet-header { height: 72px; justify-content: flex-end; padding-block: 0; }
+  .country-picker-dialog > .sheet-header h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .country-picker-dialog .country-picker-search {
+    position: absolute; top: 11px; left: max(14px,env(safe-area-inset-left)); right: calc(56px + max(14px,env(safe-area-inset-right)));
+  }
+  .country-picker-dialog > .sheet-body { padding-top: 6px; }
+  .country-picker-dialog .country-picker-sheet { grid-template-rows: auto minmax(0,1fr); gap: 4px; }
+  .country-picker-dialog .country-picker-empty { min-height: 0; }
+}

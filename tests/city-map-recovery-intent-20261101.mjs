@@ -57,8 +57,17 @@ function catalogIdentity() {
   const helper = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'cityNamesForArea'); assert.ok(helper);
   const output = { exports: {} };
   const code = ts.transpileModule(`module.exports=${helper.getText(source)};`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(`(function(module,exports){${code}\n})`, { cityDestinations: cityData.cityDestinations, cityDestination: cityData.cityDestination })(output, output.exports);
-  identityCache = { cityData, namesForArea: output.exports }; return identityCache;
+  let resolvedRoutes = 0;
+  vm.runInNewContext(`(function(module,exports){${code}\n})`, {
+    cityNameIndex: cityData.cityNameIndex,
+    cityDestinations: lang => {
+      const cities = cityData.cityDestinations(lang);
+      resolvedRoutes += cities.length;
+      return cities;
+    },
+    cityDestination: (code, lang) => { resolvedRoutes++; return cityData.cityDestination(code, lang); },
+  })(output, output.exports);
+  identityCache = { cityData, namesForArea: output.exports, resolvedRoutes: () => resolvedRoutes }; return identityCache;
 }
 const recoveryKey = id => `l2t.journey-survey-recovery.v1:${encodeURIComponent(id)}`;
 const receiptKey = id => `l2t.mobile.journey-operation.v1.${encodeURIComponent(id)}`;
@@ -296,4 +305,13 @@ test('The memory-plan guard also recognizes a canonical Sarajevo result from its
     assert.equal(f.field(f.app.tree, 'Anything else you would like?', 'textarea').props.value, 'Keep Sarajevo memory choices');
     assert.equal(f.app.calls.generation.length, 1); assert.equal(f.app.calls.saved.length, 0);
   } finally { f.app.dispose(); }
+});
+
+test('City map aliases need no route, photo or landmark expansion for a matching centre', () => {
+  const { cityData, namesForArea, resolvedRoutes } = catalogIdentity();
+  const city = cityData.cityDestination('SJJ', 'tr');
+  const before = resolvedRoutes();
+  const names = namesForArea(city.center);
+  assert.ok(names.includes(city.name));
+  assert.equal(resolvedRoutes() - before, 0);
 });

@@ -1,0 +1,24 @@
+/* A fifth action otherwise occupies half a row, compressing the chat
+   label and its icon on narrow screens. */
+.editorial-app.view-events .screen .event-card-actions button.event-companions-open:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.events-screen .event-card-actions button > svg { flex-shrink: 0; }
+.events-screen .event-card-actions button,
+.events-screen .event-card-copy small > span:last-child,
+.events-screen .daily-event-result-scope { overflow-wrap: anywhere; }
+
+/* Result cards already use the shared entrance. Keep filter feedback
+   local so switching the selected chip cannot move the scroll strip. */
+@media (prefers-reduced-motion: no-preference) {
+  .events-screen :is(.event-categories, .event-quick-dates) button {
+    transition: background-color 125ms ease-out, border-color 125ms ease-out, color 125ms ease-out;
+  }
+  .events-screen .event-card-actions button > svg {
+    transition: transform 140ms ease-out;
+  }
+  .events-screen .event-card-actions button:active:not(:disabled) > svg {
+    transform: scale(.9);
+    transition-duration: 65ms;
+  }
+}

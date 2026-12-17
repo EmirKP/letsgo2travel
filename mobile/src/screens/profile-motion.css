@@ -1,0 +1,67 @@
+/* The explorer meter always has a full-width track. Only the fill scales. */
+.profile-polished .explorer-progress i { transform-origin: left center; }
+.profile-polished .explorer-card-head button[aria-busy="true"] { cursor: progress; }
+.profile-polished .explorer-card-head .button-loader { width: 18px; height: 18px; }
+.profile-polished .profile-action-list > button:focus-visible,
+.profile-polished .profile-preference-group > summary:focus-visible { outline-offset: -3px; }
+
+/* Sheet is portalled to the document body, outside .profile-screen. */
+.visited-editor .visited-helper {
+  margin: 0 0 8px;
+  color: var(--theme-muted, #566985);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.visited-editor .visited-country-list {
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+.visited-editor .visited-country-list > button {
+  min-width: 0;
+  min-height: 56px;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  color: var(--theme-ink, #102039);
+  border-color: var(--theme-border, #dce4f1);
+  scroll-margin-block: 2px;
+}
+.visited-editor .visited-country-list strong {
+  font-size: 14px;
+  line-height: 1.35;
+  overflow: visible;
+}
+.visited-editor .visited-country-list small { font-size: 11px; }
+.visited-editor .visited-country-list > button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--theme-link, #0066ff) 52%, transparent);
+  background: color-mix(in srgb, var(--theme-surface, #fff) 93%, var(--theme-link, #0066ff));
+}
+.visited-editor .visited-country-list > button[aria-pressed="true"] > span {
+  color: #fff;
+  background: #0066ee;
+}
+.visited-editor .visited-more { overflow-anchor: none; }
+.visited-editor .country-load-more {
+  min-height: 48px;
+  margin-block: 6px;
+  font-size: 14px;
+  flex-wrap: wrap;
+}
+.visited-editor .country-load-more span { font-size: 12px; }
+@container country-picker (height < 370px) {
+  .visited-editor .visited-helper { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .profile-polished .explorer-progress i { transition: transform 320ms cubic-bezier(.2,.72,.2,1); }
+  .profile-polished .profile-preference-group > summary > svg { transition: transform 200ms ease-out; }
+  .profile-polished .profile-preference-group[open] > :is(.settings-card,.profile-appearance-settings) { animation: profile-reveal 170ms ease-out; }
+  .visited-editor .visited-country-list > button { transition: border-color 140ms ease-out, background-color 140ms ease-out; }
+  .visited-editor .visited-country-list > button > span,
+  .profile-polished .profile-action-list > button > svg { transition: transform 140ms ease-out; }
+  .visited-editor .visited-country-list > button:not(:disabled):active > span { transform: scale(.9); }
+  .profile-polished .profile-action-list > button:active > svg { transform: translateX(3px); }
+  @keyframes profile-reveal {
+    from { opacity: .65; transform: translateY(-4px); }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .profile-polished .explorer-card-head .button-loader { animation: none; }
+}

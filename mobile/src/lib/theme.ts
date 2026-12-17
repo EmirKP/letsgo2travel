@@ -7,7 +7,7 @@ export const THEME_COLORS: Record<ResolvedTheme, string> = { light: "#0877b8", d
 const SYSTEM_QUERY = "(prefers-color-scheme: dark)";
 const serverSnapshot: ThemeSnapshot = { preference: "system", resolved: "light" };
 let snapshot = serverSnapshot;
-let requestedPreference: ThemePreference = serverSnapshot.preference;
+let sessionOnly = false;
 let media: MediaQueryList | undefined;
 let initializers = 0;
 let detach: (() => void) | undefined;
@@ -17,9 +17,9 @@ function preference(value: unknown): ThemePreference {
   return value === "light" || value === "dark" ? value : "system";
 }
 
-function storedPreference(): ThemePreference {
+function storedPreference(fallback: ThemePreference): ThemePreference {
   try { return preference(window.localStorage.getItem(THEME_STORAGE_KEY)); }
-  catch { return "system"; }
+  catch { return fallback; }
 }
 
 function systemTheme(): ResolvedTheme {
@@ -28,15 +28,18 @@ function systemTheme(): ResolvedTheme {
 }
 
 function apply(nextPreference: ThemePreference) {
-  requestedPreference = nextPreference;
   const resolved = nextPreference === "system" ? systemTheme() : nextPreference;
   // Commit colors and the switch state together. Capturing a full-page View
   // Transition delayed the tap on iPhone; only the small header icon animates.
   if (typeof document !== "undefined") {
-    document.documentElement.dataset.theme = resolved;
-    document.documentElement.style.colorScheme = resolved;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLORS[resolved]);
-    document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", resolved);
+    // The inline launch script may already have applied exactly this palette.
+    const root = document.documentElement;
+    if (root.dataset.theme !== resolved) root.dataset.theme = resolved;
+    if (root.style.colorScheme !== resolved) root.style.colorScheme = resolved;
+    const color = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    const scheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+    if (color && color.content !== THEME_COLORS[resolved]) color.content = THEME_COLORS[resolved];
+    if (scheme && scheme.content !== resolved) scheme.content = resolved;
   }
   if (snapshot.preference === nextPreference && snapshot.resolved === resolved) return;
   snapshot = { preference: nextPreference, resolved };
@@ -54,12 +57,15 @@ export function subscribeTheme(listener: () => void) {
 export function setThemePreference(nextPreference: ThemePreference) {
   if (!["system", "light", "dark"].includes(nextPreference)) return;
   // The selection still works for this session when device storage is blocked.
-  try { window.localStorage.setItem(THEME_STORAGE_KEY, nextPreference); } catch { /* Storage is optional. */ }
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, nextPreference);
+    sessionOnly = false;
+  } catch { sessionOnly = true; }
   apply(nextPreference);
 }
 
 export function toggleThemePreference() {
-  const requested = requestedPreference === "system" ? systemTheme() : requestedPreference;
+  const requested = snapshot.preference === "system" ? systemTheme() : snapshot.preference;
   setThemePreference(requested === "dark" ? "light" : "dark");
 }
 
@@ -68,21 +74,32 @@ export function initializeTheme() {
   initializers++;
   if (initializers === 1) {
     try { media = window.matchMedia(SYSTEM_QUERY); } catch { media = undefined; }
-    apply(storedPreference());
-    const onSystemChange = () => { if (requestedPreference === "system") apply("system"); };
+    const page = typeof document === "undefined" ? undefined : document;
+    const sync = () => apply(sessionOnly ? snapshot.preference : storedPreference(snapshot.preference));
+    sync();
+    // A suspended webview may miss both the device change and storage events.
+    const onResume = () => { if (!page?.hidden) sync(); };
+    const onSystemChange = () => { if (snapshot.preference === "system") apply("system"); };
     const onStorage = (event: StorageEvent) => {
       if (event.key !== THEME_STORAGE_KEY && event.key !== null) return;
       try { if (event.storageArea && event.storageArea !== window.localStorage) return; } catch { /* A blocked store still accepts the event value. */ }
-      apply(event.key === null ? "system" : preference(event.newValue));
+      // Another tab can queue several events before this one gets a paint.
+      // Use the latest stored selection, falling back to the event if blocked.
+      sessionOnly = false;
+      apply(storedPreference(event.key === null ? "system" : preference(event.newValue)));
     };
     if (media?.addEventListener) media.addEventListener("change", onSystemChange);
     else media?.addListener(onSystemChange);
     if (typeof window !== "undefined") window.addEventListener("storage", onStorage);
+    page?.addEventListener?.("visibilitychange", onResume);
+    page?.defaultView?.addEventListener("pageshow", onResume);
     const observedMedia = media;
     detach = () => {
       if (observedMedia?.removeEventListener) observedMedia.removeEventListener("change", onSystemChange);
       else observedMedia?.removeListener(onSystemChange);
       if (typeof window !== "undefined") window.removeEventListener("storage", onStorage);
+      page?.removeEventListener?.("visibilitychange", onResume);
+      page?.defaultView?.removeEventListener("pageshow", onResume);
       media = undefined;
     };
   }

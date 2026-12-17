@@ -1,12 +1,25 @@
-.home-shortcut-picker { display: grid; gap: 16px; color: var(--ink); padding-bottom: env(safe-area-inset-bottom, 0px); }
+.sheet.home-shortcut-sheet { display: flex; flex-direction: column; height: min(100%, var(--sheet-max-height)); }
+.home-shortcut-sheet > :is(.sheet-handle, .sheet-header) { flex: none; }
+.home-shortcut-sheet > .sheet-body, .home-shortcut-picker { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.home-shortcut-sheet > .sheet-body { max-height: none; padding: 0; }
+.home-shortcut-picker { color: var(--ink); }
+.home-shortcut-scroll {
+  flex: 1; overflow-y: auto; overscroll-behavior-y: contain; scroll-padding-block: 10px;
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; gap: 16px;
+  padding: 15px max(14px, env(safe-area-inset-right)) 15px max(14px, env(safe-area-inset-left));
+}
 .home-shortcut-picker p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
 .home-shortcut-picker .home-shortcut-count { color: var(--ink); font-weight: 750; }
 .home-shortcut-picker ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .home-shortcut-picker li { display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
-.home-shortcut-picker li.is-dragging { border-color: var(--theme-link, #0066ff); background: var(--theme-soft, #f3f7ff); box-shadow: 0 4px 16px #0066ff15; }
+.home-shortcut-picker li.is-dragging { z-index: 1; border-color: var(--theme-link, #0066ff); background: var(--theme-soft, #f3f7ff); box-shadow: 0 4px 16px #0066ff15; }
+.home-shortcut-picker li.is-dragging .shortcut-drag { cursor: grabbing; }
+@media (prefers-reduced-motion: no-preference) {
+  .home-shortcut-picker ol:has(.is-dragging) li:not(.is-dragging) { transition: transform 145ms ease-out; }
+}
 .home-shortcut-picker li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 700; }
 .home-shortcut-picker li > span small { color: var(--muted); margin-right: 4px; font-weight: 500; }
-.home-shortcut-picker li button { display: grid; place-items: center; flex: 0 0 36px; width: 36px; min-height: 44px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-size: 24px; }
+.home-shortcut-picker li button { display: grid; place-items: center; flex: 0 0 44px; width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-size: 24px; }
 .home-shortcut-picker li .shortcut-drag { touch-action: none; user-select: none; cursor: grab; }
 .home-shortcut-picker li .shortcut-remove { color: var(--theme-danger, #a32437); }
 .home-shortcut-picker button:disabled { opacity: .45; }
@@ -20,7 +33,15 @@
 .home-shortcut-options > button > span { display: grid; gap: 3px; min-width: 0; flex: 1; }
 .home-shortcut-options strong { font-size: 13px; line-height: 1.4; }
 .home-shortcut-options small { color: var(--muted); font-size: 12px; line-height: 1.45; }
-.home-shortcut-actions { display: flex; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.home-shortcut-actions {
+  display: flex; flex: none; gap: 10px; border-top: 1px solid var(--line);
+  padding: 10px max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+}
 .home-shortcut-actions button { flex: 1; min-width: 0; min-height: 48px; padding: 11px; border: 1px solid var(--line); border-radius: 14px; color: var(--ink); background: var(--theme-soft, #f3f7ff); font-size: 13px; font-weight: 750; }
 .home-shortcut-actions button:last-child { color: #091832; background: #ffda24; border-color: #ffda24; }
-.home-shortcut-picker .home-shortcut-error { color: var(--theme-danger, #a32437); }
+.home-shortcut-picker .home-shortcut-error { color: var(--theme-danger, #a32437); padding: 6px max(14px, env(safe-area-inset-right)) 6px max(14px, env(safe-area-inset-left)); }
+@media (max-height: 420px) {
+  .home-shortcut-scroll { gap: 8px; padding-block: 8px; }
+  .home-shortcut-scroll li { min-height: 52px; padding-block: 3px; }
+  .home-shortcut-actions { padding-block: 6px max(6px, env(safe-area-inset-bottom)); }
+}

@@ -10,3 +10,23 @@
 .ptc-updated{display:block;margin-top:5px;color:var(--theme-muted,#64748b);font-size:12px;line-height:1.5}
 .ptc-form select{width:100%;min-width:0;max-width:100%;min-height:48px;border:1px solid var(--theme-border,#c1daf5);border-radius:12px;padding:11px;background:var(--theme-surface,#fff);color:var(--theme-ink,#093459);font:inherit;font-size:16px;font-weight:400;line-height:1.5;text-overflow:ellipsis}.ptc-form .ptc-trip-help{font-size:12px;font-weight:400;line-height:1.5;color:var(--theme-muted,#64748b)}.ptc-card .ptc-trip{display:flex;align-items:flex-start;gap:6px;margin-top:8px;color:var(--theme-link,#0875e7);font-size:12px;line-height:1.5;white-space:normal}.ptc-trip svg{flex:none;margin-top:2px}.ptc-form select:focus-visible{outline:3px solid var(--theme-link,#0875e7);outline-offset:3px}
 @media(max-width:359px){.personal-travel-cards>header{gap:9px}.personal-travel-cards>header>.ptc-artwork{width:56px;height:56px}}
+
+/* Forms replace potentially long lists. Align only the arriving content
+   and let the bars remain stationary, including on short screens. */
+.personal-travel-cards :is(.ptc-message,.ptc-error,.ptc-undo button,.ptc-card header button,.ptc-add),
+.editorial-app:not(.view-home) .personal-travel-cards .ptc-form :is(input,textarea,select) {
+  scroll-margin-block:calc(88px + env(safe-area-inset-top)) calc(88px + env(safe-area-inset-bottom));
+}
+.editorial-app:not(.view-home) .personal-travel-cards .ptc-form input:first-of-type {
+  scroll-margin-block-start:calc(120px + env(safe-area-inset-top));
+}
+body.keyboard-open .ptc-form textarea {
+  max-height:max(52px,calc(var(--visual-height, 100dvh) - 92px - env(safe-area-inset-top)));
+}
+.ptc-message:focus-visible,.ptc-error:focus-visible { outline:2px solid var(--theme-link,#0875e7);outline-offset:2px }
+@media(prefers-reduced-motion:no-preference) {
+  .personal-travel-cards .ptc-form { animation:ptc-enter 170ms cubic-bezier(.2,.76,.24,1) }
+  .personal-travel-cards :is(.ptc-message,.ptc-undo,p.ptc-error) { animation:ptc-feedback 160ms ease-out }
+}
+@keyframes ptc-enter { from { opacity:.7; transform:translateX(8px) } }
+@keyframes ptc-feedback { from { opacity:.7; transform:translateY(4px) } }

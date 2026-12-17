@@ -24,7 +24,7 @@
 .city-discovery-search > svg { flex:none; }
 .city-discovery-search input { width:100%; min-width:0; min-height:44px; padding:6px 0; border:0; outline:0; background:transparent; color:var(--theme-ink,#173353); font-size:16px; box-shadow:none; }
 .city-discovery-search input::placeholder { color:var(--theme-muted,#65758a); opacity:1; }
-.city-discovery-search input::-webkit-search-cancel-button { -webkit-appearance:none; appearance:none; }
+.city-discovery-search input::-webkit-search-cancel-button { display:none; -webkit-appearance:none; appearance:none; }
 .city-discovery-search > button { display:grid; place-items:center; flex:none; width:44px; height:44px; padding:0; border:0; border-radius:12px; background:transparent; color:var(--theme-muted,#65758a); }
 .city-discovery-count { margin:16px 0 11px; color:var(--theme-muted,#65758a); font-size:12px; font-weight:600; }
 .city-discovery-country-list { display:block; margin:0; padding:0; overflow:hidden; list-style:none; border:1px solid var(--theme-border,#dce5f1); border-radius:17px; background:var(--theme-surface,#fff); box-shadow:0 3px 12px #092a4505; }
@@ -55,3 +55,38 @@
 .city-discovery button:focus-visible { outline:3px solid var(--theme-link,#176ced); outline-offset:3px; }
 @media (min-width:600px) { .city-discovery-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @media (max-width:350px) { .editorial-app .screen.city-discovery { padding-right:14px; padding-left:14px; } .city-discovery-grid { gap:10px; } .city-discovery-caption { right:10px; left:10px; } }
+
+/* Keep the result, its label and the recovery action clear of fixed controls. */
+.city-discovery-search input,
+.city-discovery-country-card,
+.city-discovery-card,
+.city-discovery-empty button {
+  scroll-margin-block:calc(86px + env(safe-area-inset-top)) calc(90px + env(safe-area-inset-bottom));
+}
+body:has(> .toast) .city-discovery :is(.city-discovery-search input, .city-discovery-card, .city-discovery-empty button, .city-discovery-country-card) {
+  scroll-margin-bottom:calc(150px + env(safe-area-inset-bottom));
+}
+.editorial-app .screen.city-discovery:has(.city-discovery-empty) { padding-bottom:100px; }
+/* A tall photo hides either the city or its heart between the two fixed bars. */
+@media (orientation:landscape) and (max-height:460px) and (min-width:480px) {
+  .city-discovery-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .city-discovery-card {
+    display:grid;
+    align-items:center;
+    height:100%;
+    min-height:80px;
+    padding:10px 50px 10px 13px;
+    aspect-ratio:auto;
+    scroll-margin-top:calc(80px + env(safe-area-inset-top));
+  }
+  .city-discovery-card::after { background:linear-gradient(90deg,#081c30e0,#081c308c 66%,#081c3030); }
+  .city-discovery-caption { position:static; gap:3px; }
+  .city-discovery-caption strong { font-size:16px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .city-discovery-filters > button { transition:color 140ms ease, background-color 140ms ease, border-color 140ms ease; }
+  .city-discovery-country-card > svg { transition:transform 140ms ease-out; }
+  .city-discovery-country-card:focus-visible > svg { transform:translateX(3px); }
+  .city-discovery-empty { animation:city-empty-in 150ms ease-out; }
+}
+@keyframes city-empty-in { from { opacity:0; transform:translateY(4px); } }

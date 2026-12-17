@@ -108,3 +108,27 @@
 .social-comment.is-notification-target { padding: 12px; border-radius: 14px; background: var(--social-soft); outline: 2px solid var(--theme-link, #096bfa); scroll-margin-block: 20px; }
 .social-comment-edit-actions { display: flex; gap: 12px; }
 .social-empty .social-empty-art { display: block; width: 172px; height: 172px; object-fit: contain; margin: 0 auto 12px; }
+
+/* Keep long place names, translations and dates inside compact cards. */
+.social-hub, .social-feed, .social-gallery-region, .social-detail, .social-card-summary {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.social-author-row > button > span:last-child { grid-template-columns: minmax(0, 1fr); }
+.social-author-row small, .social-detail-actions { flex-wrap: wrap; }
+.social-followers-note { display: inline-flex; align-items: center; gap: 4px; }
+.social-post-sheet { height: min(100%, var(--sheet-max-height)); --sheet-enter-y: 0px; }
+.social-post-sheet .social-photo { grid-template-rows: minmax(0, 1fr); max-height: 540px; }
+.social-post-sheet .social-photo img { min-height: 0; }
+.social-author-row time { white-space: nowrap; }
+.social-place, .social-card-engagement, .social-comment-author { min-height: 44px; }
+.social-place > svg, .social-place-card svg { flex-shrink: 0; }
+.social-photo-open:focus-visible { outline: 3px solid var(--theme-link, #096bfa); outline-offset: -4px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .social-photo-open img { transition: transform 170ms ease-out; }
+  .social-photo-open:active img { transform: scale(1.025); }
+  .social-feed-tabs > button { transition: background-color 150ms ease-out, color 150ms ease-out; }
+  .social-detail > .social-photo img { animation: social-photo-arrive 180ms ease-out; }
+}
+@keyframes social-photo-arrive { from { opacity: .35; } to { opacity: 1; } }

@@ -33,6 +33,8 @@ export function appRegionName(code: string, locale: AppLocale, fallback = code):
   try {
     let names = regionFormatters.get(locale);
     if (!names) {
+      // Missing support affects every row. Avoid throwing once per country.
+      if (typeof Intl === 'undefined' || typeof Intl.DisplayNames !== 'function') return fallback;
       names = new Intl.DisplayNames(locale, { type: 'region' });
       if (locale === 'en' || locale === 'ro' || locale === 'tr') regionFormatters.set(locale, names);
     }

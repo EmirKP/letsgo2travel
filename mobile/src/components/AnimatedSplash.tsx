@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import appIcon from "../assets/splash-mark.webp";
 import launchPoster from "../assets/launch-travel-poster.webp";
 import { useI18n } from "../lib/i18n";
@@ -6,6 +6,7 @@ import { useI18n } from "../lib/i18n";
 export function AnimatedSplash({ onFinish }: { onFinish: () => void }) {
   const { copy } = useI18n();
   const [leaving, setLeaving] = useState(false);
+  const poster = useRef<HTMLImageElement>(null);
   const [reducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   useEffect(() => {
     let exiting = false;
@@ -14,6 +15,9 @@ export function AnimatedSplash({ onFinish }: { onFinish: () => void }) {
     const beginExit = () => {
       if (exiting) return;
       exiting = true;
+      // Freeze the artwork at fade start. A late poster must not flash over the app.
+      const image = poster.current;
+      if (image && (!image.complete || !image.naturalWidth)) image.hidden = true;
       setLeaving(true);
       finishTimer = window.setTimeout(onFinish, reducedMotion ? 0 : 180);
     };
@@ -36,6 +40,7 @@ export function AnimatedSplash({ onFinish }: { onFinish: () => void }) {
         ? <img className="animated-splash-static" src={appIcon} alt="" />
         : <img
           className="animated-splash-media"
+          ref={poster}
           src={launchPoster}
           alt=""
         />}

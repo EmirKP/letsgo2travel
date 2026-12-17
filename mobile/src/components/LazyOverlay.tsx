@@ -15,10 +15,12 @@ class OverlayErrorBoundary extends Component<{ children: ReactNode; fallback: Re
 }
 
 /** Mount only while open so closing also discards the failed overlay state. */
-export function LazyOverlay({ children, title, loadingMessage, onClose }: {
+export function LazyOverlay({ children, title, loadingMessage, loadingSize, loadingClassName, onClose }: {
   children: ReactNode;
   title: string;
   loadingMessage: string;
+  loadingSize?: "normal" | "large";
+  loadingClassName?: string;
   onClose: () => void;
 }) {
   const { copy } = useI18n();
@@ -28,7 +30,7 @@ export function LazyOverlay({ children, title, loadingMessage, onClose }: {
       <button className="primary-wide" onClick={onClose}>{copy("Kapat ve devam et", "Close and continue")}</button>
     </Sheet>
   }>
-    <Suspense fallback={<Sheet open className="sheet-pending" title={title} onClose={onClose}><p role="status">{loadingMessage}</p></Sheet>}>
+    <Suspense fallback={<Sheet open className={loadingClassName ? `sheet-pending ${loadingClassName}` : "sheet-pending"} size={loadingSize} title={title} onClose={onClose}><p role="status">{loadingMessage}</p></Sheet>}>
       {children}
     </Suspense>
   </OverlayErrorBoundary>;

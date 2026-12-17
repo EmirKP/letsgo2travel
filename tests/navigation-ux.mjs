@@ -76,9 +76,10 @@ function appHarness({ releaseSeen = true, releasePersistence, initialView = 'rou
       slots[index] = { deps };
       // Execute only the native status-bar effects with their real dependencies.
       // The rest of App's lifecycle would require unrelated native services.
-      if (changed && ((nativeStatus && effect.toString().includes('"StatusBar"')) || (runWelcomeEffects && effect.toString().includes("auth.user.user_metadata")) || (runNavigationEffects && effect.toString().includes("previousRestoration")) || (runOwnerEffects && effect.toString().includes('const nextOwner')) || effect.toString().includes('profileOwnerRef.current = ownerId'))) effect();
+      if (changed && ((nativeStatus && effect.toString().includes('"StatusBar"')) || (runWelcomeEffects && effect.toString().includes("auth.user.user_metadata")) || (runNavigationEffects && effect.toString().includes("previousRestoration")) || (runOwnerEffects && effect.toString().includes('const nextOwner')) || effect.toString().includes('scrollKeyRef.current = scrollKey') || effect.toString().includes('profileOwnerRef.current = ownerId'))) effect();
     },
     useLayoutEffect(effect, deps) { return react.useEffect(effect, deps); },
+    startTransition: work => work(),
     lazy: loader => `Lazy:${loader.toString()}`, Suspense: 'Suspense', Activity: 'Activity',
   };
   const auth = { user: null, accessToken: '', updateProfile: async (name, username) => { calls.metadata.push({name, username}); } };
@@ -120,6 +121,7 @@ function appHarness({ releaseSeen = true, releasePersistence, initialView = 'rou
     './lib/personalMapPins': personalPins,
     './lib/appGuide': guideModule.exports,
     './lib/activeTripContext': { useActiveTripContext: () => null },
+    './components/lazyPage': { lazyPage: react.lazy },
     './lib/journeyLiveActivity': { syncJourneyLiveActivityOwner: async () => {} },
     './lib/dates': { localIsoDate: (offset = 0) => { const date = new Date(); date.setDate(date.getDate() + offset); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; } },
     './lib/onboardingPreferences': welcomeModule.exports,
@@ -136,6 +138,7 @@ function appHarness({ releaseSeen = true, releasePersistence, initialView = 'rou
       THEME_COLORS: { dark: '#101b2d', light: '#0877b8' },
     },
     './lib/i18n': { useI18n: () => ({ locale, copy: (tr, en) => locale === 'tr' ? tr : en, setLocale: () => {} }) },
+    './lib/pageHistory': cityModules('mobile/src/lib/pageHistory.ts'),
     './lib/native': { impact: async () => {} },
     './lib/capacitor': {
       isNativePlatform: () => nativeStatus,
@@ -170,16 +173,41 @@ function appHarness({ releaseSeen = true, releasePersistence, initialView = 'rou
       scrollY: 0, matchMedia: () => ({ matches: true }), scrollTo: value => { calls.scroll.push(value); window.scrollY = value.top; }, requestAnimationFrame: fn => fn(),
       setTimeout: () => 1, clearTimeout: () => {},
   };
+  const document = { body: {}, querySelector: selector =>
+    selector === '.offline-banner' && window.bannerHeight ? {getBoundingClientRect: () => ({height:window.bannerHeight})} : null };
+  class Element {}
   vm.runInNewContext(`(function(require,module,exports){${code}\n})`, {
-    URL, Error, navigator: { onLine: true }, document: { body: {} }, window,
+    URL, Error, navigator: { onLine: true }, Element, document, window,
   })(name => imports[name] || new Proxy({}, { get: (_, key) => String(key) }), output, output.exports);
   const render = () => { cursor = 0; return output.exports.default(); };
   const planner = view => nodes(view).find(node => typeof node.type === 'string' && node.type.startsWith('Lazy:') && node.type.includes('RouteAssistantScreen'));
   const bottomButton = (view, label) => nodes(nodes(view).find(node => node.type === 'nav' && node.props.className === 'bottom-nav')).find(node => node.type === 'button' && text(node.props.children) === label);
   const screen = (view, name) => nodes(view).find(node => typeof node.type === 'string' && (node.type === name || (node.type.startsWith('Lazy:') && node.type.includes(name))));
   const plannerPane = view => nodes(view).find(node => node.type === 'NavigationPane' && planner(node));
-  return { render, planner, bottomButton, screen, plannerPane, calls, window, auth, identityApi, theme, storage, savedByOwner, navigationListeners, guide: guideModule.exports, welcome: welcomeModule.exports };
+  return { render, planner, bottomButton, screen, plannerPane, calls, window, Element, document, auth, identityApi, theme, storage, savedByOwner, navigationListeners, guide: guideModule.exports, welcome: welcomeModule.exports };
 }
+
+test('A tap on a dialog icon supplies the missing WebKit return target without scrolling or refocusing it', () => {
+  const { render, Element, document } = appHarness({ initialView: 'home' });
+  const view = render(), bell = headerButton(view, 'bell');
+  assert.equal(bell.props['aria-haspopup'], 'dialog');
+  const capture = nodes(view).find(node => node.props?.className?.split(' ').includes('app-shell')).props.onClickCapture;
+  const calls = [];
+  const button = { focus(options) { calls.push(options.preventScroll); document.activeElement = button; } };
+  const icon = Object.assign(new Element(), { closest: selector => selector === 'button[aria-haspopup="dialog"]' ? button : null });
+  capture({ target: Object.assign(new Element(), { closest: () => null }) });
+  assert.deepEqual(calls, []);
+  capture({ target: icon });
+  capture({ target: icon });
+  assert.deepEqual(calls, [true]);
+  document.activeElement = new Element();
+  button.type = 'submit';
+  button.form = { contains: element => element === document.activeElement };
+  capture({ target: icon, detail: 0 });
+  assert.deepEqual(calls, [true], 'Implicit keyboard submission keeps the search field as opener');
+  capture({ target: icon, detail: 1 });
+  assert.deepEqual(calls, [true, true]);
+});
 
 test('Planner preserves its draft across repeated Plans selection and home shortcut round trips without duplicate history', () => {
   const { render, planner, bottomButton, screen, calls } = appHarness();
@@ -239,6 +267,112 @@ test('Saved events shortcut opens the events category and regular Saved tab retu
   bottomButton(view, 'Keşfet').props.onClick(); view = render();
   bottomButton(view, 'Planlar').props.onClick(); view = render();
   assert.equal(screen(view, 'PlansScreen').props.initialSection, 'all');
+});
+
+test('Offline tab positions follow the content, even on a partial banner or a late scroll', () => {
+  for (const [scroll, contentTop] of [[0, null], [28, -24], [52, 0], [300, 248]]) {
+    const h = appHarness({ initialView: 'home', runNavigationEffects: true });
+    let view = h.render();
+    h.window.bannerHeight = 52;
+    h.bottomButton(view, 'Planlar').props.onClick();
+    h.window.scrollY = scroll;
+    h.navigationListeners.get('scroll')();
+    h.render();
+    h.window.scrollY = 0;
+    h.window.bannerHeight = 0;
+    h.window.history.back();
+    view = h.render();
+    const saved = nodes(view).find(node => node.type === 'NavigationPane' && h.screen(node, 'HomeScreen')).props.restoreTop;
+    if (scroll === 0) assert.equal(saved, 0);
+    else assert.equal(saved.contentTop, contentTop);
+  }
+});
+
+test('A superseded tab load never changes the slide direction, scroll history or Back destination', () => {
+  const h = appHarness({ initialView: 'home', runNavigationEffects: true });
+  let view = h.render();
+  h.window.scrollY = 130;
+  h.bottomButton(view, 'Profil').props.onClick();
+  // Hold the first render as Suspense does while a screen module is loading.
+  assert.equal(h.window.history.state.view, 'home');
+  h.window.scrollY = 170;
+  h.bottomButton(view, 'Planlar').props.onClick();
+  view = h.render();
+  const pane = name => nodes(view).find(node => node.type === 'NavigationPane' && h.screen(node, name)).props;
+  assert.equal(pane('PlansScreen').direction, 'forward');
+  assert.equal(h.window.history.state.depth, 1);
+  h.window.scrollY = 0;
+  h.window.history.back();
+  view = h.render();
+  assert.equal(pane('HomeScreen').direction, 'back');
+  assert.equal(pane('HomeScreen').restoreTop, 170);
+  assert.deepEqual(h.calls.history.map(call => call[2]), ['#home', '#trips']);
+});
+
+test('Back restores the final scroll position even when the user moves during a delayed city load', () => {
+  const h = appHarness({ initialView: 'home', runNavigationEffects: true });
+  let view = h.render();
+  h.window.scrollY = 130;
+  h.screen(view, 'HomeScreen').props.onOpenCity('CDG');
+  assert.equal(h.window.history.state.view, 'home');
+  h.window.scrollY = 225;
+  h.navigationListeners.get('scroll')();
+  view = h.render();
+  assert.equal(h.window.history.state.cityCode, 'CDG');
+  h.window.scrollY = 0;
+  h.window.history.back();
+  view = h.render();
+  const home = nodes(view).find(node => node.type === 'NavigationPane' && h.screen(node, 'HomeScreen'));
+  assert.equal(home.props.restoreTop, 225);
+});
+
+test('Selecting the visible tab cancels an unfinished switch without scrolling or adding a history entry', () => {
+  const h = appHarness({ initialView: 'home', runNavigationEffects: true });
+  let view = h.render();
+  h.window.scrollY = 130;
+  h.bottomButton(view, 'Profil').props.onClick();
+  h.bottomButton(view, 'Keşfet').props.onClick();
+  view = h.render();
+  assert.ok(h.screen(view, 'HomeScreen'));
+  assert.equal(h.window.scrollY, 130);
+  assert.equal(h.calls.history.length, 1);
+  h.bottomButton(view, 'Keşfet').props.onClick();
+  assert.equal(h.window.scrollY, 0, 'A regular reselect still scrolls to the top');
+});
+
+test('Tab, detail and history animations follow their direction and restore independent catalogue scroll positions', () => {
+  const h = appHarness({initialView:'home', runNavigationEffects:true});
+  let view = h.render();
+  const pane = name => nodes(view).find(n => n.type === 'NavigationPane' && h.screen(n, name)).props;
+  const click = button => { button.props.onClick(); view = h.render(); };
+  assert.equal(pane('HomeScreen').direction, 'initial');
+  click(h.bottomButton(view, 'Araçlar'));
+  assert.equal(pane('TravelCompanionScreen').direction, 'forward');
+  click(h.bottomButton(view, 'Planlar'));
+  assert.equal(pane('PlansScreen').direction, 'back');
+  click(h.bottomButton(view, 'Keşfet'));
+  h.window.scrollY = 130;
+  h.screen(view, 'HomeScreen').props.onOpenAllCities(); view = h.render();
+  assert.equal(pane('CityDiscoveryScreen').detail, true);
+  h.window.scrollY = 376;
+  h.screen(view, 'CityDiscoveryScreen').props.onOpenCountry('FR'); view = h.render();
+  const country = {...h.window.history.state};
+  assert.equal(pane('CityDiscoveryScreen').direction, 'forward');
+  assert.equal(pane('CityDiscoveryScreen').restoreTop, 0);
+  h.window.scrollY = 50;
+  h.screen(view, 'CityDiscoveryScreen').props.onBack(); view = h.render();
+  assert.equal(pane('CityDiscoveryScreen').direction, 'back');
+  assert.equal(pane('CityDiscoveryScreen').restoreTop, 376);
+  h.window.location.href = 'https://test.invalid/#cities/FR';
+  h.navigationListeners.get('popstate')({state:country}); view = h.render();
+  assert.equal(pane('CityDiscoveryScreen').direction, 'forward');
+  assert.equal(pane('CityDiscoveryScreen').restoreTop, 50);
+  click(h.bottomButton(view, 'Keşfet'));
+  assert.equal(pane('HomeScreen').detail, false);
+  assert.equal(pane('HomeScreen').direction, 'back');
+  assert.equal(pane('HomeScreen').restoreTop, 130);
+  h.screen(view, 'HomeScreen').props.onOpenAllCities(); view = h.render();
+  assert.equal(pane('CityDiscoveryScreen').restoreTop, 0, 'A fresh entry starts at the top');
 });
 
 test('Home See all opens country flags, preserves each selected country on Back and reaches all fifty exact city details', () => {
@@ -578,6 +712,9 @@ test('Lazy overlay failure and loading offer the same close action without expos
   assert.equal(loading.type, 'Sheet');
   assert.equal(loading.props.open, true);
   assert.equal(loading.props.className, 'sheet-pending');
+  assert.equal(loading.props.size, undefined);
+  const search = output.exports.LazyOverlay({ children: child, title: 'Ara', loadingMessage: 'Hazırlanıyor', loadingSize: 'large', onClose() {} });
+  assert.equal(new search.type(search.props).render().props.fallback.props.size, 'large');
   assert.equal(loading.props.title, 'Hesap');
   assert.equal(nodes(loading).some(node => node.props?.role === 'status'), true);
   loading.props.onClose();
@@ -956,4 +1093,94 @@ test('Profile league and visited-country editor requests are explicit, consumed 
   h.screen(view,'PlansScreen').props.onEditVisitedCountries(); view=h.render();
   let profile=h.screen(view,'ProfileScreen'); assert.ok(profile.props.visitedCountriesRequest>0);
   profile.props.onVisitedCountriesHandled(); view=h.render(); assert.equal(h.screen(view,'ProfileScreen').props.visitedCountriesRequest,0);
+});
+
+test('An app tab stays interactive when WebKit refuses rapid history writes, synchronizing only the last visible view', () => {
+  const h=appHarness({initialView:'home',runNavigationEffects:true});
+  let view=h.render();
+  const select=title=>{h.bottomButton(view,title).props.onClick();view=h.render();};
+  const jobs=new Map();
+  h.window.setTimeout=(callback,ms)=>{jobs.set(ms,callback);return ms;};
+  h.window.clearTimeout=ms=>jobs.delete(ms);
+  const push=h.window.history.pushState;
+  h.window.history.pushState=()=>{throw Object.assign(new Error('Busy'),{name:'SecurityError'});};
+  select('Planlar');
+  select('Araçlar');
+  assert.ok(h.screen(view,'TravelCompanionScreen'));
+  assert.equal(h.window.history.state.view,'home');
+  assert.equal(jobs.size,1);
+  h.window.history.pushState=push;
+  [...jobs.values()][0]();
+  assert.equal(h.window.history.state.view,'companion');
+  assert.equal(h.window.history.state.depth,1);
+  h.window.history.back();view=h.render();
+  assert.ok(h.screen(view,'HomeScreen'));
+  assert.equal(h.window.history.state.depth,0);
+});
+
+function limitedHistory() {
+  const jobs=new Map(),writes=[];
+  const host={location:{hash:'#home'},history:{length:3,state:{view:'home',tab:'home',depth:0},back(){writes.push(['back']);}},
+    setTimeout(fn,ms){jobs.set(ms,fn);return ms;},clearTimeout(ms){jobs.delete(ms);}};
+  let blocked=false;
+  for(const method of ['pushState','replaceState']){
+    host.history[method]=(page,_,hash)=>{
+      if(blocked)throw Object.assign(new Error('Busy'),{name:'SecurityError'});
+      writes.push([method,hash,page.depth]);host.location.hash=hash;host.history.state=page;
+    };
+  }
+  const nav=cityModules('mobile/src/lib/pageHistory.ts').createPageHistory(host);
+  const stop=nav.start(0,e=>nav.arrive(e.state.depth));
+  return {nav,host,jobs,writes,stop,block(value){blocked=value;},run(){
+    const [key,fn]=[...jobs][0];jobs.delete(key);fn();
+  },go(view,replace=false){nav.write({view,tab:view},'#'+view,replace);}};
+}
+
+test('History capacity is a lower bound through replacement, Back, Forward and branching',()=>{
+  const h=limitedHistory();
+  for(const name of ['trips','community','companion','profile'])h.go(name);
+  assert.equal(h.host.history.state.depth,4);
+  assert.equal(h.nav.current,2);
+  assert.equal(h.nav.arrive(2),'back');
+  assert.equal(h.nav.current,0,'The earliest remaining page cannot pop an evicted entry');
+  h.go('home',true);assert.equal(h.nav.current,0);
+  assert.equal(h.nav.arrive(3),'forward');assert.equal(h.nav.current,1);
+  h.go('community');h.go('profile');
+  assert.equal(h.nav.current,2);
+  assert.equal(h.host.history.state.depth,5);
+});
+
+test('A deferred city retains its own selection and replacement; returning or popping cancels pending writes',()=>{
+  const h=limitedHistory();h.go('trips');h.block(true);
+  h.nav.write({view:'city',tab:'home',cityCode:'CDG'},'#city/CDG');
+  assert.equal(h.nav.url,'#city/CDG');
+  h.nav.write({view:'costs',tab:'home',budgetCityQuery:'Paris'},'#costs',true);
+  assert.equal(h.nav.budgetCityQuery,'Paris');
+  h.block(false);h.run();
+  assert.deepEqual(h.writes.at(-1),['pushState','#costs',2]);
+  h.block(true);h.go('community');h.nav.back();
+  assert.equal(h.nav.current,2);
+  assert.equal(h.writes.length,2,'No extra history.back from the uncommitted view');
+  assert.equal(h.jobs.size,0);
+  h.go('companion');h.nav.arrive(1);assert.equal(h.jobs.size,0);
+  h.go('home');h.stop();assert.equal(h.jobs.size,0);
+});
+
+test('Reselecting the last committed page clears a deferred switch without writing a duplicate',()=>{
+  const h=limitedHistory();h.block(true);h.go('profile');h.go('home');
+  assert.equal(h.nav.current,0);
+  assert.equal(h.jobs.size,0);
+  assert.equal(h.writes.length,0);
+});
+
+test('History retry is bounded and unrelated errors remain visible',()=>{
+  const h=limitedHistory();h.block(true);h.go('profile');
+  let count=0;
+  while(h.jobs.size&&count<20){h.run();count++;}
+  assert.ok(count>0&&count<=5);
+  assert.equal(h.jobs.size,0);
+  h.nav.back();
+  assert.equal(h.nav.current,0);
+  h.host.history.pushState=()=>{throw new TypeError('invalid state');};
+  assert.throws(()=>h.go('community'),/invalid state/);
 });

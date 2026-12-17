@@ -4,11 +4,11 @@
 .cockpit-flight-lookup p { margin:0; font-size:13px; line-height:1.55; color:var(--theme-muted, #526678); }
 .flight-lookup-icon { display:grid; place-items:center; width:44px; height:44px; flex-shrink:0; border-radius:14px; color:#f9d170; background:#102d4a; }
 .flight-lookup-availability { border-radius:12px; padding:12px; background:var(--theme-soft, #e8f0f7); }
-.flight-lookup-availability button, .flight-manual-button { min-height:44px; border:0; background:transparent; color:var(--theme-link, #1b507c); font-weight:650; text-decoration:underline; text-underline-offset:3px; }
+.flight-manual-button { min-height:44px; border:0; background:transparent; color:var(--theme-link, #1b507c); font-weight:650; text-decoration:underline; text-underline-offset:3px; }
 .flight-lookup-message { padding:12px; border-radius:12px; background:var(--theme-warning-bg, #fff4d9); color:var(--theme-warning, #64480f)!important; }
 .flight-lookup-results { display:grid; gap:10px; }
 .flight-lookup-result { text-align:left; width:100%; background:var(--theme-surface, #fff); border:1px solid var(--theme-border, #c7dae9); padding:14px; border-radius:14px; display:grid; gap:7px; color:var(--theme-ink, #173750); }
-.flight-lookup-result>span:first-child { display:flex; justify-content:space-between; gap:12px; }
+.flight-lookup-result>span:first-child { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px; }
 .flight-lookup-result strong { font-size:20px; letter-spacing:.04em; }
 .flight-lookup-result b { font-size:12px; border-radius:20px; background:var(--theme-soft, #e8f1f8); padding:5px 8px; }
 .flight-lookup-result small { color:var(--theme-muted, #586c7c); }
@@ -29,3 +29,25 @@
 .cockpit-manual-fields { display:grid; gap:16px; }
 .cockpit-flight-lookup button:focus-visible, .cockpit-optional-details summary:focus-visible { outline:3px solid var(--theme-link, #598fc2); outline-offset:3px; }
 @media(max-width:360px) { .cockpit-flight-lookup,.cockpit-flight-summary { padding:13px; }.cockpit-flight-summary .flight-route strong { font-size:24px; } }
+
+/* Reserve both translated labels so a late availability check never moves
+   the manual-entry target while the user is reaching for it. */
+.flight-action-label { display:grid; min-width:0 }
+.flight-action-label::before,.flight-action-label::after,.flight-action-label>span { grid-area:1/1; align-self:center }
+.flight-action-label>span { display:flex; align-items:center; justify-content:center; gap:8px }
+.flight-action-label>span>svg { flex:none }
+.flight-action-label::before,.flight-action-label::after { padding-inline:13px; visibility:hidden }
+.flight-action-label::before { content:attr(data-action) }
+.flight-action-label::after { content:attr(data-checking) }
+.cockpit-flight-lookup .button-loader { flex:none; width:18px; height:18px }
+.cockpit-flight-lookup .primary-wide[aria-disabled=true]:not([aria-busy=true]) { opacity:.55; cursor:default }
+.cockpit-flight-lookup :is(button,.flight-lookup-message),.cockpit-query-summary {
+  scroll-margin-top:calc(92px + env(safe-area-inset-top));
+  scroll-margin-bottom:calc(96px + env(safe-area-inset-bottom));
+}
+.flight-lookup-feedback { display:grid; gap:12px; min-width:0; overflow-wrap:anywhere }
+.flight-lookup-result>span:first-child :is(strong,b),.cockpit-query-summary strong { white-space:nowrap }
+@media (prefers-reduced-motion:no-preference) {
+  .flight-lookup-feedback,.cockpit-query-summary { animation:flight-answer-in 165ms cubic-bezier(.2,.76,.24,1) }
+}
+@keyframes flight-answer-in { from { opacity:.65; transform:translateY(5px) } to { opacity:1; transform:none } }

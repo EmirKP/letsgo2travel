@@ -1,8 +1,9 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useId, useState } from "react";
 import { config } from "../lib/config";
 import { useI18n } from "../lib/i18n";
 import { Icon } from "./Icon";
 import { Sheet } from "./Sheet";
+import "./release-notes.css";
 
 declare const __TRIP_REHEARSAL__: boolean;
 const Trial = typeof __TRIP_REHEARSAL__ !== "undefined" && __TRIP_REHEARSAL__
@@ -10,6 +11,7 @@ const Trial = typeof __TRIP_REHEARSAL__ !== "undefined" && __TRIP_REHEARSAL__
 
 export function ReleaseNotesSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { copy, locale } = useI18n();
+  const headingId = useId();
   const [preview, setPreview] = useState(false);
   const t = (tr: string, en: string, sq: string, ro: string) => locale === "ro" ? ro : copy(tr, en, sq);
   const changes = [
@@ -30,25 +32,29 @@ export function ReleaseNotesSheet({ open, onClose }: { open: boolean; onClose: (
         "Pregătește călătoria offline în Planuri înainte de plecare. Păstrează la îndemână opririle și adresele zilei.")],
   ] as const;
   return <Sheet open={open} title={t(`Sürüm ${config.appVersion}`, `Version ${config.appVersion}`, `Versioni ${config.appVersion}`, `Versiunea ${config.appVersion}`)} onClose={onClose} size="large" className="trip-news">
-    <div className="release-hero">
-      <small>BUILD {config.buildNumber}</small>
-      <h3>{t("İlk hazırlıktan son durağa", "From packing to the last stop", "Nga përgatitjet te ndalesa e fundit", "De la bagaj la ultima oprire")}</h3>
-      {Trial&&<>
-        <p>{t("İstanbul ve Paris’i örnek planlarla dene. Kendi kayıtların değişmez.",
-          "Try İstanbul and Paris with sample trips. Your records stay unchanged.",
-          "Provo Stambollin dhe Parisin me shembuj. Të dhënat e tua nuk ndryshojnë.",
-          "Încearcă Istanbul și Paris cu exemple. Datele tale rămân neschimbate.")}</p>
-        <button type="button" onClick={()=>setPreview(true)} aria-haspopup="dialog"><Icon name="plane" size={19}/>
-          {t("Simülasyonu dene","Try the simulator","Provo simulimin","Încearcă simularea")}</button>
-      </>}
+    <section className="release-content" aria-labelledby={headingId} tabIndex={0}>
+      <div className="release-hero">
+        <small>BUILD {config.buildNumber}</small>
+        <h3 id={headingId}>{t("İlk hazırlıktan son durağa", "From packing to the last stop", "Nga përgatitjet te ndalesa e fundit", "De la bagaj la ultima oprire")}</h3>
+        {Trial&&<>
+          <p>{t("İstanbul ve Paris’i örnek planlarla dene. Kendi kayıtların değişmez.",
+            "Try İstanbul and Paris with sample trips. Your records stay unchanged.",
+            "Provo Stambollin dhe Parisin me shembuj. Të dhënat e tua nuk ndryshojnë.",
+            "Încearcă Istanbul și Paris cu exemple. Datele tale rămân neschimbate.")}</p>
+          <button type="button" onClick={()=>setPreview(true)} aria-haspopup="dialog"><Icon name="plane" size={19}/>
+            {t("Simülasyonu dene","Try the simulator","Provo simulimin","Încearcă simularea")}</button>
+        </>}
+      </div>
+      <div className="release-list" role="list">
+        {changes.map(([icon, title, description]) => <div key={title} role="listitem">
+          <span aria-hidden="true"><Icon name={icon} size={20} /></span>
+          <div><strong>{title}</strong><p>{description}</p></div>
+        </div>)}
+      </div>
+    </section>
+    <div className="release-actions">
+      <button type="button" className="primary-wide" onClick={onClose}><Icon name="check" size={18}/> {t("Yenilikleri gördüm","Got it","E kuptova","Am înțeles")}</button>
     </div>
-    <div className="release-list">
-      {changes.map(([icon, title, description]) => <div key={title}>
-        <span><Icon name={icon} size={20} /></span>
-        <div><strong>{title}</strong><p>{description}</p></div>
-      </div>)}
-    </div>
-    <button className="primary-wide" onClick={onClose}><Icon name="check" size={18}/> {t("Yenilikleri gördüm","Got it","E kuptova","Am înțeles")}</button>
     {Trial&&preview&&<Suspense fallback={<progress/>}><Trial onClose={()=>setPreview(false)}/></Suspense>}
   </Sheet>;
 }

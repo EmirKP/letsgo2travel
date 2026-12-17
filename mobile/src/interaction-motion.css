@@ -10,7 +10,7 @@ body:has(.editorial-app) .sheet-layer { animation:none; }
 
   /* Animate newly returned results only. Static tab content already moves
      with the page and should never replay on a back gesture. */
-  .editorial-app :is(.city-destination-highlights,.event-list) > :is(.city-place-card,.event-card):nth-child(-n+4) {
+  .editorial-app .event-list > .event-card:nth-child(-n+4) {
     animation:interaction-card-enter 190ms cubic-bezier(.2,.7,.2,1) backwards;
   }
 
@@ -28,13 +28,39 @@ body:has(.editorial-app) .sheet-layer { animation:none; }
 
   .editorial-app .community-mode-switch > button[aria-pressed=true],
   .editorial-app .cs-tabs > button[aria-selected=true],
-  .editorial-app .editorial-segments > button[aria-pressed=true],
-  .editorial-app .bottom-nav > button.active > span { animation:interaction-selection-enter 180ms ease-out; }
+  .editorial-app .editorial-segments > button[aria-pressed=true] { animation:interaction-selection-enter 180ms ease-out; }
+
+  /* Press feedback scales just the icon. The label and hit target stay
+     steady while the selection marker moves independently. */
+  .editorial-app .bottom-nav > button:active:not(:disabled) { transform:none; }
+  .app-shell.editorial-app .bottom-nav > button > span {
+    transition:background-color 160ms ease-out,color 160ms ease-out;
+  }
+  .app-shell.editorial-app .bottom-nav > button > span > svg { transition:transform 140ms ease-out; }
+  .app-shell.editorial-app .bottom-nav > button:active:not(:disabled) > span > svg {
+    transform:scale(.92);
+    transition:transform 70ms ease-out;
+  }
+  .editorial-app .bottom-nav > button.active > span > svg { animation:interaction-tab-settle 260ms ease-out; }
+
+  /* Portals live outside .editorial-app. Preserve native map gestures. */
+  body:has(.editorial-app) .sheet-layer > .sheet:not(.mj-sheet,.sheet-pending):not(:has(.um-shell,.journey-map-shell,.ta-map,canvas,video,.ta-photo-preview)) :is(.sheet-header .icon-button,.country-picker-trigger) {
+    transition:transform 140ms ease-out;
+  }
+  body:has(.editorial-app) .sheet-layer > .sheet:not(.mj-sheet,.sheet-pending):not(:has(.um-shell,.journey-map-shell,.ta-map,canvas,video,.ta-photo-preview)) :is(.sheet-header .icon-button,.country-picker-trigger):active:not(:disabled) {
+    transition:transform 70ms ease-out;
+  }
 
   /* Keep the scrim stationary while Suspense replaces a pending sheet.
      Only the real contents enter, even when the module is already cached. */
   body:has(.editorial-app) .sheet-layer > .sheet { animation:interaction-sheet-enter 190ms cubic-bezier(.2,.7,.2,1); }
   body:has(.editorial-app) .sheet-layer > .sheet.sheet-pending { animation:none; }
+  .account-access-sheet > .sheet-body[data-step] > .auth-form {
+    animation:interaction-form-next 190ms cubic-bezier(.2,.7,.2,1);
+  }
+  .account-access-sheet > .sheet-body[data-step="login"] > .auth-form {
+    animation:interaction-form-back 170ms cubic-bezier(.2,.7,.2,1);
+  }
 }
 
 /* Map/camera surfaces retain their native coordinates and gesture ownership.
@@ -51,7 +77,14 @@ body:has(.editorial-app) :is(.um-shell,.journey-map-shell,.ta-map,.ta-photo-prev
 @keyframes interaction-page-enter { from { opacity:.87; } to { opacity:1; } }
 @keyframes interaction-card-enter { from { opacity:.4; transform:translateY(6px); } to { opacity:1; transform:none; } }
 @keyframes interaction-selection-enter { from { opacity:.65; transform:scale(.96); } to { opacity:1; transform:none; } }
-@keyframes interaction-sheet-enter { from { opacity:.88; transform:translateY(16px); } to { opacity:1; transform:none; } }
+@keyframes interaction-tab-settle {
+  from { transform:scale(.94); }
+  45% { transform:translateY(-1.5px) scale(1.055); }
+  to { transform:none; }
+}
+@keyframes interaction-sheet-enter { from { opacity:.88; transform:translateY(var(--sheet-enter-y,16px)); } to { opacity:1; transform:none; } }
+@keyframes interaction-form-next { from { opacity:.72; transform:translateX(10px); } to { opacity:1; transform:none; } }
+@keyframes interaction-form-back { from { opacity:.72; transform:translateX(-8px); } to { opacity:1; transform:none; } }
 
 @media (prefers-reduced-motion:reduce) {
   .editorial-app .navigation-pane,
@@ -63,12 +96,17 @@ body:has(.editorial-app) :is(.um-shell,.journey-map-shell,.ta-map,.ta-photo-prev
   .editorial-app .cs-tabs > button,
   .editorial-app .editorial-segments > button,
   .editorial-app .bottom-nav > button.active > span,
+  .editorial-app .bottom-nav > button > span > svg,
   body:has(.editorial-app) .sheet-layer,
+  body:has(.editorial-app) .sheet-layer .skeleton-list > div,
   body:has(.editorial-app) .sheet-layer > .sheet {
     animation:none!important;transition:none!important;transform:none;
   }
   .editorial-app :is(.primary-button,.secondary-button,.primary-wide,.secondary-wide,.danger-wide,.profile-account-action):active,
   .editorial-app .community-mode-switch > button:active,
   .editorial-app .cs-tabs > button:active,
-  .editorial-app .editorial-segments > button:active { transform:none; }
+  .editorial-app .editorial-segments > button:active,
+  .app-shell.editorial-app .bottom-nav > button:active > span,
+  body:has(.editorial-app) .sheet-header .icon-button:active,
+  body:has(.editorial-app) .country-picker-trigger:active { transform:none; }
 }

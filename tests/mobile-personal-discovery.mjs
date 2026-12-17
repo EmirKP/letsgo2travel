@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 
 const plain = value => JSON.parse(JSON.stringify(value));
-const jsx = (type, props) => ({ type, props });
+const jsx = (type, props) => typeof type === 'function' && type.name === 'HomeCityTile' ? type(props) : ({ type, props });
 const nodes = tree => tree && typeof tree === 'object' ? [tree, ...[tree.props?.children].flat(Infinity).flatMap(nodes)] : [];
 const text = tree => Array.isArray(tree) ? tree.map(text).join('') : typeof tree === 'string' || typeof tree === 'number' ? String(tree) : tree?.props ? text(tree.props.children) : '';
 const find = (tree, type, predicate = () => true) => nodes(tree).find(node => node.type === type && predicate(node.props));
@@ -30,6 +30,7 @@ function loader(globals = {}, imports = {}) {
   const output = { exports: {} }; cache.set(absolute, output);
   const compiled = ts.transpileModule(readFileSync(absolute, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
   vm.runInNewContext(`(function(require,module,exports){${compiled}\n})`, { Intl, Date, ...globals }, { filename: absolute })(name => {
+   if (name === 'react' && absolute.endsWith('HomeScreen.tsx')) return { ...imports.react, memo: component => component, useLayoutEffect: imports.react.useEffect };
    if (Object.hasOwn(imports, name)) return imports[name];
    if (name === '../hooks/useTravelDay') return {useTravelDay:()=>null};
    if (name === '../lib/offlineTrips') return {cacheTripList:()=>true,readOfflineTrips:()=>[],forgetOfflineTrip:()=>{}};
@@ -577,6 +578,46 @@ test('Home personal shortcuts open exact tools and its unified search preserves 
  find(tree, 'input', props => props.id === 'home-destination-search').props.onChange({ target: { value: '  currency  ' } }); tree = h.render();
  find(tree, 'form').props.onSubmit({ preventDefault() {} }); assert.deepEqual(calls.splice(0), ['global:currency']);
  find(tree, 'button', props => props['aria-label'] === 'Paris').props.onClick(); assert.deepEqual(calls, ['city:Paris']); h.dispose();
+});
+
+test('The finish dialog holds the trip behind it and restores Discover only after confirmation and dismissal', () => {
+ const h = hooks(), d = device(), events = [];
+ d.window.scrollTo = ({top}) => events.push(['scroll',top]);
+ d.window.matchMedia = () => ({matches:false});
+ const paris = {plan:{id:'paris'}, day:3, total:3, finalStart:'2026-12-17T12:00Z'};
+ let day = paris;
+ const { HomeScreen } = loader(d.globals, {
+  ...shared('en'), react:h.react, '../components/Icon':{Icon:'Icon'},
+  '../components/TravelToolArtwork':{TravelToolArtwork:'TravelToolArtwork'},
+  '../components/HomeShortcutPicker':{HomeShortcutPicker:'HomeShortcutPicker'},
+  '../hooks/useTravelDay':{useTravelDay:()=>day},
+  '../components/TravelDay':{TravelDay:'TravelDay', TripFinishSheet:'TripFinishSheet'},
+  '../lib/supabaseData':{listCockpitTrips:()=>assert.fail('Guest data is local')},
+ })('mobile/src/screens/HomeScreen.tsx');
+ let tree = h.start(HomeScreen,{user:null,ownerId:null,onNavigate(){},onOpenCommunity(){},onBuildRoute(){},onSurprise(){},onNotice(){}});
+ const hero = find(tree,'section',p=>p['aria-labelledby']==='rh-title');
+ hero.props.ref.current = {
+  closest:selector=>selector==='main'?{focus:({preventScroll})=>events.push(['focus',preventScroll])}:null,
+  animate:()=>assert.fail('Reduced motion must suppress the return effect'),
+ };
+ find(tree,'TravelDay').props.onFinish();
+ tree = h.render();
+ find(tree,'TripFinishSheet').props.onClose(false);
+ tree = h.render();
+ assert.deepEqual(events,[]);
+ assert.equal(find(tree,'TripFinishSheet'),undefined);
+ find(tree,'TravelDay').props.onFinish();
+ day = null; // The progress update precedes the user's return to Discover.
+ tree = h.render();
+ assert.equal(find(tree,'TravelDay').props.view,paris);
+ assert.equal(find(tree,'TripFinishSheet').props.view,paris);
+ find(tree,'TripFinishSheet').props.onClose(true);
+ tree = h.render();
+ assert.equal(find(tree,'TravelDay'),undefined);
+ assert.equal(find(tree,'TripFinishSheet'),undefined);
+ h.render();
+ assert.deepEqual(events,[['scroll',0],['focus',true]]);
+ h.dispose();
 });
 
 test('Home autocomplete opens the exact journal, world map and help target rather than their parent screen', () => {

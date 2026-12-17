@@ -65,7 +65,7 @@
 .mj-topbar button.mj-save{max-width:106px;min-width:65px;padding:10px;font-size:12px}
 .mj-unsaved{display:block;font-size:9px;line-height:1.3;color:var(--mj-blue);white-space:normal}
 .mj-day-tabs{top:var(--mj-toolbar-bottom,calc(var(--mj-map-top) + 72px));overflow:visible;max-width:calc(100% - 24px);width:max-content;gap:5px}
-.mj-day-scroll{display:flex;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none;scroll-padding-inline:5px;align-items:center}
+.mj-day-scroll{position:relative;display:flex;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none;scroll-padding-inline:5px;align-items:center}
 .mj-day-scroll::-webkit-scrollbar{display:none}
 .mj-day-tabs button{min-height:40px;padding-inline:11px;white-space:nowrap}
 .mj-day-picker{position:relative;display:flex;align-items:center;flex:none;min-width:69px;border-left:1px solid var(--mj-line);padding:0 8px;color:var(--mj-blue);font-size:10px;font-weight:700}
@@ -82,6 +82,13 @@
 .mj-close-confirm button{width:100%;min-height:48px;margin-top:10px;border:1px solid var(--mj-line,var(--theme-border,#dce6f1));border-radius:14px;padding:10px;font:inherit;background:var(--mj-soft,var(--theme-soft,#f4f5f7));color:inherit}
 .mj-close-confirm button.mj-primary{background:#ffdf2d;color:#142035;border-color:#ffdf2d}
 .mj-close-confirm button.mj-discard{font-size:12px;background:transparent;color:var(--mj-muted,var(--theme-muted,#62768d))}
+.mj-close-confirm>section { box-sizing:border-box; max-height:100%; overflow-y:auto; overscroll-behavior:contain }
+@media (max-height:400px) {
+  .mj-close-confirm { padding:max(8px,env(safe-area-inset-top)) 12px max(8px,env(safe-area-inset-bottom)) }
+  .mj-close-confirm>section { padding:12px 16px }
+  .mj-close-confirm p { margin:6px 0 }
+  .mj-close-confirm button { margin-top:6px }
+}
 .mj-survey-shell{position:relative}
 .mj-venue-photo{margin:12px 0;overflow:hidden;border-radius:13px;background:var(--mj-soft);border:1px solid var(--mj-line)}
 .mj-venue-photo img{display:block;width:100%;height:200px;object-fit:cover}
@@ -97,6 +104,16 @@
 .mj-venue-photo.compact .mj-photo-placeholder{padding:10px 12px;min-height:28px}
 @media(max-width:380px){.mj-topbar{padding:0}.mj-topbar>.mj-title{padding-inline:8px}.mj-topbar button.mj-save{max-width:82px;min-width:58px;padding-inline:7px}.mj-topbar button.mj-undo{flex-basis:34px;width:34px;min-width:34px}.mj-topbar>.mj-exit{width:38px;min-width:38px}.mj-topbar strong{font-size:15px}}
 @media(max-height:520px){.mj-sheet:has(.jsv-shell[data-keyboard=true]){max-height:calc(var(--visual-height,100dvh) - 8px)}.mj-panel{max-height:50%}.mj-topbar strong{font-size:14px}.mj-topbar>.mj-title{min-height:48px;padding-block:5px}}
+
+/* In phone landscape the space between the days and the open panel can
+   be shorter than the search button. Reserve a stable slot beside the days. */
+@media (min-width:480px) and (max-height:460px) {
+  .mj-workspace > .mj-day-tabs { max-width:calc(100% - 276px) }
+  .mj-map-stage > .mj-area-search {
+    top:calc(var(--mj-toolbar-bottom,calc(var(--mj-map-top) + 72px)) + 4px);
+    bottom:auto; left:auto; right:68px; transform:none; width:174px;
+  }
+}
 
 /* The editor has one scroll owner. Keep the live guide's separate panel intact. */
 .mj-map-stage:not(.jt-stage)>.mj-panel { contain:layout paint; box-sizing:border-box }
@@ -117,7 +134,47 @@
 .mj-drag>button { display:grid; place-items:center; height:32px; width:48px; border-radius:12px; right:5px }
 .mj-panel:not(.is-collapsed) .mj-drag svg { transform:rotate(90deg) }
 .mj-panel-tabs { margin:0 14px 9px }
+@media(prefers-reduced-motion:no-preference) {
+  @supports selector(:has(*)) {
+    /* Both tabs are equal flex items. Move just the background so reversing
+       mid-transition never changes either touch target or the map inset. */
+    .mj-panel-tabs {
+      --tab-gap:3px;position:relative;isolation:isolate;gap:var(--tab-gap);padding:var(--tab-gap);
+    }
+    .mj-panel-tabs::before {
+      content:"";position:absolute;inset:var(--tab-gap) auto var(--tab-gap) var(--tab-gap);
+      width:calc((100% - 3 * var(--tab-gap)) / 2);border-radius:9px;z-index:-1;pointer-events:none;
+      background:var(--mj-bg);box-shadow:0 1px 4px #142a421c;
+      transition:transform 220ms cubic-bezier(.2,.76,.24,1);
+    }
+    .mj-panel-tabs:has(>button:last-child[aria-pressed=true])::before {
+      transform:translate3d(calc(100% + var(--tab-gap)),0,0);
+    }
+    .mj-panel-tabs>button[aria-pressed=true] {background:transparent;box-shadow:none}
+  }
+}
 .mj-panel-scroll { overflow-x:hidden; overflow-y:auto; overflow-anchor:none }
+/* The panel is already inside the visual viewport. Give an open stop
+   editor that space when the keyboard leaves only a sliver of the map. */
+body.keyboard-open .mj-workspace:has(.mj-panel:not(.is-collapsed) .mj-stop-editor) > :is(.mj-topbar,.mj-day-tabs) {
+  visibility:hidden;
+}
+body.keyboard-open .mj-panel:not(.is-collapsed):has(.mj-stop-editor) {
+  min-height:calc(100% - var(--mj-map-bottom) - max(8px,env(safe-area-inset-top)));
+}
+body.keyboard-open .mj-panel:not(.is-collapsed):has(.mj-stop-editor) > .mj-drag { display:none }
+.mj-panel-scroll:has(.mj-stop-editor) { scroll-padding-block:8px }
+/* Animate only the new scroll surface. The map, grab handle and return
+   action keep their coordinates even when a second tap follows quickly. */
+@media (prefers-reduced-motion:no-preference) {
+  .mj-panel-scroll:has(> .mj-place-detail) { animation:mj-place-in 180ms cubic-bezier(.2,.76,.24,1) }
+  .mj-panel-scroll[data-place-return] { animation:mj-place-back 165ms cubic-bezier(.2,.76,.24,1) }
+}
+@media (prefers-reduced-motion:reduce) {
+  .mj-panel .mj-panel-tabs::before,.mj-panel .mj-panel-scroll { transition:none!important; animation:none!important }
+}
+@keyframes mj-place-in { from {opacity:.72;transform:translateX(10px)} to {opacity:1;transform:none} }
+@keyframes mj-place-back { from {opacity:.72;transform:translateX(-8px)} to {opacity:1;transform:none} }
 .mj-panel-scroll :is(button,summary):focus-visible,.mj-back-row button:focus-visible { outline-offset:-3px }
 .mj-back-row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:-4px 16px 10px; padding-bottom:4px; border-bottom:1px solid var(--mj-line); flex-shrink:0 }
 .mj-back-row button,.mj-back-row span { font-size:13px; line-height:1.35; overflow-wrap:anywhere }

@@ -5,7 +5,7 @@ import { cityDestinations, type CityDestination } from "../data/cityDestinations
 import { appRegionName, createAppDateFormatter } from "./localeFormatting";
 import { normalizeSearchText } from "./searchText";
 import { searchableAppTools, travelMapSectionForTool, type JourneyToolId, type TravelAssistantTool } from "./appTools";
-import { translateCopy, type AppLocale } from "./locale";
+import { hasLocaleMessages, translateCopy, type AppLocale } from "./locale";
 import type { SavedRoutePlan, ViewId } from "../types";
 import type { TravelToolArtworkKind } from "../components/TravelToolArtwork";
 import type { CockpitTrip } from "./supabaseData";
@@ -23,21 +23,40 @@ export type GlobalSearchResult = BaseResult & (
 export type GlobalSearchKind = GlobalSearchResult["kind"];
 type Entry = { result: GlobalSearchResult; terms: string; names?: string[] };
 const locales: AppLocale[] = ["tr", "en", "sq", "ro"];
-const catalogs = new Map<AppLocale, Entry[]>();
+const catalogs = new Map<AppLocale, { entries: Entry[]; romanianReady: boolean }>();
 const clean = (value: unknown) => typeof value === "string" ? value : "";
+
+// Region labels come from Intl and the bundled Albanian list. Only their
+// presentation changes with the UI language. Keep account data out of here.
+function indexCountries() {
+  return ISO_3166.map(({ alpha2, alpha3, name }) => {
+    const labels = locales.map(language => appRegionName(alpha2, language, name));
+    return {
+      alpha2, alpha3, labels,
+      names: [name, ...labels].map(normalizeSearchText),
+      terms: normalizeSearchText([name, alpha2, alpha3, ...labels].join(" ")),
+    };
+  });
+}
+let countryIndex: ReturnType<typeof indexCountries> | undefined;
+
+function normalizeEntry(entry: Entry): Entry {
+  return { ...entry, terms: normalizeSearchText(entry.terms), names: entry.names?.map(normalizeSearchText) };
+}
 
 function catalog(locale: AppLocale): Entry[] {
   const cached = catalogs.get(locale);
-  if (cached) return cached;
+  // Draft and discovery aliases depend on the lazy Romanian dictionary even
+  // when searching in another language. Rebuild once after it arrives.
+  const romanianReady = hasLocaleMessages("ro");
+  if (cached && cached.romanianReady === romanianReady) return cached.entries;
   const localeIndex = locales.indexOf(locale);
-  const countries: Entry[] = ISO_3166.map(country => {
-    const translations = locales.map(language => appRegionName(country.alpha2, language, country.name));
-    return {
-      result: { kind: "country", id: `country:${country.alpha3}`, countryCode: country.alpha3, title: translations[localeIndex], subtitle: `${translateCopy(locale, "Ülke gündemi", "Country updates", "Lajme nga shteti")} · ${country.alpha2}` },
-      names: [country.name, ...translations],
-      terms: [country.name, country.alpha2, country.alpha3, ...translations].join(" "),
-    };
-  });
+  const countryLabel = translateCopy(locale, "Ülke gündemi", "Country updates", "Lajme nga shteti");
+  countryIndex ??= indexCountries();
+  const countries: Entry[] = countryIndex.map(({ alpha2, alpha3, labels, names, terms }) => ({
+    result: { kind: "country", id: `country:${alpha3}`, countryCode: alpha3, title: labels[localeIndex], subtitle: `${countryLabel} · ${alpha2}` },
+    names, terms,
+  }));
   const cities = new Map<string, Entry>();
   const discovery = DISCOVERY_DESTINATIONS.map(destination => {
     const translations = locales.map(language => localizedDiscovery(destination, language));
@@ -96,9 +115,9 @@ function catalog(locale: AppLocale): Entry[] {
     names: [tool.label, ...tool.title],
     terms: [tool.label, tool.text, ...tool.title, ...tool.caption, tool.keywords].join(" "),
   }));
-  const entries = [...tools, ...countries, ...cities.values()].map(entry => ({ ...entry, terms: normalizeSearchText(entry.terms), names: entry.names?.map(normalizeSearchText) }));
+  const entries = [...tools.map(normalizeEntry), ...countries, ...Array.from(cities.values(), normalizeEntry)];
   entries.sort((a, b) => a.result.title.localeCompare(b.result.title, locale));
-  catalogs.set(locale, entries);
+  catalogs.set(locale, { entries, romanianReady });
   return entries;
 }
 

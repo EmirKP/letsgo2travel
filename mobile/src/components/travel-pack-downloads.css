@@ -1,0 +1,46 @@
+/* Reserve the space of a translated label without fixing a line count. */
+.travel-pack .pack-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+}
+.travel-pack .pack-line::before {
+  content: attr(data-room);
+  visibility: hidden;
+}
+.travel-pack .pack-line::before,
+.travel-pack .pack-line > span { grid-area: 1 / 1; }
+.travel-pack .pack-measure {
+  display: inline-block;
+  min-width: 9ch;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.travel-pack .pack-region > button { transition: none; }
+.travel-pack .pack-region > button svg { flex: none; }
+.travel-pack-sheet .travel-pack .pack-region > button.pack-cancel {
+  background: var(--reference-soft, #eff5ff);
+  color: var(--theme-link, #065ecb);
+  box-shadow: inset 0 0 0 1px var(--theme-border, #cfdae2);
+}
+/* Account for the original icon and gap, even with two lines of large text. */
+.travel-pack .pack-region button .pack-line::before { margin-inline-start: 27px; }
+.travel-pack .pack-region button .pack-line > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.travel-pack .pack-language[aria-busy="true"] { cursor: progress; }
+@media (prefers-reduced-motion: no-preference) {
+  .travel-pack .pack-cancel svg,
+  .travel-pack .pack-region [aria-busy="true"] > svg,
+  .travel-pack .pack-tools button[aria-busy="true"] > svg:last-child {
+    animation: pack-refresh 900ms linear infinite;
+  }
+  .travel-pack .pack-region > button {
+    transition: transform 120ms ease-out, background-color 150ms ease-out;
+  }
+  .travel-pack .pack-region > button:active:not(:disabled) { transform: scale(.985); }
+  @keyframes pack-refresh { to { transform: rotate(1turn); } }
+}

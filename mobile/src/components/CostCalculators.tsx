@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 import { useI18n } from "../lib/i18n";
+import { appRegionName } from "../lib/localeFormatting";
+import { ISO_3166 } from "../data/countries";
 import { CountryPicker } from "./CountryPicker";
 import { Icon } from "./Icon";
 import { openExternal } from "../lib/native";
@@ -14,10 +16,10 @@ export function InflationCalculator({ initialCountry = "TR" }: { initialCountry?
   const [month, setMonth] = useState("");
   const [path, setPath] = useState<string | null>(null);
   const { data, loading, error, retry } = useCountryData<{ inflation: InflationData | null; fx: Rate | null }>(path);
-  const options = useMemo(() => {
-    const names = new Intl.DisplayNames([locale], { type: "region" });
-    return Object.keys(COST_CURRENCIES).map(code => ({ code, name: names.of(code) || code, meta: COST_CURRENCIES[code] })).sort((a, b) => a.name.localeCompare(b.name, locale));
-  }, [locale]);
+  const options = useMemo(() => ISO_3166
+    .filter(row => Object.hasOwn(COST_CURRENCIES, row.alpha2))
+    .map(({ alpha2: code, name }) => ({ code, name: appRegionName(code, locale, name), meta: COST_CURRENCIES[code] }))
+    .sort((a, b) => a.name.localeCompare(b.name, locale)), [locale]);
   const currency = COST_CURRENCIES[code];
   const value = Number(amount.replace(",", "."));
   const valid = amount.trim() !== "" && Number.isFinite(value) && value >= 0 && value <= 1_000_000 && /^\d{4}-(0[1-9]|1[0-2])$/.test(month)

@@ -187,8 +187,20 @@ function formatDate(value: string, locale = "tr-TR") {
   }
 }
 
-function tripTitle(trip: CockpitTrip) {
-  return [trip.destinationCity, trip.destinationCountry].filter(Boolean).join(", ") || trip.flightNumber || "Seyahat / Trip";
+function revealTripForm(form: HTMLFormElement | null) {
+  if (!form) return;
+  form.focus({ preventScroll: true });
+  const toolbar = form.previousElementSibling;
+  const target = toolbar?.classList.contains("cockpit-native-toolbar") && window.innerHeight >= 480 ? toolbar : form;
+  target.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+}
+
+type ChecklistDraft = { label: string; category: ChecklistCategory };
+const emptyDraft: ChecklistDraft = { label: "", category: "other" };
+
+function tripTitle(trip: CockpitTrip, names?: ReadonlyMap<string, string>) {
+  const country = (trip.destinationCountry && names?.get(trip.destinationCode)) || trip.destinationCountry;
+  return [trip.destinationCity, country].filter(Boolean).join(", ") || trip.flightNumber || "Seyahat / Trip";
 }
 
 function displayTrip(trip: CockpitTrip, now: number): CockpitTrip {
@@ -251,19 +263,24 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
     "Planlanan kalkış saati geçti ve devam eden uçuş bilgisi doğrulanamadı. Biletindeki bilgilerle elle devam edebilirsin.",
     "The scheduled departure time has passed and ongoing flight details could not be verified. You can continue manually with your ticket.",
   );
-  const countryOptions = useMemo(() => [...COUNTRY_LIST]
-    .sort((a, b) => countryName(a.alpha3, a.name).localeCompare(countryName(b.alpha3, b.name), locale)), [countryName, locale]);
-  const countryPickerOptions = useMemo(() => countryOptions.map((country) => ({
-    code: country.alpha3,
-    flagCode: alpha2FromAlpha3(country.alpha3),
-    name: countryName(country.alpha3, country.name),
-  })), [countryName, countryOptions]);
+  const countryPickerOptions = useMemo(() => {
+    const order = new Intl.Collator(locale);
+    return COUNTRY_LIST.map(country => ({
+      code: country.alpha3,
+      flagCode: alpha2FromAlpha3(country.alpha3),
+      name: countryName(country.alpha3, country.name),
+    })).sort((a, b) => order.compare(a.name, b.name));
+  }, [countryName, locale]);
+  const countryNames = useMemo(() => new Map(countryPickerOptions.map(item => [item.flagCode, item.name])), [countryPickerOptions]);
   const [trips, setTrips] = useState<CockpitTrip[]>([]);
   const [loadedOwner,setLoadedOwner]=useState("");
   const [selectedTripId, setSelectedTripId] = useState(() => user?.id ? readActiveTripContext(user.id)?.tripId || "" : "");
   const [airportGuideCode, setAirportGuideCode] = useState("");
   const [transferRequest, setTransferRequest] = useState<{ code: string; id: number } | null>(null);
-  const [savedAcknowledgement, setSavedAcknowledgement] = useState(false);
+  const [savedTripId, setSavedTripId] = useState("");
+  const selector = useRef<HTMLDivElement>(null);
+  const saveNotice = useRef<HTMLDivElement>(null);
+  const actionError = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [listError, setListError] = useState("");
   const [error, setError] = useState("");
@@ -280,8 +297,8 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
   const pendingRefresh = useRef<object | null>(null);
   const [autoRefreshStopped, setAutoRefreshStopped] = useState(false);
   const autoRefresh = useRef<(trip: CockpitTrip, signal: AbortSignal) => void>(() => {});
-  const [newChecklistLabel, setNewChecklistLabel] = useState("");
-  const [newChecklistCategory, setNewChecklistCategory] = useState<ChecklistCategory>("other");
+  const [drafts, setDrafts] = useState<Partial<Record<string, ChecklistDraft>>>({});
+  const editButton = useRef<HTMLButtonElement>(null);
   const [editingTrip, setEditingTrip] = useState<CockpitTrip | null>(null);
   const [editError, setEditError] = useState("");
   const [editConflict, setEditConflict] = useState(false);
@@ -324,7 +341,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       setTrips([]);
       setLoadedOwner("");
       setSelectedTripId("");
-      setAirportGuideCode(""); setTransferRequest(null); setSavedAcknowledgement(false);
+      setAirportGuideCode(""); setTransferRequest(null); setSavedTripId("");
       setForm(EMPTY_FORM);
       pendingCreate.current = null; preparedEvent.current = null;
       setManualFlight(false);
@@ -332,7 +349,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       setEditTicket(true);
       setRefreshAfter({}); pendingRefresh.current = null; setAutoRefreshStopped(false);
       setFormOpen(false);
-      setNewChecklistLabel("");
+      setDrafts({});
       setEditingTrip(null); setEditError(""); setEditConflict(false);
       // Önce sıradaki/eski snapshot'ı geçersiz kılıp bildirim kuyruğunu
       // boşalt, SONRA eski hesabın Live Activity'lerini kapat. Yeni hesabın
@@ -360,12 +377,23 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
     setFormOpen(true); setMatchedFlight(null); setManualFlight(false); setError("");
   }, [eventIntent, userId, countryName]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (formOpen) revealTripForm(eventForm.current);
+  }, [formOpen]);
+
+  useLayoutEffect(() => {
     if (!formOpen || !validEventTripIntent(eventIntent, userId) || focusedEvent.current === eventIntent) return;
     focusedEvent.current = eventIntent;
-    eventForm.current?.focus({ preventScroll: true });
-    eventForm.current?.scrollIntoView({ block: "start", behavior: "auto" });
+    if (eventForm.current && document.activeElement !== eventForm.current) revealTripForm(eventForm.current);
   }, [formOpen, eventIntent, userId]);
+
+  useLayoutEffect(() => {
+    if (!formOpen || !error || !actionError.current) return;
+    // The bottom bar can cover a validation message below the submit button.
+    if (eventForm.current?.contains(document.activeElement) || document.activeElement === document.body) {
+      actionError.current.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
+  }, [formOpen, error]);
 
   useEffect(() => () => {
     // Ekran başka bir sekmeye geçildiği için kaldırılırsa sunucu isteğini iptal
@@ -402,6 +430,30 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
     () => trips.find((trip) => trip.id === selectedTripId) || trips[0] || null,
     [selectedTripId, trips],
   );
+  // Keep each unsent checklist draft with its own trip, even across a late save.
+  const draft = (selectedTrip && drafts[selectedTrip.id]) || emptyDraft;
+  const editDraft = (tripId: string, patch: Partial<ChecklistDraft>) => {
+    setDrafts(current => ({ ...current, [tripId]: { ...(current[tripId] || emptyDraft), ...patch } }));
+  };
+  const selectedId = selectedTrip?.id;
+  useLayoutEffect(() => {
+    if (savedTripId && savedTripId !== selectedId) setSavedTripId("");
+    const strip = selector.current;
+    const chip = strip?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    if (!strip || !chip) return;
+    // Reveal an off-screen selection horizontally without scrolling the page,
+    // especially when "Today" already owns the vertical scroll position.
+    const row = strip.getBoundingClientRect();
+    const item = chip.getBoundingClientRect();
+    if (item.left < row.left || item.right > row.right) {
+      strip.scrollLeft += item.width >= row.width ? item.left - row.left : item.left + item.width / 2 - row.left - row.width / 2;
+    }
+    if (saveNotice.current) {
+      saveNotice.current.focus({ preventScroll: true });
+      strip.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  }, [selectedId, savedTripId]);
+
   const selectedTripEvents = useMemo(() => selectedTrip?.checklistItems.filter((item) => item.kind === "event") || [], [selectedTrip]);
   useEffect(() => {
     if (!selectedTripId || !selectedTrip || selectedTrip.id !== selectedTripId || selectedTrip.userId !== userId) return;
@@ -509,7 +561,12 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
   const arrivalBounds = flightArrivalDateBounds(form.startDate, form.endDate);
   const earliestArrival = arrivalBounds.min;
   const availableZones = useMemo(() => Intl.supportedValuesOf("timeZone"), []);
-  const ambiguousTimes = flightTimes({ ...form, departureUtc: undefined, arrivalUtc: undefined });
+  // Only wall-clock inputs influence DST ambiguity. PNR, airline and checklist
+  // keystrokes must not repeat the two time-zone searches.
+  const { originAirport, airport, startDate, departureTime, arrivalDate, arrivalTime } = form;
+  const ambiguousTimes = useMemo(() => flightTimes({
+    ...EMPTY_FORM, originAirport, airport, startDate, departureTime, arrivalDate, arrivalTime,
+  }), [originAirport, airport, startDate, departureTime, arrivalDate, arrivalTime]);
   const nextChecklistItem = selectedChecklistItems.find(item => !item.completed);
   const selectedClosed = selectedTrip?.status === "completed" || selectedTrip?.status === "cancelled";
 
@@ -608,13 +665,12 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       const context = activeTripContextFromTrip(created);
       if (context) writeActiveTripContext(session.userId, context);
       else { const previous=readActiveTripContext(session.userId);if(previous&&previous.tripId!==created.id)clearActiveTripContext(session.userId,previous.tripId); }
-      setSavedAcknowledgement(true);
+      setSavedTripId(created.id);
       setForm(EMPTY_FORM);
       setMatchedFlight(null);
       setManualFlight(false);
       setFormOpen(false);
       if (attachedEvent) onEventHandled?.();
-      onNotice(copy("Seyahatin kaydedildi.", "Your trip was saved.", "Udhëtimi yt u ruajt."));
     } catch (requestError) {
       if (!isCurrentSession(session)) return;
       setError(getSupabaseDataErrorMessage(requestError, copy("Seyahat kaydedilemedi. Bilgileri kontrol edip tekrar dene.", "The trip could not be saved. Check the details and try again.")));
@@ -721,7 +777,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
   const addChecklistItem = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!selectedTrip || busy || loading) return;
-    const label = newChecklistLabel.replace(/\s+/g, " ").trim().slice(0, 90);
+    const label = draft.label.replace(/\s+/g, " ").trim().slice(0, 90);
     if (!label) return;
     if (selectedTrip.checklistItems.length >= 50) {
       setError(copy("Bir seyahatte en fazla 50 kontrol listesi maddesi olabilir.", "A trip can have at most 50 checklist items."));
@@ -731,12 +787,13 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       id: createId(),
       label,
       completed: false,
-      category: newChecklistCategory,
+      category: draft.category,
       createdAt: new Date().toISOString(),
     }];
-    const submittedDraft = newChecklistLabel;
     void persistChecklist(selectedTrip, next, copy("Kontrol listesine yeni madde eklendi.", "A new checklist item was added.")).then(saved => {
-      if (saved) setNewChecklistLabel(current => current === submittedDraft ? "" : current);
+      if (saved) setDrafts(current => current[selectedTrip.id] === draft
+        ? { ...current, [selectedTrip.id]: { ...draft, label: "" } }
+        : current);
     });
   };
 
@@ -764,6 +821,12 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       if (!isCurrentSession(session)) return;
       const next = trips.filter((item) => item.id !== trip.id);
       clearActiveTripContext(session.userId, trip.id);
+      setDrafts(current => {
+        if (!current[trip.id]) return current;
+        const nextDrafts = { ...current };
+        delete nextDrafts[trip.id];
+        return nextDrafts;
+      });
       setTrips(next);
       // Silinen kayıt liste dışında kaldığı için son bir iptal mezar taşıyla
       // cihazdaki olası Live Activity de kapatılır.
@@ -844,7 +907,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       startDate: (intent.kind === "saved-route" ? intent.dates?.startDate : intent.personalPreferences?.startDate) || "",
       endDate: (intent.kind === "saved-route" ? intent.dates?.endDate : intent.personalPreferences?.endDate) || "" });
     setMatchedFlight(null); setManualFlight(false); setFormOpen(true); setError("");
-    window.requestAnimationFrame(() => document.getElementById("cockpit-trip-form")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    window.requestAnimationFrame(() => { if (formOpen) revealTripForm(eventForm.current); });
   };
 
   const changeTripMode = (mode: TripForm["mode"]) => {
@@ -864,7 +927,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
     <PageHero scene="airport" title={copy("Seyahatlerim", "My trips", "Udhëtimet e mia")} subtitle={copy("Kalkıştan varışa, yolculuğun elinin altında.", "Your journey at a glance, from takeoff to arrival.")} />
 
     <div className="cockpit-native-toolbar">
-      <button className="primary-button" aria-expanded={formOpen} aria-controls="cockpit-trip-form" disabled={Boolean(busy) || loading} onClick={() => { setFormOpen((open) => !open); setError(""); }}>
+      <button className="primary-button" aria-expanded={formOpen} aria-controls="cockpit-trip-form" disabled={Boolean(busy) || loading} onClick={() => { setFormOpen((open) => !open); setSavedTripId(""); setError(""); }}>
         <Icon name={formOpen ? "close" : "plus"} size={18} /> {formOpen ? copy("Kapat", "Close") : copy("Seyahat ekle", "Add trip")}
       </button>
       <button className="secondary-button icon-only" aria-label={copy("Listeyi yenile", "Refresh list")} disabled={loading || Boolean(busy)} onClick={() => void load()}>
@@ -872,18 +935,17 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       </button>
     </div>
 
-    <CockpitJourneySection journeyGuideRequest={journeyGuideRequest} onJourneyGuideHandled={onJourneyGuideHandled} onOpenAccount={onOpenAccount} todayTripId={todayTripId} onTodayHandled={onTodayHandled} ownerId={userId} accessToken={accessToken} trips={trips} selectedTrip={selectedTrip} intent={journeyIntent} onSelectTrip={setSelectedTripId} onCreateTrip={prepareJourneyTrip} onHandled={() => onJourneyHandled?.()} onRefreshTrips={load}/>
-
-    {formOpen && <form ref={eventForm} tabIndex={-1} id="cockpit-trip-form" className="form-card cockpit-trip-form" onSubmit={createTrip}>
+    {formOpen && <form ref={eventForm} tabIndex={-1} id="cockpit-trip-form" aria-label={copy("Seyahat ekle", "Add trip")} data-mode={form.mode} className="form-card cockpit-trip-form" onSubmit={createTrip}>
       {validEventTripIntent(eventIntent, userId) && <div className="info-box" role="status"><Icon name="calendar" size={20}/><div><strong>{eventIntent.event.title}</strong><p>{eventIntent.event.city} · {eventLocalDate(eventIntent.event)}</p>{eventIntent.event.status === "postponed" && <p>{copy("Etkinlik ertelenmiş. Yeni tarihini kaynağından doğrula.", "This event was postponed. Confirm the new date with its source.", "Aktiviteti është shtyrë. Konfirmo datën e re te burimi.")}</p>}<p>{copy("Bu etkinlik, seyahatinle birlikte kaydedilecek.", "This event will be saved with your trip.", "Ky aktivitet do të ruhet me udhëtimin.")}</p><button type="button" className="text-button" disabled={Boolean(busy)} onClick={() => { if (!busy && !pendingCreate.current) onEventHandled?.(); }}>{copy("Etkinliği kaldır", "Remove event", "Hiq aktivitetin")}</button></div></div>}
-      <ol className="cockpit-journey-steps" aria-label={copy("Seyahat ekleme adımları", "Add a trip steps")}><li className={form.mode === "other" ? form.destinationCode ? "done" : "current" : !matchedFlight && !manualFlight ? "current" : "done"}>1 · {form.mode === "other" ? copy("Gideceğin yeri seç", "Choose destination", "Zgjidh destinacionin") : copy("Uçuşunu bul", "Find your flight")}</li><li className={form.mode === "other" ? form.destinationCode ? "current" : "" : matchedFlight || manualFlight ? "current" : ""}>2 · {form.mode === "other" ? copy("Tarihlerini seç", "Choose your dates", "Zgjidh datat") : copy("Doğrula ve tamamla", "Review and complete")}</li><li>3 · {form.mode === "other" ? copy("Seyahatini kaydet", "Save your trip", "Ruaj udhëtimin") : copy("Yolculuğun hazır", "Your trip is ready")}</li></ol>
       <div className="cockpit-mode-tabs" role="group" aria-label={copy("Seyahat türü", "Trip type")}>
         <button type="button" disabled={Boolean(busy)} aria-pressed={form.mode === "flight"} className={form.mode === "flight" ? "active" : ""} onClick={() => changeTripMode("flight")}><Icon name="plane" size={16} /> {copy("Uçuşlu", "Flight")}</button>
         <button type="button" disabled={Boolean(busy)} aria-pressed={form.mode === "other"} className={form.mode === "other" ? "active" : ""} onClick={() => changeTripMode("other")}><Icon name="suitcase" size={16} /> {copy("Uçuşsuz", "No flight")}</button>
       </div>
 
+      <ol className="cockpit-journey-steps" aria-label={copy("Seyahat ekleme adımları", "Add a trip steps")}><li className={form.mode === "other" ? form.destinationCode ? "done" : "current" : !matchedFlight && !manualFlight ? "current" : "done"}>1 · {form.mode === "other" ? copy("Gideceğin yeri seç", "Choose destination", "Zgjidh destinacionin") : copy("Uçuşunu bul", "Find your flight")}</li><li className={form.mode === "other" ? form.destinationCode ? "current" : "" : matchedFlight || manualFlight ? "current" : ""}>2 · {form.mode === "other" ? copy("Tarihlerini seç", "Choose your dates", "Zgjidh datat") : copy("Doğrula ve tamamla", "Review and complete")}</li><li>3 · {form.mode === "other" ? copy("Seyahatini kaydet", "Save your trip", "Ruaj udhëtimin") : copy("Yolculuğun hazır", "Your trip is ready")}</li></ol>
+
       {form.mode === "flight" && <CockpitTicketImport key={`ticket-${userId}`} disabled={Boolean(busy)} onConfirm={applyTicket}/>}
-      {form.mode === "flight" && <CockpitFlightLookup key={userId} accessToken={accessToken} flightNumber={form.flightNumber} date={form.startDate}
+      {form.mode === "flight" && <CockpitFlightLookup key={userId} manual={manualFlight} accessToken={accessToken} flightNumber={form.flightNumber} date={form.startDate}
         compact={Boolean(matchedFlight || manualFlight && form.flightNumber && form.startDate)}
         onExpand={() => { if (matchedFlight) setForm(clearProviderForm); setMatchedFlight(null); setManualFlight(false); setError(""); }}
         onQueryChange={(flightNumber, startDate) => {
@@ -954,7 +1016,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
           options={countryPickerOptions}
           value={form.countryAlpha3 || alpha3FromAlpha2(form.destinationCode)}
           onChange={(alpha3) => {
-            const country = countryOptions.find((item) => item.alpha3 === alpha3);
+            const country = COUNTRY_LIST.find((item) => item.alpha3 === alpha3);
             if (!country) return;
             setForm({
               ...form,
@@ -1012,25 +1074,28 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
     </form>}
 
     {listError && <div className="info-box error cockpit-native-error" role="alert"><Icon name="alert" size={20} /><p>{listError}</p><button disabled={loading || Boolean(busy)} onClick={() => void load({ preserveActionError: true })}>{copy("Tekrar dene", "Try again")}</button></div>}
-    {error && <div className="info-box error cockpit-native-error" role="alert"><Icon name="alert" size={20} /><p>{error}</p>{!formOpen && <button disabled={loading} onClick={() => void load()}>{copy("Tekrar dene", "Try again")}</button>}</div>}
+    {error && <div ref={actionError} className="info-box error cockpit-native-error" role="alert"><Icon name="alert" size={20} /><p>{error}</p>{!formOpen && <button disabled={loading} onClick={() => void load()}>{copy("Tekrar dene", "Try again")}</button>}</div>}
+
+    {selectedTrip && <div ref={selector} className="chip-scroll cockpit-trip-selector" role="group" aria-label={copy("Seyahat seçimi", "Choose trip")}>
+      {trips.map((trip) => <button type="button" key={trip.id} className={selectedTrip?.id === trip.id ? "active" : ""} aria-pressed={selectedTrip?.id === trip.id} onClick={() => setSelectedTripId(trip.id)}>
+        {tripTitle(displayTrip(trip, clock), countryNames)}
+      </button>)}
+    </div>}
+
+    {savedTripId && savedTripId === selectedId && <div ref={saveNotice} tabIndex={-1} className="cockpit-save-acknowledgement" role="status"><span><Icon name="check" size={18}/>{copy("Seyahatin kaydedildi.", "Your trip was saved.", "Udhëtimi yt u ruajt.")}</span>{onOpenPlans && <button type="button" onClick={onOpenPlans}>{copy("Planlar’da aç", "Open in Plans", "Hap te Planet")}<Icon name="chevron" size={16}/></button>}<button type="button" onClick={() => setSavedTripId("")} aria-label={copy("Bildirimi kapat", "Dismiss notice", "Mbyll njoftimin")}><Icon name="close" size={16}/></button></div>}
+
+    <CockpitJourneySection journeyGuideRequest={journeyGuideRequest} onJourneyGuideHandled={onJourneyGuideHandled} onOpenAccount={onOpenAccount} todayTripId={todayTripId} onTodayHandled={onTodayHandled} ownerId={userId} accessToken={accessToken} trips={trips} selectedTrip={selectedTrip} intent={journeyIntent} onSelectTrip={setSelectedTripId} onCreateTrip={prepareJourneyTrip} onHandled={() => onJourneyHandled?.()} onRefreshTrips={load}/>
 
     {loading && !trips.length ? <div className="skeleton-list cockpit-native-loading" role="status" aria-label={copy("Seyahatler yükleniyor", "Loading trips")}><div /><div /><div /></div>
       : (listError || error || loadedOwner !== userId) && !trips.length ? null
       : !trips.length ? <div className="empty-state cockpit-native-empty">
-        <span className="cockpit-feature-artwork"><TravelToolArtwork kind="trips" size={72} /></span><strong>{copy("Henüz seyahat eklemedin", "No trips added yet", "Ende nuk ke shtuar udhëtime")}</strong><p>{copy("İlk seyahatini eklediğinde hazırlık listesi hesabında güvenle saklanır.", "Add your first trip and its checklist will be stored safely with your account.")}</p><button className="primary-button empty-state-action" onClick={() => { setFormOpen(true); setError(""); }}><Icon name="plus" size={17} /> {copy("İlk seyahatimi ekle", "Add my first trip")}</button>
+        <span className="cockpit-feature-artwork"><TravelToolArtwork kind="trips" size={72} /></span><strong>{copy("Henüz seyahat eklemedin", "No trips added yet", "Ende nuk ke shtuar udhëtime")}</strong><p>{copy("İlk seyahatini eklediğinde hazırlık listesi hesabında güvenle saklanır.", "Add your first trip and its checklist will be stored safely with your account.")}</p><button className="primary-button empty-state-action" onClick={() => { if (formOpen) revealTripForm(eventForm.current); setFormOpen(true); setError(""); }}><Icon name="plus" size={17} /> {copy("İlk seyahatimi ekle", "Add my first trip")}</button>
       </div>
       : <>
-        <div className="chip-scroll cockpit-trip-selector" role="group" aria-label={copy("Seyahat seçimi", "Choose trip")}>
-          {trips.map((trip) => <button type="button" key={trip.id} className={selectedTrip?.id === trip.id ? "active" : ""} aria-pressed={selectedTrip?.id === trip.id} onClick={() => setSelectedTripId(trip.id)}>
-            {tripTitle(displayTrip(trip, clock))}
-          </button>)}
-        </div>
-
-        {savedAcknowledgement && <div className="cockpit-save-acknowledgement" role="status"><span><Icon name="check" size={18}/>{copy("Seyahatin kaydedildi.", "Your trip was saved.", "Udhëtimi yt u ruajt.")}</span>{onOpenPlans && <button type="button" onClick={onOpenPlans}>{copy("Planlar’da aç", "Open in Plans", "Hap te Planet")}<Icon name="chevron" size={16}/></button>}<button type="button" onClick={() => setSavedAcknowledgement(false)} aria-label={copy("Bildirimi kapat", "Dismiss notice", "Mbyll njoftimin")}><Icon name="close" size={16}/></button></div>}
         {selectedTrip && <article className="cockpit-native-card">
           <header className="cockpit-native-card-head">
             <span className="saved-icon cockpit-feature-artwork"><TravelToolArtwork kind={selectedTrip.originIata || selectedTrip.flightNumber || selectedTrip.flightLookupManaged ? "flight" : "trips"} size={56} /></span>
-            <div><small>{selectedTrip.status === "upcoming" ? copy("Yaklaşan", "Upcoming") : selectedTrip.status === "active" ? copy("Devam ediyor", "In progress") : selectedTrip.status === "completed" ? copy("Tamamlandı", "Completed") : copy("İptal edildi", "Cancelled")}</small><h2>{tripTitle(selectedDisplay!)}</h2><p>{formatDate(selectedTrip.startDate, dateLocale)} – {formatDate(selectedTrip.endDate, dateLocale)}</p></div>
+            <div><small>{selectedTrip.status === "upcoming" ? copy("Yaklaşan", "Upcoming") : selectedTrip.status === "active" ? copy("Devam ediyor", "In progress") : selectedTrip.status === "completed" ? copy("Tamamlandı", "Completed") : copy("İptal edildi", "Cancelled")}</small><h2>{tripTitle(selectedDisplay!, countryNames)}</h2><p>{formatDate(selectedTrip.startDate, dateLocale)} – {formatDate(selectedTrip.endDate, dateLocale)}</p></div>
             <button disabled={Boolean(busy) || loading} onClick={() => { const session = captureSession(); if (session && selectedTrip.userId === session.userId && !busy && !loading) setDeleteTarget({ trip: selectedTrip, session }); }} aria-label={copy("Seyahati sil", "Delete trip")}><Icon name="trash" size={18} /></button>
           </header>
 
@@ -1064,7 +1129,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
 
           <PersonalTravelCards ownerId={user?.id} tripId={selectedTrip.id} trips={trips.map(trip => ({ id: trip.id, title: trip.destinationCity || trip.destinationCountry, startDate: trip.startDate }))}/>
           <button type="button" className="secondary-wide" onClick={() => { const context = activeTripContextFromTrip(selectedTrip); if (context && writeActiveTripContext(userId, context)) { setSelectedTripId(selectedTrip.id); onNotice(copy("Bu seyahat seçildi. Diğer araçlarda bilgilerini kullanabilirsin.", "Trip selected. You can use its details in the other tools.", "Udhëtimi u zgjodh. Mund t’i përdorësh të dhënat në mjetet e tjera.")); } else onNotice(copy("Seyahat seçimi kaydedilemedi.", "The trip selection could not be saved.", "Zgjedhja e udhëtimit nuk u ruajt.")); }}><Icon name="check" size={18}/>{copy("Bu seyahati kullan", "Use this trip", "Përdor këtë udhëtim")}</button>
-          <button type="button" className="secondary-wide" disabled={Boolean(busy) || loading} onClick={() => { setEditError(""); setEditConflict(false); setEditingTrip(selectedTrip); }}><Icon name="settings" size={18}/>{copy("Seyahati düzenle", "Edit trip", "Ndrysho udhëtimin")}</button>
+          <button ref={editButton} type="button" className="secondary-wide cockpit-edit-trigger" onFocus={event => event.currentTarget.scrollIntoView({ block: "nearest", behavior: "instant" })} disabled={Boolean(busy) || loading} onClick={() => { editButton.current?.focus({ preventScroll: true }); setEditError(""); setEditConflict(false); setEditingTrip(selectedTrip); }}><Icon name="settings" size={18}/>{copy("Seyahati düzenle", "Edit trip", "Ndrysho udhëtimin")}</button>
 
           {selectedTripEvents.length > 0 && <section className="cockpit-events-section">
             <div className="section-heading"><div><span>{copy("SEYAHAT TAKVİMİ", "TRIP CALENDAR")}</span><h2>{copy("Eklediğin etkinlikler", "Events in this trip")}</h2></div><small>{selectedTripEvents.length}</small></div>
@@ -1085,17 +1150,17 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
               {!selectedChecklistItems.length && <div className="empty-inline"><Icon name="info" size={19} /><div><strong>{copy("Liste boş", "The list is empty")}</strong><span>{copy("Aşağıdan ilk hazırlık maddeni ekleyebilirsin.", "Add your first preparation item below.")}</span></div></div>}
             </div>
             <form className="cockpit-checklist-form" onSubmit={addChecklistItem}>
-              <input value={newChecklistLabel} maxLength={90} onChange={(event) => setNewChecklistLabel(event.target.value)} placeholder={copy("Yeni hazırlık maddesi", "New checklist item")} aria-label={copy("Yeni hazırlık maddesi", "New checklist item")} />
-              <select value={newChecklistCategory} onChange={(event) => setNewChecklistCategory(event.target.value as ChecklistCategory)} aria-label={copy("Hazırlık kategorisi", "Checklist category")}>
+              <input value={draft.label} maxLength={90} onChange={(event) => editDraft(selectedTrip.id, { label: event.target.value })} placeholder={copy("Yeni hazırlık maddesi", "New checklist item")} aria-label={copy("Yeni hazırlık maddesi", "New checklist item")} />
+              <select value={draft.category} onChange={(event) => editDraft(selectedTrip.id, { category: event.target.value as ChecklistCategory })} aria-label={copy("Hazırlık kategorisi", "Checklist category")}>
                 {Object.keys(CATEGORY_LABELS).map((value) => <option key={value} value={value}>{value === "documents" ? copy("Belge", "Documents") : value === "health" ? copy("Sağlık", "Health") : value === "technology" ? copy("Teknoloji", "Technology") : value === "luggage" ? copy("Bavul", "Luggage") : copy("Diğer", "Other")}</option>)}
               </select>
-              <button type="submit" disabled={Boolean(busy) || loading || !newChecklistLabel.trim()} aria-label={copy("Madde ekle", "Add item")}><Icon name="plus" size={18} /></button>
+              <button type="submit" disabled={Boolean(busy) || loading || !draft.label.trim()} aria-label={copy("Madde ekle", "Add item")}><Icon name="plus" size={18} /></button>
             </form>
           </section>
         </article>}
       </>}
       <Sheet open={!!deleteTarget} title={copy("Seyahati sil", "Delete trip", "Fshi udhëtimin")} dismissible={!busy} onClose={() => { if (!busy) setDeleteTarget(null); }}>
-        {deleteTarget && <><p>{copy(`${tripTitle(deleteTarget.trip)} seyahatini kalıcı olarak silmek istiyor musun?`, `Permanently delete the ${tripTitle(deleteTarget.trip)} trip?`, `Dëshiron ta fshish përgjithmonë udhëtimin ${tripTitle(deleteTarget.trip)}?`)}</p>
+        {deleteTarget && <><p>{copy(`${tripTitle(deleteTarget.trip, countryNames)} seyahatini kalıcı olarak silmek istiyor musun?`, `Permanently delete the ${tripTitle(deleteTarget.trip, countryNames)} trip?`, `Dëshiron ta fshish përgjithmonë udhëtimin ${tripTitle(deleteTarget.trip, countryNames)}?`)}</p>
           <p>{copy("Seyahate bağlı rota, bütçe ve hazırlık listesi de kaldırılır. Bu işlem geri alınamaz.", "The trip's attached route, budget and checklist are also removed. This cannot be undone.", "Hiqen edhe itinerari, buxheti dhe lista e përgatitjeve të udhëtimit. Ky veprim nuk zhbëhet.")}</p>
           <button type="button" className="secondary-wide" disabled={!!busy} onClick={() => setDeleteTarget(null)}>{copy("Vazgeç", "Cancel", "Anulo")}</button>
           <button type="button" className="primary-wide" disabled={!!busy || loading} onClick={() => void removeTrip()}>{busy === `delete-${deleteTarget.trip.id}` ? copy("Siliniyor…", "Deleting…", "Po fshihet…") : copy("Evet, seyahati sil", "Yes, delete trip", "Po, fshi udhëtimin")}</button>

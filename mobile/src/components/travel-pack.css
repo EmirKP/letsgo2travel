@@ -1,3 +1,5 @@
+.travel-pack-sheet > .sheet-body { flex:1; max-height:none; }
+.travel-pack .country-picker-trigger > strong { white-space:normal; overflow-wrap:anywhere; }
 .travel-pack {
   display:grid; gap:14px; padding:0 1px max(15px,env(safe-area-inset-bottom));
   color:var(--theme-ink,#0d203e); overflow-wrap:anywhere; line-height:1.45;
@@ -27,6 +29,9 @@
 .travel-pack :is(button, summary, select):focus-visible { outline:3px solid var(--theme-link,#065ecb); outline-offset:1px; border-radius:14px; }
 .travel-pack-empty { display:grid; justify-items:center; text-align:center; padding:12px; gap:10px; color:var(--theme-muted,#546580); }
 @media (prefers-reduced-motion:no-preference) {
+  .travel-pack summary svg { transition:transform 160ms ease-out; }
+  .travel-pack details[open] > :is(ol,ul,p) { animation:pack-day-in 160ms ease-out; }
+  @keyframes pack-day-in { from { opacity:.68; transform:translateY(3px); } }
   .travel-pack .pack-tools button { transition:transform 140ms ease-out; }
   .travel-pack .pack-tools button:active:not(:disabled) { transform:scale(.975); }
   .travel-pack .pack-region[data-ready] strong svg { animation:pack-check 250ms ease-out; }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Icon } from "./Icon";
 import { useI18n } from "../lib/i18n";
 import { useTheme } from "../lib/useTheme";
@@ -10,6 +10,7 @@ import { LanguageFlag } from "./LanguagePicker";
 import { CountryPicker } from "./CountryPicker";
 import { PASSPORTS } from "../../../lib/country-intelligence/passports";
 import { hasPassportPreference, readPassportPreference, savePassportPreference } from "../lib/passportPreference";
+import { appRegionName } from "../lib/localeFormatting";
 import { APP_LOCALES } from "../lib/locale";
 import { readWelcomePreferences, saveWelcomePreferences, WELCOME_INTERESTS, type WelcomeIntent, type WelcomeInterest } from "../lib/onboardingPreferences";
 import "./onboarding.css";
@@ -28,15 +29,18 @@ export function Onboarding({ onComplete, signedIn = false, guestAllowed = true }
   const { locale, setLocale, pendingLocale, failedLocale, copy } = useI18n();
   const { preference, setPreference } = useTheme();
   const [step, setStep] = useState(0);
+  const [direction, setDirection] = useState<"start" | "next" | "back">("start");
+  const lastTap = useRef<{ step: number; x: number; y: number; at: number } | null>(null);
   const [preferences, setPreferences] = useState(readWelcomePreferences);
   const [passport, setPassport] = useState(readPassportPreference);
   const [passportChanged, setPassportChanged] = useState(false);
   const [passportError, setPassportError] = useState(false);
   const [completion, setCompletion] = useState<"idle" | "pending" | "failed">("idle");
   const passportOptions = useMemo(() => {
-    const names = new Intl.DisplayNames([locale], { type: "region" });
-    return Object.keys(PASSPORTS).map(code => ({ code, name: names.of(code) || code })).sort((a, b) => a.name.localeCompare(b.name, locale));
-  }, [locale]);
+    if (step !== 4) return [];
+    return Object.keys(PASSPORTS).map(code => ({ code, name: appRegionName(code, locale) }))
+      .sort((a, b) => a.name.localeCompare(b.name, locale));
+  }, [step, locale]);
   const dialogRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const contentRef = useRef<HTMLElement>(null);
@@ -82,6 +86,25 @@ export function Onboarding({ onComplete, signedIn = false, guestAllowed = true }
     return () => dialog.removeEventListener("keydown", trapFocus);
   }, []);
 
+  function goToStep(next: number) {
+    setDirection(next > step ? "next" : "back");
+    setStep(next);
+  }
+
+  // The button under a second tap may now confirm a different action.
+  // Keep unrelated taps and keyboard / assistive activation immediate.
+  function guardRepeat(event: MouseEvent<HTMLElement>) {
+    if (!event.detail || !(event.target as Element).closest('button')) return;
+    const previous = lastTap.current;
+    if (previous && previous.step !== step && event.timeStamp >= previous.at && event.timeStamp - previous.at < 290
+      && Math.hypot(event.clientX - previous.x, event.clientY - previous.y) < 28) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    lastTap.current = { step, x: event.clientX, y: event.clientY, at: event.timeStamp };
+  }
+
   function finish(destination?: WelcomeIntent, skipPassport = false, guest = false) {
     if (finished.current) return;
     if (!skipPassport && passportChanged) {
@@ -105,17 +128,15 @@ export function Onboarding({ onComplete, signedIn = false, guestAllowed = true }
       : previous.interests.length < 4 ? [...previous.interests, interest] : previous.interests }));
   }
 
-  return <div ref={dialogRef} className="welcome-setup" role="dialog" aria-modal="true" aria-labelledby="welcome-title" aria-describedby="welcome-description" data-no-gesture>
+  return <div ref={dialogRef} className="welcome-setup" data-step={step} role="dialog" aria-modal="true" aria-labelledby="welcome-title" aria-describedby="welcome-description" data-no-gesture>
     <header className="welcome-header"><span className="welcome-brand"><BrandMark /></span><span className="welcome-step-count" aria-label={copy(`Adım ${step + 1} / 5`, `Step ${step + 1} of 5`, `Hapi ${step + 1} nga 5`)}>{step + 1}<span>/ 5</span></span></header>
     <div className="welcome-progress" aria-hidden="true">{[0, 1, 2, 3, 4].map(index => <span key={index} className={index <= step ? "is-complete" : ""} />)}</div>
     <section ref={contentRef} className="welcome-body">
-      <div className="welcome-inner">
+      <div className="welcome-inner" key={step} data-direction={direction}>
         <span className="welcome-topic-icon" aria-hidden="true"><TravelToolArtwork kind={step === 0 ? "translate" : step === 1 ? "settings" : step === 2 ? "explore" : last ? "passport" : "globe"} size={64} /></span>
         <h1 ref={headingRef} id="welcome-title" tabIndex={-1}>{headings[step]}</h1>
         <p id="welcome-description">{descriptions[step]}</p>
         {step === 0 && <div className="welcome-language-list" role="group" aria-label={copy("Uygulama dili", "App language", "Gjuha e aplikacionit")}>{APP_LOCALES.map(language => <button type="button" key={language} lang={language} aria-pressed={locale === language} aria-busy={pendingLocale === language} onClick={() => void setLocale(language)}><LanguageFlag locale={language} /><strong>{languageNames[language]}</strong><span className="welcome-selection" aria-hidden="true">{locale === language && <Icon name="check" size={18} />}</span></button>)}</div>}
-        {step === 0 && pendingLocale && <p role="status">{copy('Dil yükleniyor…', 'Loading language…', 'Duke ngarkuar gjuhën…')}</p>}
-        {step === 0 && failedLocale && <p role="alert">{copy('Dil yüklenemedi. Tekrar seç veya başka bir dil kullan.', 'Language could not load. Select it again or choose another language.', 'Gjuha nuk u ngarkua. Zgjidhe përsëri ose përdor një gjuhë tjetër.')}</p>}
         {step === 2 && <div className="welcome-intent-list" role="group" aria-labelledby="welcome-title">{intents.map(item => <button type="button" key={item.id} aria-pressed={preferences.intent === item.id} onClick={() => setPreferences(previous => ({ ...previous, intent: item.id }))}><span className="welcome-option-icon"><TravelToolArtwork kind={item.artwork} size={62} /></span><span><strong>{item.title}</strong><small>{item.text}</small></span><span className="welcome-selection" aria-hidden="true">{preferences.intent === item.id && <Icon name="check" size={17} />}</span></button>)}</div>}
         {step === 3 && <><div className="welcome-interest-list" role="group" aria-labelledby="welcome-title">{WELCOME_INTERESTS.map(interest => { const detail = interestDetails[interest], selected = preferences.interests.includes(interest); return <button type="button" key={interest} aria-pressed={selected} disabled={!selected && preferences.interests.length >= 4} onClick={() => toggleInterest(interest)}><WelcomeArtwork kind={detail.artwork} size={56} /><strong>{copy(interest, detail.en, detail.sq)}</strong><span className="welcome-selection" aria-hidden="true">{selected && <Icon name="check" size={15} />}</span></button>; })}</div><p className="welcome-selection-count" role="status">{copy(`${preferences.interests.length}/4 seçildi`, `${preferences.interests.length}/4 selected`, `${preferences.interests.length}/4 të zgjedhura`)}</p></>}
         {step === 1 && <div className="welcome-theme-list" role="group" aria-labelledby="welcome-title">{themes.map(item => <button type="button" key={item.id} aria-pressed={preference === item.id} onClick={() => setPreference(item.id)}><span className={`welcome-theme-preview is-${item.id}`} aria-hidden="true"><i/><span/><span/><b/></span><span className="welcome-theme-copy"><strong>{item.title}</strong><small>{item.text}</small></span><span className="welcome-selection" aria-hidden="true">{preference === item.id && <Icon name="check" size={17}/>}</span></button>)}</div>}
@@ -130,16 +151,18 @@ export function Onboarding({ onComplete, signedIn = false, guestAllowed = true }
           </select></label>
           <p>{copy("Bu seçim vatandaşlığını veya yaşadığın ülkeyi değiştirmez. Pasaport numarası ya da belge istemiyoruz. Daha sonra Profil → Pasaport tercihim bölümünden değiştirebilirsin.", "This does not set your citizenship or country of residence. No passport number or document is needed. Change it later in Profile → My passport preference.", "Kjo zgjedhje nuk cakton shtetësinë apo vendbanimin. Nuk kërkojmë numër ose dokument pasaporte. Ndryshoje më vonë te Profili → Preferenca ime e pasaportës.")}</p>
           {!hasPassportPreference(passport) && <p className="welcome-passport-hint">{copy("Şimdi geçersen bir pasaport varsaymayız; giriş koşulları doğrulama gerektirir.", "If you skip, we won't assume a passport; entry conditions will need verification.", "Nëse e kalon, nuk supozojmë pasaportë; kushtet e hyrjes do të kërkojnë verifikim.")}</p>}
-          {passportError && <p role="alert">{copy("Seçimin kaydedilemedi. Tekrar dene veya bu adımı geç; önceki seçimin korunur.", "Your choice could not be saved. Retry or skip this step; your previous choice is kept.", "Zgjedhja nuk u ruajt. Provo sërish ose kalo hapin; zgjedhja e mëparshme ruhet.")}</p>}
         </div>}
 
       </div>
     </section>
-    <footer className="welcome-footer">
+    <footer className="welcome-footer" onClickCapture={guardRepeat}>
       <div className="welcome-footer-inner" aria-busy={completion === "pending"}>
+        {last && passportError && <p role="alert">{copy("Seçimin kaydedilemedi. Tekrar dene veya bu adımı geç; önceki seçimin korunur.", "Your choice could not be saved. Retry or skip this step; your previous choice is kept.", "Zgjedhja nuk u ruajt. Provo sërish ose kalo hapin; zgjedhja e mëparshme ruhet.")}</p>}
         {completion === "failed" && <p role="alert">{copy("Kurulum kaydedilemedi. Tekrar dene.", "Setup could not be saved. Try again.", "Konfigurimi nuk u ruajt. Provo sërish.")}</p>}
-        <div className="welcome-footer-main">{step > 0 && <button type="button" className="welcome-back" disabled={completion === "pending"} onClick={() => setStep(Math.max(0, step - 1))} aria-label={copy("Geri", "Back", "Prapa")}><Icon name="back" size={21}/></button>}<button type="button" className="welcome-next" disabled={completion === "pending" || Boolean(pendingLocale) || (last && passportChanged && !hasPassportPreference(passport))} onClick={() => last ? finish(intent) : setStep(Math.min(4, step + 1))}>{last ? finishLabel : copy("Devam et", "Continue", "Vazhdo")}<Icon name="chevron" size={20}/></button></div>
-        {step === 2 || last ? <button type="button" className="welcome-skip" disabled={completion === "pending"} onClick={() => last ? finish(intent, true) : setStep(3)}>{last ? copy('Pasaportu sonra seç', 'Choose passport later', 'Zgjidhe pasaportën më vonë') : copy("Bu adımı geç", "Skip this step", "Kalo këtë hap")}</button> : step === 3 ? <p className="welcome-footer-note">{copy("Seçim yapmak zorunlu değil. Sonradan değiştirebilirsin.", "Choosing interests is optional. You can change them later.", "Interesat janë sipas dëshirës. Mund t'i ndryshosh më vonë.")}</p> : <p className="welcome-footer-note">{step === 0 ? copy("Dilini daha sonra ekranın üstündeki bayrak düğmesinden değiştirebilirsin.", "You can change language later using the flag button at the top.", "Gjuhën mund ta ndryshosh më vonë nga butoni me flamur lart.") : copy("Seçtiğin görünüm hemen uygulanır.", "Your chosen appearance applies immediately.", "Pamja që zgjedh zbatohet menjëherë.")}</p>}
+        <div className="welcome-footer-main">{step > 0 && <button type="button" className="welcome-back" disabled={completion === "pending"} onClick={() => goToStep(step - 1)} aria-label={copy("Geri", "Back", "Prapa")}><Icon name="back" size={21}/></button>}<button type="button" className="welcome-next" disabled={completion === "pending" || Boolean(pendingLocale) || (last && passportChanged && !hasPassportPreference(passport))} onClick={() => last ? finish(intent) : goToStep(step + 1)}>{last ? finishLabel : copy("Devam et", "Continue", "Vazhdo")}<Icon name="chevron" size={20}/></button></div>
+        {step === 0 && pendingLocale ? <p role="status">{copy('Dil yükleniyor…', 'Loading language…', 'Duke ngarkuar gjuhën…')}</p> :
+          step === 0 && failedLocale ? <p role="alert">{copy('Dil yüklenemedi. Tekrar seç veya başka bir dil kullan.', 'Language could not load. Select it again or choose another language.', 'Gjuha nuk u ngarkua. Zgjidhe përsëri ose përdor një gjuhë tjetër.')}</p> :
+          step === 2 || last ? <button type="button" className="welcome-skip" disabled={completion === "pending"} onClick={() => last ? finish(intent, true) : goToStep(3)}>{last ? copy('Pasaportu sonra seç', 'Choose passport later', 'Zgjidhe pasaportën më vonë') : copy("Bu adımı geç", "Skip this step", "Kalo këtë hap")}</button> : step === 3 ? <p className="welcome-footer-note">{copy("Seçim yapmak zorunlu değil. Sonradan değiştirebilirsin.", "Choosing interests is optional. You can change them later.", "Interesat janë sipas dëshirës. Mund t'i ndryshosh më vonë.")}</p> : <p className="welcome-footer-note">{step === 0 ? copy("Dilini daha sonra ekranın üstündeki bayrak düğmesinden değiştirebilirsin.", "You can change language later using the flag button at the top.", "Gjuhën mund ta ndryshosh më vonë nga butoni me flamur lart.") : copy("Seçtiğin görünüm hemen uygulanır.", "Your chosen appearance applies immediately.", "Pamja që zgjedh zbatohet menjëherë.")}</p>}
         {!signedIn && !last && <button type="button" className="welcome-guest" disabled={completion === "pending" || Boolean(pendingLocale) || !guestAllowed} onClick={() => finish(intent, true, true)}>{copy('Misafir olarak keşfet', 'Explore as a guest', 'Eksploro si vizitor')}<Icon name="chevron" size={17}/></button>}
       </div>
     </footer>

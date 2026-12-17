@@ -37,3 +37,77 @@
 .jsv-shell[data-keyboard=true] .jsv-search{scroll-margin-block:16px}
 .jsv-shell[data-keyboard=true] .jsv-results{margin-bottom:18px}
 .jsv-primary:disabled{opacity:.55;cursor:default}
+
+/* Keep the active question above the answer review. Completed steps remain
+   directly editable from the progress strip even when the form is scrolled. */
+.jsv-scroll {overflow-x:hidden}
+.jsv-completed {margin:14px 0 0}
+.jsv-completed + .route-allowance {margin:14px 0 0}
+.jsv-scroll > .jsv-generating, .jsv-scroll > .jsv-error[role=alert]:first-child {margin:0 0 14px}
+.jsv-progress li {position:relative;overflow-wrap:anywhere;line-height:1.35;font-size:clamp(10px,2.8vw,12px)}
+.jsv-progress li > button {
+  display:flex;align-items:center;gap:3px;width:100%;min-width:0;
+  min-height:0;padding:0;margin:0;border:0;border-radius:4px;
+  background:transparent;color:inherit;font:inherit;text-align:start;
+}
+.jsv-progress li > button::after {content:"";position:absolute;inset:-10px 0 auto;min-height:44px;height:100%}
+.jsv-progress li > button:focus-visible {outline:2px solid var(--jsv-blue);outline-offset:3px}
+.jsv-progress li > button svg {flex:none;color:var(--jsv-blue)}
+@media (prefers-reduced-motion:no-preference) {
+  .jsv-progress li.is-reached > span:first-child {background:var(--jsv-line)}
+  .jsv-progress li > span:first-child::before {
+    content:"";display:block;height:100%;background:var(--jsv-blue);border-radius:inherit;
+    transform-origin:left;transform:scaleX(0);transition:transform 220ms cubic-bezier(.22,.76,.24,1);
+  }
+  .jsv-progress li.is-reached > span:first-child::before {transform:scaleX(1)}
+  .jsv-card[data-entry] {
+    --question-x:clamp(24px,8vw,46px);
+    animation:jsv-question-in 240ms cubic-bezier(.22,.76,.24,1);
+  }
+  .jsv-card[data-entry="back"] {--question-x:clamp(-36px,-6vw,-20px);animation-duration:205ms}
+  .jsv-generating {animation:jsv-status-in 175ms ease-out}
+  @keyframes jsv-status-in {
+    from {opacity:.65;transform:translateY(-6px)}
+    to {opacity:1;transform:none}
+  }
+  @keyframes jsv-question-in {
+    from {opacity:.55;transform:translate3d(var(--question-x),0,0)}
+    to {opacity:1;transform:none}
+  }
+  .jsv-check, .jsv-choice, .jsv-interests label, .jsv-segment button {
+    transition:transform 130ms ease-out,background-color 150ms ease-out,border-color 150ms ease-out;
+  }
+  .jsv-choice:active:not(:has(:disabled)), .jsv-interests label:active:not(:has(:disabled)),
+  .jsv-segment button:active:enabled {transform:scale(.97)}
+  .jsv-interests .is-selected .jsv-check {transform:scale(1.12)}
+}
+/* A short landscape sheet needs the full height for the wheel and the
+   question. Keep the answer and navigation side by side until typing. */
+@media (orientation:landscape) and (min-width:540px) and (max-height:480px) {
+  .mj-sheet:has(.jsv-shell) {
+    height:var(--visual-height,100dvh);
+    max-height:calc(var(--visual-height,100dvh) - max(8px,env(safe-area-inset-top)));
+  }
+  .mj-sheet:has(.jsv-shell) > .sheet-header {padding-block:4px}
+  .mj-survey-shell:has(.jsv-shell) {padding-block:0}
+  .jsv-shell:not([data-keyboard=true]) .jsv-topline {
+    position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%);
+  }
+  .jsv-shell:not([data-keyboard=true]) .jsv-progress {padding-block:10px}
+  .jsv-form {flex-direction:row}
+  .jsv-scroll {min-width:0; padding:6px 12px max(16px,env(safe-area-inset-bottom))}
+  .jsv-card {padding:14px}
+  .jsv-heading {margin:0 0 14px}
+  .jsv-heading h3 {font-size:21px}
+  .jsv-footer {
+    flex:0 0 clamp(156px,27vw,208px); min-height:0; overflow-y:auto;
+    flex-direction:column; flex-wrap:nowrap; justify-content:safe center;
+    border-top:0; border-inline-start:1px solid var(--jsv-line);
+    padding:8px 10px max(8px,env(safe-area-inset-bottom));
+  }
+  .jsv-footer > button {flex:none; min-height:46px; padding:9px 10px; overflow-wrap:anywhere}
+  /* The final sign-in label is longer than Continue in all four languages. */
+  .jsv-footer:has(> small) {flex-basis:min(39vw,228px); gap:6px; padding-top:5px}
+  .jsv-footer:has(> small) > button {padding:6px 8px; min-height:44px}
+  .jsv-footer > small {flex:none}
+}

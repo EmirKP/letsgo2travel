@@ -42,6 +42,7 @@ function fixture(initialOwner=null,initialProps={},locale='en',context={}) {
   const storage=new Map(),window=new EventTarget();let ids=0,currentHost=host(),ownerId=initialOwner,tree,props={destinationCountry:'TR',...initialProps};
   const localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
   window.localStorage=localStorage;
+  window.document=new EventTarget();
   class CustomEvent extends Event { constructor(name,options={}){super(name);this.detail=options.detail;} }
   const globals={window,localStorage,Event,CustomEvent};
   const id={createId:()=>`00000000-0000-4000-8000-${String(++ids).padStart(12,'0')}`};
@@ -71,6 +72,10 @@ function fixture(initialOwner=null,initialProps={},locale='en',context={}) {
     click(label){const button=nodes(tree).find(node=>node.type==='button'&&(text(node).trim()===label||node.props['aria-label']===label));assert.ok(button,label);assert.ok(!button.props.disabled,`${label} disabled`);button.props.onClick();app.render();},
     search(value){const input=nodes(tree).find(node=>node.type==='input'&&node.props.type==='search');input.props.onChange({target:{value}});app.render();nodes(tree).find(node=>node.type==='form'&&node.props.role==='search').props.onSubmit({preventDefault(){}});app.render();},
     network(value){deviceNavigator.onLine=value;window.dispatchEvent(new Event(value?'online':'offline'));app.render();},
+    resume(value,event='visibilitychange',hidden=false){
+      deviceNavigator.onLine=value;window.document.hidden=hidden;
+      (event==='pageshow'?window:window.document).dispatchEvent(new Event(event));app.render();
+    },
     get map(){const map=nodes(tree).find(node=>node.type==='UnifiedMapCanvas');assert.ok(map,'Map canvas is visible');return map;},
     get tree(){return tree;},dispose(){currentHost.dispose();},
   };app.render();return app;
@@ -162,6 +167,17 @@ test('Apple city selection moves to its real coordinates, retains attribution an
   const result=nodes(app.tree).find(node=>node.type==='button'&&node.key===city.id);assert.ok(result);assert.match(text(result),/Apple Maps/);
   result.props.onClick();app.render();assert.equal(app.map.props.center.latitude,48.85);assert.equal(app.map.props.center.longitude,2.35);
   assert.match(text(app.tree),/Apple Maps/);assert.equal(app.calls.providerSaves.length,0);assert.equal(app.map.props.selectedId,undefined);app.dispose();
+});
+
+test('An open downloads tab follows missed network changes on return without requesting a location or places',()=>{
+  const app=fixture(null,{initialSection:'offline'});
+  const online=()=>nodes(app.tree).find(n=>n.type==='TravelMapDownloads').props.online;
+  app.network(false);assert.equal(online(),false);
+  app.resume(true,'visibilitychange',true);assert.equal(online(),false);
+  app.resume(true);assert.equal(online(),true);
+  app.resume(false,'pageshow');assert.equal(online(),false);
+  assert.equal(app.calls.gps,0);assert.equal(app.calls.find.length,0);assert.equal(app.calls.areas.length,0);
+  app.dispose();
 });
 
 test('Apple POI selection preserves its provider ID and source through save, offline reopening and route actions',async()=>{
@@ -338,6 +354,7 @@ test('Official embassy contacts remain available when live POIs fail; address ac
 test('The embassy selector panel forwards both explicit selections and map actions to existing official EmbassyCards',()=>{
   const actions=[],props={country:'DE',citizenship:'TR',open:true,onOpenChange:value=>actions.push(['open',value]),onCountryChange:value=>actions.push(['country',value]),onCitizenshipChange:value=>actions.push(['citizenship',value]),onShowMap:address=>actions.push(['map',address]),onDirections:address=>actions.push(['directions',address])};
   const embassyModule=load('mobile/src/components/TravelMapEmbassies.tsx',{
+    react:{useMemo:make=>make(),useRef:value=>({current:value}),useLayoutEffect:()=>{}},
     'react/jsx-runtime':{jsx,jsxs:jsx},'../data/countries':{COUNTRY_LIST:[{alpha3:'DEU',name:'Germany'},{alpha3:'TUR',name:'Turkey'},{alpha3:'GBR',name:'United Kingdom'}]},
     '../data/countryIso':{alpha2FromAlpha3:code=>({DEU:'DE',TUR:'TR',GBR:'GB'})[code]},'../lib/i18n':{useI18n:()=>({copy:(_tr,en)=>en,countryName:(_code,name)=>name})},
     './CountryPicker':{CountryPicker:'CountryPicker'},'./TravelSafety':{EmbassyCards:'EmbassyCards'},'./Icon':{Icon:'Icon'},
@@ -553,4 +570,93 @@ test('An out-of-pack saved place offers a live-map decision without forcing the 
   const rome=poi(99,'Rome point',{latitude:41.9,longitude:12.5});nodes(app.tree).find(n=>n.type==='TravelMapLibrary').props.onSelectPlace(rome);app.render();
   assert.match(text(app.tree),/outside the open download/);assert.ok(nodes(app.tree).some(n=>n.type==='button'&&text(n)==='Open downloaded regions'));
   app.click('Open live map');assert.equal(app.map.props.pack,null);assert.equal(app.map.props.center.latitude,41.9);assert.equal(app.map.props.selectedId,rome.id);app.dispose();
+});
+test('Editing an unfinished map query dismisses its matches and releases submit without another lookup',async()=>{
+  const app=fixture();
+  app.search('Topkapi');
+  app.calls.areas[0].resolve([area(6,'Palace')]);await app.flush();
+  assert.match(text(app.tree),/Palace/);
+  nodes(app.tree).find(n=>n.props?.type==='search').props.onChange({target:{value:'Sultan'}});
+  app.render();
+  assert.equal(app.calls.find[0].signal.aborted,true);
+  assert.equal(app.calls.find.length,1);assert.equal(app.calls.areas.length,1);
+  assert.equal(nodes(app.tree).find(n=>n.props?.type==='submit').props.disabled,false);
+  app.calls.find[0].resolve({places:[poi(4)],limited:false});await app.flush();
+  assert.doesNotMatch(text(app.tree),/Palace/);assert.equal(app.map.props.places.length,0);
+  app.dispose();
+});
+
+test('A global place chosen in Saved or Downloads opens on the map before nearby results arrive',async()=>{
+  for(const tab of ['Saved','Downloads']){
+    const app=fixture();app.click('List');app.click(tab);
+    app.search('Park');app.calls.areas[0].resolve([{...area(4,'Park',41.01,28.98),kind:'place'}]);await app.flush();
+    nodes(app.tree).find(n=>n.type==='button'&&text(n).includes('ParkPark, country')).props.onClick();app.render();
+    assert.equal(app.map.props.selectedId,'relation/4');
+    assert.equal(app.calls.find[0].signal.aborted,true);
+    app.calls.find[0].resolve({places:[poi(2)],limited:false});await app.flush();
+    assert.deepEqual(plain(app.map.props.places.map(p=>p.id)),['relation/4']);
+    assert.equal(app.calls.gps,0);app.dispose();
+  }
+});
+
+test('A failed global lookup on another tab remains retryable without discarding that tab',async()=>{
+  const app=fixture();app.click('Downloads');app.search('Castle');
+  app.calls.areas[0].reject(new Error('offline'));app.calls.find[0].reject(new Error('offline'));await app.flush();
+  assert.ok(nodes(app.tree).some(n=>n.type==='TravelMapDownloads'));
+  app.click('Retry search');assert.equal(app.calls.areas[1].query,'Castle');
+  app.dispose();
+});
+
+test('Repeated mode taps keep directions and switching rejects late results without starting GPS',async()=>{
+  const app=fixture();app.map.props.onSelect(poi(8));app.render();
+  app.click('Driving');app.click('Walking');assert.equal(app.calls.routes.length,0);
+  app.click('Show directions');app.click('Walking');
+  const first=app.calls.routes[0];
+  assert.equal(first.signal.aborted,false);assert.equal(app.calls.routes.length,1);
+  app.click('Driving');assert.equal(first.signal.aborted,true);
+  const second=app.calls.routes[1];
+  assert.equal(second.mode,'driving');assert.deepEqual(plain(second.origin),plain(first.origin));
+  second.resolve(route('driving'));await app.flush();
+  first.resolve(route());await app.flush();app.click('Driving');
+  assert.match(text(app.tree),/Driving route/);assert.doesNotMatch(text(app.tree),/Walking route/);
+  assert.equal(app.calls.routes.length,2);app.click('Walking');assert.equal(app.calls.routes.length,3);
+  app.click('Close place details');assert.equal(app.calls.routes[2].signal.aborted,true);
+  assert.equal(app.calls.gps,0);app.dispose();
+});
+
+test('Picking a start and placing a pin never compete for the same map tap',()=>{
+  const app=fixture();app.map.props.onSelect(poi(5));app.render();
+  app.click('Choose start on map');app.click('Add pin');
+  assert.doesNotMatch(text(app.tree),/Tap your route start/);
+  assert.match(text(app.tree),/Tap the point you want/);
+  app.map.props.onPoint({latitude:41.012,longitude:28.96});app.render();
+  assert.equal(nodes(app.tree).find(n=>n.type==='Sheet').props.open,true);app.dispose();
+});
+
+test('Long lists reveal successive results without reducing map coverage or changing place IDs',async()=>{
+  const app=fixture(),places=Array.from({length:37},(_,i)=>poi(i+1));
+  app.click('Search this area');app.calls.find[0].resolve({places,limited:false});await app.flush();
+  assert.equal(app.map.props.places.length,37);app.click('List');
+  const rows=()=>nodes(app.tree).find(n=>n.props?.className==='um-results-list').props.children;
+  for(const size of [12,24,36]){
+    assert.equal(rows().length,size);app.click('Show more ('+(37-size)+')');
+  }
+  assert.deepEqual(plain(rows().map(n=>n.key)),places.map(p=>p.id));
+  rows()[36].props.onClick();app.render();app.click('Show directions');
+  assert.equal(app.calls.routes[0].destination.id,'node/37');
+  app.click('Search this area');app.calls.find[1].resolve({places,limited:false});await app.flush();
+  app.click('List');assert.equal(rows().length,12);app.dispose();
+});
+
+test('Closing a route returns to its result list even when the route camera has changed area',async()=>{
+  const app=fixture(),places=[poi(8),poi(9)];
+  app.click('Search this area');app.calls.find[0].resolve({places,limited:false});await app.flush();
+  const rows=()=>nodes(app.tree).find(n=>n.props?.className==='um-results-list').props.children;
+  app.click('List');rows()[1].props.onClick({currentTarget:{getBoundingClientRect:()=>({top:210})}});app.render();
+  app.click('Show directions');app.calls.routes[0].resolve(route());await app.flush();
+  app.map.props.onMove({latitude:41.15,longitude:29.04});app.render();
+  app.click('Close place details');
+  assert.deepEqual(plain(rows().map(n=>n.key)),['node/8','node/9']);
+  app.click('Map');assert.deepEqual(plain(app.map.props.center),{latitude:41.01,longitude:28.98});
+  assert.equal(app.map.props.route,undefined);app.dispose();
 });

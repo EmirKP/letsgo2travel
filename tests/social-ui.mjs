@@ -30,6 +30,12 @@ function hookHost() {
   const react = {
     useState(initial) { const index = cursor++; if (!slots[index]) slots[index] = { value: typeof initial === 'function' ? initial() : initial }; return [slots[index].value, next => { const value = typeof next === 'function' ? next(slots[index].value) : next; if (!Object.is(value, slots[index].value)) { slots[index].value = value; dirty = true; } }]; },
     useRef(initial) { const index = cursor++; if (!slots[index]) slots[index] = { current: initial }; return slots[index]; },
+    useMemo(factory, deps) {
+      const index = cursor++;
+      if (changed(slots[index]?.deps, deps)) slots[index] = { deps, value: factory() };
+      return slots[index].value;
+    },
+    useCallback(callback, deps) { return react.useMemo(() => callback, deps); },
     useEffect(effect, deps) { const index = cursor++, old = slots[index]; if (changed(old?.deps, deps)) { slots[index] = { ...old, deps }; effects.push(() => { old?.cleanup?.(); slots[index].cleanup = effect(); }); } },
   };
   return { react, render(fn) { for (let pass = 0; pass < 20; pass++) { cursor = 0; effects = []; dirty = false; tree = fn(); effects.forEach(effect => effect()); if (!dirty) return tree; } throw Error('Unstable render'); }, dispose() { slots.forEach(slot => slot?.cleanup?.()); } };
@@ -311,4 +317,43 @@ test('Post search scopes real paged reads, clears stale query matches and preser
   h.render({searchQuery:'Tokyo'});await new Promise(resolve=>setTimeout(resolve,275));h.render();assert.doesNotMatch(text(h.tree),/Paris walk/,'Old-query results disappear before the new query completes');assert.equal(new URL(h.requests[2].path,'https://test').searchParams.get('q'),'Tokyo');
   await h.resolve(2,{items:[],nextOffset:40});assert.match(text(h.tree),/posts checked so far/);h.click('Search other posts');const params=new URL(h.requests[3].path,'https://test').searchParams;assert.equal(params.get('q'),'Tokyo');assert.equal(params.get('offset'),'40');await h.reject(3);assert.ok(button(h.tree,'Search other posts'));
  }finally{h.dispose();}
+});
+
+test('feed and gallery retry a failed page without discarding previously loaded rows', async () => {
+  for (const gallery of [false, true]) {
+    const h = harness('SocialBrowser', { gallery, searchQuery: 'Paris' });
+    try {
+      await h.resolve(0, { items: [samplePost(1)], nextOffset: 20 });
+      h.click('Search other posts');
+      await h.resolve(1, { items: [samplePost(2)], nextOffset: 40 });
+      h.click('Search other posts');
+      await h.reject(2);
+      h.click('Try again');
+      assert.equal(h.requests[3].path, h.requests[2].path);
+      assert.match(h.requests[3].path, /offset=40/);
+      await h.resolve(3, { items: [samplePost(2), samplePost(3)], nextOffset: null });
+      assert.equal(nodes(h.tree).filter(n => n.type === 'SocialPhoto').length, 3);
+      assert.equal(button(h.tree, 'Try again'), undefined);
+    } finally { h.dispose(); }
+  }
+});
+
+test('opening a post and typing a reply reuse unchanged feed and comment rows', async () => {
+  const h = harness('SocialBrowser');
+  const sheet = harness('SocialPostSheet', { postId: uuid(1) });
+  try {
+    await h.resolve(0, { items: [samplePost()], nextOffset: null });
+    const photo = find(h.tree, 'SocialPhoto');
+    photo.props.onOpen(); h.render();
+    assert.equal(find(h.tree, 'SocialPhoto'), photo);
+    await sheet.resolve(0, { post: samplePost(), comments: { items: [sampleComment()], nextOffset: null } });
+    const row = find(sheet.tree, 'article');
+    assert.ok(row);
+    find(sheet.tree, 'textarea').props.onChange({ target: { value: 'A new draft' } });
+    sheet.render();
+    assert.equal(find(sheet.tree, 'article'), row);
+    sheet.click('Edit');
+    assert.notEqual(find(sheet.tree, 'article'), row);
+    assert.ok(nodes(sheet.tree).some(n => n.type === 'textarea' && n.props.value === 'A new draft'));
+  } finally { h.dispose(); sheet.dispose(); }
 });

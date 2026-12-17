@@ -66,7 +66,7 @@ export function communityProfileKey(item: { profileKey?: string | null; authorId
   return item.isStarter ? `starter:${item.username}` : null;
 }
 
-export type CommunityFeedOptions = { countries?: string[]; searchCountries?: string[]; search?: string; offset?: number; following?: boolean };
+export type CommunityFeedOptions = { countries?: string[]; searchCountries?: string[]; search?: string; offset?: number; following?: boolean; signal?: AbortSignal };
 export async function listCommunityPage(accessToken = "", options: CommunityFeedOptions = {}) {
   const params = new URLSearchParams();
   if (options.countries?.length) params.set("countries", options.countries.join(","));
@@ -76,6 +76,7 @@ export async function listCommunityPage(accessToken = "", options: CommunityFeed
   if (options.following) params.set("following", "1");
   const response = await requestJson<{ data?: unknown; nextOffset?: number | null }>(`/api/country-community/feed${params.size ? `?${params}` : ""}`, {
     timeoutMs: 15_000,
+    signal: options.signal,
     headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
   });
   if (!Array.isArray(response.data)) throw new Error("invalid_community_feed");
