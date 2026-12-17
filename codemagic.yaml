@@ -143,12 +143,12 @@ workflows:
   letsgo2travel-ios-testflight:
     <<: *ios_app_store
     name: LetsGo2Travel iOS TestFlight
-    # A new immutable tag for the requested phone fixes; never reuse build 83's tag.
+    # Only this release tag may trigger an automatic internal TestFlight upload.
     triggering:
       events:
         - tag
       tag_patterns:
-        - pattern: testflight-20261030-phone-fixes
+        - pattern: testflight-20261217-apple-maps
           include: true
     environment:
       <<: *ios_environment
