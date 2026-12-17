@@ -296,12 +296,12 @@ workflows:
     artifacts:
       - testflight-current.json
 
-  letsgo2travel-143-submit:
-    name: LetsGo2Travel Apple 143 submit only
+  letsgo2travel-143-notes:
+    name: LetsGo2Travel Apple 143 notes only
     instance_type: mac_mini_m2
     max_build_duration: 14
     integrations:
       app_store_connect: LetsGo2Travel
     scripts:
-      - name: Apple 143 submit and verify
-        script: python3 scripts/release143.py submit
+      - name: Apple 143 notes and verify
+        script: python3 scripts/notes143.py

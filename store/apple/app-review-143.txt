@@ -1,7 +1,0 @@
-What changed in 1.4.3
-
-Open Plans to create a route or open a saved plan. Preview a day on the map, start the route and return to Home to see the next stop. Selected landmarks are shown in 3D where available. After completing the last day, you can finish the trip and view its summary.
-
-In Plans, prepare a trip for offline access while connected, then open the downloaded stops and addresses offline. Live search and new directions need a connection. In Tools, open Map to browse with Apple Maps. Location is optional for browsing.
-
-Existing users will see a one-time in-app summary of the changes after updating.
