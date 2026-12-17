@@ -1078,7 +1078,8 @@ test("Topluluk ana sayfa ve alt sekmeden erişilir, ülke filtresi ve Kosova bay
   const communityData = readFileSync("mobile/src/lib/community.ts", "utf8");
   const styles = readFileSync("mobile/src/screens/daily-journey.css", "utf8");
 
-  assert.ok(home.includes('onClick={() => onOpenCommunity()}') && app.includes('{ id: "community", icon: "users" }') && app.includes('className="bottom-nav"'), "topluluk ana sayfanın gezginlere sor eylemiyle ve alt sekmeden açılabilmeli");
+  assert.ok(home.includes('onClick={() => onOpenCommunity()}') && app.includes('{ id: "community", icon: "users", prepare: CommunityScreen.prepare }') && app.includes('className="bottom-nav"'), "topluluk ana sayfadan ve alt sekmeden açılabilmeli");
+  assert.ok(app.includes('onPointerDown={tab.prepare} onFocus={tab.prepare}') && app.includes('openNavigationView(tab.id, { deferHistory: true })'), "alt sekmeler dokunma ve klavye odağında hazırlanmalı, tıklamada ilgili ekran açılmalı");
   assert.ok(app.includes('onOpenCommunity={(countryCode) => navigate("community", { communityCountryCode: countryCode })}') && app.includes("initialCountryCode={communityCountryCode}"), "topluluk yönlendirmesi isteğe bağlı ülke seçimini korumalı");
   assert.ok(community.includes("community-country-filters") && community.includes("filteredQuestions"), "topluluk soruları ülkeye göre filtrelenebilmeli");
   assert.ok(community.includes("<CountryFlag code={countryCode}") && !community.includes("flagEmoji(countryCode)"), "toplulukta Kosova dahil yerel bayrak bileşeni kullanılmalı");
