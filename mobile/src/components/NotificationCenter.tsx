@@ -66,7 +66,7 @@ export function NotificationCenter(props: NotificationCenterProps) {
 }
 
 function NotificationCenterSession({ open, ownerId, accessToken, online, onClose, onNavigate, onOpenRelease, onUnreadChange, onOpenSocial }: NotificationCenterProps) {
-  const { copy, dateLocale, locale } = useI18n();
+  const { copy, dateLocale } = useI18n();
   const [visaNotifications, setVisaNotifications] = useState<VisaAppointmentNotification[]>([]);
   const [triggeredAlerts, setTriggeredAlerts] = useState<FlightAlert[]>([]);
   const [socialNotifications,setSocialNotifications] = useState<SocialNotification[]>([]);
@@ -169,7 +169,7 @@ function NotificationCenterSession({ open, ownerId, accessToken, online, onClose
     const items: AppNotification[] = [{
       id: `release-${releaseId}`,
       title: `LetsGo2Travel ${config.appVersion}`,
-      message: locale === "ro" ? "Previzualizează traseul pe hartă, urmărește planul zilei pe ecranul principal și consultă opririle offline." : copy(
+      message: copy(
         "Rotanı haritada önizle, günlük planını ana ekrandan takip et ve duraklarını çevrimdışı da gör.",
         "Preview your route on the map, follow your daily plan from Home and view your stops offline.",
         "Shiko paraprakisht itinerarin në hartë, ndiq planin e ditës nga ekrani kryesor dhe shiko ndalesat pa internet.",
@@ -210,7 +210,7 @@ function NotificationCenterSession({ open, ownerId, accessToken, online, onClose
     });
     for(const item of socialNotifications) items.push({id:`social-${item.id}`,title:`@${item.author.username}`,message:item.kind==='follow'?copy('Seni takip etmeye başladı.','Started following you.','Filloi të të ndjekë.'):item.kind==='reply'?copy('Yorumuna yanıt yazdı.','Replied to your comment.','Iu përgjigj komentit tënd.'):copy('Gönderine yorum yazdı.','Commented on your post.','Komentoi në postimin tënd.'),createdAt:item.createdAt,kind:'social',view:'community'});
     return items.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  }, [copy, locale, ownerId, storageTick, triggeredAlerts, visaNotifications,socialNotifications]);
+  }, [copy, ownerId, storageTick, triggeredAlerts, visaNotifications,socialNotifications]);
 
   const isRead = useCallback((item: AppNotification) => {
     if(item.kind==='social')return socialNotifications.some(n=>`social-${n.id}`===item.id && Boolean(n.readAt || observedReadIds.has(n.id)));
