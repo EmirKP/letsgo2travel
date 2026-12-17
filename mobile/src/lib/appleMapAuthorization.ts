@@ -89,7 +89,11 @@ async function requestToken(endpoint: string, origin: string): Promise<{ token: 
     timer = setTimeout(() => { controller.abort(); reject(new AppleMapKitError('unavailable')); }, REQUEST_TIMEOUT_MS);
   });
   const work = (async () => {
-    const response = await fetch(endpoint, { method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store',
+    // CapacitorHttp sends POST through native networking, which can drop the
+    // WebView Origin required by the signer. Let the browser supply it and enforce CORS.
+    const browserFetch = (window as Window & { CapacitorWebFetch?: typeof fetch }).CapacitorWebFetch;
+    const request = browserFetch?.bind(window) ?? fetch;
+    const response = await request(endpoint, { method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: '{}', signal: controller.signal });
     const body = await boundedJson(response);
     if (!response.ok) {

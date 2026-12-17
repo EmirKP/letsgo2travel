@@ -1,4 +1,4 @@
-/** The small MapKit JS surface used by the journey map (official v6 core bundle). */
+/** MapKit JS surface used by the journey and travel maps (official v6 core bundle). */
 export interface AppleCoordinate { latitude: number; longitude: number }
 export interface AppleRegion { center: AppleCoordinate; span: { latitudeDelta: number; longitudeDelta: number } }
 export interface ApplePadding { top: number; right: number; bottom: number; left: number }
@@ -13,6 +13,7 @@ export interface AppleAnnotation {
   memberAnnotations?: AppleAnnotation[];
 }
 export interface AppleAnnotationOptions {
+  anchorOffset?: DOMPoint;
   title: string;
   accessibilityLabel: string;
   animates: boolean;
@@ -23,7 +24,8 @@ export interface AppleAnnotationOptions {
   clusteringIdentifier: string | null;
   displayPriority: number;
 }
-export interface AppleMapEvent { status?: string; annotation?: AppleAnnotation }
+export interface AppleMapEvent { status?: string; annotation?: AppleAnnotation; pointOnPage?: DOMPoint }
+export interface AppleOverlay { enabled: boolean }
 export type AppleMapListener = (event: AppleMapEvent) => void;
 export interface AppleEvents {
   addEventListener(type: string, listener: AppleMapListener): void;
@@ -35,9 +37,12 @@ export interface AppleMap extends AppleEvents {
   region: AppleRegion;
   padding: ApplePadding;
   annotations: AppleAnnotation[];
-  overlays: object[];
+  overlays: AppleOverlay[];
   selectedAnnotation: AppleAnnotation | null;
-  showItems(items: AppleAnnotation[], options: { animate: boolean; padding?: ApplePadding }): void;
+  addAnnotations(items: AppleAnnotation[]): void;
+  removeAnnotations(items: AppleAnnotation[]): void;
+  convertPointOnPageToCoordinate(point: DOMPoint): AppleCoordinate;
+  showItems(items: (AppleAnnotation | AppleOverlay)[], options: { animate: boolean; padding?: ApplePadding }): void;
   setCenterAnimated(coordinate: AppleCoordinate, animate: boolean): void;
   setRegionAnimated(region: AppleRegion, animate: boolean): void;
   destroy(): void;
@@ -53,9 +58,9 @@ export interface AppleMapKit extends AppleEvents {
   Padding: new (top: number, right: number, bottom: number, left: number) => ApplePadding;
   MarkerAnnotation: new (coordinate: AppleCoordinate, options: Record<string, unknown>) => AppleAnnotation;
   Annotation: new (coordinate: AppleCoordinate, factory: () => HTMLElement, options: AppleAnnotationOptions) => AppleAnnotation;
-  PolylineOverlay: new (coordinates: AppleCoordinate[], options: Record<string, unknown>) => object;
+  PolylineOverlay: new (coordinates: AppleCoordinate[], options: Record<string, unknown>) => AppleOverlay;
   Style: new (options: Record<string, unknown>) => object;
-  MapType: { MutedStandard: string };
+  MapType: { MutedStandard: string; Standard: string };
   ColorScheme: { Adaptive: string; Dark: string; Light: string };
   FeatureVisibility: { Hidden: string };
 }
@@ -185,6 +190,15 @@ function authorize(kit: AppleMapKit, authorization: AppleMapAuthorization, langu
       }, failedEvent);
     } catch { failedEvent(); }
   });
+}
+
+/** A failed refresh must not make the next map reuse an expired session. */
+export function invalidateAppleMapKit(authorization: AppleMapAuthorization) {
+  if (initialized?.authorization === authorization && !initialized.pending) {
+    initialized = null;
+    stopAuthorization?.();
+    stopAuthorization = undefined;
+  }
 }
 
 /** Public token or stable renewable provider. Private signing keys never enter the browser. */

@@ -16,7 +16,7 @@ const checks = [
   ["--test", "tests/map-recovery-20261030.mjs", "tests/event-reminder-recovery.mjs", "tests/translation-package-recovery.mjs", "tests/budget-flow-recovery.mjs"],
   ["--test", "tests/usability-budget-guide-money.mjs", "tests/overnight-budget-plans.mjs", "tests/budget-first-use-20261101.mjs"],
   ["--test", "tests/map-place-search.mjs", "tests/travel-map-services.mjs", "tests/open-map-offline.mjs", "tests/open-map-appearance.mjs"],
-  ["--test", "tests/travel-assistant/personal-map-pins.mjs", "tests/travel-assistant/map-downloads-ui.mjs", "tests/unified-map-ui.mjs"],
+  ["--test", "tests/travel-assistant/personal-map-pins.mjs", "tests/travel-assistant/map-downloads-ui.mjs", "tests/unified-map-ui.mjs", "tests/apple-travel-map.mjs", "tests/native-travel-map.mjs"],
   ["--test", "tests/web-ai-route-allowance.mjs"],
   ["--test", "tests/mobile-dev-api.mjs"],
   ["--test", "tests/mobile-event-community-dev.mjs"],

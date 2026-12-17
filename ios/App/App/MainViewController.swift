@@ -7,6 +7,7 @@ import AVFoundation
 // kayıt olmadan JS tarafı FlightLiveActivity köprüsünü göremez.
 class MainViewController: CAPBridgeViewController {
     private let journeyMap = AppleJourneyMapPlugin()
+    private let travelMap = AppleTravelMapPlugin()
 
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(FlightLiveActivityPlugin())
@@ -18,16 +19,19 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(JourneyMoviePlugin())
         bridge?.registerPluginInstance(JourneyVoicePlugin())
         bridge?.registerPluginInstance(journeyMap)
+        bridge?.registerPluginInstance(travelMap)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         journeyMap.setControllerSuspended(true)
+        travelMap.setControllerSuspended(true)
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         journeyMap.setControllerSuspended(false)
+        travelMap.setControllerSuspended(false)
     }
 }
 

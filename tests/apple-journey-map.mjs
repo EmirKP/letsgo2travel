@@ -564,3 +564,18 @@ test('Missing token is explicit, retry invokes loader again, runtime errors pres
   late.dispose(); pending.resolve(late.kit); await tick();
   assert.equal(late.kit.maps.length, 0);
 });
+
+test('Capacitor token requests retain the real WebView origin and the browser CORS policy',async()=>{
+  const origin='https://localhost',f=authorizationFixture({origin});
+  const token=jwt(origin);
+  let calls=0;
+  f.window.CapacitorWebFetch=async function(endpoint,options){
+    calls++;assert.equal(this,f.window);
+    assert.equal(endpoint,'https://www.letsgo2travel.com.tr/api/maps/token');
+    assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');
+    assert.equal(new Headers(options.headers).has('Origin'),false);
+    return tokenResponse(tokenBody(token));
+  };
+  assert.equal(await f.getJourneyMapAuthorization(),token);
+  assert.equal(calls,1);assert.equal(f.calls.length,0);
+});

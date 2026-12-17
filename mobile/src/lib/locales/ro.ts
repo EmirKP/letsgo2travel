@@ -1,5 +1,7 @@
 // Bundled Romanian interface and editorial copy.
 export const RO_MESSAGES: Record<string, string> = {
+  "Apple Maps is unavailable. Using the backup map.": "Apple Maps nu este disponibil. Folosim harta de rezervă.",
+  "Retry Apple Maps": "Încearcă din nou Apple Maps",
   "From your favorites": "Din favoritele tale",
   "Explore the city": "Descoperă orașul",
   "Trip simulator": "Simulează o călătorie",

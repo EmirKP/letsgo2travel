@@ -3,8 +3,8 @@ import { Map, Marker, NavigationControl, AttributionControl, addProtocol, setWor
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { Coordinates, Place } from '../../../lib/travel-assistant/types';
-import type { OfflineMapPack } from '../../../lib/travel-assistant/offline-map';
-import { loadOpenMapStyle, preparedMapStyle, resourceTransform, resolveMapResource, type OpenMapPack } from '../lib/openMapOffline';
+import type { TravelMapCanvasProps } from './travelMapCanvasTypes';
+import { loadOpenMapStyle, preparedMapStyle, resourceTransform, resolveMapResource } from '../lib/openMapOffline';
 import { getThemeSnapshot, subscribeTheme } from '../lib/theme';
 import { useI18n } from '../lib/i18n';
 import { Icon } from './Icon';
@@ -14,7 +14,7 @@ import { openMapAppearanceStyle, applyOpenMapAppearance } from '../lib/openMapAp
 
 setWorkerUrl(workerUrl);
 addProtocol('l2t-map',(request,abort)=>resolveMapResource(request.url,abort.signal,request.type));
-type Props={center:Coordinates;places:Place[];selectedId?:string;location?:Coordinates|null;route?:Array<[number,number]>;pack?:OpenMapPack|null;legacy?:OfflineMapPack|null;focusRequest:number;pinMode?:boolean;tileCategory?:string;tileQuery?:string;onTilePlaces?:(places:Place[])=>void;onSelect:(p:Place)=>void;onPoint:(p:Coordinates,name?:string)=>void;onMove:(p:Coordinates)=>void};
+type Props = Omit<TravelMapCanvasProps, 'onUnavailable'>;
 type MapPin={marker:Marker;button:HTMLButtonElement;place:Place;selected:boolean};
 const markerLimit=350;
 const cameraDuration=()=>window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches?0:400;

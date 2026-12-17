@@ -1578,7 +1578,7 @@ private final class JourneyPeerView: MKAnnotationView {
     }
 }
 
-private final class JourneyLocationView: MKAnnotationView {
+final class JourneyLocationView: MKAnnotationView {
     private let arrow = CAShapeLayer()
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
@@ -1622,7 +1622,7 @@ private final class JourneyLocationView: MKAnnotationView {
 
 /// HTML controls remain both visible and tappable through these explicit holes.
 /// The mask is applied to the entire native subtree, not only the map background.
-private final class JourneyMapSurface: UIView {
+final class JourneyMapSurface: UIView {
     private var holes: [UIBezierPath] = []
     private var previousOcclusions: [JourneyMapOcclusion] = []
     private var previousOrigin: CGPoint = .zero
@@ -1695,7 +1695,7 @@ private func normalizedLongitude(_ value: Double) -> Double {
     return (wrapped < 0 ? wrapped + 360 : wrapped) - 180
 }
 
-private final class JourneyMapAnnotation: NSObject, MKAnnotation {
+final class JourneyMapAnnotation: NSObject, MKAnnotation {
     let point: JourneyMapPoint
     @objc dynamic var coordinate: CLLocationCoordinate2D
     var title: String? { point.name }
@@ -1703,25 +1703,25 @@ private final class JourneyMapAnnotation: NSObject, MKAnnotation {
 }
 
 // Strict, bounded bridge parsing. JSON booleans/strings cannot become coordinates.
-private func mapNumber(_ value: Any?) -> Double? {
+func mapNumber(_ value: Any?) -> Double? {
     guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(), value.doubleValue.isFinite else { return nil }
     return value.doubleValue
 }
-private func mapInteger(_ value: Any?, minimum: Int, maximum: Int) -> Int? {
+func mapInteger(_ value: Any?, minimum: Int, maximum: Int) -> Int? {
     guard let value = mapNumber(value), value.rounded() == value, value >= Double(minimum), value <= Double(maximum) else { return nil }
     return Int(value)
 }
-private func mapText(_ value: Any?, limit: Int, empty: Bool = false) -> String? {
+func mapText(_ value: Any?, limit: Int, empty: Bool = false) -> String? {
     guard let value = value as? String, value.utf16.count <= limit, empty || !value.isEmpty,
           !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { return nil }
     return value
 }
-private func mapCoordinate(_ object: [String: Any]?) -> CLLocationCoordinate2D? {
+func mapCoordinate(_ object: [String: Any]?) -> CLLocationCoordinate2D? {
     guard let object = object, let latitude = mapNumber(object["latitude"]), let longitude = mapNumber(object["longitude"]),
           abs(latitude) <= 85.051129, abs(longitude) <= 180 else { return nil }
     return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
 }
-private struct JourneyMapFrame {
+struct JourneyMapFrame {
     let x: Double, y: Double, width: Double, height: Double, viewportWidth: Double
     init?(_ object: [String: Any]?) {
         guard let object = object, let x = mapNumber(object["x"]), let y = mapNumber(object["y"]),
@@ -1731,7 +1731,7 @@ private struct JourneyMapFrame {
         self.x = x; self.y = y; self.width = width; self.height = height; viewportWidth = viewport
     }
 }
-private struct JourneyMapOcclusion: Equatable {
+struct JourneyMapOcclusion: Equatable {
     let x: Double, y: Double, width: Double, height: Double, radius: Double
     init?(_ object: [String: Any]) {
         guard let x = mapNumber(object["x"]), let y = mapNumber(object["y"]), let width = mapNumber(object["width"]),
@@ -1753,7 +1753,7 @@ private struct JourneyMapInsets {
         UIEdgeInsets(top: CGFloat(top) * scale, left: CGFloat(left) * scale, bottom: CGFloat(bottom) * scale, right: CGFloat(right) * scale)
     }
 }
-private struct JourneyMapPoint {
+struct JourneyMapPoint {
     let id: String, name: String, label: String, kind: String
     let coordinate: CLLocationCoordinate2D
     let day: Int, order: Int

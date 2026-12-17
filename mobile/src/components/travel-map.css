@@ -60,6 +60,10 @@
 .um-map-pin.personal { background:#6654cc; }
 .um-map-pin.selected { z-index:2; background:#ffda28; color:#133353; border-color:#fff; box-shadow:0 0 0 3px #0868f8,0 4px 12px #14345550; }
 .um-user-location { width:19px; height:19px; border:3px solid #fff; border-radius:50%; background:#0674ff; box-shadow:0 0 0 9px #1684ff28,0 2px 8px #14345540; }
+/* Keep Apple’s attribution and legal links tappable on the bottom edge. */
+.um-map-stage[data-renderer="apple"] + .um-search-area { margin-top:10px; }
+.um-map-stage[data-renderer="apple"] .um-canvas-wrap,
+.um-map-stage[data-renderer="apple"] .um-map-loading { background:var(--theme-surface,#edf2ee); color:var(--theme-ink,#153453); }
 .um-search-area { display:flex; align-items:center; justify-content:center; gap:7px; min-height:44px; width:fit-content; margin:-24px auto 12px; position:relative; z-index:3; padding:10px 17px; border:1px solid #d7e7fb; border-radius:24px; box-shadow:0 5px 16px #183c6520; background:var(--theme-surface,#fff); color:var(--theme-link,#0868f8); font-size:12px; font-weight:750; }
 .um-location-state { display:flex; align-items:center; gap:7px; margin:0 2px 9px; color:var(--theme-muted,#64788e); font-size:10px; }
 .um-location-state button { margin-left:auto; min-height:32px; padding:4px; border:0; background:none; color:var(--theme-link,#0868f8); font-size:10px; }

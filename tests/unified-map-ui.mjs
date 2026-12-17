@@ -34,7 +34,7 @@ function host() {
     useRef(initial){const at=cursor++;slots[at]??={current:initial};return slots[at];},
     useMemo:memo,useCallback:(callback,deps)=>memo(()=>callback,deps),
     useEffect(effect,deps){const at=cursor++,old=slots[at];if(differs(old?.deps,deps)){slots[at]={deps};effects.push(()=>{old?.cleanup?.();slots[at].cleanup=effect();});}},
-    lazy:()=> 'UnifiedMapCanvas',Suspense:'Suspense',
+    lazy:loader=>String(loader).match(/\.\/(\w+MapCanvas)/)?.[1],Suspense:'Suspense',
   };
   return {react,render(fn){for(let pass=0;pass<20;pass++){cursor=0;effects=[];dirty=false;const tree=fn();effects.forEach(effect=>effect());if(!dirty)return tree;}throw Error('Unstable unified map');},dispose(){slots.forEach(slot=>slot?.cleanup?.());}};
 }
@@ -59,6 +59,7 @@ function fixture(initialOwner=null,initialProps={},locale='en',context={}) {
     '../lib/i18n':{useI18n:()=>({copy,locale})},'../lib/travelAreas':{TRAVEL_CENTRES:context.centres||[{name:'Istanbul',country:'TR',latitude:41.01,longitude:28.98}]},
     '../lib/deviceArea':{countryMapBounds:country=>{calls.bounds.push(country);return context.countryBounds?context.countryBounds(country):Promise.resolve(null);}},
     '../lib/native':{openExternal:async()=>true},
+    '../lib/capacitor':{isNativePlatform:()=>Boolean(context.platform),nativePlatform:()=>context.platform||'web'},
     '../lib/savedPlaces':{...saved,saveTravelPlace:(place,owner)=>{calls.providerSaves.push({place,owner});return saved.saveTravelPlace(place,owner);},setTravelDayStop:(id,inDay,owner)=>{calls.providerDays.push({id,inDay,owner});return saved.setTravelDayStop(id,inDay,owner);}},
     '../lib/personalMapPins':{...pins,updatePersonalMapPin:(id,patch,owner)=>{calls.privateDays.push({id,patch,owner});return pins.updatePersonalMapPin(id,patch,owner);}},
     '../lib/travelMapClient':{findMapPlaces:(center,category,query,signal)=>asyncCall(calls.find,{center,category,query,signal}),searchMapAreas:(query,center,locale,signal)=>asyncCall(calls.areas,{query,center,locale,signal}),getMapDirections:(origin,destination,mode,locale,signal)=>asyncCall(calls.routes,{origin,destination,mode,locale,signal})},
@@ -76,7 +77,7 @@ function fixture(initialOwner=null,initialProps={},locale='en',context={}) {
       deviceNavigator.onLine=value;window.document.hidden=hidden;
       (event==='pageshow'?window:window.document).dispatchEvent(new Event(event));app.render();
     },
-    get map(){const map=nodes(tree).find(node=>node.type==='UnifiedMapCanvas');assert.ok(map,'Map canvas is visible');return map;},
+    get map(){const map=nodes(tree).find(node=>['NativeTravelMapCanvas','AppleTravelMapCanvas','UnifiedMapCanvas'].includes(node.type));assert.ok(map,'Map canvas is visible');return map;},
     get tree(){return tree;},dispose(){currentHost.dispose();},
   };app.render();return app;
 }
@@ -659,4 +660,79 @@ test('Closing a route returns to its result list even when the route camera has 
   assert.deepEqual(plain(rows().map(n=>n.key)),['node/8','node/9']);
   app.click('Map');assert.deepEqual(plain(app.map.props.center),{latitude:41.01,longitude:28.98});
   assert.equal(app.map.props.route,undefined);app.dispose();
+});
+
+
+test('Explore selects Apple Maps on both native platforms, keeps the website and downloaded packs on MapLibre',async()=>{
+  const web=fixture();
+  assert.equal(web.map.type,'UnifiedMapCanvas');
+  await web.flush();assert.equal(web.calls.find.length,0);web.dispose();
+  for(const [platform,renderer] of [['ios','NativeTravelMapCanvas'],['android','AppleTravelMapCanvas']]){
+    const app=fixture('apple-test',{},'en',{platform});
+    assert.equal(app.map.type,renderer);
+    assert.match(text(app.tree),/Apple Maps/);assert.doesNotMatch(text(app.tree),/OpenFreeMap/);
+    await app.flush();
+    assert.equal(app.calls.gps,0);
+    assert.equal(app.calls.find.length,1);
+    assert.equal(app.calls.find[0].category,'all');
+    app.calls.find[0].resolve({places:[poi(79,'City museum')],limited:false});await app.flush();
+    assert.equal(app.map.props.places[0].name,'City museum');
+    app.click('List');assert.match(text(app.tree),/City museum/);app.click('Map');
+    assert.equal(app.map.type,renderer);
+    app.click('Downloads');
+    const pack={id:'sample',name:'Area',center:{latitude:41.01,longitude:28.98},places:[],bounds:{west:28,east:30,south:40,north:42}};
+    nodes(app.tree).find(n=>n.type==='TravelMapDownloads').props.onOpenPack(pack);app.render();
+    assert.equal(app.map.type,'UnifiedMapCanvas');assert.equal(app.map.props.pack,pack);
+    app.network(false);app.network(true);assert.equal(app.map.type,'UnifiedMapCanvas');
+    app.click('Live map');assert.equal(app.map.type,renderer);
+    app.click('Downloads');
+    nodes(app.tree).find(n=>n.type==='TravelMapDownloads').props.onOpenLegacy(pack);app.render();
+    assert.equal(app.map.type,'UnifiedMapCanvas');assert.equal(app.map.props.legacy,pack);
+    app.dispose();
+  }
+});
+
+test('Apple fallback and retry keep current place, camera and privacy, and remove stale tile results',async()=>{
+  for(const [platform,renderer] of [['ios','NativeTravelMapCanvas'],['android','AppleTravelMapCanvas']]){
+    const app=fixture(null,{},'en',{platform});await app.flush();
+    const p=poi(1,'Saved stop');
+    app.map.props.onSelect(p);app.render();
+    const camera={latitude:41.0123,longitude:28.9845};
+    app.map.props.onMove(camera);app.render();
+    app.map.props.onUnavailable();app.render();
+    assert.equal(app.map.type,'UnifiedMapCanvas');
+    assert.equal(app.map.props.selectedId,p.id);assert.deepEqual(plain(app.map.props.center),camera);
+    assert.ok(app.calls.find[0].signal.aborted);
+    app.map.props.onTilePlaces([poi(12,'Sample tile')]);app.render();
+    assert.ok(app.map.props.places.some(point=>point.name==='Sample tile'));
+    app.click('Retry Apple Maps');
+    assert.equal(app.map.type,renderer);
+    assert.equal(app.map.props.selectedId,p.id);assert.deepEqual(plain(app.map.props.center),camera);
+    assert.ok(!app.map.props.places.some(point=>point.name==='Sample tile'));
+    assert.doesNotMatch(text(app.tree),/OpenFreeMap|Retry Apple Maps/);
+    assert.equal(app.calls.gps,0);assert.equal(app.calls.providerSaves.length,0);
+    app.dispose();
+  }
+});
+
+test('Slow first Apple results cannot replace a newer place search or open a second request for a deep link',async()=>{
+  const app=fixture(null,{},'en',{platform:'android'});await app.flush();
+  app.search('Gallery');assert.equal(app.calls.find.length,2);
+  app.calls.find[1].resolve({places:[poi(2,'Gallery')],limited:false});app.calls.areas[0].resolve([]);await app.flush();
+  app.calls.find[0].resolve({places:[poi(1,'Obsolete')],limited:true});await app.flush();
+  assert.deepEqual(plain(app.map.props.places.map(p=>p.name)),['Gallery']);app.dispose();
+  const linked=fixture(null,{nearbySearch:{id:88,query:'Park',center:{latitude:41,longitude:29}}},'en',{platform:'ios'});
+  await linked.flush();assert.equal(linked.calls.find.length,1);assert.equal(linked.calls.find[0].query,'Park');linked.dispose();
+});
+
+test('Apple retries once on reconnect, including when the WebView missed the online event',async()=>{
+  const app=fixture(null,{},'en',{platform:'android'});
+  app.network(false);app.map.props.onUnavailable();app.render();
+  assert.equal(app.map.type,'UnifiedMapCanvas');
+  assert.doesNotMatch(text(app.tree),/Retry Apple Maps/);
+  app.resume(true);assert.equal(app.map.type,'AppleTravelMapCanvas');
+  app.map.props.onUnavailable();app.render();app.resume(true);
+  assert.equal(app.map.type,'UnifiedMapCanvas');
+  assert.match(text(app.tree),/Retry Apple Maps/);
+  app.dispose();
 });

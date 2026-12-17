@@ -150,3 +150,21 @@ test('CORS preflight grants only the exact permitted origin, POST and Content-Ty
   assert.equal(preflight('https://evil.test').status, 403); assert.equal(preflight(site, 'GET').status, 403);
   assert.equal(preflight(site, 'POST', 'authorization').status, 403); assert.equal(h.keyReads, 0); assert.equal(h.signs, 0);
 });
+
+test('Android production WebView receives a scoped MapKit token only with explicit exact HTTPS origin approval', async()=>{
+  const android='https://localhost';
+  const h=harness({NODE_ENV:'production'});
+  assert.equal(h.post(android).status,403);
+  h.values.APPLE_MAPS_ALLOWED_ORIGINS=site+','+android;
+  const req=new Request(site+'/api/maps/token',{method:'OPTIONS',headers:{Origin:android,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type'}});
+  const response=h.route.OPTIONS(req);
+  assert.equal(response.status,204);
+  assert.equal(response.headers.get('access-control-allow-origin'),android);
+  const token=await h.post(android).json();
+  assert.equal(decode(token.token).payload.origin,android);assert.equal(decode(token.token).payload.scope,'mapkit_js');
+  assert.ok(verifies(token.token,first.publicKey));
+  for(const other of ['http://localhost','https://localhost:3000','https://localhost.example.org','capacitor://localhost']){
+    assert.equal(h.post(other).status,403);
+  }
+  assert.equal(decode((await h.post(site).json()).token).payload.origin,site);
+});
