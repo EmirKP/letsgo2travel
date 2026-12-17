@@ -13,7 +13,7 @@ APP = "6798807237"
 BUNDLE = "tr.com.letsgo2travel.app"
 V = "1.4.3"
 BASE = "https://api.appstoreconnect.apple.com/v1"
-BUILD = "BUILD_TO_SET"
+BUILD = "123"
 PREFIX = "/apps/" + APP
 NOTES = {"tr": "tr-TR", "en-US": "en-US"}
 DONE = {"WAITING_FOR_REVIEW", "IN_REVIEW", "ACCEPTED", "READY_FOR_DISTRIBUTION",
@@ -104,7 +104,7 @@ def findbuild():
         a=attr(b)
         log("Apple build",V,a["version"],a["processingState"],a.get("buildAudienceType"))
         check(a["version"]==BUILD and a["processingState"]=="VALID" and not a["expired"]
-            and a.get("buildAudienceType")!="INTERNAL_ONLY","build not eligible")
+            and a.get("buildAudienceType")=="APP_STORE_ELIGIBLE","build not eligible")
         if a.get("usesNonExemptEncryption") is None:
             import plistlib
             info=plistlib.loads(Path("ios/App/App/Info.plist").read_bytes())
@@ -213,7 +213,11 @@ def run(mode):
     current=[r for r in versions if attr(r)["versionString"]==V]
     check(len(previous)==1 and len(current)<=1,"verify app history")
     if current and attr(current[0])["appVersionState"] in DONE:
-        log("Already submitted",V,current[0]["id"],attr(current[0])["appVersionState"])
+        if mode=="submit":
+            check(buildid("/appStoreVersions/"+current[0]["id"])==findbuild(),"different build already submitted")
+            log("Verified existing submission",V,BUILD,current[0]["id"],attr(current[0])["appVersionState"])
+        else:
+            log("Already submitted",V,current[0]["id"],attr(current[0])["appVersionState"])
         return
     check(attr(previous[0])["appVersionState"]=="READY_FOR_DISTRIBUTION","public version changed")
     old="/appStoreVersions/"+previous[0]["id"]
@@ -253,5 +257,5 @@ if __name__=="__main__":
         transport=session()
         run(sys.argv[1])
     except Exception as ex:
-        log("STOP",stage,type(ex).__name__,str(ex) if type(ex) is RuntimeError and len(str(ex))<80 else "")
+        log("STOP",stage,type(ex).__name__,str(ex) if type(ex) is RuntimeError and ex.__traceback__ and re.fullmatch(r"[a-zA-Z .0-9]{1,65}",str(ex)) else "")
         sys.exit(1)

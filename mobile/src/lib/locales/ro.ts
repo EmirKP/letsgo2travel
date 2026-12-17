@@ -3047,6 +3047,7 @@ export const RO_MESSAGES: Record<string, string> = {
   "Existing account data will not be overwritten and duplicates will not be added.": "Datele existente din cont nu vor fi suprascrise și nu vor fi adăugate duplicate.",
   "Exit full screen": "Ieși din ecranul complet",
   "Explore Countries": "Explorează țările",
+  "Preview your route on the map, follow your daily plan from Home and view your stops offline.": "Previzualizează traseul pe hartă, urmărește planul zilei pe ecranul principal și consultă opririle offline.",
   "Explore Events Radar, in-the-moment travel help and redesigned tools.": "Descoperă Radarul de evenimente, ajutorul pe parcursul călătoriei și instrumentele regândite.",
   "Explore League": "Descoperă liga",
   "Explore as a guest": "Explorează fără cont",

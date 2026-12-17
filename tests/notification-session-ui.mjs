@@ -100,7 +100,8 @@ test('Retry confirms a server-saved preference after a lost response and updates
 const notification=(id='one',kind='comment')=>({id,kind,author:{username:`person-${id}`,key:`user:${id}`},postId:kind==='follow'?null:'post-one',commentId:kind==='follow'?null:'comment-one',createdAt:'2026-10-11T12:00:00Z',readAt:null});
 function centerHarness(initial={},write,locale='en') {
   const requests=[],writes=[],intents=[],reads=new Map(),unread=[];
-  const copy=(tr,en,sq)=>locale==='tr'?tr:locale==='sq'?sq??en:en;
+  const ro=locale==='ro'?load('mobile/src/lib/locales/ro.ts',{}).RO_MESSAGES:null;
+  const copy=(tr,en,sq)=>locale==='tr'?tr:locale==='sq'?sq??en:ro?.[en]??en;
   const request=(kind,token,signal)=>{const task=deferred();requests.push({kind,token,signal,...task});return task.promise;};
   const h=sessionHarness('mobile/src/components/NotificationCenter.tsx','NotificationCenter',{
     open:true,ownerId:'owner-one',accessToken:'token',online:true,onClose(){},onNavigate(){},onOpenRelease(){},
