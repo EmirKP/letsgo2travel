@@ -98,26 +98,42 @@ test('Retry confirms a server-saved preference after a lost response and updates
 });
 
 const notification=(id='one',kind='comment')=>({id,kind,author:{username:`person-${id}`,key:`user:${id}`},postId:kind==='follow'?null:'post-one',commentId:kind==='follow'?null:'comment-one',createdAt:'2026-10-11T12:00:00Z',readAt:null});
-function centerHarness(initial={},write) {
+function centerHarness(initial={},write,locale='en') {
   const requests=[],writes=[],intents=[],reads=new Map(),unread=[];
-  const copy=(_,en)=>en;
+  const copy=(tr,en,sq)=>locale==='tr'?tr:locale==='sq'?sq??en:en;
   const request=(kind,token,signal)=>{const task=deferred();requests.push({kind,token,signal,...task});return task.promise;};
   const h=sessionHarness('mobile/src/components/NotificationCenter.tsx','NotificationCenter',{
     open:true,ownerId:'owner-one',accessToken:'token',online:true,onClose(){},onNavigate(){},onOpenRelease(){},
     onUnreadChange:value=>{unread.push(value);},onOpenSocial:value=>{intents.push(value);},...initial,
   },{
-    '../lib/localeFormatting':{formatAppDate:()=> '11 Oct'},
+    '../lib/localeFormatting':{formatAppDate:date=>date.toISOString().slice(0,10)},
     '../lib/api':{getVisaAppointmentNotifications:token=>request('visa',token),listAlerts:token=>request('alert',token),markVisaAppointmentNotificationRead:async()=>{}},
     '../lib/storage':{getReadNotificationIds:owner=>reads.get(owner)||[],getSavedRoutePlans:()=>[],hasSeenRelease:()=>true,
       markNotificationsRead:(ids,owner)=>{const next=[...new Set([...(reads.get(owner)||[]),...ids])];reads.set(owner,next);return next;}},
-    '../lib/config':{config:{buildNumber:'test'},releaseId:'test'},
-    './Icon':{Icon:'icon'},'./Sheet':{Sheet:'sheet'},'../lib/i18n':{useI18n:()=>({copy,dateLocale:'en-GB'})},
+    '../lib/config':{config:{appVersion:'1.4.3',buildNumber:'test'},releaseId:'test'},
+    './Icon':{Icon:'icon'},'./Sheet':{Sheet:'sheet'},'../lib/i18n':{useI18n:()=>({copy,locale,dateLocale:'en-GB'})},
     '../lib/social':{socialRead:(_params,token,signal)=>request('social',token,signal),socialWrite:async(action,value,token)=>{writes.push({action,value,token});if(write)return write(action,value,token);}},
   },{window:{addEventListener(){},removeEventListener(){}}});
   const resolveBatch=(offset,items=[])=>{requests[offset].resolve([]);requests[offset+1].resolve([]);requests[offset+2].resolve({items,nextOffset:null});};
   return Object.assign(h,{requests,writes,intents,reads,unread,resolveBatch});
 }
 const socialButton=(h,id)=>nodes(h.tree).find(node=>node.type==='button'&&text(node).includes(`@person-${id}`));
+
+test('Release announcement shows localized route highlights and opens the release notes',()=>{
+  for(const [locale,highlights] of Object.entries({
+    tr:/haritada.*günlük planını.*çevrimdışı/,en:/map.*daily plan.*offline/,
+    sq:/hartë.*planin e ditës.*pa internet/,ro:/hartă.*planul zilei.*offline/,
+  })){
+    let opened=0;
+    const h=centerHarness({online:false,onOpenRelease(){opened++;}},undefined,locale);
+    try{
+      const row=nodes(h.tree).find(node=>node.type==='button'&&text(node).includes('LetsGo2Travel 1.4.3'));
+      assert.ok(row,locale);assert.match(text(row),highlights);assert.match(text(row),/2026-12-17/);
+      assert.doesNotMatch(text(row),/Build/);assert.equal(h.unread.at(-1),0);
+      row.props.onClick();assert.equal(opened,1);assert.deepEqual([...h.reads.get('owner-one')],['release-test']);
+    }finally{h.dispose();}
+  }
+});
 
 test('Notification refresh keeps existing rows in place and clears busy state even on failure',async()=>{
   const h=centerHarness();
