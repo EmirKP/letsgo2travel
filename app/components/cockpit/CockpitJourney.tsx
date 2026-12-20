@@ -15,7 +15,7 @@ export function JourneyContent({ journey, trip }: { journey: WebJourney; trip: T
   // Navigation only. Mobile still loads this trip through its signed-in
   // owner's account. Never encode a session, reservation or route contents.
   const mobileLink = route && route.ownerId === trip.userId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(trip.id)
-    ? "letsgo2travel://cockpit?tripId=" + trip.id : null;
+    ? "letsgo2travel://cockpit?tripId=" + trip.id + "&open=itinerary" : null;
   const personal = budget?.model === "personal-budget-v1" && "totalRange" in budget.estimate ? budget.estimate : null;
   // A saved snapshot keeps the rate used when it was created, including when
   // today's rate is unavailable. It is not a newly priced booking quote.
@@ -30,8 +30,8 @@ export function JourneyContent({ journey, trip }: { journey: WebJourney; trip: T
       <small>Seçtiğin rotanın seyahatine eklenmiş kopyasıdır; kaynak rota silinse de burada kalır.</small>
       {mobileLink && <details className={styles.mobileRoute}>
         <summary>Rotayı telefonumda aç</summary>
-        <p>Telefonunda aynı hesapla giriş yap. Kamerayla kodu okutunca kayıtlı seyahatin uygulamada açılır.</p>
-        <QRCodeSVG title="Kayıtlı seyahati LetsGo2Travel uygulamasında aç" value={mobileLink} size={176} marginSize={4} level="M"/>
+        <p>Telefonunda aynı hesapla giriş yap ve kamerayla kodu okut. Eski sürümlerde programını Seyahat Kokpiti’nde bulabilirsin.</p>
+        <QRCodeSVG title="Seyahat programını LetsGo2Travel uygulamasında aç" value={mobileLink} size={176} marginSize={4} level="M"/>
         <a href={mobileLink}>Bu cihazda uygulamayı aç</a>
       </details>}
     </article>}

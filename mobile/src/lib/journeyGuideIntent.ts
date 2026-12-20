@@ -1,5 +1,8 @@
+import type { TripItineraryIntent } from "./deepLink";
+
 export type JourneyGuideIntent={journeyId:string;day:number;tripId?:string};
-export type JourneyGuideRequest=JourneyGuideIntent&{requestId:number};
+export type JourneyLinkIntent = JourneyGuideIntent | TripItineraryIntent;
+export type JourneyGuideRequest = JourneyLinkIntent & { requestId: number };
 const journeyIdPattern=/^[a-zA-Z0-9._:/-]{1,160}$/;
 const tripIdPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 

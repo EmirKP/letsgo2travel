@@ -146,6 +146,49 @@ function runStartupEffect(marker, globals) {
   return vm.runInNewContext(code, globals);
 }
 
+test('Cold and warm QR links survive session restoration and are bound to the correct account', async () => {
+  const deepLinks = {};
+  const code = ts.transpileModule(readFileSync('mobile/src/lib/deepLink.ts','utf8'), {
+    compilerOptions: {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
+  }).outputText;
+  vm.runInNewContext(code, {exports:deepLinks, URL, URLSearchParams});
+  const tripId = '10000000-0000-4000-8000-000000000001';
+  const url = 'letsgo2travel://cockpit?tripId=' + tripId + '&open=itinerary';
+  for (const cold of [true, false]) {
+    let open, signIn = 0;
+    const visited = [], requests = [], focused = [];
+    const bridge = {
+      ...deepLinks, isNativePlatform: () => true, isJourneyGuideUrl: () => false, viewFromUrl: () => 'cockpit',
+      tripInviteFromUrl: () => '', plugin: () => ({getLaunchUrl: async () => cold ? {url} : undefined}),
+      addPluginListener: async (_,name,fn) => { if(name === 'appUrlOpen') open=fn; },
+      journeyGuideLinkCounter: {current:0}, profileOwnerRef: {current: null},
+      auth: {loading:true}, ownerId: null, onboardingOpen:false, setAccountOpen: () => signIn++,
+      setPendingJourneyGuideLink: link => { bridge.pendingJourneyGuideLink = link; },
+      setReleaseOpen() {}, setNotificationsOpen() {}, setTodayTripId() {},
+      setCockpitFocusTripId: id => focused.push(id), setJourneyGuideTripRequest: request => requests.push(request),
+      navigate: (target,options) => visited.push([target,options.replace]),
+    };
+    const stop = runStartupEffect('app.getLaunchUrl()',bridge);
+    await new Promise(resolve=>setImmediate(resolve));
+    if (!cold) open({url});
+    const resume = () => runStartupEffect('!pendingJourneyGuideLink',bridge);
+    resume(); assert.equal(signIn,0); assert.equal(visited.length,0);
+    bridge.auth.loading = false;
+    if (!cold) { resume(); assert.equal(signIn,1); assert.equal(visited.length,0); }
+    bridge.ownerId = bridge.profileOwnerRef.current = 'owner-a';
+    bridge.auth.accessToken = 'local-fixture';
+    resume(); resume();
+    assert.deepEqual(visited, [['cockpit',cold]]); assert.deepEqual(focused,[tripId]);
+    assert.equal(requests[0].owner,'owner-a');
+    assert.deepEqual({...requests[0].request},{tripId,open:'itinerary',requestId:1});
+    open({url}); resume();
+    assert.equal(requests[1].request.requestId,2);
+    open({url}); bridge.ownerId = 'owner-b'; resume();
+    assert.equal(requests.length,2); assert.equal(bridge.pendingJourneyGuideLink,null);
+    stop();
+  }
+});
+
 test('Unavailable launch URL and network status leave startup and subsequent events usable', async () => {
   const events = new Map(), changes = [], calls = [];
   const unavailable = async name => { calls.push(name); throw Error('Native service unavailable'); };

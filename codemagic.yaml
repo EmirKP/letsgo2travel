@@ -148,7 +148,7 @@ workflows:
       events:
         - tag
       tag_patterns:
-        - pattern: testflight-20261220-passport
+        - pattern: testflight-20261220-qr
           include: true
     environment:
       <<: *ios_environment

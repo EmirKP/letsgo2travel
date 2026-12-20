@@ -20,17 +20,19 @@ import "./map-journey-planner.css";
 
 const MapJourneyPlanner = lazy(() => import("./MapJourneyPlanner").then(module => ({ default: module.MapJourneyPlanner })));
 
-export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTrip, intent, onSelectTrip, onCreateTrip, onHandled, onRefreshTrips, todayTripId, onTodayHandled, onOpenAccount,journeyGuideRequest,onJourneyGuideHandled }: {
+export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTrip, intent, onSelectTrip, onCreateTrip, onHandled, onRefreshTrips, todayTripId, onTodayHandled, onOpenAccount, journeyGuideRequest, onJourneyGuideHandled, scanId = 0 }: {
   ownerId: string; accessToken: string; trips: CockpitTrip[]; selectedTrip: CockpitTrip | null; intent?: CockpitJourneyIntent | null;
   onSelectTrip: (id: string) => void; onCreateTrip: (intent: CockpitJourneyIntent) => void; onHandled: () => void;
   onRefreshTrips?: () => Promise<void>;
   todayTripId?: string; onTodayHandled?: () => void;
   onOpenAccount?: () => void;
   journeyGuideRequest?:JourneyGuideRequest|null;onJourneyGuideHandled?:()=>void;
+  scanId?: number;
 }) {
   const { copy, dateLocale, locale } = useI18n();
   const [storedDetails, setDetails] = useState<CockpitJourneyDetails | null>(null);
-  const [readResult, setReadResult] = useState<{ ownerId: string; tripId: string; ready: boolean } | null>(null);
+  const [readResult, setReadResult] = useState<{ ownerId: string; tripId: string; scanId: number; ready: boolean } | null>(null);
+  const [itineraryOpen, setItineraryOpen] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [reload, setReload] = useState(0);
@@ -40,7 +42,7 @@ export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTri
   const tripId = selectedTrip?.id || "";
   // A newly selected trip renders before the previous read effect cleans
   // up. Only its own result can consume a pending focus or map request.
-  const currentRead = readResult?.ownerId === ownerId && readResult.tripId === tripId ? readResult : null;
+  const currentRead = readResult?.ownerId === ownerId && readResult.tripId === tripId && readResult.scanId === scanId ? readResult : null;
   const ready = currentRead?.ready === true;
   const loading = Boolean(tripId && !currentRead);
   const live = useRef({ ownerId, tripId, active: true });
@@ -52,34 +54,54 @@ export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTri
     const preferences = details?.budget?.personalPreferences;
     if (base && preferences) writeActiveTripContext(ownerId, { ...base, adults: Number(preferences.adults), children: Number(preferences.children), rooms: Number(preferences.rooms), currency: details.budget!.displayCurrency });
   }, [ownerId, selectedTrip, details?.budget]);
-  useEffect(() => { setMapCopy(null); setMapNotice(""); }, [ownerId, tripId]);
+  useEffect(() => { setMapCopy(null); setMapNotice(""); setItineraryOpen(false); }, [ownerId, tripId]);
   useEffect(() => {
     const version = ++generation.current, controller = new AbortController();
     setDetails(null); setError(""); setReadResult(null); setSaving(false); pending.current = false;
     if (!tripId) return () => { generation.current++; };
     void readCockpitJourney(ownerId, tripId, accessToken, controller.signal).then(row => {
-      if (version === generation.current) { cacheTripDetails(ownerId,tripId,row); setDetails(row); setReadResult({ ownerId, tripId, ready: true }); }
+      if (version === generation.current) { cacheTripDetails(ownerId,tripId,row); setDetails(row); setReadResult({ ownerId, tripId, scanId, ready: true }); }
     }).catch(() => {
       if (version !== generation.current) return;
-      setReadResult({ ownerId, tripId, ready: false });
+      setReadResult({ ownerId, tripId, scanId, ready: false });
       setError(copy("Seyahat programı yüklenemedi. Yeniden dene.", "The itinerary could not be loaded. Retry.", "Programi nuk u ngarkua. Provo sërish."));
     });
     return () => { generation.current++; controller.abort(); };
-  }, [ownerId, accessToken, tripId, reload, copy]);
+  }, [ownerId, accessToken, tripId, scanId, reload, copy]);
   const validIntent = intent && validJourneyIntent(intent, ownerId) ? intent : null;
-  useEffect(()=>{
-    if(!journeyGuideRequest||!selectedTrip||journeyGuideRequest.tripId!==selectedTrip.id||!ready||loading)return;
-    const map=details?.route?.route.mapJourney;
-    if(!map||!validateMapJourney(map)||map.id!==journeyGuideRequest.journeyId||journeyGuideRequest.day>map.dayCount){
+  useEffect(() => {
+    const request = journeyGuideRequest;
+    if (!request || !selectedTrip || request.tripId !== selectedTrip.id || !currentRead) return;
+    const scan = "open" in request;
+    // Web QR codes issued before the explicit itinerary marker used the
+    // Live Activity URL. A past trip's flight cannot still be active. Allow
+    // a full extra day beyond its last calendar day for time-zone differences.
+    const pastTrip = Date.parse(selectedTrip.endDate) + 2 * 86_400_000 < Date.now();
+    if (scan && request.open === "legacy" && !pastTrip && (selectedTrip.departureAt || selectedTrip.flightNumber || selectedTrip.providerFlight)) {
+      onJourneyGuideHandled?.();
+      return;
+    }
+    const map = details?.route?.route.mapJourney;
+    if (scan && !map) {
+      // A written itinerary has no coordinates. Show the original days directly
+      // and allow a failed read to be retried without scanning again.
+      if (details?.route || request.open === "itinerary") setItineraryOpen(true);
+      if (ready || request.open === "legacy") onJourneyGuideHandled?.();
+      return;
+    }
+    if (!ready) return;
+    if (!map || !validateMapJourney(map) || (!scan && (map.id !== request.journeyId || request.day > map.dayCount))) {
       setError(copy('İstenen gezi günü bu seyahatte bulunamadı. Programı kontrol edip yeniden aç.','The requested itinerary day is unavailable in this trip. Check the itinerary and reopen it.','Dita e kërkuar nuk gjendet në këtë udhëtim. Kontrollo itinerarin dhe rihape.'));
       onJourneyGuideHandled?.();return;
     }
     const journey:MapJourney={...JSON.parse(JSON.stringify(map)),startDate:selectedTrip.startDate};
+    const initialDay = scan ? 1 : request.day;
+    setItineraryOpen(false);
     setMapCopy(previous=>previous?.ownerId===ownerId&&previous.tripId===selectedTrip.id&&previous.journey.id===map.id
-      ?{...previous,initialDay:journeyGuideRequest.day,dayRequestId:journeyGuideRequest.requestId}
-      :{ownerId,tripId:selectedTrip.id,journey,base:details!,startDate:selectedTrip.startDate,endDate:selectedTrip.endDate,initialDay:journeyGuideRequest.day,dayRequestId:journeyGuideRequest.requestId});setMapNotice('');
+      ?{...previous,initialDay,dayRequestId:request.requestId}
+      :{ownerId,tripId:selectedTrip.id,journey,base:details!,startDate:selectedTrip.startDate,endDate:selectedTrip.endDate,initialDay,dayRequestId:request.requestId});setMapNotice('');
     onJourneyGuideHandled?.();
-  },[journeyGuideRequest,selectedTrip,ready,loading,details,ownerId,onJourneyGuideHandled,copy]);
+  },[journeyGuideRequest,selectedTrip,ready,currentRead,details,ownerId,onJourneyGuideHandled,copy]);
   const attach = async () => {
     if (!validIntent || !selectedTrip || !ready || pending.current) return;
     const days = Math.round((Date.parse(selectedTrip.endDate) - Date.parse(selectedTrip.startDate)) / 86400000) + 1;
@@ -132,7 +154,7 @@ export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTri
       if (!current()) return;
       cacheTripDetails(ownerId,tripId,saved);
       // Fence a read started before this write (including token-refresh reads).
-      generation.current++; setDetails(saved); setReadResult({ ownerId, tripId, ready: true }); setError("");
+      generation.current++; setDetails(saved); setReadResult({ ownerId, tripId, scanId, ready: true }); setError("");
       setMapCopy(previous => previous === editor ? { ...previous, base: saved } : previous);
     } catch (cause) {
       throw new Error(cause instanceof ApiError && cause.status === 409
@@ -151,6 +173,28 @@ export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTri
     : typeof savedBudgetRate === "number" && Number.isFinite(savedBudgetRate) && savedBudgetRate > 0 ? savedBudgetRate : null;
   const budgetCurrency = budget && budgetRate !== null ? budget.displayCurrency : "GBP";
   const budgetMoney = (amount: number) => money(amount * (budgetRate ?? 1), budgetCurrency);
+  const routeCard = displayRoute && <article className="cockpit-attached-route">
+    {!itineraryOpen && <span className="cockpit-section-label"><Icon name="route" size={18}/>{copy("SEYAHAT PROGRAMIN", "YOUR ITINERARY", "PROGRAMI YT")}</span>}
+    <h2>{savedMap?.city === displayRoute.name ? displayRoute.name : <RouteTranslation text={displayRoute.name} accessToken={accessToken}/>}</h2>
+    <p><RouteTranslation text={displayRoute.why} sourceLocale={savedMap?.planning && !savedMap.planning.edited ? savedMap.planning.locale : savedMap ? locale : undefined} accessToken={accessToken}/></p>
+    {savedMap && validateMapJourney(savedMap) && <>
+      <button className="secondary-button" aria-haspopup="dialog" onClick={openMap}><Icon name="map" size={18}/>{copy("Haritada aç", "Open on map", "Hap në hartë")}</button>
+      <p>{copy("Duraklarını düzenle ve “Bu seyahati güncelle” ile aynı seyahate kaydet. İstersen ayrı bir kopya da saklayabilirsin.", "Edit the stops and choose “Update this trip” to save them to this trip. You can also save a separate copy.", "Ndrysho ndalesat dhe zgjidh “Përditëso këtë udhëtim”. Mund të ruash edhe një kopje të veçantë.")}</p>
+    </>}
+    <ol>{displayRoute.dailyPlan.map((day, index) => {
+      // Only map entries are generated with a localised "Day N: " prefix.
+      // Free-form plans can contain arbitrary colons and retain their text.
+      const separator = savedMap ? day.indexOf(": ") : -1;
+      const label = separator >= 0 ? day.slice(0, separator + 2) : copy(`${index + 1}. gün`, `Day ${index + 1}`, `Dita ${index + 1}`);
+      const text = separator >= 0 ? day.slice(separator + 2) : day;
+      return <li key={index}><strong>{label}</strong><span>{savedMap ? text : <RouteTranslation text={text} accessToken={accessToken}/>}</span></li>;
+    })}</ol>
+  </article>;
+  const itinerary = <>
+    {error && <div className="cockpit-journey-error" role="alert"><p>{error}</p><button className="secondary-button" disabled={loading || saving} onClick={async () => { setReadResult(null); try { await onRefreshTrips?.(); } finally { setReload(value => value + 1); } }}>{copy("Yenile", "Reload", "Rifresko")}</button></div>}
+    {routeDatesChanged && <p role="status">{copy("Seyahat tarihlerin değişti. Kayıtlı programın günlerini yeni tarihlerine göre gözden geçir.", "Your trip dates changed. Review the saved itinerary days against the new dates.", "Datat e udhëtimit ndryshuan. Kontrollo ditët e programit sipas datave të reja.")}</p>}
+    {routeCard}
+  </>;
   return <section className="cockpit-journey-details" aria-label={copy("Seyahat programın", "Your itinerary", "Programi yt i udhëtimit")}>
     <TodayTripProgram accessToken={accessToken} loading={loading} trip={selectedTrip} details={details} dailyPlan={displayRoute?.dailyPlan} ready={ready} requestedTripId={todayTripId} onHandled={onTodayHandled}/>
     {validIntent && <div className="cockpit-import-card">
@@ -165,16 +209,17 @@ export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTri
       {incomingBudgetMismatch && validIntent.kind === 'city-budget' && selectedTrip && <div className="cockpit-budget-context-note" role="note"><strong>{copy('Bütçe ve seyahat farklı', 'Budget and trip differ', 'Buxheti dhe udhëtimi ndryshojnë')}</strong><p>{validIntent.city} · {validIntent.estimate.days} {copy('gün', 'days', 'ditë')} → {[selectedTrip.destinationCity, selectedTrip.destinationCountry].filter(Boolean).join(', ')} · {selectedTrip.startDate} – {selectedTrip.endDate}</p><p>{copy('Bu tahmin kendi şehir, tarih ve süresiyle saklanacak; seyahatine göre yeniden hesaplanmayacak.', 'This estimate keeps its own destination, dates and duration; it will not be recalculated for this trip.', 'Ky vlerësim ruan destinacionin, datat dhe kohëzgjatjen e vet; nuk do të rillogaritet për këtë udhëtim.')}</p></div>}
       <div className="cockpit-journey-actions"><button className="primary-button" disabled={!selectedTrip || !ready || loading || saving} onClick={() => void attach()}>{saving ? copy("Kaydediliyor…", "Saving…", "Po ruhet…") : incomingBudgetMismatch ? copy('Bu tahmini yine de ekle', 'Attach this estimate anyway', 'Shto këtë vlerësim gjithsesi') : copy("Seçili seyahate ekle", "Attach to selected trip", "Shto në udhëtimin e zgjedhur")}</button><button className="secondary-button" disabled={saving} onClick={() => onCreateTrip(validIntent)}>{copy("Yeni seyahat oluştur", "Create a trip", "Krijo udhëtim")}</button><button className="text-button" disabled={saving} onClick={onHandled}>{copy("Vazgeç", "Cancel", "Anulo")}</button></div>
     </div>}
-    {error && <div className="cockpit-journey-error" role="alert"><p>{error}</p><button className="secondary-button" disabled={loading || saving} onClick={async () => { setReadResult(null); try { await onRefreshTrips?.(); } finally { setReload(value => value + 1); } }}>{copy("Yenile", "Reload", "Rifresko")}</button></div>}
-    {routeDatesChanged && <p role="status">{copy("Seyahat tarihlerin değişti. Kayıtlı programın günlerini yeni tarihlerine göre gözden geçir.", "Your trip dates changed. Review the saved itinerary days against the new dates.", "Datat e udhëtimit ndryshuan. Kontrollo ditët e programit sipas datave të reja.")}</p>}
-    {displayRoute && <article className="cockpit-attached-route"><span className="cockpit-section-label"><Icon name="route" size={18}/>{copy("SEYAHAT PROGRAMIN", "YOUR ITINERARY", "PROGRAMI YT")}</span><h2>{savedMap?.city === displayRoute.name ? displayRoute.name : <RouteTranslation text={displayRoute.name} accessToken={accessToken}/>}</h2><p><RouteTranslation text={displayRoute.why} sourceLocale={savedMap?.planning && !savedMap.planning.edited ? savedMap.planning.locale : savedMap ? locale : undefined} accessToken={accessToken}/></p>{savedMap && validateMapJourney(savedMap) && <><button className="secondary-button" aria-haspopup="dialog" onClick={openMap}><Icon name="map" size={18}/>{copy("Haritada aç", "Open on map", "Hap në hartë")}</button><p>{copy("Duraklarını düzenle ve “Bu seyahati güncelle” ile aynı seyahate kaydet. İstersen ayrı bir kopya da saklayabilirsin.", "Edit the stops and choose “Update this trip” to save them to this trip. You can also save a separate copy.", "Ndrysho ndalesat dhe zgjidh “Përditëso këtë udhëtim”. Mund të ruash edhe një kopje të veçantë.")}</p></>}<ol>{displayRoute.dailyPlan.map((day, index) => {
-        // Only map entries are generated with a localised "Day N: " prefix.
-        // Free-form plans can contain arbitrary colons and retain their text.
-        const separator = savedMap ? day.indexOf(": ") : -1;
-        const label = separator >= 0 ? day.slice(0, separator + 2) : copy(`${index + 1}. gün`, `Day ${index + 1}`, `Dita ${index + 1}`);
-        const text = separator >= 0 ? day.slice(separator + 2) : day;
-        return <li key={index}><strong>{label}</strong><span>{savedMap ? text : <RouteTranslation text={text} accessToken={accessToken}/>}</span></li>;
-      })}</ol></article>}
+    {itineraryOpen && selectedTrip && !mapCopy
+      ? <Sheet open size="large" title={copy("Seyahat programın", "Your itinerary", "Programi yt i udhëtimit")} onClose={() => {
+          setItineraryOpen(false);
+          if (journeyGuideRequest && "open" in journeyGuideRequest) onJourneyGuideHandled?.();
+        }}>
+          <div className="cockpit-journey-details">
+            {loading ? <p role="status">{copy("Program yükleniyor…", "Loading itinerary…", "Po ngarkohet programi…")}</p> : itinerary}
+            {ready && !displayRoute && <p role="status">{copy("Bu seyahatte artık kayıtlı bir rota yok.", "This trip no longer has a saved itinerary.", "Ky udhëtim nuk ka më një itinerar të ruajtur.")}</p>}
+          </div>
+        </Sheet>
+      : itinerary}
     {budget && <article className="cockpit-attached-budget"><span className="cockpit-section-label"><Icon name="wallet" size={18}/>{copy("BÜTÇE TAHMİNİN", "YOUR BUDGET ESTIMATE", "VLERËSIMI I BUXHETIT")}</span><h2>{budget.city}</h2>
       <strong className="cockpit-budget-total">{personalEstimate ? `${budgetMoney(personalEstimate.totalRange.low)} – ${budgetMoney(personalEstimate.totalRange.high)}` : budgetMoney(budget.estimate.total)}</strong>
       <p>{budget.estimate.days} {copy("gün", "days", "ditë")} · {budget.estimate.people} {copy("kişi", "travellers", "persona")} · {budget.estimate.nights} {copy("gece", "nights", "netë")}</p>

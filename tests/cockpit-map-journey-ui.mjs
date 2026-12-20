@@ -93,6 +93,99 @@ test('A journey activity request opens only the matching trip/map/day and preser
   const wrong=fixture();try{wrong.reads[0](wrong.detail);await tick();wrong.host.render({journeyGuideRequest:{journeyId:'another-map',day:2,tripId:'trip-a',requestId:1},onJourneyGuideHandled(){}});const tree=wrong.host.render();assert.equal(find(tree,'MapJourneyPlanner'),undefined);assert.match(text(tree),/requested itinerary day is unavailable/);}finally{wrong.host.close();}
 });
 
+test('Web QR opens a freshly loaded map for the scanned trip only, without starting or saving it', async () => {
+  const h = fixture();
+  let handled = 0;
+  try {
+    h.reads[0](null); await tick(); h.host.render();
+    const scan = {tripId:'trip-a',open:'itinerary',requestId:5};
+    const pending = h.host.render({scanId:5,journeyGuideRequest:scan,onJourneyGuideHandled:()=>{handled++;}});
+    assert.equal(find(pending,'Sheet'),undefined);
+    assert.equal(handled,0);
+    h.reads[1](h.detail); await tick();
+    const editor = find(h.host.render(),'MapJourneyPlanner');
+    assert.equal(editor.props.tripId,'trip-a');
+    assert.equal(editor.props.initialJourney.id,h.detail.route.route.mapJourney.id);
+    assert.equal(editor.props.initialDay,1);
+    assert.equal(handled,1);
+    assert.equal(h.saves.length,0);
+  } finally { h.host.close(); }
+});
+
+test('Text-only scans show all original days in a single sheet, close normally and reload on another scan', async () => {
+  const detail = snapshot();
+  delete detail.route.route.mapJourney;
+  detail.route.route.dailyPlan = ['Walk: old harbour','City museum','Market square'];
+  const h = fixture(detail);
+  try {
+    h.reads[0](null); await tick(); h.host.render();
+    for (const [id,open] of [[1,'legacy'],[2,'itinerary']]) {
+      const request = {tripId:'trip-a',open,requestId:id};
+      h.host.render({scanId:id,journeyGuideRequest:request});
+      const days = [...detail.route.route.dailyPlan, 'Updated stop ' + id];
+      h.reads[id]({...detail,route:{...detail.route,route:{...detail.route.route,dailyPlan:days}}}); await tick();
+      const view = h.host.render(), sheet = find(view,'Sheet');
+      assert.equal(sheet.props.title,'Your itinerary');
+      assert.equal(nodes(view).filter(item=>item.type==='Sheet').length,1);
+      assert.deepEqual(nodes(sheet).filter(item=>item.type==='li').map(item=>find(item,'RouteTranslation').props.text),days);
+      assert.equal(find(view,'MapJourneyPlanner'),undefined);
+      sheet.props.onClose();
+      assert.equal(find(h.host.render({journeyGuideRequest:null}),'Sheet'),undefined);
+    }
+    assert.equal(h.saves.length,0);
+  } finally { h.host.close(); }
+});
+
+test('A transient itinerary read failure can be retried in the QR sheet without another scan', async () => {
+  const h = fixture();
+  let handled = 0;
+  try {
+    const request = {tripId:'trip-a',open:'itinerary',requestId:8};
+    h.host.render({scanId:8,journeyGuideRequest:request,onJourneyGuideHandled:()=>{handled++;}});
+    h.reads[1](Promise.reject(new Error('Fictional offline fixture'))); await tick();
+    const failed = find(h.host.render(),'Sheet');
+    assert.match(text(failed),/could not be loaded/);
+    assert.equal(handled,0);
+    await button(failed,'Reload').props.onClick();
+    assert.match(text(h.host.render()),/Loading itinerary/);
+    h.reads[2](h.detail); await tick();
+    const ready = h.host.render();
+    assert.equal(find(ready,'MapJourneyPlanner').props.initialJourney.id,h.detail.route.route.mapJourney.id);
+    assert.equal(nodes(ready).filter(node=>node.type==='Sheet').length,1);
+    assert.equal(handled,1);
+    assert.equal(h.saves.length,0);
+  } finally { h.host.close(); }
+});
+
+test('An older web QR opens the attached route even when a past trip still has flight details', async () => {
+  const h = fixture();
+  try {
+    const selectedTrip = {id:'trip-a', startDate:'2020-10-13', endDate:'2020-10-15', departureAt:'2020-10-13T15:00:00Z', flightNumber:'TEST'};
+    h.reads[0](h.detail); await tick();
+    const request = {tripId:'trip-a',open:'legacy',requestId:1};
+    const editor = find(h.host.render({selectedTrip,journeyGuideRequest:request}),'MapJourneyPlanner');
+    assert.equal(editor.props.tripId,selectedTrip.id);
+    assert.equal(editor.props.initialJourney.id,h.detail.route.route.mapJourney.id);
+    assert.equal(h.saves.length,0);
+  } finally { h.host.close(); }
+});
+
+test('Legacy flight taps still select the cockpit and missing QR attachments never open a different map', async () => {
+  const h = fixture();
+  try {
+    const selectedTrip = {id:'trip-a',departureAt:'2026-10-13T15:00:00Z',flightNumber:'TEST'};
+    h.reads[0](h.detail); await tick();
+    const request = {tripId:'trip-a',open:'legacy',requestId:1};
+    assert.equal(find(h.host.render({selectedTrip,journeyGuideRequest:request}),'Sheet'),undefined);
+    h.host.render({scanId:2,journeyGuideRequest:{...request,open:'itinerary',requestId:2}});
+    h.reads[1](null); await tick();
+    const empty = h.host.render();
+    assert.match(text(find(empty,'Sheet')), /no longer has a saved itinerary/);
+    assert.equal(find(empty,'MapJourneyPlanner'),undefined);
+    assert.equal(h.saves.length,0);
+  } finally { h.host.close(); }
+});
+
 test('Account or trip changes close private map copies, while token rotation preserves the open draft', async () => {
   const h = fixture();
   try {

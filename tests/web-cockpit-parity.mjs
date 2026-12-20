@@ -81,9 +81,13 @@ test('Mobile QR only carries the opaque id of an owned trip, never the route, tr
   const Content = load('app/components/cockpit/CockpitJourney.tsx', { ...shared, react: {}, '@/lib/supabase-client': { supabase: {} } }).JourneyContent;
   const id = '8d4737b9-4fba-4779-9eac-35771d1632ad';
   const journey = { route: snapshot().route_snapshot, budget: null };
-  const qr = find(Content({ journey, trip: { ...trip(), id } }), 'QR');
-  assert.equal(qr.props.value,'letsgo2travel://cockpit?tripId='+id);
-  assert.equal(load('mobile/src/lib/deepLink.ts', {}).tripIdFromUrl(qr.props.value),id);
+  const content = Content({ journey, trip: { ...trip(), id } });
+  const qr = find(content, 'QR');
+  assert.equal(qr.props.value,'letsgo2travel://cockpit?tripId='+id+'&open=itinerary');
+  assert.equal(find(content,'a').props.href,qr.props.value);
+  const parser = load('mobile/src/lib/deepLink.ts', {});
+  assert.equal(parser.tripIdFromUrl(qr.props.value),id, 'older builds still select the right trip');
+  assert.deepEqual({...parser.tripItineraryFromUrl(qr.props.value)}, {tripId:id, open:'itinerary'});
   for (const changed of [{ id:id+'&email=bad' }, { id, userId:'other' }]) {
     assert.equal(find(Content({ journey, trip: { ...trip(),...changed } }), 'QR'),undefined);
   }

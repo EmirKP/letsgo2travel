@@ -8,7 +8,8 @@ const {workflows}=load(readFileSync('codemagic.yaml','utf8'));
 const target=workflows['letsgo2travel-ios-testflight'];
 
 test('the requested internal release triggers only its single exact tag',()=>{
- assert.deepEqual(target.triggering,{events:['tag'],tag_patterns:[{pattern:'testflight-20261220-passport',include:true}]});
+ assert.deepEqual(target.triggering,{events:['tag'],tag_patterns:[{pattern:'testflight-20261220-qr',include:true}]});
+ assert.notEqual(target.triggering.tag_patterns[0].pattern,'testflight-20261220-passport');
  assert.notEqual(target.triggering.tag_patterns[0].pattern,'testflight-20261030-phone-fixes');
  assert.notEqual(target.triggering.tag_patterns[0].pattern,'testflight-20261030-live-chat');
  for(const [name,workflow] of Object.entries(workflows))if(name!=='letsgo2travel-ios-testflight')assert.equal(workflow.triggering,undefined);

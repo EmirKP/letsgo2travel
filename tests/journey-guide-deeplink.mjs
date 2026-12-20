@@ -13,6 +13,20 @@ function load(file) {
 const parse=value=>load('mobile/src/lib/journeyGuideIntent.ts').journeyGuideIntentFromUrl(value);
 const plain=value=>value===null?null:JSON.parse(JSON.stringify(value));
 const tripId='10000000-0000-4000-8000-000000000001';
+
+test('Only an unambiguous cockpit QR can request the entire attached itinerary', () => {
+  const { tripItineraryFromUrl } = load('mobile/src/lib/deepLink.ts');
+  const legacy = 'letsgo2travel://cockpit?tripId=' + tripId;
+  const qr = legacy + '&open=itinerary';
+  assert.deepEqual(plain(tripItineraryFromUrl(qr)), {tripId,open:'itinerary'});
+  assert.deepEqual(plain(tripItineraryFromUrl(legacy)), {tripId,open:'legacy'});
+  for (const bad of [qr + '#other', qr + '&open=itinerary', qr + '&tripId=' + tripId, qr + '&token=xyz',
+    legacy + '&open=map', qr.replace(tripId,'broken'), qr.replace('cockpit','journey'),
+    qr.replace('cockpit','name@cockpit'), qr.replace('cockpit','cockpit/change'),
+    qr.replace('letsgo2travel:', 'https:'), '#cockpit?tripId=' + tripId]) {
+    assert.equal(tripItineraryFromUrl(bad), null, bad);
+  }
+});
 const uri=(journeyId='saved-route_1',day='1',extra='')=>`letsgo2travel://journey?journeyId=${encodeURIComponent(journeyId)}&day=${day}${extra}`;
 
 test('A journey guide link preserves its exact saved identity and accepts only bounded canonical integer days',()=>{

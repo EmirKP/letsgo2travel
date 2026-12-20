@@ -1126,6 +1126,7 @@ export const RO_MESSAGES: Record<string, string> = {
   "Loading document": "Se încarcă documentul",
   "Loading evidence…": "Se încarcă dovada…",
   "Loading itinerary…": "Se încarcă programul…",
+  "This trip no longer has a saved itinerary.": "Această călătorie nu mai are un itinerar salvat.",
   "Loading photo": "Se încarcă fotografia",
   "Loading places in this area…": "Se încarcă locurile din această zonă…",
   "Loading preferences…": "Se încarcă preferințele…",

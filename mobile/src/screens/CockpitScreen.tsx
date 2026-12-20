@@ -274,6 +274,12 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
   const countryNames = useMemo(() => new Map(countryPickerOptions.map(item => [item.flagCode, item.name])), [countryPickerOptions]);
   const [trips, setTrips] = useState<CockpitTrip[]>([]);
   const [loadedOwner,setLoadedOwner]=useState("");
+  const scan = journeyGuideRequest && "open" in journeyGuideRequest ? journeyGuideRequest : null;
+  const [loadedScanId, setLoadedScanId] = useState(0);
+  // A scan can arrive while this screen still has yesterday's list. Refresh
+  // once per scan and retain the version when the request is acknowledged.
+  const listScanId = scan?.requestId ?? loadedScanId;
+  const scanPending = listScanId !== loadedScanId;
   const [selectedTripId, setSelectedTripId] = useState(() => user?.id ? readActiveTripContext(user.id)?.tripId || "" : "");
   const [airportGuideCode, setAirportGuideCode] = useState("");
   const [transferRequest, setTransferRequest] = useState<{ code: string; id: number } | null>(null);
@@ -426,10 +432,10 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       });
   };
 
-  const selectedTrip = useMemo(
-    () => trips.find((trip) => trip.id === selectedTripId) || trips[0] || null,
-    [selectedTripId, trips],
-  );
+  const selectedTrip = useMemo(() => {
+    if (scan && !scanPending) return trips.find(trip => trip.id === scan.tripId && trip.userId === userId) || null;
+    return trips.find(trip => trip.id === selectedTripId) || trips[0] || null;
+  }, [scan, scanPending, userId, selectedTripId, trips]);
   // Keep each unsent checklist draft with its own trip, even across a late save.
   const draft = (selectedTrip && drafts[selectedTrip.id]) || emptyDraft;
   const editDraft = (tripId: string, patch: Partial<ChecklistDraft>) => {
@@ -485,6 +491,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       cacheTripList(session.userId,next);
       setTrips(next);
       setLoadedOwner(session.userId);
+      setLoadedScanId(listScanId);
       // Yaklaşan uçuşlar için hatırlatma/Live Activity eşitle (izin istemez).
       syncRemindersForSession(session, next);
       setSelectedTripId((current) => next.some((trip) => trip.id === current) ? current : next[0]?.id || "");
@@ -495,7 +502,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
     } finally {
       if (generation === loadGeneration.current && isCurrentSession(session)) setLoading(false);
     }
-  }, [accessToken, copy, locale, userId]);
+  }, [accessToken, copy, locale, userId, listScanId]);
 
   useEffect(() => {
     void load();
@@ -509,20 +516,20 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
   }), [userId, accessToken, busy, loading, editingTrip, deleteTarget, load]);
 
   useEffect(() => {
-    if (!focusTripId) return;
+    if (!focusTripId || scanPending || loadedOwner !== userId) return;
     if (trips.some((trip) => trip.id === focusTripId)) {
       setSelectedTripId(focusTripId);
       onFocusHandled?.();
-    } else if (!loading && trips.length) {
+    } else if (!loading && !listError) {
       // Kayıt bu hesapta yok (silinmiş/yanlış hesap): odak isteği temizlenir.
       onFocusHandled?.();
     }
-  }, [focusTripId, loading, onFocusHandled, trips]);
+  }, [focusTripId, loading, onFocusHandled, trips, scanPending, loadedOwner, userId, listError]);
   useEffect(()=>{
-    if(!journeyGuideRequest?.tripId||loadedOwner!==userId||loading||trips.some(trip=>trip.id===journeyGuideRequest.tripId))return;
+    if(!journeyGuideRequest?.tripId||scanPending||loadedOwner!==userId||loading||listError||trips.some(trip=>trip.id===journeyGuideRequest.tripId && trip.userId===userId))return;
     onNotice(copy('Bu geziye bağlı seyahat bu hesapta bulunamadı. Kaydı veya hesabını kontrol et.','The trip for this itinerary is unavailable in this account. Check the trip or your account.','Udhëtimi i këtij itinerari nuk gjendet në këtë llogari. Kontrollo udhëtimin ose llogarinë.'));
     onJourneyGuideHandled?.();
-  },[journeyGuideRequest,loadedOwner,userId,loading,trips,onJourneyGuideHandled,onNotice,copy]);
+  },[journeyGuideRequest,scanPending,loadedOwner,userId,loading,listError,trips,onJourneyGuideHandled,onNotice,copy]);
 
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {
@@ -1077,14 +1084,14 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
     {error && <div ref={actionError} className="info-box error cockpit-native-error" role="alert"><Icon name="alert" size={20} /><p>{error}</p>{!formOpen && <button disabled={loading} onClick={() => void load()}>{copy("Tekrar dene", "Try again")}</button>}</div>}
 
     {selectedTrip && <div ref={selector} className="chip-scroll cockpit-trip-selector" role="group" aria-label={copy("Seyahat seçimi", "Choose trip")}>
-      {trips.map((trip) => <button type="button" key={trip.id} className={selectedTrip?.id === trip.id ? "active" : ""} aria-pressed={selectedTrip?.id === trip.id} onClick={() => setSelectedTripId(trip.id)}>
+      {trips.map((trip) => <button type="button" key={trip.id} className={selectedTrip?.id === trip.id ? "active" : ""} aria-pressed={selectedTrip?.id === trip.id} onClick={() => { if (journeyGuideRequest) { onJourneyGuideHandled?.(); onFocusHandled?.(); } setSelectedTripId(trip.id); }}>
         {tripTitle(displayTrip(trip, clock), countryNames)}
       </button>)}
     </div>}
 
     {savedTripId && savedTripId === selectedId && <div ref={saveNotice} tabIndex={-1} className="cockpit-save-acknowledgement" role="status"><span><Icon name="check" size={18}/>{copy("Seyahatin kaydedildi.", "Your trip was saved.", "Udhëtimi yt u ruajt.")}</span>{onOpenPlans && <button type="button" onClick={onOpenPlans}>{copy("Planlar’da aç", "Open in Plans", "Hap te Planet")}<Icon name="chevron" size={16}/></button>}<button type="button" onClick={() => setSavedTripId("")} aria-label={copy("Bildirimi kapat", "Dismiss notice", "Mbyll njoftimin")}><Icon name="close" size={16}/></button></div>}
 
-    <CockpitJourneySection journeyGuideRequest={journeyGuideRequest} onJourneyGuideHandled={onJourneyGuideHandled} onOpenAccount={onOpenAccount} todayTripId={todayTripId} onTodayHandled={onTodayHandled} ownerId={userId} accessToken={accessToken} trips={trips} selectedTrip={selectedTrip} intent={journeyIntent} onSelectTrip={setSelectedTripId} onCreateTrip={prepareJourneyTrip} onHandled={() => onJourneyHandled?.()} onRefreshTrips={load}/>
+    <CockpitJourneySection scanId={loadedScanId} journeyGuideRequest={scanPending ? null : journeyGuideRequest} onJourneyGuideHandled={onJourneyGuideHandled} onOpenAccount={onOpenAccount} todayTripId={todayTripId} onTodayHandled={onTodayHandled} ownerId={userId} accessToken={accessToken} trips={trips} selectedTrip={selectedTrip} intent={journeyIntent} onSelectTrip={setSelectedTripId} onCreateTrip={prepareJourneyTrip} onHandled={() => onJourneyHandled?.()} onRefreshTrips={load}/>
 
     {loading && !trips.length ? <div className="skeleton-list cockpit-native-loading" role="status" aria-label={copy("Seyahatler yükleniyor", "Loading trips")}><div /><div /><div /></div>
       : (listError || error || loadedOwner !== userId) && !trips.length ? null

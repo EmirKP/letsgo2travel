@@ -245,6 +245,34 @@ test('An unavailable personal trip list stays unavailable through opening, editi
   } finally { h.host.dispose(); }
 });
 
+test('A rescan refreshes a mounted cockpit before selecting a newly attached trip, without opening the first result', async () => {
+  const reads = [], base = managedTrip(), second = {...base,id:'new-trip'};
+  const h = cockpitHarness([], '', [], () => { const wait = deferred(); reads.push(wait); return wait.promise; });
+  try {
+    reads[0].resolve([base]); await tick(); h.host.render();
+    let handled = 0;
+    const scan = {tripId:second.id, open:'itinerary', requestId:3};
+    const props = {journeyGuideRequest:scan,focusTripId:second.id,onJourneyGuideHandled:()=>{handled++;}};
+    const section = extra => find(h.host.render(extra),'CockpitJourneySection').props;
+    assert.equal(section(props).journeyGuideRequest,null);
+    assert.equal(handled,0);
+    reads[1].resolve([base,second]); await tick();
+    const selected = section();
+    assert.equal(selected.selectedTrip.id,second.id);
+    assert.equal(selected.journeyGuideRequest,scan);
+    assert.equal(selected.scanId,3);
+    assert.equal(section({journeyGuideRequest:null,focusTripId:''}).selectedTrip.id,second.id);
+    assert.equal(reads.length,2);
+    const missing = {...scan,tripId:'not-in-this-account',requestId:4};
+    section({...props,journeyGuideRequest:missing,focusTripId:missing.tripId});
+    reads[2].resolve([base,second]); await tick();
+    assert.equal(section().selectedTrip,null);
+    assert.equal(handled,1);
+    assert.match(h.notices.at(-1), /unavailable in this account/);
+    assert.equal(h.creates.length + h.updates.length + h.deletes.length,0);
+  } finally { h.host.dispose(); }
+});
+
 test('List retry preserves usable trips, selected identity and an independent checklist draft', async () => {
   const reads = [], base = managedTrip(), h = cockpitHarness([], '', [], () => { const wait = deferred(); reads.push(wait); return wait.promise; });
   try {

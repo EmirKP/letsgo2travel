@@ -24,7 +24,7 @@ import type { TravelPackRequest } from "./components/TravelPack";
 import { Sheet } from "./components/Sheet";
 import { readMapJourneys } from "./lib/mapJourneyStorage";
 import type { MapJourney } from "./lib/mapJourney";
-import { isJourneyGuideUrl, journeyGuideIntentFromUrl, type JourneyGuideIntent, type JourneyGuideRequest } from "./lib/journeyGuideIntent";
+import { isJourneyGuideUrl, journeyGuideIntentFromUrl, type JourneyLinkIntent, type JourneyGuideRequest } from "./lib/journeyGuideIntent";
 import { AnimatedSplash } from "./components/AnimatedSplash";
 import { Icon, type IconName } from "./components/Icon";
 import { PullRefreshIndicator, type PullControl } from "./components/PullRefreshIndicator";
@@ -58,7 +58,7 @@ import { validJourneyIntent, type CockpitJourneyIntent } from "./lib/cockpitJour
 import { addPluginListener, isNativePlatform, plugin } from "./lib/capacitor";
 import { releaseId } from "./lib/config";
 import { impact } from "./lib/native";
-import { tripIdFromUrl } from "./lib/deepLink";
+import { tripIdFromUrl, tripItineraryFromUrl } from "./lib/deepLink";
 import { tripInviteFromUrl, pendingTripInvite, rememberTripInvite } from "./lib/tripCollaboration";
 import { initFlightReminderTapListener } from "./lib/liveActivity";
 import { initEventReminderTapListener, startEventReminderMaintenance } from "./lib/eventReminders";
@@ -283,7 +283,7 @@ export default function App() {
   const [mapRequestId, setMapRequestId] = useState(0);
   const [cockpitFocusTripId, setCockpitFocusTripId] = useState("");
   const journeyGuideLinkCounter=useRef(0);
-  const [pendingJourneyGuideLink,setPendingJourneyGuideLink]=useState<{intent:JourneyGuideIntent;requestId:number;replace:boolean}|null>(null);
+  const [pendingJourneyGuideLink,setPendingJourneyGuideLink]=useState<{intent:JourneyLinkIntent;requestId:number;replace:boolean;owner?:string|null}|null>(null);
   const [journeyGuideTripRequest,setJourneyGuideTripRequest]=useState<{owner:string;request:JourneyGuideRequest}|null>(null);
   const [journeyGuideMap,setJourneyGuideMap]=useState<{owner:string|null;journey:MapJourney;day:number;requestId:number}|null>(null);
   const [todayTripId, setTodayTripId] = useState("");
@@ -737,12 +737,22 @@ export default function App() {
   }, [navigate, ownerId]);
 
   useEffect(()=>{
-    if(!pendingJourneyGuideLink||auth.loading)return;
-    const {intent,requestId,replace}=pendingJourneyGuideLink;
-    if(intent.tripId){
+    if (!pendingJourneyGuideLink || auth.loading || auth.recoveryPending || onboardingOpen) return;
+    const {intent,requestId,replace,owner}=pendingJourneyGuideLink;
+    if (owner && owner !== ownerId) {
+      setPendingJourneyGuideLink(null);
+      return;
+    }
+    if ("open" in intent || intent.tripId) {
       if(!ownerId){setAccountOpen(true);return;}
+      if (!auth.accessToken) return;
+      if ("open" in intent) {
+        setReleaseOpen(false);
+        setNotificationsOpen(false);
+        setTodayTripId("");
+      }
       setJourneyGuideTripRequest({owner:ownerId,request:{...intent,requestId}});
-      setCockpitFocusTripId(intent.tripId);
+      setCockpitFocusTripId(intent.tripId || "");
       navigate('cockpit',{replace});
     }else{
       const saved=readMapJourneys(ownerId);
@@ -751,7 +761,11 @@ export default function App() {
       else setJourneyGuideMap(previous=>previous?.owner===ownerId&&previous.journey.id===journey.id?{...previous,day:intent.day,requestId}:{owner:ownerId,journey,day:intent.day,requestId});
     }
     setPendingJourneyGuideLink(null);
-  },[pendingJourneyGuideLink,auth.loading,ownerId,navigate,showNotice,copy]);
+  },[pendingJourneyGuideLink,auth.loading,auth.recoveryPending,auth.accessToken,onboardingOpen,ownerId,navigate,showNotice,copy]);
+
+  useEffect(() => {
+    if (activeView !== "cockpit") setJourneyGuideTripRequest(null);
+  }, [activeView]);
 
   useEffect(() => {
     // Bildirime dokunulduğunda "Fiyat Alarmlarım" ekranı açılır (web'de sessiz no-op).
@@ -1185,6 +1199,7 @@ export default function App() {
       if (state.notificationsOpen) return setNotificationsOpen(false);
       if (state.accountOpen) {
         setPendingEventTrip(null);
+        setPendingJourneyGuideLink(null);
         clearBudgetSignInResume();
         return setAccountOpen(false);
       }
@@ -1198,6 +1213,12 @@ export default function App() {
       else backListener = handle;
     });
 
+    const queueItinerary = (url: string, replace: boolean) => {
+      const intent = tripItineraryFromUrl(url);
+      if (!intent) return false;
+      setPendingJourneyGuideLink({ intent, requestId: ++journeyGuideLinkCounter.current, replace, owner: profileOwnerRef.current });
+      return true;
+    };
     void addPluginListener("App", "appUrlOpen", (event) => {
       if (!active) return;
       const url = typeof event.url === "string" ? event.url : "";
@@ -1215,6 +1236,7 @@ export default function App() {
       const inviteCode = url ? tripInviteFromUrl(url) : "";
       if (!target && !tripId && !inviteCode) return;
       handledOpen = true;
+      if (tripId && !inviteCode && queueItinerary(url, false)) return;
       if (tripId) setCockpitFocusTripId(tripId);
       if (inviteCode) setCockpitInviteCode(rememberTripInvite(inviteCode));
       if (inviteCode) navigate("trips");
@@ -1240,6 +1262,7 @@ export default function App() {
           const target = viewFromUrl(url);
           const tripId = tripIdFromUrl(url);
           const inviteCode = tripInviteFromUrl(url);
+          if (tripId && !inviteCode && queueItinerary(url, true)) return;
           if (tripId) setCockpitFocusTripId(tripId);
           if (inviteCode) setCockpitInviteCode(rememberTripInvite(inviteCode));
           if (inviteCode) navigate("trips", { replace: true });
@@ -1273,7 +1296,7 @@ export default function App() {
   }, [startGuide, openNavigationView]);
 
   const closeAccount = useCallback((authenticated = false) => {
-    if (!authenticated) { clearBudgetSignInResume(); setPendingEventTrip(null); }
+    if (!authenticated) { clearBudgetSignInResume(); setPendingEventTrip(null); setPendingJourneyGuideLink(null); }
     setAccountOpen(false);
     if (welcomeDestination && !hasBudgetSignInResume()) {
       rememberWelcomeDestination(null);
