@@ -12,7 +12,7 @@ import { listCockpitTrips, type CockpitTrip } from "../lib/supabaseData";
 import { localIsoDate } from "../lib/dates";
 import { homeJourneyStep, nextHomeJourney } from "../lib/homeJourney";
 import { searchApp, type GlobalSearchResult } from "../lib/globalSearch";
-import { cityDestinations, type CityDestination } from "../data/cityDestinations";
+import { cityDestinations, popularCities, type CityDestination } from "../data/cityDestinations";
 import daylight from "../assets/home-reference/santorini-daylight-v3.webp";
 import festival from "../assets/home-reference/event-festival-v3.webp";
 import coastal from "../assets/home-reference/coastal-banner.webp";
@@ -171,8 +171,10 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
   savedRouteIds?: string[];
 }) {
   const { locale, copy, dateLocale } = useI18n();
-  const cities = useMemo(() => cityDestinations(locale), [locale]);
-  const cityScope = JSON.stringify([ownerId || null, locale]);
+  const [popularOnly, setPopularOnly] = useState(false);
+  const cities = useMemo(() => cityDestinations(locale, true), [locale]);
+  const stripCities = useMemo(() => popularOnly ? popularCities(cities) : cities, [cities, popularOnly]);
+  const cityScope = JSON.stringify([ownerId || null, locale, popularOnly]);
   const cityStrip = useRef<HTMLElement | null>(null);
   const cityVisibility = useRef<IntersectionObserver | null>(null);
   const bindCityStrip = useCallback((element: HTMLElement | null) => {
@@ -331,13 +333,13 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
   const cityTiles = useMemo(() => {
     const removeLabel = locale === "ro" ? "Elimină din salvate" : copy("Kaydedilenlerden çıkar", "Remove from saved", "Hiqe nga të ruajturat");
     const saveLabel = locale === "ro" ? "Salvează orașul" : copy("Şehri kaydet", "Save city", "Ruaj qytetin");
-    return cities.map((city, index) => {
+    return stripCities.map((city, index) => {
       const saved = savedCityCodes?.includes(city.code) ?? false;
       return <HomeCityTile key={city.code} city={city} eager={index < 4} compactAt={locale === "en" ? 6 : 7}
         saved={saved} saveLabel={saved ? removeLabel : saveLabel} onPrepare={onPrepareCity}
         onOpen={openFromStrip} onToggle={canSave ? toggleFromStrip : undefined}/>;
     });
-  }, [cities, copy, locale, openFromStrip, onPrepareCity, canSave, toggleFromStrip, savedCityCodes]);
+  }, [stripCities, copy, locale, openFromStrip, onPrepareCity, canSave, toggleFromStrip, savedCityCodes]);
 
   return <div className="screen home-screen reference-home">
     {review&&<TripFinishSheet key={review.finalStart} owner={ownerId} token={accessToken} view={review} offline={offline}
@@ -381,7 +383,16 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
           <div className="rh-city-heading"><HeadingArtwork kind="city"/><h2 id="rh-city-title">{copy("Bir şehirle başla", "Start with a city", "Fillo me një qytet")}</h2></div>
           <button type="button" className="rh-city-view-all" onPointerDown={onPrepareCatalogue} onFocus={onPrepareCatalogue} aria-label={countryCatalogLabels[locale].action} onClick={() => { rememberCityStrip(cityStrip.current, cityScope); if (onOpenAllCities) onOpenAllCities(); else onNavigate("explore"); }}>{countryCatalogLabels[locale].label}<Arrow/></button>
         </div>
-        <nav className="rh-city-chips" ref={bindCityStrip} onScroll={event => rememberCityStrip(event.currentTarget, cityScope)} aria-label={copy("Hızlı keşfet", "Quick discoveries", "Zbulime të shpejta")}>{cityTiles}</nav>
+        <div className="rh-city-sort" role="group" aria-labelledby="rh-city-title">
+          <button type="button" aria-pressed={!popularOnly} onClick={() => setPopularOnly(false)}>
+            {locale === "ro" ? "Toate orașele" : copy("Tüm şehirler", "All cities", "Të gjitha qytetet")}
+          </button>
+          <button type="button" aria-pressed={popularOnly} onClick={() => setPopularOnly(true)}>
+            {locale === "ro" ? "Populare" : copy("Popüler şehirler", "Popular cities", "Qytete të njohura")}
+          </button>
+        </div>
+        {popularOnly && <p className="rh-city-source" role="status">{locale === "ro" ? "După numărul de înnoptări în Europa" : copy("Avrupa’da geceleme sayısına göre", "Europe by overnight stays", "Sipas netqëndrimeve në Evropë")} · Eurostat 2025</p>}
+        <nav key={cityScope} className="rh-city-chips" ref={bindCityStrip} onScroll={event => rememberCityStrip(event.currentTarget, cityScope)} aria-label={copy("Hızlı keşfet", "Quick discoveries", "Zbulime të shpejta")}>{cityTiles}</nav>
       </section>
       <div className="rh-shortcuts-heading"><div className="rh-shortcuts-title"><HeadingArtwork kind="shortcuts"/><h2>{copy("Kısayollarım", "My shortcuts", "Shkurtoret e mia")}</h2></div><button type="button" aria-haspopup="dialog" onClick={() => setEditingShortcuts(true)}><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 15l-1 6Z"/></svg>{copy("Düzenle", "Edit", "Ndrysho")}</button></div>
       <nav className="rh-features" style={{ "--shortcut-count": features.length } as CSSProperties} aria-label={copy("Seyahatini planla", "Plan your journey", "Planifiko udhëtimin")}>{features.map(feature => <button key={feature.id} data-guide={feature.id === "route" ? "home-route" : undefined} type="button" aria-label={`${feature.label} — ${feature.text}`} onClick={() => feature.tool && onOpenTool ? onOpenTool(feature.tool) : onNavigate(feature.view)}><TravelToolArtwork kind={feature.icon} size={68}/><strong><span className="rh-shortcut-full">{feature.label}</span><span className="rh-shortcut-compact">{compactShortcutLabels[feature.id] || feature.label}</span></strong><small>{feature.text}</small></button>)}</nav>

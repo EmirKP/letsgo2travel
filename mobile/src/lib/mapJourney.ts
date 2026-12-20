@@ -234,6 +234,33 @@ export function moveJourneyStop(journey: MapJourney, stopId: string, day: number
   target.forEach((stop, order) => { stop.order = order; });
   return changed(journey, [...journey.stops.filter(stop => stop.day !== day && stop.id !== stopId).map(copy), ...target]);
 }
+/** Preview a single atomic edit. Completed place ids are supplied by the
+ * live guide. Keep reservations, priorities and existing next-day order. */
+export function carryRemainingStops(journey: MapJourney, day: number, completedPlaceIds: readonly string[], extend: boolean) {
+  checked(journey);
+  if (!Number.isInteger(day) || day < 1 || day > journey.dayCount || day >= 14) return null;
+  const tomorrow = day + 1;
+  if (tomorrow > journey.dayCount && !extend) return null;
+  const done = new Set(completedPlaceIds);
+  const source = journeyDayStops(journey, day);
+  const moving = source.filter(stop => !done.has(stop.place.id) && !stop.fixedTime && stop.priority !== 'high');
+  if (!moving.length) return null;
+  const target = journeyDayStops(journey, tomorrow);
+  const ids = new Set(moving.map(stop => stop.id));
+  const expanded = tomorrow > journey.dayCount ? {
+    ...journey, dayCount: tomorrow,
+    ...(journey.planning ? { planning: { ...journey.planning, days: [
+      ...journey.planning.days, { day: tomorrow, theme: '', explanation: '' },
+    ] } } : {}),
+  } : journey;
+  const result = changed(expanded, [
+    ...journey.stops.filter(stop => !ids.has(stop.id)),
+    ...moving.map((stop, index) => ({ ...stop, day: tomorrow, order: target.length + index })),
+  ]);
+  return { result, moving: moving.map(stop => stop.place.name), previousCount: target.length,
+    issues: scheduleJourneyDay(result, tomorrow).issues };
+}
+
 export function reorderJourneyStop(journey: MapJourney, stopId: string, direction: -1 | 1) {
   const stop = journey.stops.find(item => item.id === stopId);
   if (!stop || ![-1, 1].includes(direction)) throw new Error('missing');

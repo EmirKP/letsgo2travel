@@ -98,6 +98,7 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
   const [selectedMapCountry, setSelectedMapCountry] = useState<string | null>(null);
   const [transferAirport, setTransferAirport] = useState<AirportOption | null>(null);
   const [transferMinutes, setTransferMinutes] = useState("120");
+  const [arrivalDelay, setArrivalDelay] = useState("0");
   const [checkedBag, setCheckedBag] = useState(false);
   const [separateTickets, setSeparateTickets] = useState(false);
   const [terminalChange, setTerminalChange] = useState(false);
@@ -175,7 +176,12 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
     } catch { onNotice(copy("Silme kaydedilemedi; anın korundu.", "Deletion could not be saved; your memory was kept.")); }
   };
 
-  const transfer = Math.max(0, Number(transferMinutes) || 0);
+  const transferText = (tr: string, en: string, sq: string, ro: string) => locale === "ro" ? ro : copy(tr, en, sq);
+  const planned = Number(transferMinutes);
+  const delay = Number(arrivalDelay);
+  const validTiming = Number.isInteger(planned) && planned >= 1 && planned <= 1440
+    && arrivalDelay !== "" && Number.isInteger(delay) && delay >= 0 && delay <= 1440;
+  const transfer = Math.max(0, planned - delay);
   const extraTransferSteps = checkedBag || separateTickets || terminalChange;
   const transferLevel = transfer < (extraTransferSteps ? 120 : 75) ? "risk" : "tight";
   const selectedMapName = selectedMapCountry ? countryName(selectedMapCountry, COUNTRY_LIST.find((item) => item.alpha3 === selectedMapCountry)?.name || selectedMapCountry) : "";
@@ -218,8 +224,35 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
 
     <Sheet open={active === "airport"} title={copy("Havalimanı ve aktarma yardımcısı", "Airport & transfer assistant")} size="large" onClose={() => setActive(null)}>
       <div className="journey-sheet-intro journey-artwork-intro"><span><TravelToolArtwork kind="flight" size={64} /></span><div><small>{copy("AKTARMANI KAÇIRMA", "MAKE YOUR CONNECTION")}</small><h3>{copy("Aktarma planını kontrol et", "Check your connection plan")}</h3><p>{copy("Son terminal ve kapı bilgisini her zaman havayolundan doğrula.", "Always verify the latest terminal and gate with your airline.")}</p></div></div>
-      <div className="transfer-form"><Suspense fallback={<div className="journey-inline-loading" role="status"><span className="button-loader dark" /> {copy("Havalimanları hazırlanıyor", "Preparing airports")}</div>}><AirportField label={copy("Aktarma havalimanı", "Transfer airport")} value={transferAirport} onChange={setTransferAirport} /></Suspense><div className="journey-form-row"><label>{copy("Aktarma süresi (dk)", "Connection time (min)")}<input type="number" min="20" max="1440" value={transferMinutes} onChange={(event) => setTransferMinutes(event.target.value)} /></label><label className="journey-toggle"><span>{copy("Bagajı yeniden vereceğim", "I must recheck baggage")}</span><input type="checkbox" checked={checkedBag} onChange={(event) => setCheckedBag(event.target.checked)} /></label></div><label className="journey-toggle"><span>{copy("Biletlerim ayrı rezervasyonlarda", "My flights are on separate bookings")}</span><input type="checkbox" checked={separateTickets} onChange={event => setSeparateTickets(event.target.checked)} /></label><label className="journey-toggle"><span>{copy("Terminal değiştireceğim", "I must change terminals")}</span><input type="checkbox" checked={terminalChange} onChange={event => setTerminalChange(event.target.checked)} /></label></div>
-      {transferAirport && <div className={`transfer-result ${transferLevel}`}><span><Icon name={transferLevel === "risk" ? "alert" : "clock"} size={24} /></span><div><small>{transferAirport.iata} · {transferAirport.city}</small><h3>{transferLevel === "risk" ? copy("Aktarma riski yüksek", "High connection risk") : copy("Aktarma koşullarını doğrula", "Confirm your connection requirements")}</h3><p>{transferLevel === "risk" ? copy("Terminal değişimi, güvenlik ve bagaj için süre yetmeyebilir. Havayoluyla görüş.", "There may not be enough time for terminals, security and baggage. Contact the airline.") : copy("Bu kontrol listesi havalimanının minimum aktarma süresini hesaplamaz. Bilet, terminal, bagaj ve pasaport koşullarını havayolunla doğrula.", "This checklist does not calculate the airport’s minimum connection time. Confirm ticket, terminal, baggage and immigration requirements with your airline.")}</p></div></div>}
+      <div className="transfer-form">
+        <Suspense fallback={<div className="journey-inline-loading" role="status"><span className="button-loader dark" /> {copy("Havalimanları hazırlanıyor", "Preparing airports")}</div>}>
+          <AirportField label={copy("Aktarma havalimanı", "Transfer airport")} value={transferAirport} onChange={airport => { setTransferAirport(airport); setArrivalDelay("0"); }} />
+        </Suspense>
+        <div className="journey-form-row transfer-timing">
+          <label>{transferText("Planlanan aktarma (dk)", "Planned layover (min)", "Tranziti i planifikuar (min)", "Escală planificată (min)")}
+            <input type="number" inputMode="numeric" min="1" max="1440" value={transferMinutes} onChange={event => setTransferMinutes(event.target.value)} />
+          </label>
+          <label>{transferText("Varış gecikmesi (dk)", "Arrival delay (min)", "Vonesa në mbërritje (min)", "Întârziere la sosire (min)")}
+            <input type="number" inputMode="numeric" min="0" max="1440" value={arrivalDelay} onChange={event => setArrivalDelay(event.target.value)} />
+          </label>
+        </div>
+        <small>{transferText("Gecikmeyi kendin gir. Sonraki uçuşun planlandığı saatte kalkacağı varsayılır.", "Enter the delay manually. The next flight is assumed to leave on schedule.", "Shkruaj vonesën. Fluturimi tjetër supozohet të niset në orar.", "Introdu manual întârzierea. Se presupune că următorul zbor pleacă la timp.")}</small>
+        <label className="journey-toggle"><span>{copy("Bagajı yeniden vereceğim", "I must recheck baggage")}</span><input type="checkbox" checked={checkedBag} onChange={(event) => setCheckedBag(event.target.checked)} /></label>
+        <label className="journey-toggle"><span>{copy("Biletlerim ayrı rezervasyonlarda", "My flights are on separate bookings")}</span><input type="checkbox" checked={separateTickets} onChange={event => setSeparateTickets(event.target.checked)} /></label>
+        <label className="journey-toggle"><span>{copy("Terminal değiştireceğim", "I must change terminals")}</span><input type="checkbox" checked={terminalChange} onChange={event => setTerminalChange(event.target.checked)} /></label>
+      </div>
+      <div role="status" aria-atomic="true">
+        <p><strong>{validTiming
+          ? transferText("Kalan süre (dk)", "Time left (min)", "Koha e mbetur (min)", "Timp rămas (min)") + ": " + transfer
+          : transferText("Süreleri tam dakika olarak gir. En fazla 24 saat.", "Enter whole minutes, up to 24 hours.", "Shkruaj minuta të plota, deri në 24 orë.", "Introdu minute întregi, până la 24 de ore.")}</strong></p>
+        {validTiming && <div className={`transfer-result ${transferLevel}`}>
+          <span><Icon name={transferLevel === "risk" ? "alert" : "clock"} size={24} /></span>
+          <div>{transferAirport && <small>{transferAirport.iata} · {transferAirport.city}</small>}
+            <h3>{transfer === 0 ? transferText("Aktarma süren kalmadı", "No connection time left", "Nuk ka mbetur kohë për tranzitin", "Nu mai ai timp de transfer") : transferLevel === "risk" ? copy("Aktarma riski yüksek", "High connection risk") : copy("Aktarma koşullarını doğrula", "Confirm your connection requirements")}</h3>
+            <p>{transferLevel === "risk" ? copy("Terminal değişimi, güvenlik ve bagaj için süre yetmeyebilir. Havayoluyla görüş.", "There may not be enough time for terminals, security and baggage. Contact the airline.") : copy("Bu kontrol listesi havalimanının minimum aktarma süresini hesaplamaz. Bilet, terminal, bagaj ve pasaport koşullarını havayolunla doğrula.", "This checklist does not calculate the airport’s minimum connection time. Confirm ticket, terminal, baggage and immigration requirements with your airline.")}</p>
+          </div>
+        </div>}
+      </div>
       <ol className="transfer-steps"><li><span>1</span><div><strong>{copy("Uçaktan iner inmez ekranı kontrol et", "Check displays after landing")}</strong><small>{copy("Yeni uçuşunun kapısını ve terminalini doğrula.", "Confirm your next gate and terminal.")}</small></div></li><li><span>2</span><div><strong>{copy("Transfer tabelalarını takip et", "Follow transfer signs")}</strong><small>{copy("Gerekmiyorsa bagaj teslim alanına çıkma.", "Avoid baggage claim unless required.")}</small></div></li><li><span>3</span><div><strong>{copy("Güvenlik ve pasaport süresini hesaba kat", "Allow for security and immigration")}</strong><small>{copy("Uluslararası aktarmalarda ek kontrol olabilir.", "International connections may require extra checks.")}</small></div></li><li><span>4</span><div><strong>{copy("Kapıya erken git", "Reach the gate early")}</strong><small>{copy("Kapı kapanış saati kalkış saatinden erkendir.", "Gate closing time is earlier than departure.")}</small></div></li></ol>
     </Sheet>
 

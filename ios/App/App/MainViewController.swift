@@ -17,6 +17,7 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(WebAuthenticationPlugin())
         bridge?.registerPluginInstance(AppSettingsPlugin())
         bridge?.registerPluginInstance(JourneyMoviePlugin())
+        bridge?.registerPluginInstance(JourneyPdfPlugin())
         bridge?.registerPluginInstance(JourneyVoicePlugin())
         bridge?.registerPluginInstance(journeyMap)
         bridge?.registerPluginInstance(travelMap)
@@ -188,6 +189,120 @@ public final class JourneyVoicePlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynt
     public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         DispatchQueue.main.async {
             if self.pending?.utterance === utterance { self.finish(cancelled: true) }
+        }
+    }
+}
+
+// The bridge only accepts plain itinerary text. No arbitrary PDF bytes, HTML,
+// local file paths, URL loading or in-app uploads are needed for this export.
+@objc(JourneyPdfPlugin)
+public final class JourneyPdfPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "JourneyPdfPlugin"
+    public let jsName = "JourneyPdf"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "share", returnType: CAPPluginReturnPromise)
+    ]
+
+    private struct Itinerary: Decodable {
+        struct Day: Decodable {
+            struct Stop: Decodable {
+                let title: String
+                let details: String
+            }
+            let label: String
+            let stops: [Stop]
+        }
+        let city: String
+        let credits: String
+        let days: [Day]
+    }
+
+    private static func render(_ trip: Itinerary) -> Data {
+        let page = CGRect(x: 0, y: 0, width: 595, height: 842)
+        return UIGraphicsPDFRenderer(bounds: page).pdfData { context in
+            let ink = UIColor(red: 0.06, green: 0.16, blue: 0.30, alpha: 1)
+            let blue = UIColor(red: 0.04, green: 0.34, blue: 0.82, alpha: 1)
+            let muted = UIColor(red: 0.21, green: 0.32, blue: 0.44, alpha: 1)
+            let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+            func block(_ text: String, _ size: CGFloat, _ color: UIColor, _ bold: Bool = false) -> NSAttributedString {
+                let font = bold ? UIFont.boldSystemFont(ofSize: size) : UIFont.systemFont(ofSize: size)
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.lineBreakMode = .byCharWrapping
+                return NSAttributedString(string: text, attributes: [
+                    .font: font, .foregroundColor: color, .paragraphStyle: paragraph
+                ])
+            }
+            func height(_ text: NSAttributedString) -> CGFloat {
+                ceil(text.boundingRect(with: CGSize(width: 509, height: 600), options: options, context: nil).height) + 3
+            }
+            func draw(_ text: NSAttributedString, _ y: CGFloat) {
+                text.draw(with: CGRect(x: 43, y: y, width: 509, height: height(text)), options: options, context: nil)
+            }
+            for day in trip.days {
+                func startPage() -> CGFloat {
+                    context.beginPage()
+                    draw(block("LetsGo2Travel", 13, blue, true), 39)
+                    UIColor(red: 1, green: 0.84, blue: 0.10, alpha: 1).setFill()
+                    context.cgContext.fill(CGRect(x: 43, y: 63, width: 40, height: 4))
+                    let title = block(trip.city, 23, ink, true)
+                    draw(title, 78)
+                    let y = 86 + height(title)
+                    draw(block(day.label, 15, blue, true), y)
+                    draw(block(trip.credits, 9, muted), 800)
+                    return y + 38
+                }
+                var top = startPage()
+                for stop in day.stops {
+                    let title = block(stop.title, 14, ink, true)
+                    let details = block(stop.details, 12, muted)
+                    let size = height(title) + height(details) + 28
+                    if top + size > 775 { top = startPage() }
+                    UIColor(white: 0.88, alpha: 1).setFill()
+                    context.cgContext.fill(CGRect(x: 43, y: top, width: 509, height: 1))
+                    draw(title, top + 10)
+                    draw(details, top + 14 + height(title))
+                    top += size
+                }
+            }
+        }
+    }
+
+    @objc func share(_ call: CAPPluginCall) {
+        guard let raw = call.getString("itinerary"), raw.utf8.count < 300_000,
+              let trip = try? JSONDecoder().decode(Itinerary.self, from: Data(raw.utf8)),
+              (1...14).contains(trip.days.count), trip.city.utf16.count <= 160,
+              trip.credits.utf16.count <= 120, trip.days.flatMap({ $0.stops }).count <= 120,
+              trip.days.allSatisfy({ day in
+                  !day.stops.isEmpty && day.label.utf16.count <= 64 &&
+                  day.stops.allSatisfy({ $0.title.utf16.count <= 200 && $0.details.utf16.count <= 600 })
+              }) else { call.reject("Invalid itinerary"); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("LetsGo2Travel-\(UUID().uuidString).pdf")
+            do {
+                try Self.render(trip).write(to: url, options: [.atomic, .completeFileProtection])
+            } catch {
+                call.reject("PDF unavailable")
+                return
+            }
+            DispatchQueue.main.async {
+                guard let host = self.bridge?.viewController, host.presentedViewController == nil,
+                      host.view.window != nil, UIApplication.shared.applicationState == .active else {
+                    try? FileManager.default.removeItem(at: url)
+                    call.reject("Sharing unavailable")
+                    return
+                }
+                let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                sheet.popoverPresentationController?.sourceView = host.view
+                sheet.popoverPresentationController?.sourceRect = CGRect(
+                    x: host.view.bounds.midX, y: host.view.bounds.midY, width: 1, height: 1)
+                sheet.completionWithItemsHandler = { _, didShare, _, error in
+                    try? FileManager.default.removeItem(at: url)
+                    if error != nil { call.reject("Sharing interrupted") }
+                    else { call.resolve(["completed": didShare]) }
+                }
+                host.present(sheet, animated: true)
+            }
         }
     }
 }

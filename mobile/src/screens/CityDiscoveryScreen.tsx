@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { CityHeartButton } from '../components/CityHeartButton';
 import { CityPhotoCredits } from '../components/CityPhotoCredits';
 import { CountryFlag } from '../components/CountryFlag';
+import { CountryGallery } from '../components/CountryGallery';
 import { DestinationPhoto } from '../components/DestinationPhoto';
 import { Icon } from '../components/Icon';
 import { cityDirectory } from '../data/cityDestinations';
@@ -37,7 +38,7 @@ export function CityDiscoveryScreen({ onBack, onOpenCity, onOpenCountry, onSearc
   };
   const screen = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const destinations = useMemo(() => cityDirectory(locale), [locale]);
+  const destinations = useMemo(() => cityDirectory(locale, true), [locale]);
   const countries = useMemo(() => {
     const groups = new Map<string, { code: string; name: string; cities: typeof destinations }>();
     for (const city of destinations) {
@@ -124,6 +125,7 @@ export function CityDiscoveryScreen({ onBack, onOpenCity, onOpenCountry, onSearc
       {selected && <span className="city-discovery-selected-flag" aria-hidden="true"><CountryFlag code={selected.code} label={selected.name}/></span>}
       <div><h1 id="city-discovery-title">{selected?.name || label('Ülke bulunamadı', 'Country not found', 'Shteti nuk u gjet', 'Țara nu a fost găsită')}</h1></div>
     </header></>}
+    {selected && !savedOnly && !needle && <CountryGallery key={selected.code + locale} cities={selected.cities} country={selected.name}/>}
     <div className="city-discovery-filters" role="group" aria-label={label('Şehir listesi', 'City list', 'Lista e qyteteve', 'Lista orașelor')}>
       <button type="button" aria-pressed={!savedOnly} onClick={() => setSavedOnly(false)}>{label('Tümü', 'All', 'Të gjitha', 'Toate')}</button>
       <button type="button" aria-pressed={savedOnly} onClick={() => setSavedOnly(true)}><Icon name="heart" size={16}/>{label('Kaydettiklerim', 'Saved', 'Të ruajturat', 'Salvate')}</button>
@@ -143,7 +145,7 @@ export function CityDiscoveryScreen({ onBack, onOpenCity, onOpenCountry, onSearc
     {showCities && !savedReadFailed && <div className="city-discovery-grid">{visible.map((city, index) => {
       const saved = savedCodes.has(city.code);
       return <article className="city-discovery-tile" key={city.code}>
-        <button type="button" className="city-discovery-card" aria-label={city.name} aria-describedby={`city-grid-${city.code}-country`} onClick={() => onOpenCity(city.code)}>
+        <button type="button" className="city-discovery-card" data-city={city.code} aria-label={city.name} aria-describedby={`city-grid-${city.code}-country`} onClick={() => onOpenCity(city.code)}>
           <DestinationPhoto src={city.photo} code={city.code} countryCode={city.countryCode} label={city.name}/>
           <span className="city-discovery-caption"><strong>{city.name}</strong><small id={`city-grid-${city.code}-country`}>{city.country}</small></span>
         </button>

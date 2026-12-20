@@ -70,7 +70,13 @@
 .editorial-app .screen.plans-library .saved-card > small { display: inline-flex; align-items: center; padding: 5px 8px; margin-top: 14px; border-radius: 7px; color: var(--theme-muted, #47617f); background: var(--theme-soft, #f2f6fc); font-size: 10px; line-height: 1.4; }
 .editorial-app .screen.plans-library .saved-card > p { color: var(--theme-muted, #536b83); font-size: 13px; line-height: 1.7; margin: 13px 0; }
 .editorial-app .screen.plans-library .saved-card .saved-card-detail-action { justify-content: space-between; min-height: 45px; padding: 11px 0 0; border-top: 1px solid var(--theme-border, #e7eef7); color: var(--theme-link, #0066ff); font-size: 13px; font-weight: 750; }
-.editorial-app .screen.plans-library .saved-country-row { padding: 14px; border: 1px solid var(--theme-border, #dce7f4); border-radius: 18px; background: var(--theme-surface, #fff); box-shadow: 0 4px 14px rgb(9 24 50 / 3%); }
+.editorial-app .screen.plans-library .saved-country-item { display: grid; grid-template-columns: minmax(0, 1fr) 46px; align-items: center; padding-right: 10px; margin-bottom: 10px; border: 1px solid var(--theme-border, #dce7f4); border-radius: 18px; background: var(--theme-surface, #fff); box-shadow: 0 4px 14px rgb(9 24 50 / 3%); }
+.editorial-app .screen.plans-library .saved-country-row { grid-template-columns: 65px minmax(0, 1fr); padding: 12px; border: 0; border-radius: 18px; background: transparent; min-width: 0; overflow-wrap: anywhere; }
+.plans-library .saved-country-remove { display: grid; place-items: center; height: 46px; width: 46px; border-radius: 50%; background: var(--theme-soft, #eff6ff); color: var(--theme-danger, #d52755); border: 0; }
+.plans-library .saved-country-remove svg { fill: currentColor; }
+.plans-library .saved-country-undo { display: flex; gap: 12px; justify-content: space-between; align-items: center; background: var(--theme-soft, #eff6ff); padding: 6px 14px; border-radius: 14px; font-size: 14px; margin-bottom: 10px; overflow-wrap: anywhere; }
+.plans-library .saved-country-undo button { min-height: 44px; padding: 0 6px; background: transparent; border: 0; color: var(--theme-link, #0053c4); font-weight: 700; flex: none; }
+.plans-library .saved-country-section button:focus-visible { outline: 3px solid var(--theme-link, #0066ff); outline-offset: 2px; }
 .editorial-app .screen.plans-library .saved-country-row img { width: 65px; height: 66px; object-fit: cover; border-radius: 12px; }
 .editorial-app .screen.plans-library .saved-country-row strong { font-size: 17px; }
 .editorial-app .screen.plans-library .saved-event-list > article { overflow: hidden; padding: 10px; border: 1px solid var(--theme-border, #dce7f4); border-radius: 18px; background: var(--theme-surface, #fff); box-shadow: 0 4px 14px rgb(9 24 50 / 3%); }

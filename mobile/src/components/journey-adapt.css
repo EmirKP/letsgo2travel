@@ -1,3 +1,8 @@
+.jt-adapt .ja-tomorrow {border:1px solid var(--mj-line); border-radius:16px; background:var(--mj-bg); padding:0 14px}
+.jt-adapt .ja-tomorrow summary {cursor:pointer; line-height:1.4; padding:14px 0; font-weight:700}
+.jt-adapt .ja-tomorrow ol {font-size:14px; margin:8px 0; padding-inline-start:20px}
+.jt-adapt .ja-tomorrow small {display:block; margin-bottom:10px}
+.jt-adapt .ja-tomorrow .ja-apply {width:100%; margin-bottom:14px}
 /* Let the guide's existing portrait and landscape limits cap a single
    stable surface as the grid, preview, and retry states replace each other. */
 .jt-stage .jt-panel.jt-expanded:has(.jt-adapt) { height:min(100%,512px) }

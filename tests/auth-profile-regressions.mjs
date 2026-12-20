@@ -48,6 +48,7 @@ function profileHarness({remote,local=[],verificationRows=[],verificationFailure
  const source=load('mobile/src/screens/ProfileScreen.tsx',{
   '../lib/searchText':load('mobile/src/lib/searchText.ts',{}),
   '../components/JourneyStampCollection':{JourneyStampCollection:'JourneyStampCollection'},
+  '../components/PassportEntry':{PassportEntry:'PassportEntry',ExplorerLandscape:'ExplorerLandscape'},
   '../components/TravelMemoriesEntry':{TravelMemoriesEntry:'TravelMemoriesEntry'},
   react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'fragment'},
   '../components/TravelToolArtwork':{TravelToolArtwork:'TravelToolArtwork'},

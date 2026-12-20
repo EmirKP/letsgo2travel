@@ -1,0 +1,151 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { requestJson } from "../lib/api";
+import { createId } from "../lib/id";
+import { isCalendarDate } from "../lib/dates";
+import type { SharedTripSummary, TripMemberRole } from "../lib/tripCollaboration";
+import { DateTimeField } from "./DateTimeField";
+
+type Stop = { id: string; day: string; title: string };
+type Route = { revision: number; stops: Stop[]; role: TripMemberRole };
+type Draft = Stop & { revision: number };
+type Props = {
+  accessToken: string;
+  trip: Pick<SharedTripSummary, "id" | "startDate" | "endDate">;
+  label: (tr: string, en: string, sq: string, ro: string) => string;
+  dateText: (day: string) => string;
+};
+const endpoint = "/api/trip-collaboration/itinerary";
+const statusOf = (error: unknown) => (error as { status?: number } | null)?.status;
+
+export function SharedItinerary({ accessToken, trip, label, dateText }: Props) {
+  const [open, setOpen] = useState(false);
+  const [route, setRoute] = useState<Route | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<"read" | "write" | "conflict" | "access" | null>(null);
+  const activeRead = useRef<AbortController | null>(null);
+  const writing = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (document.visibilityState !== "visible" || activeRead.current || writing.current) return;
+    const read = new AbortController();
+    activeRead.current = read;
+    try {
+      const { data } = await requestJson<{ data: Route }>(endpoint + "?tripId=" + encodeURIComponent(trip.id), {
+        headers: { Authorization: "Bearer " + accessToken }, signal: read.signal, timeoutMs: 10000,
+      });
+      if (read.signal.aborted) return;
+      setRoute(current => current && current.revision > data.revision ? current : data);
+      setProblem(current => current === "read" || current === "access" ? null : current);
+    } catch (error) {
+      if (read.signal.aborted) return;
+      if (statusOf(error) === 403 || statusOf(error) === 401) {
+        setRoute(null); setDraft(null); setProblem("access");
+      } else setProblem(current => current || "read");
+    } finally {
+      if (activeRead.current === read) activeRead.current = null;
+    }
+  }, [trip.id, accessToken]);
+  useEffect(() => {
+    if (!open) return;
+    void refresh();
+    const timer = window.setInterval(refresh, 25000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      activeRead.current?.abort(); activeRead.current = null;
+    };
+  }, [open, refresh]);
+
+  const conflict = draft && draft.revision !== route?.revision;
+  const write = async (stops: Stop[]) => {
+    if (!route || writing.current || conflict || route.role === "viewer") return;
+    writing.current = true;
+    activeRead.current?.abort(); activeRead.current = null;
+    setSaving(true); setProblem(null);
+    let reload = false;
+    try {
+      const { data } = await requestJson<{ data: Route }>(endpoint, {
+        headers: { Authorization: "Bearer " + accessToken }, method: "POST",
+        body: { tripId: trip.id, action: route.revision ? "replace" : "create", revision: route.revision, stops },
+      });
+      if (mounted.current) { setRoute(data); setDraft(null); }
+    } catch (error) {
+      if (!mounted.current) return;
+      const status = statusOf(error);
+      reload = status === 409 || status === 403 || status === 401;
+      setProblem(status === 409 ? "conflict" : reload ? "access" : "write");
+    } finally {
+      writing.current = false;
+      if (mounted.current) { setSaving(false); if (reload) void refresh(); }
+    }
+  };
+
+  function submitStop() {
+    if (!draft || !route) return;
+    const next = { id: draft.id || createId(), day: draft.day, title: draft.title.trim() };
+    const stops = draft.id ? route.stops.map(stop => stop.id === draft.id ? next : stop) : [...route.stops, next];
+    void write(stops.sort((a, b) => a.day.localeCompare(b.day)));
+  }
+  function move(index: number, target: number) {
+    if (!route || route.stops[index].day !== route.stops[target]?.day) return;
+    const stops = route.stops.slice();
+    [stops[index], stops[target]] = [stops[target], stops[index]];
+    void write(stops);
+  }
+  const editable = route?.role === "owner" || route?.role === "editor";
+  const add = label("Durak ekle", "Add stop", "Shto ndalesë", "Adaugă oprire");
+  const edit = label("Düzenle", "Edit", "Ndrysho", "Modifică");
+  const remove = label("Durağı kaldır", "Remove stop", "Hiq ndalesën", "Elimină oprirea");
+  const cancel = label("Vazgeç", "Cancel", "Anulo", "Renunță");
+  const reload = label("Yenile", "Refresh", "Rifresko", "Reîncarcă");
+  return <section className="shared-itinerary">
+    <button type="button" className="secondary-wide" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {label("Ortak rota", "Shared route", "Itinerari i përbashkët", "Traseu comun")} {open ? "−" : "+"}
+    </button>
+    {open && <>
+      <div className="shared-route-meta"><small>{label("Ekipteki herkes görür.", "Visible to your team.", "E sheh gjithë ekipi.", "Vizibil echipei.")}</small>
+        <button type="button" disabled={saving} onClick={refresh}>{reload}</button>
+      </div>
+      {(problem || conflict) && <p role="alert" className="trip-workspace-note">{conflict || problem === "conflict"
+        ? label("Rota değişti. Yeni listeyi kontrol et. Değişikliklerin kaydedilmedi.", "Route changed. Check the latest list. Your changes weren’t saved.", "Itinerari ndryshoi. Kontrollo listën. Ndryshimet nuk u ruajtën.", "Traseul s-a schimbat. Verifică lista. Modificările nu s-au salvat.")
+        : problem === "access" ? label("Erişimini kontrol et.", "Check your access.", "Kontrollo qasjen.", "Verifică accesul.")
+        : problem === "write" ? label("Kaydı doğrulayamadık. Yenileyip kontrol et.", "Couldn’t confirm the save. Refresh to check.", "Ruajtja nuk u konfirmua. Rifresko për të kontrolluar.", "Salvare neconfirmată. Reîncarcă pentru verificare.")
+        : label("Rota yüklenemedi. Tekrar dene.", "Couldn’t load route. Try again.", "Itinerari nuk u ngarkua. Provo përsëri.", "Traseul nu s-a încărcat. Reîncearcă.")}</p>}
+      {!route && !problem && <span className="button-loader dark" role="status" />}
+      {route?.revision === 0 && (route.role === "owner"
+        ? <button type="button" className="primary-wide" disabled={saving} onClick={() => void write([])}>{label("Boş ortak rota oluştur", "Create empty shared route", "Krijo itinerar të përbashkët bosh", "Creează traseu comun gol")}</button>
+        : <p className="trip-workspace-note">{label("Seyahat sahibi henüz rota oluşturmadı.", "The owner hasn’t created a route yet.", "Pronari ende nuk ka krijuar itinerar.", "Proprietarul nu a creat încă un traseu.")}</p>)}
+      {route && route.revision > 0 && <>
+        {route.stops.length === 0 && <small>{label("Henüz durak yok.", "No stops yet.", "Ende pa ndalesa.", "Nicio oprire încă.")}</small>}
+        {route.stops.map((stop, index) => <div key={stop.id}>
+          {route.stops[index-1]?.day !== stop.day && <h4>{dateText(stop.day)}</h4>}
+          <div className="shared-route-stop">
+            <span>{stop.title}</span>
+            {editable && !draft && <>
+              {route.stops[index-1]?.day === stop.day && <button type="button" disabled={saving} onClick={() => move(index,index-1)} aria-label={label("Yukarı taşı", "Move up", "Lëviz lart", "Mută sus") + " " + stop.title}>↑</button>}
+              {route.stops[index+1]?.day === stop.day && <button type="button" disabled={saving} onClick={() => move(index,index+1)} aria-label={label("Aşağı taşı", "Move down", "Lëviz poshtë", "Mută jos") + " " + stop.title}>↓</button>}
+              <button type="button" disabled={saving} aria-label={edit + " " + stop.title} onClick={() => { setProblem(null); setDraft({ ...stop, revision: route.revision }); }}>{edit}</button>
+            </>}
+          </div>
+        </div>)}
+        {editable && !draft && route.stops.length < 80 && <button type="button" className="secondary-wide" disabled={saving} onClick={() => { setProblem(null); setDraft({ id: "", title: "", day: trip.startDate, revision: route.revision }); }}>{add}</button>}
+        {editable && draft && <form className="shared-stop-form" onSubmit={event => { event.preventDefault(); submitStop(); }}>
+          <DateTimeField type="date" label={label("Gün", "Day", "Dita", "Ziua")} min={trip.startDate} max={trip.endDate} value={draft.day} onChange={day => setDraft({ ...draft, day })} required disabled={saving || !!conflict} />
+          <label>{label("Durak adı", "Stop name", "Emri i ndalesës", "Numele opririi")}
+            <input required maxLength={100} readOnly={saving || !!conflict} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })} />
+          </label>
+          {!conflict && <button className="primary-wide" type="submit" disabled={saving || !draft.title.trim() || !isCalendarDate(draft.day) || draft.day < trip.startDate || draft.day > trip.endDate}>{label("Rotaya kaydet", "Save to route", "Ruaj në itinerar", "Salvează în traseu")}</button>}
+          {draft.id && !conflict && <button type="button" className="danger-wide" disabled={saving} onClick={() => window.confirm(remove + " · " + draft.title + "?") && void write(route.stops.filter(stop => stop.id !== draft.id))}>{remove}</button>}
+          <button type="button" className="secondary-wide" disabled={saving} onClick={() => { setDraft(null); setProblem(null); }}>{cancel}</button>
+        </form>}
+      </>}
+    </>}
+  </section>;
+}

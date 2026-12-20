@@ -35,6 +35,25 @@ const budgetPhotos = load('mobile/src/data/budgetCityPhotos.ts').BUDGET_CITY_PHO
 const benchmarks = load('lib/country-intelligence/city-benchmarks.ts').CITY_BENCHMARKS;
 const plain = value => JSON.parse(JSON.stringify(value));
 
+test('Optional European nights ranking and licensed landmark covers preserve the full browse and detail catalog',()=>{
+  for(const locale of ['tr','en','sq','ro']){
+    const all=catalog.cityDestinations(locale,true);
+    const canonical=catalog.cityDestinations(locale);
+    const ranked=catalog.popularCities(all);
+    assert.equal(ranked.length,37);
+    assert.deepEqual(plain(ranked.slice(0,3).map(city=>city.code)),['CDG','FCO','MAD']);
+    assert.deepEqual(plain(all.map(x=>x.code)),plain(canonical.map(x=>x.code)));
+    const changed=all.filter((city,index)=>city.photo!==canonical[index].photo);
+    assert.equal(changed.length,21);
+    for(const city of changed){
+      assert.ok(existsSync(city.photo));
+      assert.ok(city.photoCredit.author && city.photoCredit.source.startsWith("https://") && city.photoCredit.licenseUrl.startsWith("https://"));
+      assert.equal(catalog.cityDirectory(locale,true).find(x=>x.code===city.code).photo,city.photo);
+      assert.notEqual(catalog.cityDestination(city.code,locale).photo,city.photo);
+    }
+  }
+});
+
 test('Android journey centres match every city card in every locale and reject changed names, sources or points', () => {
   const { isJourneyCentre, findJourneyCentre } = load('lib/travel-assistant/journey-centres.ts');
   for (const locale of ['tr', 'en', 'sq', 'ro']) {

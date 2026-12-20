@@ -11,6 +11,30 @@ import { CountryFactDiagram } from "./CountryFactDiagram";
 import { countryFactClockTime } from "../lib/countryFactClock";
 import { CountryGuideHighlights } from "./CountryGuideHighlights";
 import "./country-quick-facts.css";
+import euro from "../assets/country-guide/currency-eur.webp";
+import lira from "../assets/country-guide/currency-try.webp";
+import dollar from "../assets/country-guide/currency-usd.webp";
+import typeB from "../assets/country-guide/socket-b.webp";
+import typeC from "../assets/country-guide/socket-c.webp";
+import typeE from "../assets/country-guide/socket-e.webp";
+import typeF from "../assets/country-guide/socket-f.webp";
+import typeG from "../assets/country-guide/socket-g.webp";
+
+type Example = { image: string; author: string; source: string; licence?: '3.0' | '4.0' };
+const commons = 'https://commons.wikimedia.org/wiki/File:';
+// Use the issuer's low-resolution, unaltered SPECIMEN artwork. Do not crop out watermarks.
+const notes: Partial<Record<string, Example>> = {
+  EUR: { image: euro, author: "© ECB", source: "https://www.ecb.europa.eu/euro/banknotes/images/html/index.en.html" },
+  TRY: { image: lira, author: "Wikimedia Commons", source: commons + "T%C3%BCrk_liras%C4%B1_(Specimen).jpg" },
+  USD: { image: dollar, author: "Revised by Reworked", source: commons + "American_Cash.JPG" },
+};
+const adapters: Partial<Record<string, Example>> = {
+  B: { image: typeB, author: "JAK83", source: commons + "NEMA_5-15_Outlet_120V-15A.jpg" },
+  C: { image: typeC, author: "Thisusernameisnolongeravailabletousehaha", source: commons + "Type_C_Europlug.jpg" },
+  E: { image: typeE, author: "Etienne Rastoul", source: commons + "E_plug_and_socket.png", licence: "3.0" },
+  F: { image: typeF, author: "Chameleon, bran & plugwash", source: commons + "Schuko_plug_and_socket.png" },
+  G: { image: typeG, author: "Ukpluggerrr", source: commons + "UK_BS_1363_plug_and_socket_(IEC_Type_G).png", licence: "4.0" },
+};
 
 type FactId = "currency" | "plugs" | "emergency" | "driving" | "internet" | "time";
 type Source = { label: string; url: string; checkedAt?: string };
@@ -37,6 +61,7 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
   const noteCopy = (note: {tr:string;en:string;sq?:string} | undefined) => note ? copy(note.tr, note.en, note.sq) : "";
   const info = countryPracticalInfo(country);
   const [selected, setSelected] = useState<FactId | null>(null);
+  const [seeAdapter, setSeeAdapter] = useState(false);
   const [selectedTimeZone, setSelectedTimeZone] = useState("");
   const now = useCurrentTime();
   const [sourceState, setSourceState] = useState<{ url: string; busy: boolean; error: boolean } | null>(null);
@@ -164,12 +189,18 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
     },
   ];
   const detail = facts.find(fact => fact.id === selected);
+  // Keep the full diagram for every supported type, plus one real-world example.
+  const exampleCode = detail?.id === 'currency' && currencyCodes.length === 1 ? currencyCodes[0] :
+    detail?.id === 'plugs' ? ['F','E','G','B','C'].find(type => power?.types.includes(type)) : undefined;
+  const examples = detail?.id === 'currency' ? notes : adapters;
+  const example = exampleCode && Object.hasOwn(examples, exampleCode) ? examples[exampleCode] : undefined;
 
   function closeDetail() {
     sourceRequest.current++; setSourceState(null); setSelected(null);
     if (selected) cards.current[selected]?.focus();
   }
   function toggleDetail(fact: FactId) {
+    setSeeAdapter(false);
     if (selected === fact) { closeDetail(); return; }
     sourceRequest.current++; setSourceState(null); setSelected(fact);
   }
@@ -191,6 +222,22 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
     <section className="country-fact-detail" id={detailId} hidden={!detail} aria-labelledby={`${detailId}-heading`} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); closeDetail(); } }}>
       {detail && <><div className="country-fact-detail-heading"><h4 id={`${detailId}-heading`} ref={headingRef} tabIndex={-1}>{detail.label}</h4><button type="button" onClick={closeDetail} aria-label={copy("Bilgi ayrıntısını kapat", "Close fact details", "Mbyll hollësitë")}><Icon name="close" size={18}/></button></div>{detail.id === "plugs" && power && <div className="country-fact-detail-visual"><CountryFactDiagram kind="plugs" plugTypes={power.types}/></div>}{detail.id === "driving" && driving && <div className="country-fact-detail-visual"><CountryFactDiagram kind="driving" drivingSide={driving.side}/></div>}{detail.id === "time" && difference && <div className="country-fact-detail-visual"><CountryFactDiagram kind="time" targetClock={targetClock || undefined} deviceClock={deviceClock || undefined} targetLabel={timeCity} deviceLabel={copy("Sen", "You", "Ti")}/></div>}<p>{detail.body}</p>{detail.notice && <p className="country-fact-provenance" role="status">{detail.notice}</p>}
         {detail.id === "emergency" && contacts.length > 0 && <ul className="country-fact-numbers">{contacts.map(item => <li key={`${item.category}-${item.number}`}><div><span>{emergencyLabel(item.category)}</span>{item.note && <small>{emergencyNote(item.note)}</small>}</div><strong>{item.number}</strong></li>)}</ul>}
+        {example && detail.id === 'plugs' && <button className="country-fact-action" type="button" aria-expanded={seeAdapter} onClick={() => setSeeAdapter(value => !value)}>
+          {seeAdapter ? (locale === 'ro' ? 'Ascunde fotografia' : copy('Fotoğrafı gizle', 'Hide photo', 'Fshih foton'))
+            : (locale === 'ro' ? 'Vezi fotografia' : copy('Gerçek fotoğrafı gör', 'View real photo', 'Shiko foton reale'))} · {exampleCode}
+        </button>}
+        {example && (detail.id === 'currency' || seeAdapter) && <figure className="country-fact-example">
+          <img src={example.image} decoding="async" alt={`${detail.label} · ${exampleCode}`}/>
+          <figcaption>
+            <button type="button" disabled={sourceState?.busy} onClick={() => void openSource(example.source)}>
+              {exampleCode} · {example.author}<Icon name="external" size={14}/>
+            </button>
+            {example.licence && <button type="button" disabled={sourceState?.busy}
+              onClick={() => void openSource('https://creativecommons.org/licenses/by-sa/' + example.licence + '/')}>
+              CC BY-SA {example.licence} · WebP<Icon name="external" size={14}/>
+            </button>}
+          </figcaption>
+        </figure>}
         {detail.provenance && <p className="country-fact-provenance">{detail.provenance}</p>}
         {detail.id === "time" && difference && <p className="country-fact-provenance">{copy("Hesaplandı: ", "Calculated: ", "Llogaritur: ")}<time dateTime={new Date(now).toISOString()}>{formatAppDate(new Date(now), dateLocale, {day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"})}</time></p>}
         {detail.id === "currency" && onOpenMoney && convertibleCurrency && <button type="button" className="country-fact-action" onClick={() => onOpenMoney(convertibleCurrency)}>{copy("Döviz hesabı yap", "Convert currency", "Konverto monedhën")}{currencyCodes.length > 1 ? ` · ${convertibleCurrency}` : ""}<Icon name="chevron" size={16}/></button>}

@@ -167,6 +167,22 @@ test('Six real country cards and every disclosure are localized in Turkish, Engl
   }
 });
 
+test('Real currency photos and plug examples are scoped to the current fact and country with source controls',()=>{
+ const h=harness({country:'TR'});
+ try {
+  h.click(h.fact('Currency'));
+  assert.equal(find(h.tree(),'img').props.alt,'Currency · TRY');
+  h.click(h.fact('Plugs & power'));
+  h.click(h.label('View real photo · F'));
+  assert.equal(find(h.tree(),'img').props.alt,'Plugs & power · F');
+  h.render({country:'GB'});h.click(h.fact('Plugs & power'));
+  h.click(h.label('View real photo · G'));
+  assert.match(text(byClass(h.tree(),'country-fact-example')),/Ukpluggerrr.*CC BY-SA 4.0/);
+  h.click(h.fact('Currency'));
+  assert.equal(byClass(h.tree(),'country-fact-example'),undefined);
+ } finally { h.unmount(); }
+});
+
 test('Six compact summaries retain values without miniature data diagrams or added image resources; details show the full real data',()=>{
  const h=harness({country:'TH',now:Date.parse('2026-10-21T12:00:00Z')}),expected=practical.countryPracticalInfo('TH').plugs.types;
  const summaries=factCards(h.tree());assert.equal(summaries.length,6);

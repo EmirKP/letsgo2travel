@@ -197,6 +197,14 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     // its containing sheet so the native hit-test holes follow every lesson.
     const sheet = canvas.current?.closest('.sheet[role="dialog"]');
     const overlays = typeof MutationObserver !== 'undefined' ? new MutationObserver((changes = []) => {
+      // The panel itself is observed for size. Animating a photo or changing a
+      // button inside it cannot move the native hit-test edge. Keep child-list
+      // and panel changes, including opening a place, drag and guide changes.
+      if (changes.length && changes.every(change =>
+        change.type === 'attributes' && change.target instanceof HTMLElement &&
+        change.target.parentElement?.closest('.mj-panel') &&
+        !change.target.closest('.mj-place-detail,.mj-guide,.mj-tour-control,.mj-area-search')
+      )) return;
       // An editor drag has already sampled the pointer in this animation frame.
       // Send its edge now instead of scheduling a second frame behind the finger.
       if (dragLayout && changes.length && changes.every(change =>

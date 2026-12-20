@@ -188,7 +188,15 @@ export function OpenJourneyMap(props: JourneyMapProps) {
             east:world ? 180 : b.getNorthEast().wrap().lng} });
       });
       if (typeof ResizeObserver !== 'undefined') {
-        observer = new ResizeObserver(() => { if (live) { gl.resize(); resize(value => value + 1); } });
+        let width = -1, height = -1;
+        observer = new ResizeObserver(() => {
+          if (!live) return;
+          const w = container.clientWidth, h = container.clientHeight;
+          if (w === width && h === height) return;
+          width = w; height = h;
+          if (w === 0 || h === 0) return;
+          gl.resize(); resize(value => value + 1);
+        });
         observer.observe(container);
       }
     })().catch(fail);

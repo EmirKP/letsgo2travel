@@ -19,6 +19,9 @@ function load(file, imports, globals = {}) {
   vm.runInNewContext(`(function(require,module,exports){${source}\n})`, { Date, Intl, ...globals })(name => {
     if (Object.hasOwn(imports, name)) return imports[name];
     if (name === '../lib/sharedTripInviteClient') return load('mobile/src/lib/sharedTripInviteClient.ts', {});
+    if (name === '../lib/sharedTripTools') return load('mobile/src/lib/sharedTripTools.ts', {});
+    if (name === './SharedItinerary') return {SharedItinerary:'SharedItinerary'};
+    if (name === '../../../lib/travel-assistant/money') return load('lib/travel-assistant/money.ts', {});
     const localeModule=realLocaleModule(name);if(localeModule)return localeModule;
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx };
     if (name.endsWith('.css')) return {};
@@ -46,6 +49,42 @@ function device() {
   return {values,window,deny:value=>{denied=value;},globals:{localStorage,window,CustomEvent:class {constructor(type,options){this.type=type;this.detail=options?.detail;}}}};
 }
 const sourceTrip = (id='trip-a') => ({id,title:'Paris trip',destinationCity:'Paris',destinationCountry:'France',destinationCode:'FRA',startDate:'2026-10-10',endDate:'2026-10-12',adults:2,children:1,rooms:1,flightPnr:'PRIVATE',latitude:48.8,providerFlight:{secret:true}});
+test('Shared route only reads while open and visible, sends explicit edits once and preserves drafts on concurrent changes',async()=>{
+  const h=hooks(), calls=[],intervals=new Set();
+  const document={visibilityState:'visible',addEventListener(){},removeEventListener(){}};
+  const window={setInterval(fn,ms){assert.equal(ms,25000);intervals.add(fn);return fn;},clearInterval(fn){intervals.delete(fn);},confirm:()=>true};
+  let route={revision:0,role:'owner',stops:[]},rejectWrite=false;
+  const requestJson=async(path,opts)=>{
+    assert.equal(opts.headers.Authorization,'Bearer fake');calls.push(opts.method||'GET');
+    if(opts.method==='POST'){
+      const {action,tripId,revision,stops}=opts.body;
+      assert.equal(action,route.revision?'replace':'create');assert.equal(tripId,'trip-a');assert.equal(revision,route.revision);
+      if(rejectWrite){route={...route,revision:route.revision+1};throw {status:409};}
+      route={...route,revision:revision+1,stops:plain(stops)};
+    }
+    return {data:plain(route)};
+  };
+  const {SharedItinerary}=load('mobile/src/components/SharedItinerary.tsx',{
+    react:h.react,'../lib/api':{requestJson},'../lib/id':{createId:()=> 'stop-id'},'../lib/dates':dates,'./DateTimeField':{DateTimeField:'DateTimeField'},
+  },{document,window,AbortController,encodeURIComponent});
+  const click=async name=>{button(h.render(),name).props.onClick();h.render();await tick();};
+  const submit=()=>find(h.render(),'form').props.onSubmit({preventDefault(){}});
+  h.start(SharedItinerary,{trip:sourceTrip(),accessToken:'fake',label:(_tr,en)=>en,dateText:day=>day});
+  assert.equal(calls.length,0);await click('Shared route +');assert.deepEqual(calls,['GET']);
+  assert.equal(intervals.size,1);const poll=[...intervals][0];document.visibilityState='hidden';await poll();assert.equal(calls.length,1);
+  document.visibilityState='visible';await click('Create empty shared route');assert.equal(route.revision,1);
+  await click('Add stop');find(h.render(),'input').props.onChange({target:{value:' Louvre '}});
+  find(h.render(),'DateTimeField').props.onChange('2026-10-11');
+  submit();submit();await tick();assert.deepEqual(calls,['GET','POST','POST']);
+  assert.deepEqual(route.stops,[{id:'stop-id',day:'2026-10-11',title:'Louvre'}]);
+  await click('Edit');find(h.render(),'input').props.onChange({target:{value:'My draft'}});rejectWrite=true;
+  submit();await tick();let view=h.render();assert.match(text(view),/Route changed/);
+  assert.equal(find(view,'input').props.value,'My draft');assert.equal(button(view,'Save to route'),undefined);
+  assert.equal(route.stops[0].title,'Louvre');assert.equal(calls.at(-1),'GET');
+  await click('Cancel');route={...route,role:'viewer',revision:4,stops:[{id:'remote',title:'Eiffel',day:'2026-10-12'}]};
+  await poll();view=h.render();assert.match(text(view),/Eiffel/);assert.equal(button(view,'Add stop'),undefined);assert.equal(button(view,'Edit'),undefined);
+  await click('Shared route −');h.render();assert.equal(intervals.size,0);h.close();
+});
 function contextFixture() {
   const h=hooks(),d=device();
   const context=load('mobile/src/lib/activeTripContext.ts',{react:h.react,'./dates':dates,'../data/countryIso':{alpha2FromAlpha3:code=>code==='FRA'?'FR':''}},d.globals);
@@ -144,6 +183,31 @@ test('Two rapid join submissions accept an invitation once and open its exact sh
     assert.deepEqual(plain(f.actions),[{action:'accept_invite',inviteCode:'012345'}]);
     assert.equal(find(tree,'Sheet').props.open,true);assert.match(text(tree),/Paris trip/);
   } finally {f.h.close();}
+});
+
+test('Shared packing and task assignments use only group-visible labels and own confirmations, separate from voting',async()=>{
+  const options=[{id:'packed',type:'other',title:'Plug adapter',details:'#L2T-pack · Owner',createdBy:'owner-a',voteCount:1,votedByMe:true},
+    {id:'normal',type:'other',title:'Sunday lunch',details:'Any place',createdBy:'owner-a',voteCount:0,votedByMe:false}];
+  const f=collaborationFixture({options});
+  try {
+    const tree=await openCreatedWorkspace(f);button(tree,'List').props.onClick();
+    let view=f.h.render();
+    assert.match(text(view),/Plug adapter/);
+    assert.doesNotMatch(text(view),/Sunday lunch/);
+    const check=find(view,'button',p=>p.className==='prep-check');
+    assert.equal(check.props['aria-pressed'],true);
+    check.props.onClick();check.props.onClick();await tick();view=f.h.render();
+    assert.deepEqual(plain(f.actions),[{action:'toggle_vote',tripId:f.trip.id,optionId:'packed'}]);
+    find(view,'select',p=>p['aria-label']==='List type').props.onChange({target:{value:'task'}});
+    find(view,'input',p=>p['aria-label']==='Item or task').props.onChange({target:{value:'Buy museum tickets'}});
+    const submit=find(f.h.render(),'form',p=>p.className==='trip-option-form').props.onSubmit;
+    const first=submit({preventDefault(){}}); await submit({preventDefault(){}}); await first;
+    assert.deepEqual(plain(f.actions[1]),{action:'add_option',tripId:f.trip.id,type:'other',title:'Buy museum tickets',details:'#L2T-task · Owner'});
+    assert.equal(f.actions.length,2);
+    button(f.h.render(),'Voting').props.onClick();view=f.h.render();
+    assert.match(text(view),/Sunday lunch/);
+    assert.doesNotMatch(text(view),/Plug adapter/);
+  } finally { f.h.close(); }
 });
 
 test('A rapid second vote cannot toggle the first vote back before the busy state renders',async()=>{

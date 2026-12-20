@@ -1,0 +1,12 @@
+// Account stamps and private challenges are never mixed with the guest book.
+export const visitKey=(owner?:string|null)=>'l2t:visit-seals:v1:'+(owner?'u:'+encodeURIComponent(owner):'guest');
+export const wondersKey=(owner?:string|null)=>'l2t:wonders:v1:'+(owner?'u:'+encodeURIComponent(owner):'guest');
+
+export function clearDevicePassport(owner:string):boolean {
+  if(!owner)return false;
+  let cleared=true;
+  for(const key of [visitKey(owner),wondersKey(owner)]) {
+    try{localStorage.removeItem(key)}catch{cleared=false}
+  }
+  return cleared;
+}

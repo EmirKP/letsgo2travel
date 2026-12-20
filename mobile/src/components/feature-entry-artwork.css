@@ -1,4 +1,10 @@
 /* Feature illustrations share the Home palette; controls keep their compact icons. */
+.transfer-form .journey-form-row.transfer-timing {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+}
+.transfer-form .transfer-timing label { min-width: 0; font-size: .85rem; }
+.transfer-form > small { color: var(--theme-muted, inherit); line-height: 1.45; }
 .screen.companion-screen .companion-section-header .companion-section-symbol,
 .screen.companion-screen .companion-section-card .companion-section-art {
   width: 56px;

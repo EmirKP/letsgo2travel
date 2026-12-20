@@ -204,6 +204,7 @@ async function workspace(supabase: any, tripId: string, userId: string) {
       status: trip.status,
     },
     myRole: access.member.role,
+    ...(typeof process !== "undefined" && process.env.L2T_SHARED_ITINERARY === "1" ? { itineraryAvailable: true } : {}),
     members: namedMembers,
     options,
     budget: budgetResult.data ? { currency: budgetResult.data.currency, targetAmount: Number(budgetResult.data.target_amount), updatedAt: budgetResult.data.updated_at } : { currency: "TRY", targetAmount: 0, updatedAt: null },

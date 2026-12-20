@@ -11,6 +11,7 @@ import { NotificationPreferences } from "../components/NotificationPreferences";
 import type { SocialNotificationPreferences } from "../../../lib/community/social-contract";
 import type { AirportOption } from "../lib/airports";
 import { clampLocalDate, isPastLocalDate, localIsoDate } from "../lib/dates";
+import { alertCurrency, alertWindow, checkedPrice, observePrices, priceChart, readPriceHistory, savePriceHistory, type PriceHistory } from "../lib/alertWindow";
 import { enablePushForUser, isPushAvailable } from "../lib/push";
 import type { AuthUser, FlightAlert } from "../types";
 import { useI18n } from "../lib/i18n";
@@ -100,6 +101,7 @@ function hasAlertChannel(alert: FlightAlert) {
 
 export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }: PriceAlertsScreenProps) {
   const { copy, dateLocale, locale } = useI18n();
+  const label = (tr: string, en: string, sq: string, ro: string) => locale === "ro" ? ro : copy(tr, en, sq);
   const [alerts, setAlerts] = useState<FlightAlert[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -107,6 +109,23 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
   const [busy, setBusy] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<AlertForm>(EMPTY_FORM);
+  const [days, setDays] = useState(1);
+  const [confirmed, setConfirmed] = useState("");
+  const [history, setHistory] = useState<PriceHistory>({});
+  const [historyTemporary, setHistoryTemporary] = useState(false);
+  const historyCache = useRef<PriceHistory | null>(null);
+  const ownerSession = useRef(0);
+  const datePlan = alertWindow(alerts, form.origin?.iata || "", form.destination?.iata || "", form.departureDate, days);
+  const approval = JSON.stringify([form.origin?.iata, form.destination?.iata, form.targetPrice, form.notifyEmail, form.notifyPush, days, datePlan.pending]);
+  const limitExceeded = datePlan.pending.length > datePlan.available;
+  const outOfRange = datePlan.dates.some(date => date > localIsoDate(730));
+  const blocked = days > 1 && Boolean(loadError || outOfRange || limitExceeded || !datePlan.pending.length);
+  const storeHistory = useCallback((next: PriceHistory) => {
+    if (!user?.id) return;
+    historyCache.current = next;
+    setHistory(next);
+    setHistoryTemporary(!savePriceHistory(user.id, next));
+  }, [user]);
   const [pushBusy, setPushBusy] = useState(false);
   const [undoDelete, setUndoDelete] = useState<{ alert: FlightAlert; expiresAt: number } | null>(null);
   const [preferences, setPreferences] = useState<SocialNotificationPreferences | null>(null);
@@ -152,13 +171,15 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
     try {
       const next = await listAlerts(accessToken);
       if (generation !== loadGeneration.current) return;
-      setAlerts(next.filter((alert) => !deletedIds.current.has(alert.id)));
+      const visible = next.filter((alert) => !deletedIds.current.has(alert.id));
+      setAlerts(visible);
+      storeHistory(observePrices(historyCache.current ?? readPriceHistory(user.id), visible));
     } catch (requestError) {
       if (generation === loadGeneration.current) setLoadError(errorText(requestError, copy("Fiyat alarmların yüklenemedi.", "Your price alerts could not be loaded."), locale));
     } finally {
       if (generation === loadGeneration.current) setLoading(false);
     }
-  }, [accessToken, copy, locale, user]);
+  }, [accessToken, copy, locale, user, storeHistory]);
 
   useEffect(() => {
     void load();
@@ -168,6 +189,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
   useEffect(() => {
     deletedIds.current.clear();
     setUndoDelete(null);
+    return () => { ownerSession.current += 1; historyCache.current = null; };
   }, [user?.id]);
 
   useEffect(() => {
@@ -246,24 +268,48 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
       setActionError(validation);
       return;
     }
+    if (blocked || (days > 1 && confirmed !== approval)) return;
     if (!beginMutation("create")) return;
+    const session = ownerSession.current;
+    const dates = days > 1 ? datePlan.pending : [form.departureDate];
+    const saved: AlertMutationResponse[] = [];
+    setConfirmed("");
     try {
-      const result = await createAlert({
-        originCode: form.origin!.iata,
-        originLabel: form.origin!.city || form.origin!.name,
-        destinationCode: form.destination!.iata,
-        destinationLabel: form.destination!.city || form.destination!.name,
-        departureDate: form.departureDate,
-        targetPrice: form.targetPrice ? Number(form.targetPrice) : null,
-        notifyEmail: form.notifyEmail,
-        notifyPush: form.notifyPush,
-      }, accessToken);
+      // Each date uses the existing single-alert endpoint. Stop at the first error.
+      for (const departureDate of dates) {
+        const result = await createAlert({
+          originCode: form.origin!.iata,
+          originLabel: form.origin!.city || form.origin!.name,
+          destinationCode: form.destination!.iata,
+          destinationLabel: form.destination!.city || form.destination!.name,
+          departureDate,
+          targetPrice: form.targetPrice ? Number(form.targetPrice) : null,
+          notifyEmail: form.notifyEmail,
+          notifyPush: form.notifyPush,
+        }, accessToken);
+        if (session !== ownerSession.current) return;
+        if (!result.success) throw Error("Unconfirmed price alert");
+        saved.push(result);
+      }
       setForm(EMPTY_FORM);
+      setDays(1);
       setFormOpen(false);
-      onNotice(responseNotice(result, copy("Fiyat alarmın kuruldu.", "Your price alert is active."), locale, true));
+      if (days === 1) onNotice(responseNotice(saved[0], copy("Fiyat alarmın kuruldu.", "Your price alert is active."), locale, true));
+      else onNotice(responseNotice({
+        success: true, message: "", warnings: saved.flatMap(item => [item.warning || "", ...(item.warnings || [])]),
+      }, label("Kurulan alarm sayısı", "Alerts created", "Njoftime të krijuara", "Alerte create") + ": " + saved.length, locale));
       await load();
     } catch (requestError) {
-      setActionError(errorText(requestError, copy("Alarm kaydedilemedi. Bilgileri kontrol edip tekrar dene.", "The alert could not be saved. Check the details and try again."), locale));
+      if (session !== ownerSession.current) return;
+      const failure = requestError instanceof ApiError && requestError.status === 429
+        ? label("Saatlik deneme sınırına ulaşıldı. Bir saat sonra tekrar dene.", "Hourly limit reached. Try again in one hour.", "U arrit kufiri për orë. Provo pas një ore.", "Ai atins limita orară. Încearcă peste o oră.")
+        : errorText(requestError, copy("Alarm kaydedilemedi. Bilgileri kontrol edip tekrar dene.", "The alert could not be saved. Check the details and try again."), locale);
+      if (days === 1) setActionError(failure);
+      else {
+        setActionError(label("Onaylanan", "Confirmed", "Konfirmuar", "Confirmate") + " " + saved.length + "/" + dates.length + " · " + formatDate(dates[saved.length], dateLocale) + " · " + failure);
+        // Reconcile lost replies too. A retry skips dates confirmed by the refreshed list.
+        await load();
+      }
     } finally {
       endMutation();
     }
@@ -342,6 +388,11 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
     try {
       await deleteAlert(alert.id, accessToken);
       deletedIds.current.add(alert.id);
+      if (historyCache.current?.[alert.id]) {
+        const next = { ...historyCache.current };
+        delete next[alert.id];
+        storeHistory(next);
+      }
       setAlerts((current) => current.filter((item) => item.id !== alert.id));
       setUndoDelete({ alert, expiresAt: Date.now() + 6_000 });
     } catch (requestError) {
@@ -349,7 +400,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
     } finally {
       endMutation();
     }
-  }, [accessToken, beginMutation, copy, endMutation, locale]);
+  }, [accessToken, beginMutation, copy, endMutation, locale, storeHistory]);
 
   const undoRemoveAlert = useCallback(async () => {
     if (!undoDelete || Date.now() >= undoDelete.expiresAt || !beginMutation(undoDelete.alert.id)) return;
@@ -390,7 +441,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
     <PageHero scene="city" title={copy("Fiyat Alarmlarım", "Price Alerts")} subtitle={copy("Takip ettiğin rotalar, tek bir yerde.", "Your tracked routes, all in one place.")} />
 
     <div className="alerts-toolbar">
-      <button type="button" className="primary-button" disabled={Boolean(busy) || loading} onClick={() => { setFormOpen((open) => !open); setActionError(""); }}>
+      <button type="button" className="primary-button" disabled={Boolean(busy) || loading} onClick={() => { setFormOpen((open) => !open); setActionError(""); setConfirmed(""); }}>
         <Icon name={formOpen ? "close" : "plus"} size={18} /> {formOpen ? copy("Formu kapat", "Close form") : copy("Alarm kur", "Create alert")}
       </button>
       <button type="button" className="secondary-button" disabled={loading || Boolean(busy)} onClick={() => void load()}>
@@ -412,7 +463,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
       <button type="button" disabled={Boolean(busy)} onClick={() => void undoRemoveAlert()}>{copy("Geri al", "Undo", "Zhbëj")}</button>
     </div>}
 
-    {formOpen && <form className="form-card alert-form" onSubmit={submitAlert}>
+    {formOpen && <form className="form-card alert-form" onSubmit={submitAlert} inert={busy === "create"}>
       <AirportField label={copy("Nereden", "From")} required value={form.origin} onChange={(origin) => setForm({ ...form, origin })} />
       <AirportField label={copy("Nereye", "To")} required value={form.destination} onChange={(destination) => setForm({ ...form, destination })} />
       <div className="form-grid two stack-narrow">
@@ -423,13 +474,32 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
         }} />
         <label>{copy("Hedef fiyat (TL, isteğe bağlı)", "Target price (TRY, optional)")}<input type="number" min={1} step={1} inputMode="numeric" value={form.targetPrice} onChange={(event) => setForm({ ...form, targetPrice: event.target.value })} placeholder={copy("Boşsa %5 düşüşte haber verilir", "Leave empty for a 5% drop alert")} /></label>
       </div>
+      <fieldset className="alert-window">
+        <legend>{label("Takip edilecek tarihler", "Dates to track", "Datat për t’u ndjekur", "Date de urmărit")}</legend>
+        <div>{[1, 2, 3].map(n => <button key={n} type="button" aria-pressed={n === days} onClick={() => { setDays(n); setConfirmed(""); setActionError(""); }}>
+          {n === 1 ? label("Tek gün", "One day", "Një ditë", "O zi") : n + " " + label("gün", "days", "ditë", "zile")}
+        </button>)}</div>
+        {days > 1 && <div aria-live="polite" className="alert-window-preview">
+          <small>{label("Seçtiğin günden itibaren her tarih için ayrı alarm kurulur. Saatte en fazla 3 deneme.", "One alert per date starting on your departure date. Up to 3 attempts per hour.", "Një njoftim për çdo datë nga dita e nisjes. Deri në 3 përpjekje në orë.", "O alertă pe zi, de la data plecării. Cel mult 3 încercări pe oră.")}</small>
+          {datePlan.dates.map(date => <span key={date}>{formatDate(date, dateLocale)}
+            {!datePlan.pending.includes(date) && <small>{label("Zaten kayıtlı", "Already tracked", "E regjistruar", "Deja urmărită")}</small>}
+          </span>)}
+          {loadError ? <strong>{label("Önce listeyi yenile.", "Refresh your list first.", "Rifresko listën më parë.", "Reîncarcă întâi lista.")}</strong>
+          : outOfRange ? <strong>{label("Daha erken bir başlangıç tarihi seç.", "Choose an earlier start date.", "Zgjidh një datë më të hershme.", "Alege o dată de început mai devreme.")}</strong>
+          : limitExceeded && <strong>{label("Daha az gün seç. Kalan alarm hakkı", "Choose fewer dates. Available slots", "Zgjidh më pak data. Vende të lira", "Alege mai puține zile. Locuri disponibile") + ": " + datePlan.available}</strong>}
+        </div>}
+      </fieldset>
       <fieldset className="alert-channels" aria-describedby="alert-channel-help">
         <legend>{copy("Bildirim kanalları · en az biri zorunlu", "Notification channels · choose at least one")}</legend>
         <label><input type="checkbox" checked={form.notifyEmail} onChange={(event) => toggleFormEmail(event.target.checked)} /> {channelLabel("email")}</label>
         <label><input type="checkbox" checked={form.notifyPush} disabled={pushBusy} onChange={(event) => void toggleFormPush(event.target.checked)} /> {channelLabel("push")}</label>
         <p className="alert-push-note" id="alert-channel-help">{copy("En az bir kanal açık kalmalı.", "At least one channel must stay on.")}{form.notifyPush && preferences?.price_alert_push === false ? copy(" Telefon bildirimleri genel ayarlarda kapalı; bildirim almak için oradan açmalısın.", " Phone notifications are muted in settings; enable them there to receive alerts.", " Njoftimet në telefon janë të çaktivizuara në cilësime; aktivizoji atje për të marrë njoftime.") : copy(" Telefon bildirimi için genel tercihin ve cihaz iznin açık olmalı.", " Phone notifications require your general preference and device permission to be enabled.", " Njoftimet në telefon kërkojnë që preferenca e përgjithshme dhe leja e pajisjes të jenë aktive.")}</p>
       </fieldset>
-      <button className="primary-wide" disabled={busy === "create" || loading || pushBusy} type="submit">
+      {days > 1 && !blocked && form.origin && form.destination && <label className="alert-batch-confirm">
+        <input type="checkbox" checked={confirmed === approval} onChange={event => setConfirmed(event.target.checked ? approval : "")} />
+        {label("Her yeni tarih için ayrı alarm kurmayı onaylıyorum", "I confirm one alert for each new date", "Konfirmoj një njoftim për çdo datë të re", "Confirm câte o alertă pentru fiecare dată nouă") + " (" + datePlan.pending.length + ")"}
+      </label>}
+      <button className="primary-wide" disabled={Boolean(busy) || loading || pushBusy || blocked || (days > 1 && confirmed !== approval)} type="submit">
         {busy === "create" ? <span className="button-loader" /> : <Icon name="bell" size={18} />} {busy === "create" ? copy("Kaydediliyor", "Saving") : copy("Alarmı kur", "Create alert")}
       </button>
     </form>}
@@ -447,12 +517,20 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
       </button>
     </div>}
 
+    {historyTemporary && <p role="status">{label("Cihazdaki fiyat geçmişi güncellenemedi.", "Could not update price history on this device.", "Historiku i çmimeve në pajisje nuk u përditësua.", "Nu s-a putut actualiza istoricul prețurilor pe acest dispozitiv.")}</p>}
     <div className="saved-list alert-list" aria-busy={loading}>
       {loading && !alerts.length
         ? <div className="skeleton-list" role="status" aria-label={copy("Fiyat alarmları yükleniyor", "Loading price alerts")}><div /><div /></div>
         : alerts.length ? alerts.map((alert) => {
           const paused = alert.is_active === false;
           const expired = isPastLocalDate(alert.departure_date);
+          const series = history[alert.id];
+          const points = series?.points || [];
+          const graph = priceChart(points);
+          const currency = alertCurrency(alert);
+          const unit = currency === "TRY" && locale === "tr" ? "TL" : currency;
+          const current = checkedPrice(alert);
+          const fare = (price: number) => priceFormat.format(price) + " " + unit;
           return <article className={`saved-card alert-card ${expired ? "expired" : paused ? "paused" : ""}`} key={alert.id}>
             <div className="saved-card-head">
               <span className="saved-icon alert-card-artwork"><TravelToolArtwork kind="alerts" size={56} /></span>
@@ -463,11 +541,32 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
               <button type="button" disabled={Boolean(busy)} onClick={() => void removeAlert(alert)} aria-label={copy("Alarmı sil", "Delete alert")}><Icon name="trash" size={18} /></button>
             </div>
             <div className="alert-metrics">
-              <div><span>{copy("Hedef", "Target")}</span><strong>{alert.target_price ? `${priceFormat.format(alert.target_price)} TL` : copy(`%${alert.threshold_percent || 5} düşüş`, `${alert.threshold_percent || 5}% drop`, `${alert.threshold_percent || 5}% ulje`)}</strong></div>
-              <div><span>{copy("Son kontrol", "Last checked")}</span><strong>{alert.last_checked_price
-                ? `${priceFormat.format(alert.last_checked_price)} TL${alert.last_checked_at ? ` · ${formatDateTime(alert.last_checked_at, dateLocale)}` : ""}`
+              <div><span>{copy("Hedef", "Target")}</span><strong>{alert.target_price ? fare(alert.target_price) : copy(`%${alert.threshold_percent || 5} düşüş`, `${alert.threshold_percent || 5}% drop`, `${alert.threshold_percent || 5}% ulje`)}</strong></div>
+              <div><span>{copy("Son kontrol", "Last checked")}</span><strong>{current && alert.last_checked_at
+                ? fare(current.price) + " · " + formatDateTime(alert.last_checked_at, dateLocale)
+                : alert.last_checked_price ? fare(alert.last_checked_price) + " · " + label("Önceki fiyat", "Previous fare", "Çmimi i mëparshëm", "Preț anterior")
                 : copy("Henüz fiyat verisi yok", "No price data yet")}</strong></div>
             </div>
+            <details className="alert-history">
+              <summary>{label("Fiyat geçmişi", "Price history", "Historiku i çmimeve", "Istoricul prețurilor")}</summary>
+              <p>{label("Bu cihazda görülen son 30 başarılı fiyat kontrolü.", "Up to 30 successful fare checks seen on this device.", "Deri në 30 kontrolle të suksesshme të çmimit në këtë pajisje.", "Ultimele 30 de verificări reușite văzute pe acest dispozitiv.")}</p>
+              {!graph.length ? <p>{label("Grafik için iki farklı kontrol gerekiyor.", "The chart needs two separate checks.", "Grafiku kërkon dy kontrolle të ndryshme.", "Graficul necesită două verificări distincte.")}</p> :
+                <svg viewBox="0 0 300 88" aria-hidden="true">
+                  <path stroke="currentColor" opacity=".2" strokeDasharray="3 4" d="M6 10H294M6 44H294M6 78H294" />
+                  <polygon fill="currentColor" opacity=".08" points={"6,84 " + graph.map(p => p.x + "," + p.y).join(" ") + " 294,84"} />
+                  <polyline fill="none" stroke="currentColor" strokeWidth="2.5" points={graph.map(p => p.x + "," + p.y).join(" ")} />
+                  {graph.map((p, index) => <circle key={points[index].at} cx={p.x} cy={p.y} r="3" fill="currentColor" />)}
+                </svg>}
+              {!!points.length && <>
+                <ol>{points.map(point => <li key={point.at}>
+                  <time dateTime={new Date(point.at).toISOString()}>{formatDateTime(new Date(point.at).toISOString(), dateLocale)}</time>
+                  <strong>{fare(point.price)}</strong>
+                </li>)}</ol>
+                <button type="button" disabled={Boolean(busy) || loading} onClick={() => storeHistory({ ...history, [alert.id]: { currency, points: [], clearedThrough: points[points.length - 1].at } })}>
+                  {label("Geçmişi bu cihazdan sil", "Clear history on this device", "Fshi historikun në këtë pajisje", "Șterge istoricul de pe acest dispozitiv")}
+                </button>
+              </>}
+            </details>
             {alert.last_error_message && <div className="alert-server-warning" role="status">
               <Icon name="alert" size={17} />
               <div><strong>{copy("Bildirim uyarısı", "Notification warning")}</strong><p>{alert.last_error_message}</p></div>

@@ -1464,7 +1464,10 @@ test("Build 22: ortak seyahat davet, yetki, oylama ve masraf akışı güvenlidi
   assert.ok(route.includes('requireAuthenticatedUser(request)') && route.includes("requireTripMember"), "her ortak seyahat isteği doğrulanmış kullanıcı ve üyelik istemeli");
   assert.ok(route.includes('access.member.role !== "owner"') && route.includes('result.member.role === "viewer"'), "sahip ve izleyici yetkileri API'de uygulanmalı");
   assert.ok(route.includes('rpc("add_shared_trip_expense"'), "kuruş paylaşımı ve masraf tek veritabanı işlemi olmalı; test:integrity gerçek sonuçları doğrular");
-  assert.ok(hub.includes('type CollaborationTab = "team" | "vote" | "budget"') && hub.includes("Kim alacak, kim ödeyecek?"), "mobil çalışma alanı ekip, oylama ve bütçe bölümlerini taşımalı");
+  assert.ok(hub.includes('type CollaborationTab = "team" | "vote" | "list" | "budget"') && hub.includes("Kim alacak, kim ödeyecek?"), "mobil çalışma alanı ekip, oylama, liste ve bütçe bölümlerini taşımalı");
+  for (const tab of ["team", "vote", "list", "budget"]) {
+    assert.ok(hub.includes(`aria-selected={tab === "${tab}"}`) && hub.includes(`setTab("${tab}")`), `${tab} sekmesi seçilebilmeli`);
+  }
   assert.ok(app.includes("tripInviteFromUrl") && app.includes("setCockpitInviteCode"), "davet bağlantısı uygulamada ortak seyahat akışına yönlenmeli");
   assert.ok(styles.includes("Build 22 — Ortak seyahat") && styles.includes(".trip-expense-form"), "ortak seyahat arayüzü iPhone güvenli stillere sahip olmalı");
 });

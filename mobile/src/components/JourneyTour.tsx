@@ -123,10 +123,12 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
   const days=Array.from({length:journey.dayCount},(_,i)=>i+1);
   const visibleDay=dayLabel(day);
   useEffect(()=>{
-    setPin(undefined);setSheet(undefined);setLandmark(undefined);setTalk(false);setChanged(false);
+    setPin(undefined);setSheet(undefined);setLandmark(undefined);setTalk(false);
   },[day,active]);
   // A new completion is a new decision point. Do not undo a plan underneath an already visited stop.
-  useEffect(()=>{setChanged(false);},[completed]);
+  // Moving the last unfinished stops ends today's active session. Keep undo
+  // through that transition, until a new start, day switch or completion.
+  useEffect(()=>{setChanged(false);},[day,completed,guide.progress?.startedAt]);
   useEffect(()=>{if(finished)recordJourneyStamp(journey,day,map.ownerId);},[finished,journey,day,map.ownerId]);
   useEffect(()=>{if(!gps.enabled)setTalk(false);},[gps.enabled]);
   useLayoutEffect(()=>{

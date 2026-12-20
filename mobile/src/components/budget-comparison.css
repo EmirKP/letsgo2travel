@@ -1,0 +1,58 @@
+.budget-studio .bc-comparison {
+  background: var(--budget-paper);
+  border: 1px solid var(--budget-line);
+  border-radius: 18px;
+  margin-block: 14px;
+  color: var(--budget-ink);
+}
+.bc-comparison summary {
+  color: var(--budget-blue);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+  cursor: pointer;
+  padding: 16px;
+}
+.bc-content, .bc-nearest, .bc-duo > div, .bc-grid label {display: grid; gap: 8px; min-width: 0;}
+.bc-content {padding: 0 14px 14px; gap: 14px;}
+.bc-content p, .bc-content small, .bc-grid label span {font-size: 13px; line-height: 1.4; margin: 0; color: var(--budget-muted);}
+.bc-content p[role="alert"] {color: var(--budget-ink); font-weight: 650;}
+.bc-grid, .bc-duo {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;}
+.bc-grid label {align-content: end;}
+.bc-grid label:first-child {grid-column: 1 / -1;}
+.bc-comparison .bc-content :is(input, select) {
+  box-sizing: border-box;
+  background: var(--budget-soft);
+  border: 1px solid var(--budget-line);
+  color: var(--budget-ink);
+  border-radius: 12px;
+  min-height: 46px;
+  font-size: 16px;
+  width: 100%;
+  min-width: 0;
+  padding-inline: 8px;
+}
+.bc-nearest button {
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: left;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 10px;
+  min-height: 48px;
+  color: var(--budget-ink);
+  background: var(--budget-soft);
+  border: 1px solid transparent;
+  border-radius: 12px;
+}
+.bc-nearest button[aria-pressed=true] {border-color: var(--budget-blue);}
+.bc-nearest small {display: block;}
+.bc-duo > div {align-content: start; overflow-wrap: anywhere;}
+.bc-duo strong, .bc-subtotal {color: var(--budget-blue); font-weight: 750; font-size: 16px;}
+.bc-duo {padding-top: 12px; border-top: 1px solid var(--budget-line);}
+.bc-comparison :focus-visible {outline: 2px solid var(--budget-blue); outline-offset: 2px;}
+@media (max-width: 350px) { .bc-grid, .bc-duo {grid-template-columns: minmax(0,1fr);} }

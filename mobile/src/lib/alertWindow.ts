@@ -1,0 +1,85 @@
+import { isCalendarDate } from "./dates";
+import type { FlightAlert } from "../types";
+
+type PricePoint = { at: number; price: number };
+type Series = { currency: string; clearedThrough: number; points: PricePoint[] };
+export type PriceHistory = Record<string, Series>;
+
+export function alertWindow(alerts: FlightAlert[], origin: string, destination: string, start: string, days: number) {
+  // Keep the same duplicate and quota rules as POST /api/flight-alerts.
+  const counted = alerts.filter(item => item.status === "active" || item.status === "paused");
+  const taken = new Set(counted.filter(item => item.origin_code === origin && item.destination_code === destination).map(item => item.departure_date));
+  const dates: string[] = [];
+  if (isCalendarDate(start) && [1, 2, 3].includes(days)) {
+    const date = new Date(start + "T12:00:00Z");
+    for (let i = 0; i < days; i++) {
+      dates.push(date.toISOString().slice(0, 10));
+      date.setUTCDate(date.getUTCDate() + 1);
+    }
+  }
+  return { dates, pending: dates.filter(date => !taken.has(date)), available: Math.max(0, 10 - counted.length) };
+}
+
+const key = (ownerId: string) => "l2t:observed-fares:v1:" + ownerId;
+
+export function readPriceHistory(ownerId: string): PriceHistory {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key(ownerId)) || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch { return {}; }
+}
+
+export function savePriceHistory(ownerId: string, history: PriceHistory) {
+  try {
+    if (Object.keys(history).length) localStorage.setItem(key(ownerId), JSON.stringify(history));
+    else localStorage.removeItem(key(ownerId));
+    return true;
+  } catch { return false; }
+}
+
+export function alertCurrency(item: FlightAlert & { currency?: string }) {
+  return item.currency && /^[A-Z]{3}$/.test(item.currency) ? item.currency : "TRY";
+}
+
+// A failed scan also advances last_checked_at, without clearing the old fare.
+// Only use verified checks, and never label base/lowest prices as dated checks.
+export function checkedPrice(item: FlightAlert, now = Date.now()): PricePoint | null {
+  const at = Date.parse(item.last_checked_at || "");
+  const price = item.last_checked_price;
+  if (!Number.isFinite(at) || at <= 0 || at > now || typeof price !== "number" || !Number.isFinite(price) || price <= 0) return null;
+  if (item.status === "error" || item.last_error_message || (item.error_count || 0) > 0 || Date.parse(item.last_error_at || "") >= at) return null;
+  return { at, price };
+}
+
+export function observePrices(previous: PriceHistory, alerts: FlightAlert[], now = Date.now()): PriceHistory {
+  const next: PriceHistory = Object.create(null);
+  for (const item of alerts) {
+    if (!item.id || item.status === "cancelled") continue;
+    const currency = alertCurrency(item);
+    const series = previous[item.id]?.currency === currency ? previous[item.id] : undefined;
+    const cutoff = series?.clearedThrough;
+    const clearedThrough = cutoff && Number.isFinite(cutoff) && cutoff > 0 && cutoff <= now ? cutoff : 0;
+    const samples = new Map<number, number>();
+    if (Array.isArray(series?.points)) {
+      for (const point of series.points.slice(-30)) {
+        if (point && Number.isFinite(point.at) && point.at > clearedThrough && point.at <= now && Number.isFinite(point.price) && point.price > 0) samples.set(point.at, point.price);
+      }
+    }
+    const check = checkedPrice(item, now);
+    if (check && check.at > clearedThrough) samples.set(check.at, check.price);
+    const points = Array.from(samples, ([at, price]) => ({ at, price })).sort((a, b) => a.at - b.at).slice(-30);
+    if (points.length || clearedThrough) next[item.id] = { currency, clearedThrough, points };
+  }
+  return next;
+}
+
+export function priceChart(points: PricePoint[]) {
+  if (points.length < 2) return [];
+  const min = Math.min(...points.map(p => p.price));
+  const max = Math.max(...points.map(p => p.price));
+  const span = points[points.length - 1].at - points[0].at;
+  return points.map(p => ({
+    x: 6 + 288 * (p.at - points[0].at) / span,
+    y: max === min ? 44 : 78 - 68 * (p.price - min) / (max - min),
+  }));
+}

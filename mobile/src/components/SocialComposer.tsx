@@ -8,6 +8,7 @@ import { COUNTRY_LIST } from "../data/countries";
 import { alpha2FromAlpha3 } from "../data/countryIso";
 import { CountryPicker } from "./CountryPicker";
 import { Icon } from "./Icon";
+import { ChooseSocialItinerary } from "./SocialItinerary";
 import { Sheet } from "./Sheet";
 import "./social.css";
 
@@ -84,6 +85,7 @@ export function SocialComposer({ ownerId, accessToken, onClose, onPublished }: {
       {draft.photo ? <div className="social-photo-preview"><img src={draft.photo} alt={copy("Gönderi önizlemesi", "Post preview", "Parapamja e postimit")} /><button type="button" disabled={phase !== "idle"} aria-label={copy("Fotoğrafı kaldır", "Remove photo", "Hiq fotografinë")} onClick={() => update({ photo: "" })}><Icon name="close" size={20}/></button></div> : <button type="button" className="social-photo-picker" disabled={phase !== "idle"} onClick={() => fileInput.current?.click()}><Icon name="camera" size={32}/><strong>{copy("Fotoğraf seç", "Choose a photo", "Zgjidh një fotografi")}</strong><span>{copy("Fotoğrafın yükleme için küçültülür.", "Your photo is optimized for upload.", "Fotografia optimizohet për ngarkim.")}</span></button>}
       {draft.photo && <button className="social-text-button" type="button" disabled={phase !== "idle"} onClick={() => fileInput.current?.click()}>{copy("Fotoğrafı değiştir", "Change photo", "Ndrysho fotografinë")}</button>}
       <label>{copy("Açıklama", "Caption", "Përshkrimi")}<textarea rows={4} value={draft.caption} maxLength={2200} disabled={phase === "uploading"} onChange={event => update({ caption: event.target.value })} placeholder={copy("Bu anın hikâyesi…", "The story behind this moment…", "Historia pas këtij çasti…")}/><small className="social-muted">{draft.caption.length}/2200</small></label>
+      <ChooseSocialItinerary key={ownerId} ownerId={ownerId} caption={draft.caption} disabled={phase!=="idle"} onChange={caption => update({ caption })}/>
       <label>{copy("Yer · isteğe bağlı", "Place · optional", "Vendi · opsional")}<input value={draft.place} maxLength={120} disabled={phase === "uploading"} onChange={event => update({ place: event.target.value })} placeholder={copy("Örn. Ksamil, Arnavutluk", "E.g. Ksamil, Albania", "P.sh. Ksamil, Shqipëri")}/></label>
       {draft.place.trim() && <CountryPicker value={draft.countryCode} options={countries} disabled={phase === "uploading"} onChange={countryCode => { if (phase !== "uploading") update({ countryCode }); }} label={copy("Ülke · isteğe bağlı", "Country · optional", "Shteti · opsional")} placeholder={copy("Ülke seç", "Choose country", "Zgjidh shtetin")} />}
       <fieldset className="social-visibility" disabled={phase === "uploading"}><legend>{copy("Kimler görebilir?", "Who can see this?", "Kush mund ta shohë?")}</legend>

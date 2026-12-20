@@ -59,6 +59,7 @@ const nodes = tree => tree && typeof tree === 'object' ? [tree, ...[tree.props?.
 const text = tree => Array.isArray(tree) ? tree.map(text).join('') : typeof tree === 'string' || typeof tree === 'number' ? String(tree) : tree?.props ? text(tree.props.children) : '';
 const find = (tree, type, predicate = () => true) => nodes(tree).find(node => node.type === type && predicate(node.props));
 const shared = { 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, '@/lib/cockpit/web-data': data,
+  'qrcode.react': { QRCodeSVG: 'QR' },
   './web-journey': journeyData, './CockpitAttachmentEditor': { default: 'AttachmentEditor' }, './web-edit': webEdit, '@/app/components/cockpit/web-edit': webEdit,
   '../../../mobile/src/lib/cockpitEdit': mobileEdit, '../../../mobile/src/lib/cockpitForm': mobileForm,
   '../../../mobile/src/data/iso3166.json': { default: require('../mobile/src/data/iso3166.json') }, './CockpitAirportField': { default: 'AirportField' } };
@@ -75,6 +76,17 @@ test('Web reads the same owned route/budget snapshot and renders original itiner
   assert.equal(find(view, 'a').props.href, original.budget_snapshot.sourceUrl);
   const moved = load('app/components/cockpit/CockpitJourney.tsx', { ...shared, react: {}, '@/lib/supabase-client': { supabase: f.client } }).JourneyContent({ journey, trip: { ...trip(), startDate: '2026-10-06' } });
   assert.match(text(moved), /tarihlerin değişti/);
+});
+test('Mobile QR only carries the opaque id of an owned trip, never the route, travel dates, PNR or credentials', () => {
+  const Content = load('app/components/cockpit/CockpitJourney.tsx', { ...shared, react: {}, '@/lib/supabase-client': { supabase: {} } }).JourneyContent;
+  const id = '8d4737b9-4fba-4779-9eac-35771d1632ad';
+  const journey = { route: snapshot().route_snapshot, budget: null };
+  const qr = find(Content({ journey, trip: { ...trip(), id } }), 'QR');
+  assert.equal(qr.props.value,'letsgo2travel://cockpit?tripId='+id);
+  assert.equal(load('mobile/src/lib/deepLink.ts', {}).tripIdFromUrl(qr.props.value),id);
+  for (const changed of [{ id:id+'&email=bad' }, { id, userId:'other' }]) {
+    assert.equal(find(Content({ journey, trip: { ...trip(),...changed } }), 'QR'),undefined);
+  }
 });
 test('Snapshot validation rejects another account, forged total and malformed route before display', async () => {
   for (const mutate of [value => { value.owner_id = 'owner-b'; }, value => { value.route_snapshot.ownerId = 'owner-b'; }, value => { value.budget_snapshot.estimate.total += 1; }, value => { value.route_snapshot.route.dailyPlan = [{ html: '<bad>' }]; }]) {

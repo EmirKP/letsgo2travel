@@ -152,7 +152,7 @@ function countryRecoveryScreen(h, locale) {
     useI18n: () => ({ locale, copy: (tr, en, sq) => locale === 'tr' ? tr : locale === 'sq' ? sq || en : en }),
     useState(initial) { const index = cursor++; if (!slots[index]) slots[index] = { value: typeof initial === 'function' ? initial() : initial }; return [slots[index].value, next => { slots[index].value = typeof next === 'function' ? next(slots[index].value) : next; }]; },
     useMemo: fn => fn(), useRef: () => ({ current: null }),
-    CityHeartButton: 'CityHeartButton', CityPhotoCredits: 'CityPhotoCredits', CountryFlag: 'CountryFlag', DestinationPhoto: 'DestinationPhoto', Icon: 'Icon',
+    CityHeartButton: 'CityHeartButton', CityPhotoCredits: 'CityPhotoCredits', CountryFlag: 'CountryFlag', DestinationPhoto: 'DestinationPhoto', Icon: 'Icon', CountryGallery: 'CountryGallery',
   });
   const props = h.context.renderView('cities').props;
   return () => { cursor = 0; return component(props); };

@@ -36,6 +36,7 @@ function load(path, imports = {}, environment = {}) {
     if (name === '../lib/personalMapPins') return { readPersonalMapPins: () => ({ items: [], error: null }), subscribePersonalMapPins: () => () => {} };
     if (name === '../../../lib/planner-passport') return load('lib/planner-passport.ts', { './country-intelligence/passports': load('lib/country-intelligence/passports.ts', { '../../mobile/src/data/passport-index.json': { default: JSON.parse(readFileSync('mobile/src/data/passport-index.json', 'utf8')) }, './passport-reviewed': load('lib/country-intelligence/passport-reviewed.ts') }) });
     if (name === '../lib/accountResume') return { onAccountResume: () => () => {} };
+    if (name === '../lib/favoriteSync') return { flushFavorites: () => { throw Error('Guest favourites must stay on device'); } };
     if (name === './accountCollections') return load('mobile/src/lib/accountCollections.ts', {'./id': load('mobile/src/lib/id.ts')}, environment);
     if (name === '../lib/localeFormatting') return localeFormatting;
     if (name === '../lib/locale' || name === './locale' || name === '../mobile/src/lib/locale') return load('mobile/src/lib/locale.ts');
@@ -149,6 +150,7 @@ function loadCityBrowser(host, locale='en') {
     ...common(host),
     '../lib/i18n': { useI18n: () => ({ locale, copy: (tr,en,sq) => locale==='tr'?tr:locale==='sq'?sq||en:en }) },
     '../components/Icon': { Icon: 'Icon' }, '../components/DestinationPhoto': { DestinationPhoto: 'DestinationPhoto' },
+    '../components/CountryGallery': { CountryGallery: 'CountryGallery' },
     '../components/CountryFlag': { CountryFlag: 'CountryFlag' },
     '../components/CityPhotoCredits': { CityPhotoCredits: 'CityPhotoCredits' },
     '../components/CityHeartButton': { CityHeartButton: loadCityHeart(host) },
@@ -1205,6 +1207,7 @@ function costHarness({preferences={},locale:initialLocale='en',activeTrip=null,d
   const intentModule=load('mobile/src/lib/budgetCockpitIntent.ts',{'../../../lib/country-intelligence/city-benchmarks':benchmarks,'../../../lib/country-intelligence/trip-budget':budget,'../../../lib/country-intelligence/personal-budget':personal});
   const fakeDaily={useDailyBudgetRate:currency=>({quote,rate:budget.usableBudgetRate(quote,currency),loading:false,failed:currency!=='GBP'&&budget.usableBudgetRate(quote,currency)===null})};
   const {CityPriceCatalog}=load('mobile/src/components/CityPriceCatalog.tsx',{
+    './BudgetComparison':{BudgetComparison:'BudgetComparison'},
     ...common(host),'../lib/i18n':{useI18n:()=>({locale,copy:(tr,en,sq)=>locale==='tr'?tr:locale==='sq'?sq||en:en})},
     '../data/budgetCityPhotos':photos,
     '../lib/budgetDestinationSearch':calls ? { ...destinationSearch, budgetDestinationSuggestions(...args){ calls.suggestions++; return destinationSearch.budgetDestinationSuggestions(...args); } } : destinationSearch,
@@ -2004,6 +2007,29 @@ test('The library snapshot keeps pending saves, tombstones and strict outbox fai
   assert.equal(h.data.get('l2t.mobile.route-outbox.v1.owner-a'), queued);
   h.data.set('l2t.mobile.route-outbox.v1.owner-a', '{broken');
   const failed = h.api.readSavedLibrarySnapshot('owner-a'); assert.equal(failed.routes.unavailable, true); assert.equal(failed.favorites.unavailable, false); assert.deepEqual(h.writes, []);
+});
+
+test('Plans country heart is independent from details, idempotent and undoable across all four languages', async () => {
+  for (const locale of ['tr','en','sq','ro']) {
+    await realLocaleModule('../lib/locale').loadLocaleMessages(locale);
+    const h = savedLibraryUIFixture({ locale, initial: { initialSection: 'countries' } });
+    try {
+      const tree = h.start();
+      const remove = find(tree, 'button', p => p.className === 'saved-country-remove');
+      const row = find(tree, 'button', p => p.className === 'saved-country-row');
+      assert.ok(!nodes(row).includes(remove));
+      assert.ok(remove.props['aria-label'].includes(h.i18n.countryName('DEU', 'Almanya')));
+      remove.props.onClick(); remove.props.onClick();
+      const after = h.host.render();
+      assert.equal(find(after, 'button', p => p.className === 'saved-country-row'), undefined);
+      assert.equal(h.api.readFavoriteEdits('owner-a').length, 1);
+      assert.equal(h.api.readSavedLibrarySnapshot('owner-a').favorites.pending, true);
+      const undo = find(after, 'div', p => p.className === 'saved-country-undo');
+      find(undo, 'button').props.onClick();
+      assert.ok(find(h.host.render(), 'button', p => p.className === 'saved-country-row'));
+      assert.equal(h.api.readFavoriteEdits('owner-a')[0].saved, true);
+    } finally { h.host.dispose(); }
+  }
 });
 
 test('Plans first paint and explicit reread distinguish unreadable route/country stores from true empty without writes', async () => {

@@ -9,6 +9,8 @@ const require = createRequire(import.meta.url);
 require('ts-node').register({ transpileOnly: true, moduleTypes: { '**': 'cjs' }, compilerOptions: { module: 'CommonJS', moduleResolution: 'node' } });
 const model = require('../mobile/src/lib/mapJourney.ts');
 const build72 = require('./fixtures/map-journey-build72.ts');
+const { printableJourney,exportJourneyPdf } = require('../mobile/src/lib/journeyPrint.ts');
+const { copySharedItinerary,prepareSharedItinerary,readSharedItinerary } = require('../mobile/src/lib/sharedItinerary.ts');
 function place(number = 1, overrides = {}) {
   return { id: `node/${number}`, name: `Rome place ${number}`, category: 'boutique', group: 'shopping', kind: 'boutique',
     latitude: 41.9 + number / 10000, longitude: 12.5 + number / 10000, hours: null, address: 'Rome', website: null,
@@ -27,6 +29,68 @@ function expandedJourney() {
   return journey;
 }
 function leg(from, to, overrides = {}) { return { fromId: from.id, toId: to.id, mode: 'walking', durationMinutes: 12, sourceUrl: 'https://openrouteservice.org/', fetchedAt: new Date().toISOString(), ...overrides }; }
+
+test('itinerary PDF sends only printable route text to native sharing with no private notes or coordinates', async () => {
+  const route = expandedJourney();
+  route.budgetNote = 'personal amount';
+  const doc = printableJourney(route, 'tr', []);
+  assert.match(doc.days[0].label,/1\. gün/);
+  assert.match(doc.days[0].stops[0].details,/15:30/);
+  assert.equal(doc.days.length,2);
+  assert.doesNotMatch(JSON.stringify(doc),/Keep my note|personal amount|latitude|longitude|node\/|AI|Coast and trails/);
+  assert.match(printableJourney(route,'sq',[]).days[0].label,/Dita 1/);
+  assert.match(printableJourney(route,'ro',[]).days[0].label,/Ziua 1/);
+  const oldWindow = globalThis.window, calls = [];
+  globalThis.window = {Capacitor:{isNativePlatform:()=>true,Plugins:{JourneyPdf:{share:async payload=>calls.push(payload)}}}};
+  try {
+    await exportJourneyPdf(route,'tr',[]);
+    assert.deepEqual(calls,[{itinerary:JSON.stringify(doc)}]);
+  } finally { globalThis.window=oldWindow; }
+});
+
+test('social route shares are explicit, names only, new independent text plans with no private metadata', () => {
+  const route = expandedJourney();
+  const share = prepareSharedItinerary(route);
+  assert.deepEqual(readSharedItinerary(share),{city:'Roma',days:['Actual beach','Actual trail']});
+  const caption = 'Do not save my caption\n\n' + share;
+  const copy = copySharedItinerary(caption, 'Community itinerary');
+  assert.deepEqual(copy.plan.routes[0].dailyPlan,['Actual beach','Actual trail']);
+  assert.notEqual(copy.id,route.id);
+  assert.doesNotMatch(JSON.stringify(copy), /Do not save|15:30|Keep my note|latitude|longitude|node\/|Coast and trails|2026-10-13/);
+  for(const bad of ['Itinerary: Rome',share+'oops',share.replace('1  •','2  •'),share.replace('Actual beach','https://example.org'),share.replace('Actual trail','<script>bad')]) {
+    assert.equal(readSharedItinerary(bad),null);
+    assert.throws(()=>copySharedItinerary(bad,'Invalid'));
+  }
+});
+
+test('moving tomorrow is a single reversible edit preserving completed, timed and priority stops', () => {
+  let plan = expandedJourney();
+  for (const [number, opts] of [[5,{}],[6,{priority:'high'}],[7,{}],[8,{note:'Museum'}]]) {
+    plan = model.addJourneyStop(plan, place(number), 1, opts);
+  }
+  const original = JSON.stringify(plan);
+  const {result,previousCount} = model.carryRemainingStops(plan,1,['node/7'],false);
+  assert.equal(previousCount,1);
+  const ids = day => model.journeyDayStops(result,day).map(stop=>stop.place.id);
+  assert.deepEqual(ids(1),['node/91','node/6','node/7']);
+  assert.deepEqual(ids(2),['node/92','node/5','node/8']);
+  assert.equal(result.stops.find(stop=>stop.place.id==='node/8').note,'Museum');
+  assert.equal(model.carryRemainingStops(result,1,['node/7'],false), null);
+  assert.equal(model.validateMapJourney(result),true);
+  assert.equal(JSON.stringify(plan),original);
+});
+test('a final day needs explicit extension, respects 14 days and warns about overfull plans',()=>{
+  const plan = expandedJourney();
+  assert.equal(model.carryRemainingStops(plan,2,[],false),null);
+  const extended = model.carryRemainingStops(plan,2,[],true).result;
+  assert.equal(extended.dayCount,3);
+  assert.equal(extended.planning.days.at(-1).day,3);
+  assert.equal(extended.planning.edited,true);
+  assert.equal(model.validateMapJourney(extended),true);
+  assert.equal(model.carryRemainingStops(model.addJourneyStop(create({dayCount:14}),place(1),14),14,[],true),null);
+  const full = model.addJourneyStop(plan,place(10),1,{durationMinutes:720});
+  assert.ok(model.carryRemainingStops(full,1,[],false).issues.includes('outside-day'));
+});
 function harness() {
   const data = new Map(); let failRead = false, failWrite = false;
   const localStorage = { get length() { return data.size; }, key: index => [...data.keys()][index] ?? null,

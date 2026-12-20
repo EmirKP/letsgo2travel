@@ -30,7 +30,7 @@ function fixture(file, names, importsByFile = {}) {
 
 const { hooks, load, find, button, text, tick } = fixture('tests/active-trip-shared-flow.mjs', ['hooks', 'load', 'find', 'button', 'text', 'tick']);
 
-function sharedBudgetFixture({ target = 100, expenses = [], performAction } = {}) {
+function sharedBudgetFixture({ target = 100, expenses = [], performAction, loadQuote } = {}) {
   const h = hooks(), actions = [], notices = [];
   let nextId = 0;
   const language = { copy: (_tr, en) => en, locale: 'en', countryName: (_code, name) => name };
@@ -42,6 +42,7 @@ function sharedBudgetFixture({ target = 100, expenses = [], performAction } = {}
     '../lib/dates': { isCalendarDate: value => /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(value).toISOString().slice(0, 10) === value, localIsoDate: () => '2026-10-30' },
     '../lib/i18n': { useI18n: () => language },
     '../lib/native': { shareContent: async () => true },
+    '../lib/travelAssistant': { loadQuote },
     '../lib/tripCollaboration': {
       listSharedTrips: async () => [trip], getTripCollaboration: async () => workspace,
       collaborationAction: async (_token, body) => { actions.push(body); return performAction ? performAction(body) : { success: true }; },
@@ -87,6 +88,49 @@ test('A shared budget shows the real overrun percentage while the visual progres
     assert.match(text(tree), /total includes only the budget currency/);
     assert.equal(f.actions.length, 0, 'Viewing totals does not write a budget or expense');
   } finally { f.h.close(); }
+});
+
+test('Foreign spending uses integer rounding, the original receipt and the group currency when splitting', async () => {
+  const math = load('mobile/src/lib/sharedTripTools.ts', {});
+  const convert = (amount,rate)=>math.convertedExpense('Dinner',amount,'USD','EUR',rate,'2026-10-29');
+  assert.equal(convert('1','1,005').amount,'1.01');
+  for (const invalid of ['', '0', '-2', '999999999', '1.3.2', '1e9', 'NaN']) assert.equal(convert('1',invalid),null);
+  assert.equal(convert('0.01','0.0001'),null);
+  assert.equal(math.convertedExpense('x'.repeat(119),'1','USD','EUR','1','').tooLong,true);
+  const f=sharedBudgetFixture({loadQuote:async(base,quote)=>({base,quote,rate:0.91,date:'2026-10-29'})});
+  try {
+    let view=await f.openBudget();
+    find(view,'input',p=>p['aria-label']==='Expense name').props.onChange({target:{value:'Lunch'}});
+    find(view,'input',p=>p['aria-label']==='Expense amount').props.onChange({target:{value:'10.50'}});
+    const form=find(view,'form',p=>p.className==='trip-expense-form');
+    await find(form,'select',p=>p.value==='EUR').props.onChange({target:{value:'USD'}});
+    await tick(); view=f.h.render();
+    assert.match(text(view),/Total to split · €9.56/);
+    await find(view,'form',p=>p.className==='trip-expense-form').props.onSubmit({preventDefault(){}});
+    assert.equal(f.actions[0].title,'Lunch · 10.50 USD × 0.91 EUR · 2026-10-29');
+    assert.equal(f.actions[0].currency,'EUR');
+    assert.equal(f.actions[0].amount,'9.56');
+  } finally {f.h.close();}
+});
+
+test('A manual expense rate wins over an older in-flight quote', async () => {
+  let finish;
+  const f=sharedBudgetFixture({loadQuote:()=>new Promise(resolve=>{finish=resolve;})});
+  try {
+    let view=await f.openBudget();
+    find(view,'input',p=>p['aria-label']==='Expense name').props.onChange({target:{value:'Lunch'}});
+    find(view,'input',p=>p['aria-label']==='Expense amount').props.onChange({target:{value:'10'}});
+    const form=find(view,'form',p=>p.className==='trip-expense-form');
+    find(form,'select',p=>p.value==='EUR').props.onChange({target:{value:'USD'}});
+    await tick(); view=f.h.render();
+    assert.equal(button(view,'Split equally and add').props.disabled,true);
+    find(view,'input',p=>p['aria-label']==='USD → EUR').props.onChange({target:{value:'0,9'}});
+    finish({rate:2,date:'2026-10-29'}); await tick(); view=f.h.render();
+    assert.match(text(view),/Total to split · €9.00/);
+    await find(view,'form',p=>p.className==='trip-expense-form').props.onSubmit({preventDefault(){}});
+    assert.equal(f.actions[0].amount,'9.00');
+    assert.equal(f.actions[0].title,'Lunch · 10 USD × 0.9 EUR');
+  } finally {f.h.close();}
 });
 
 test('Below-target and undefined shared budgets retain honest percentages without division by zero', async () => {

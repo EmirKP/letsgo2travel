@@ -527,7 +527,7 @@ export async function getUserProfile(userId: string, accessToken: string) {
   });
 }
 
-export async function updateUserProfile(userId: string, update: UserProfileUpdate, accessToken: string) {
+export async function updateUserProfile(userId: string, update: UserProfileUpdate, accessToken: string, expectedWishlist?: string[]) {
   assertUserId(userId);
   return safely(async () => {
     const body: Record<string, unknown> = {};
@@ -549,12 +549,19 @@ export async function updateUserProfile(userId: string, update: UserProfileUpdat
       select: "id,username,wishlist_countries,visited_countries,opt_in_leaderboard",
       id: `eq.${userId}`,
     });
+    // PostgREST matches the original text[] atomically with the owner. A
+    // concurrent edit from another device must be re-read, never overwritten.
+    if (expectedWishlist !== undefined) {
+      const literal = expectedWishlist.map(id => JSON.stringify(id)).join(",");
+      params.set("wishlist_countries", `eq.{${literal}}`);
+    }
     const rows = await requestJson<ProfileRow[]>(dataUrl("profiles", params), {
       method: "PATCH",
       headers: dataHeaders(accessToken, "return=representation"),
       body,
     });
     const profile = rows[0] ? normalizeProfile(rows[0]) : null;
+    if (!profile && expectedWishlist !== undefined) throw new SupabaseDataError("conflict", 409);
     if (!profile) throw new SupabaseDataError("not_found", 404);
     return profile;
   });

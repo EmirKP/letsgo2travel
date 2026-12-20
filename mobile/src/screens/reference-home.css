@@ -52,6 +52,13 @@
 .reference-home .rh-search-all svg { width:18px; height:18px; flex:none; }
 .reference-home .rh-content { display:grid; min-width:0; gap:clamp(13px,calc(var(--rh-unit)*2.1),19px); padding:0 var(--rh-edge) 32px; }
 .reference-home .rh-city-discovery { display:grid; gap:10px; min-width:0; }
+.reference-home .rh-city-sort { display:flex; gap:8px; flex-wrap:wrap; }
+.reference-home .rh-city-sort button {
+  min-height:44px; padding:7px 14px; color:var(--rh-ink); background:var(--rh-soft);
+  border:1px solid var(--rh-border); border-radius:24px; font-size:13px; font-weight:650;
+}
+.reference-home .rh-city-sort button[aria-pressed="true"] { color:#fff; background:#075fd7; border-color:#075fd7; }
+.editorial-app .reference-home .rh-city-source { color:var(--rh-muted); font-size:13px; line-height:1.45; margin:0; }
 /* Let partly scrolled photos leave at the page edge, rather than at an inset
    vertical cut that can look like a cyan frame. Padding also keeps the first
    and last cards, including their keyboard focus rings, outside the soft fade. */
@@ -76,6 +83,7 @@
 .reference-home .rh-city-card-v2 img { position:absolute; inset:0; z-index:-2; object-position:center; border-radius:inherit; }
 .reference-home .rh-city-card-v2.rh-city-cdg img { object-position:65% center; }
 .reference-home .rh-city-card-v2.rh-city-fco img { object-position:30% center; }
+.reference-home .rh-city-card-v2.rh-city-lhr img { object-position:right center; }
 .reference-home .rh-city-caption.rh-city-caption-v2 { display:grid; gap:3px; inset:auto 7px 9px; }
 .reference-home .rh-city-name-line { display:flex; align-items:flex-end; gap:4px; min-width:0; min-height:2.3em; font-size:clamp(13px,calc(var(--rh-unit)*3.5),17px); line-height:1.15; }
 .reference-home .rh-city-name-line::before { content:""; width:11px; height:14px; margin-bottom:1px; flex:none; background:center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 16' fill='white'%3E%3Cpath d='M6 0a6 6 0 0 0-6 6c0 4 6 10 6 10s6-6 6-10a6 6 0 0 0-6-6Zm0 8a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z'/%3E%3C/svg%3E"); }

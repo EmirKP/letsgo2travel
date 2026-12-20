@@ -22,13 +22,16 @@ import { createCockpitTrip, getSupabaseDataErrorMessage } from "../lib/supabaseD
 import { activeTripContextFromTrip, clearActiveTripContext, writeActiveTripContext } from "../lib/activeTripContext";
 import { readSharedTripInvite, sharedInviteCountdown, sharedInviteMonotonicNow, sharedInviteSeconds, sharedTripCopy, type SharedTripInvite } from "../lib/sharedTripInviteClient";
 import { createId } from "../lib/id";
+import { CURRENCIES } from "../../../lib/travel-assistant/money";
+import { convertedExpense, preparationDetails, readPreparation, type PreparationKind } from "../lib/sharedTripTools";
+import { SharedItinerary } from "./SharedItinerary";
 import { Icon } from "./Icon";
 import { TravelToolArtwork } from "./TravelToolArtwork";
 import { CountryFlag } from "./CountryFlag";
 import { Sheet } from "./Sheet";
 import "./trip-collaboration-artwork.css";
 
-type CollaborationTab = "team" | "vote" | "budget";
+type CollaborationTab = "team" | "vote" | "list" | "budget";
 type TripRemovalTarget = Pick<SharedTripSummary, "id" | "title" | "startDate" | "memberCount" | "role">;
 
 type TripCollaborationHubProps = {
@@ -90,10 +93,16 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
   const [optionTitle, setOptionTitle] = useState("");
   const [optionDetails, setOptionDetails] = useState("");
   const [optionType, setOptionType] = useState("activity");
+  const [itemKind, setItemKind] = useState<PreparationKind>("pack");
+  const [itemTitle, setItemTitle] = useState("");
+  const [itemOwner, setItemOwner] = useState("");
   const [budgetAmount, setBudgetAmount] = useState("");
   const [budgetCurrency, setBudgetCurrency] = useState("TRY");
   const [expenseTitle, setExpenseTitle] = useState("");
   const [expenseAmount, setExpenseAmount] = useState("");
+  const [expenseCurrency, setExpenseCurrency] = useState("");
+  const [quote, setQuote] = useState({ pair: "", rate: "", date: "", status: "idle" });
+  const quoteRequest = useRef(0);
   const [expenseDate, setExpenseDate] = useState(localIsoDate(0));
   const [paidBy, setPaidBy] = useState("");
   const [participantIds, setParticipantIds] = useState<string[]>([]);
@@ -113,7 +122,8 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
   const invitePending = useRef(false);
   const mounted = useRef(true);
   const expenseRequest = useRef<{signature:string;id:string} | null>(null);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; workspaceRequest.current++; tripRequest.current++; inviteRequest.current++; }; },[]);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; workspaceRequest.current++; tripRequest.current++; inviteRequest.current++; quoteRequest.current++; }; },[]);
+  const label = (tr: string, en: string, sq: string, ro: string) => locale === "ro" ? ro : copy(tr, en, sq);
 
   const updateInviteCode = useCallback((code: string) => {
     if (inviteIntent.current.code !== code) inviteIntent.current = { code, revision: inviteIntent.current.revision + 1 };
@@ -172,6 +182,10 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
     selectedRef.current = tripId;
     setSelectedTripId(tripId);
     setExpenseTitle(""); setExpenseAmount(""); expenseRequest.current = null;
+    quoteRequest.current++; setExpenseCurrency(""); setQuote({ pair: "", rate: "", date: "", status: "idle" });
+    setExpenseDate(localIsoDate(0)); setPaidBy(""); setParticipantIds([]);
+    setItemOwner(userId); setItemTitle(""); setItemKind("pack");
+    setOptionTitle(""); setOptionDetails(""); setOptionType("activity");
     setWorkspace(null);
     setTab("team");
     inviteRequest.current++; invitePending.current = false;
@@ -210,6 +224,7 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
 
   const closeWorkspace = () => {
     selectedRef.current = "";
+    quoteRequest.current++;
     workspaceRequest.current++;
     setBusy("");
     setSelectedTripId("");
@@ -379,20 +394,59 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
     if (saved) { setOptionTitle(""); setOptionDetails(""); }
   };
 
+  const suggestions = workspace?.options.filter(option => !readPreparation(option)) || [];
+  const preparations = (workspace?.options || []).flatMap(option => {
+    const row = readPreparation(option);
+    return row ? [{ ...option, ...row }] : [];
+  });
+  const assignedMember = workspace?.members.find(member => member.userId === itemOwner);
+  const addPreparation = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!workspace || !assignedMember || itemTitle.trim().length < 2 || workspace.myRole === "viewer") return;
+    const saved = await mutate("preparation", {
+      action: "add_option", tripId: workspace.trip.id, title: itemTitle.trim(), type: "other",
+      details: preparationDetails(itemKind, assignedMember),
+    });
+    if (saved) setItemTitle("");
+  };
+
   const saveBudget = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!workspace) return;
     await mutate("budget", { action: "set_budget", tripId: workspace.trip.id, targetAmount: budgetAmount || 0, currency: budgetCurrency }, copy("Ortak bütçe güncellendi.", "Shared budget updated."));
   };
 
+  const base = workspace?.budget.currency || "TRY";
+  const currency = expenseCurrency || base;
+  const converting = currency !== base;
+  const quoteMatches = quote.pair === `${currency}:${base}`;
+  const conversion = converting && quoteMatches
+    ? convertedExpense(expenseTitle, expenseAmount, currency, base, quote.rate, quote.date)
+    : null;
+  const chooseCurrency = async (source: string) => {
+    const request = ++quoteRequest.current;
+    const pair = `${source}:${base}`;
+    setExpenseCurrency(source === base ? "" : source);
+    setQuote({ pair, rate: "", date: "", status: source === base ? "idle" : "loading" });
+    if (source === base) return;
+    try {
+      const { loadQuote } = await import("../lib/travelAssistant");
+      if (quoteRequest.current !== request) return;
+      const fx = await loadQuote(source, base);
+      if (quoteRequest.current === request) setQuote({ pair, rate: String(fx.rate), date: fx.date, status: "ready" });
+    } catch {
+      if (quoteRequest.current === request) setQuote({ pair, rate: "", date: "", status: "failed" });
+    }
+  };
   const addExpense = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!workspace || !participantIds.length || !isCalendarDate(expenseDate) || expenseDate > localIsoDate()) return;
-    const body = { action:"add_expense",tripId:workspace.trip.id,title:expenseTitle,amount:expenseAmount,spentAt:expenseDate,paidBy,participantIds,currency:workspace.budget.currency };
+    if (expenseTitle.trim().length < 2 || (converting && (!conversion || conversion.tooLong))) return;
+    const body = { action:"add_expense", tripId:workspace.trip.id, title:conversion?.title ?? expenseTitle, amount:conversion?.amount ?? expenseAmount, spentAt:expenseDate, paidBy, participantIds, currency:base };
     const signature = JSON.stringify(body);
     if (expenseRequest.current?.signature !== signature) expenseRequest.current = {signature,id:createId()};
     const saved = await mutate("expense", { ...body,clientRequestId:expenseRequest.current.id }, copy("Masraf eşit olarak paylaştırıldı.", "The expense was split equally."));
-    if (saved) { setExpenseTitle(""); setExpenseAmount(""); expenseRequest.current = null; }
+    if (saved) { setExpenseTitle(""); setExpenseAmount(""); expenseRequest.current = null; void chooseCurrency(base); }
   };
 
   const canEdit = workspace?.myRole === "owner" || workspace?.myRole === "editor";
@@ -454,6 +508,7 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
 
         <div className="trip-workspace-tabs" role="tablist">
           <button type="button" role="tab" aria-selected={tab === "team"} className={tab === "team" ? "active" : ""} onClick={() => setTab("team")}><Icon name="users" size={17} /> {copy("Ekip", "Team")}</button>
+          <button type="button" role="tab" aria-selected={tab === "list"} className={tab === "list" ? "active" : ""} onClick={() => setTab("list")}><Icon name="suitcase" size={17} /> {label("Liste", "List", "Lista", "Listă")}</button>
           <button type="button" role="tab" aria-selected={tab === "vote"} className={tab === "vote" ? "active" : ""} onClick={() => setTab("vote")}><Icon name="check" size={17} /> {copy("Oylama", "Voting")}</button>
           <button type="button" role="tab" aria-selected={tab === "budget"} className={tab === "budget" ? "active" : ""} onClick={() => setTab("budget")}><Icon name="wallet" size={17} /> {copy("Bütçe", "Budget")}</button>
         </div>
@@ -471,22 +526,67 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
               <button type="button" className="trip-member-remove" disabled={Boolean(busy)} aria-label={copy("Katılımcıyı çıkar", "Remove participant")} onClick={() => window.confirm(copy(`${member.name} ortak seyahatten çıkarılsın mı?`, `Remove ${member.name} from the shared trip?`, `Të hiqet ${member.name} nga udhëtimi i përbashkët?`)) && void mutate(`remove-${member.userId}`, { action: "remove_member", tripId: workspace.trip.id, userId: member.userId })}><Icon name="close" size={16} /></button>
             </> : <em>{copy(ROLE_LABELS[member.role].tr, ROLE_LABELS[member.role].en, ROLE_LABELS[member.role].sq)}</em>}
           </article>)}</div>
+          {workspace.itineraryAvailable && <SharedItinerary key={userId + workspace.trip.id} accessToken={accessToken} trip={workspace.trip} label={label} dateText={day => dateText(day, locale)} />}
           {workspace.myRole !== "owner" && <button type="button" className="danger-wide" disabled={Boolean(busy)} onClick={leaveWorkspace}>{sharedTripCopy(locale, "leave")}</button>}
         </section>}
 
+        {tab === "list" && <section className="trip-workspace-section trip-preparations">
+          <div className="trip-workspace-title">
+            <div><small>{label("BİRLİKTE HAZIRLAN", "GET READY TOGETHER", "PËRGATITUNI BASHKË", "PREGĂTIȚI-VĂ ÎMPREUNĂ")}</small>
+            <h3>{label("Valiz ve görevler", "Packing and tasks", "Valixhja dhe detyrat", "Bagaj și sarcini")}</h3></div>
+            <button type="button" className="prep-icon" disabled={Boolean(busy)} aria-label={label("Listeyi yenile", "Refresh list", "Rifresko listën", "Actualizează lista")} onClick={() => void loadWorkspace(workspace.trip.id)}><Icon name="refresh" size={19}/></button>
+          </div>
+          {canEdit && <form className="trip-option-form" onSubmit={addPreparation}>
+            <select value={itemKind} onChange={event => setItemKind(event.target.value === "pack" ? "pack" : "task")} aria-label={label("Liste türü", "List type", "Lloji i listës", "Tipul listei")}>
+              <option value="pack">{label("Valize ekle", "Pack an item", "Shto në valixhe", "Adaugă în bagaj")}</option>
+              <option value="task">{label("Görev ver", "Assign a task", "Cakto detyrë", "Atribuie o sarcină")}</option>
+            </select>
+            <input maxLength={120} value={itemTitle} onChange={event => setItemTitle(event.target.value)}
+              aria-label={label("Eşya veya görev", "Item or task", "Send ose detyrë", "Obiect sau sarcină")}
+              placeholder={itemKind === "pack" ? label("Örn. Priz adaptörü", "E.g. Plug adapter", "P.sh. Përshtatës prize", "De ex. Adaptor de priză") : label("Örn. Müzeye bilet al", "E.g. Book museum tickets", "P.sh. Bli bileta muzeu", "De ex. Cumpără bilete la muzeu")} />
+            <label>{label("Kim üstlenecek?", "Assigned to", "Kush e merr përsipër?", "Cine se ocupă?")}
+              <select value={assignedMember?.userId || ""} onChange={event => setItemOwner(event.target.value)}>
+                {!assignedMember && <option value="" disabled>{label("Kişi seç", "Choose a member", "Zgjidh anëtarin", "Alege un membru")}</option>}
+                {workspace.members.map(member => <option key={member.userId} value={member.userId}>{member.name}</option>)}
+              </select>
+            </label>
+            <button type="submit" disabled={Boolean(busy) || !assignedMember || itemTitle.trim().length < 2}><Icon name="plus" size={17}/>{label("Ortak listeye ekle", "Add to shared list", "Shto në listën e përbashkët", "Adaugă în lista comună")}</button>
+          </form>}
+          <p className="trip-workspace-note">{label("Herkes kendi onayını işaretleyebilir. Eski sürümlerde bu maddeler öneri, onaylar oy olarak görünür.", "Each member can confirm separately. Older versions show these items as suggestions and confirmations as votes.", "Çdo anëtar mund të konfirmojë. Versionet e vjetra i tregojnë si sugjerime dhe vota.", "Fiecare membru poate confirma. Versiunile vechi le afișează ca propuneri și voturi.")}</p>
+          {(["pack","task"] as const).map(kind => {
+            const items = preparations.filter(row => row.kind === kind);
+            if (!items.length) return null;
+            return <section key={kind} className="prep-list">
+              <h4>{kind === "pack" ? label("Valiz", "Packing", "Valixhja", "Bagaj") : label("Görevler", "Tasks", "Detyrat", "Sarcini")} · {items.length}</h4>
+              {items.map(item => <article key={item.id}>
+                <button type="button" className="prep-check" disabled={Boolean(busy)} aria-pressed={item.votedByMe}
+                  aria-label={`${item.title} · ${item.votedByMe ? label("Onayımı geri al", "Undo my confirmation", "Anulo konfirmimin", "Retrage confirmarea") : label("Onayla", "Confirm", "Konfirmo", "Confirmă")}`}
+                  onClick={() => void mutate(`check-${item.id}`, { action: "toggle_vote", tripId: workspace.trip.id, optionId: item.id })}>
+                  <span>{item.votedByMe && <Icon name="check" size={16}/>}</span>
+                  <span><strong>{item.title}</strong><small>{item.assignee} · {label("Onay", "Confirmed", "Konfirmime", "Confirmări")} {item.voteCount}/{workspace.members.length}</small></span>
+                </button>
+                {canEdit && (workspace.myRole === "owner" || item.createdBy === userId) && <button type="button" className="prep-icon" disabled={Boolean(busy)}
+                  aria-label={`${label("Listeden kaldır", "Remove from list", "Hiq nga lista", "Elimină din listă")} · ${item.title}`}
+                  onClick={() => window.confirm(`${item.title} · ${label("Ortak listeden kaldırılsın mı?", "Remove from the shared list?", "Të hiqet nga lista e përbashkët?", "Elimini din lista comună?")}`) && void mutate(`remove-item-${item.id}`, { action: "delete_option", tripId: workspace.trip.id, optionId: item.id })}><Icon name="trash" size={17}/></button>}
+              </article>)}
+            </section>;
+          })}
+          {!preparations.length && <p className="trip-workspace-empty">{label("Ortak listen henüz boş.", "The shared list is empty.", "Lista është bosh.", "Lista comună este goală.")}</p>}
+        </section>}
+
         {tab === "vote" && <section className="trip-workspace-section">
-          <div className="trip-workspace-title"><div><small>{copy("BİRLİKTE KARAR VER", "DECIDE TOGETHER")}</small><h3>{copy("Plan önerileri", "Plan suggestions")}</h3></div><span>{workspace.options.length}</span></div>
+          <div className="trip-workspace-title"><div><small>{copy("BİRLİKTE KARAR VER", "DECIDE TOGETHER")}</small><h3>{copy("Plan önerileri", "Plan suggestions")}</h3></div><span>{suggestions.length}</span></div>
           {canEdit && <form className="trip-option-form" onSubmit={addOption}>
             <select value={optionType} onChange={(event) => setOptionType(event.target.value)} aria-label={copy("Öneri türü", "Suggestion type")}><option value="activity">{copy("Aktivite", "Activity")}</option><option value="route">{copy("Rota", "Route")}</option><option value="stay">{copy("Konaklama", "Stay")}</option><option value="transport">{copy("Ulaşım", "Transport")}</option><option value="other">{copy("Diğer", "Other")}</option></select>
             <input value={optionTitle} maxLength={120} onChange={(event) => setOptionTitle(event.target.value)} placeholder={copy("Örn. Louvre Müzesi", "E.g. Louvre Museum")} aria-label={copy("Öneri başlığı", "Suggestion title")} />
             <textarea value={optionDetails} maxLength={600} onChange={(event) => setOptionDetails(event.target.value)} placeholder={copy("Neden iyi bir seçenek? (isteğe bağlı)", "Why is it a good option? (optional)")} aria-label={copy("Öneri açıklaması", "Suggestion details")} />
             <button type="submit" disabled={Boolean(busy) || optionTitle.trim().length < 2}><Icon name="plus" size={17} /> {copy("Oylamaya aç", "Start vote")}</button>
           </form>}
-          <div className="trip-option-list">{workspace.options.map((option) => <article key={option.id} className={option.votedByMe ? "voted" : ""}>
+          <div className="trip-option-list">{suggestions.map((option) => <article key={option.id} className={option.votedByMe ? "voted" : ""}>
             <div><small>{option.type === "route" ? copy("Rota", "Route") : option.type === "stay" ? copy("Konaklama", "Stay") : option.type === "transport" ? copy("Ulaşım", "Transport") : option.type === "activity" ? copy("Aktivite", "Activity") : copy("Diğer", "Other")}</small><strong>{option.title}</strong>{option.details && <p>{option.details}</p>}<em>{option.creatorName}</em></div>
             <button type="button" aria-pressed={option.votedByMe} disabled={Boolean(busy)} onClick={() => void mutate(`vote-${option.id}`, { action: "toggle_vote", tripId: workspace.trip.id, optionId: option.id })}><Icon name="check" size={17} /><strong>{option.voteCount}</strong><small>{option.votedByMe ? copy("Oy verdin", "Voted") : copy("Oy ver", "Vote")}</small></button>
             {(workspace.myRole === "owner" || option.createdBy === userId) && <button type="button" className="trip-option-delete" disabled={Boolean(busy)} aria-label={copy("Öneriyi sil", "Delete suggestion")} onClick={() => void mutate(`delete-option-${option.id}`, { action: "delete_option", tripId: workspace.trip.id, optionId: option.id })}><Icon name="trash" size={15} /></button>}
-          </article>)}{!workspace.options.length && <p className="trip-workspace-empty">{copy("Henüz öneri yok. İlk rota, konaklama veya aktivite fikrini ekle.", "No suggestions yet. Add the first route, stay or activity idea.")}</p>}</div>
+          </article>)}{!suggestions.length && <p className="trip-workspace-empty">{copy("Henüz öneri yok. İlk rota, konaklama veya aktivite fikrini ekle.", "No suggestions yet. Add the first route, stay or activity idea.")}</p>}</div>
         </section>}
 
         {tab === "budget" && <section className="trip-workspace-section">
@@ -506,11 +606,33 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
 
           {canEdit && <form className="trip-expense-form" onSubmit={addExpense}>
             <h3>{copy("Yeni masraf ekle", "Add expense")}</h3>
+            <label>{label("Ödeme para birimi", "Payment currency", "Monedha e pagesës", "Moneda plății")}
+              <select disabled={Boolean(busy)} value={currency} onChange={event => void chooseCurrency(event.target.value)}>
+                {[base, ...CURRENCIES.filter(code => code !== base)].map(code => <option key={code} value={code}>{code}</option>)}
+              </select>
+            </label>
             <input value={expenseTitle} maxLength={120} onChange={(event) => setExpenseTitle(event.target.value)} placeholder={copy("Örn. Akşam yemeği", "E.g. Dinner")} aria-label={copy("Masraf adı", "Expense name")} />
             <div><label>{copy("Tutar", "Amount")}<input type="number" min="0.01" max="100000000" step="0.01" inputMode="decimal" value={expenseAmount} onChange={(event) => setExpenseAmount(event.target.value)} placeholder="0.00" aria-label={copy("Masraf tutarı", "Expense amount")} /></label><DateTimeField type="date" label={copy("Masraf tarihi", "Expense date")} required value={expenseDate} max={localIsoDate(0)} onChange={setExpenseDate} /></div>
+            {converting && <section className="trip-fx">
+              <label>1 {currency} = {base}
+                <input type="text" inputMode="decimal" maxLength={21} aria-label={`${currency} → ${base}`}
+                  value={quoteMatches ? quote.rate : ""} disabled={Boolean(busy)} placeholder={label("Kuru gir", "Enter rate", "Shkruaj kursin", "Introdu cursul")}
+                  onChange={event => { quoteRequest.current++; setQuote({ pair: `${currency}:${base}`, rate: event.target.value, date: "", status: "manual" }); }}/>
+              </label>
+              <p aria-live="polite">
+                {quoteMatches && quote.status === "loading" ? label("Kur alınıyor…", "Loading rate…", "Po merret kursi…", "Se încarcă rata…")
+                  : quoteMatches && quote.date ? `${label("Referans kuru", "Reference rate", "Kursi referencë", "Curs de referință")} · ${dateText(quote.date, locale)}`
+                  : quoteMatches && quote.status === "manual" ? label("Girdiğin kur kullanılacak.", "Your entered rate will be used.", "Do të përdoret kursi yt.", "Se va folosi cursul introdus.")
+                  : label("Kur alınamadı. Ödediğin kuru girebilirsin.", "No quote available. Enter the rate you paid.", "Kursi nuk u gjet. Shkruaj kursin tënd.", "Curs indisponibil. Introdu cursul plătit.")}
+              </p>
+              <button type="button" disabled={Boolean(busy) || quote.status === "loading"} onClick={() => void chooseCurrency(currency)}>{label("Kuru yenile", "Refresh rate", "Rifresko kursin", "Actualizează cursul")}</button>
+              {conversion && <strong aria-live="polite">{label("Paylaşılacak toplam", "Total to split", "Totali për ndarje", "Total de împărțit")} · {moneyText(Number(conversion.amount),base,locale)}</strong>}
+              {conversion?.tooLong && <p role="alert">{label("Kur bilgisi için masraf adını kısalt.", "Shorten the title to include the rate.", "Shkurto titullin për kursin.", "Scurtează titlul pentru a include cursul.")}</p>}
+              {quoteMatches && quote.rate && expenseAmount && !conversion && <p role="alert">{label("Tutarı ve kuru kontrol et.", "Check the amount and rate.", "Kontrollo shumën dhe kursin.", "Verifică suma și cursul.")}</p>}
+            </section>}
             <label>{copy("Kim ödedi?", "Who paid?")}<select value={paidBy} onChange={(event) => setPaidBy(event.target.value)}>{workspace.members.map((member) => <option key={member.userId} value={member.userId}>{member.name}</option>)}</select></label>
             <fieldset><legend>{copy("Kimler arasında bölünsün?", "Split between whom?")}</legend>{workspace.members.map((member) => <label key={member.userId}><input type="checkbox" checked={participantIds.includes(member.userId)} onChange={(event) => setParticipantIds((current) => event.target.checked ? [...new Set([...current, member.userId])] : current.filter((id) => id !== member.userId))} /> <span>{member.name}</span></label>)}</fieldset>
-            <button type="submit" disabled={Boolean(busy) || expenseTitle.trim().length < 2 || (!Number.isFinite(Number(expenseAmount)) || Number(expenseAmount) <= 0) || !participantIds.length || !isCalendarDate(expenseDate) || expenseDate > localIsoDate()}><Icon name="plus" size={17} /> {copy("Eşit böl ve ekle", "Split equally and add")}</button>
+            <button type="submit" disabled={Boolean(busy) || (converting && (!conversion || conversion.tooLong)) || expenseTitle.trim().length < 2 || (!Number.isFinite(Number(expenseAmount)) || Number(expenseAmount) <= 0) || !participantIds.length || !isCalendarDate(expenseDate) || expenseDate > localIsoDate()}><Icon name="plus" size={17} /> {copy("Eşit böl ve ekle", "Split equally and add")}</button>
           </form>}
 
           <div className="trip-expense-list"><h3>{copy("Masraflar", "Expenses")}</h3>{workspace.expenses.map((expense) => <article key={expense.id}>

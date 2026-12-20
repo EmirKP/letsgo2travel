@@ -6,7 +6,7 @@ import { useJourneyAdvice } from '../lib/useJourneyAdvice';
 import { useI18n } from '../lib/i18n';
 import { DATE_LOCALES, translateTuple } from '../lib/locale';
 import { formatAppDate } from '../lib/localeFormatting';
-import { formatJourneyTime, type JourneyStop, type MapJourney } from '../lib/mapJourney';
+import { carryRemainingStops, formatJourneyTime, type JourneyStop, type MapJourney } from '../lib/mapJourney';
 import { discoverJourneyPlaces } from '../lib/mapJourneyClient';
 import {
   adaptPlace, dinnerSlot, discoveryGroup, rainTarget, rankedAlternatives, remainingDay,
@@ -71,6 +71,7 @@ function AdaptPanel(props: Props) {
   const [options, setOptions] = useState<Options>();
   const [choice, setChoice] = useState(0);
   const [cut, setCut] = useState(30);
+  const [tomorrow, setTomorrow] = useState<ReturnType<typeof carryRemainingStops>>();
   const [draft, setDraft] = useState('');
   const [heard, setHeard] = useState('');
   const [request, setRequest] = useState<EditIntent>();
@@ -115,6 +116,8 @@ function AdaptPanel(props: Props) {
   };
   const title = mode ? labels[mode][1] : t('Planı uyarla','Adjust your day','Përshtat ditën','Adaptează ziua');
   const {day,completedIds,nextId,scheduleLegs}=props;
+  const lastDay = day === journey.dayCount;
+  const canMove = day < 14 && (!lastDay || !props.tripId);
   const slot = weather ? sunsetSlot(props, weather.timeZone,now) : undefined;
   const time = useMemo(()=>mode==='short'?shorterVisits({journey,day,completedIds,nextId},cut):undefined,
     [mode,journey,day,completedIds,nextId,cut]);
@@ -255,6 +258,28 @@ function AdaptPanel(props: Props) {
       </p>}
       {weather === null && <p>{t('Anlık hava alınamadı.','Live weather unavailable.','Moti aktual nuk është i disponueshëm.','Vremea curentă nu este disponibilă.')}</p>}
       {!draft.trim()&&!clarify&&<Tip item={advice} onPreview={edit=>void suggest(edit.mode,edit.target,edit)}/>}
+      {flexible.length > 0 && !draft.trim() && <details className="ja-tomorrow" onToggle={event => {
+        if (!event.currentTarget.open || !canMove) return;
+        try { setTomorrow(carryRemainingStops(journey, day, completedIds, lastDay)); }
+        catch { setTomorrow(null); }
+      }}>
+        <summary>{t('Kalanları yarına taşı','Move remaining stops to tomorrow','Kalo ndalesat e mbetura për nesër','Mută opririle rămase pe mâine')} · {flexible.length}</summary>
+        {!canMove ? <small>{t('Son gündesin. Seyahat tarihlerini değiştirmedik. Duraklar planında kalacak.','This is the last day. Your trip dates and stops will stay unchanged.','Kjo është dita e fundit. Datat dhe ndalesat nuk ndryshojnë.','Este ultima zi. Datele și opririle rămân neschimbate.')}</small>
+          : tomorrow === null ? <small role="alert">{t('Plan değişmedi. Tekrar dene.','No change. Try again.','Nuk ndryshoi. Provo sërish.','Nicio modificare. Încearcă din nou.')}</small>
+          : tomorrow && <>
+            <small>{locked}</small>
+            <ol>{tomorrow.moving.map((name, i) => <li key={i}>{name}</li>)}</ol>
+            <small>{lastDay
+              ? t('Rotana bir gün eklenecek. Rezervasyonların değişmez.','This adds a day to your route. Bookings stay unchanged.','Shtohet një ditë në itinerar. Rezervimet nuk ndryshojnë.','Se adaugă o zi la traseu. Rezervările nu se schimbă.')
+              : t('Yarın mevcut durakların sonuna eklenir. Toplam','Added at the end of tomorrow’s plan. Total','Shtohen në fund të planit të nesërm. Gjithsej','Se adaugă la finalul zilei de mâine. Total') + ' · ' + (tomorrow.previousCount + tomorrow.moving.length)}</small>
+            {tomorrow.issues.length > 0 && <small role="status">{tomorrow.issues.some(issue => ['outside-day','closed','reservation-conflict'].includes(issue))
+              ? t('Saat çakışması veya kapalı durak olabilir. Yarınki planı kontrol et.','Possible overlap or closure. Check tomorrow’s schedule.','Mund të ketë përplasje orari ose mbyllje. Kontrollo planin e nesërm.','Pot exista suprapuneri sau opriri închise. Verifică ziua de mâine.')
+              : t('Yol süresini ve açılış saatlerini kontrol et.','Check travel times and opening hours.','Kontrollo kohën e udhëtimit dhe oraret.','Verifică durata drumului și orarul.')}</small>}
+            <button type="button" className="ja-apply" onClick={() => onApply(tomorrow.result)}>
+              {lastDay ? t('Gün ekle ve taşı','Add day and move','Shto ditë dhe zhvendos','Adaugă ziua și mută') : t('Yarına taşı','Move to tomorrow','Kalo për nesër','Mută pe mâine')}
+            </button>
+          </>}
+      </details>}
       <div className="ja-grid">{(['rain','break','swap','short','shopping','dinner','sunset','free'] as const).map(kind =>
         <button key={kind} type="button" data-adjust={kind} onClick={()=>{rememberChoice(kind);void suggest(kind);}}
           className={kind==='rain' && isRaining && outdoor.length && advice?.reason==='rain' ? 'ja-best' : ''}>

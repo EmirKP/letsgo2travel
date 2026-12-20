@@ -9,6 +9,7 @@ import { clearPersonalTravelCards } from "../lib/personalTravelCards";
 import { clearCommunityFollows } from "../lib/communityPreferences";
 import { clearOwnerJourneySurveyDrafts } from "../lib/journeySurveyDraft";
 import { clearPlannerRecoveryDraft } from "../lib/plannerSignInDraft";
+import { clearDevicePassport } from "../lib/guestPassportKeys";
 import { Icon } from "./Icon";
 import { SupportSheet } from "./SupportSheet";
 import "./account-deletion.css";
@@ -19,7 +20,8 @@ function clearAccountDeviceData(ownerId: string): boolean {
   const followsCleared = clearCommunityFollows(ownerId);
   const draftsCleared = clearOwnerJourneySurveyDrafts(ownerId);
   const plannerDraftCleared = clearPlannerRecoveryDraft(ownerId);
-  return cardsCleared && followsCleared && draftsCleared && plannerDraftCleared;
+  const passportCleared = clearDevicePassport(ownerId);
+  return cardsCleared && followsCleared && draftsCleared && plannerDraftCleared && passportCleared;
 }
 
 export function AccountDeletionPanel({ accessToken, email, ownerId, onBusyChange }: {

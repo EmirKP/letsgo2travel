@@ -1,10 +1,116 @@
 import ActivityKit
 import SwiftUI
 import WidgetKit
+import AppIntents
 
 @main
 struct FlightActivityWidgetBundle: WidgetBundle {
-    var body: some Widget { FlightActivityWidget(); JourneyActivityWidget() }
+    var body: some Widget {
+        FlightActivityWidget(); JourneyActivityWidget()
+        if #available(iOS 17.0, *) {
+            TravelCountdownWidget()
+        }
+    }
+}
+
+// Configured in the widget editor, never copy account data or bookings into
+// an extension container. Each installed widget has its own private date.
+@available(iOS 17.0, *)
+struct TravelCountdownIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "LetsGo2Travel"
+    @Parameter(title: "Destination") var place: String?
+    @Parameter(title: "Departure", kind: .date) var departure: Date?
+}
+
+private struct TravelCountdownEntry: TimelineEntry {
+    let date: Date
+    let place: String
+    let departure: Date?
+}
+
+@available(iOS 17.0, *)
+private struct TravelCountdownProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> TravelCountdownEntry {
+        TravelCountdownEntry(date: .now, place: "LetsGo2Travel", departure: nil)
+    }
+
+    func snapshot(for configuration: TravelCountdownIntent, in context: Context) async -> TravelCountdownEntry {
+        let place = (configuration.place ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return TravelCountdownEntry(date: .now, place: place.isEmpty ? "LetsGo2Travel" : String(place.prefix(80)),
+                                    departure: configuration.departure)
+    }
+
+    func timeline(for configuration: TravelCountdownIntent, in context: Context) async -> Timeline<TravelCountdownEntry> {
+        let first = await snapshot(for: configuration, in: context)
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: first.date)
+        var entries = [first]
+        for offset in 1...7 {
+            guard let next = calendar.date(byAdding: .day, value: offset, to: start) else { continue }
+            entries.append(TravelCountdownEntry(date: next, place: first.place, departure: first.departure))
+        }
+        return Timeline(entries: entries, policy: .atEnd)
+    }
+}
+
+@available(iOS 17.0, *)
+private struct TravelCountdownWidget: Widget {
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: "travel-countdown", intent: TravelCountdownIntent.self,
+                               provider: TravelCountdownProvider()) { entry in
+            TravelCountdownView(entry: entry)
+                .containerBackground(for: .widget) {
+                    LinearGradient(colors: [.l2tNight, Color(red: 0.03, green: 0.28, blue: 0.67)],
+                                   startPoint: .bottomLeading, endPoint: .topTrailing)
+                }
+        }
+        .supportedFamilies([.systemSmall, .systemMedium])
+        .configurationDisplayName("LetsGo2Travel")
+        .description("Travel countdown")
+    }
+}
+
+private struct TravelCountdownView: View {
+    let entry: TravelCountdownEntry
+    @Environment(\.locale) var locale
+
+    private func label(_ tr: String, _ en: String, _ sq: String, _ ro: String) -> String {
+        switch locale.language.languageCode?.identifier {
+        case "tr": return tr
+        case "sq": return sq
+        case "ro": return ro
+        default: return en
+        }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "airplane").foregroundStyle(Color.l2tGold)
+                Text(entry.place).font(.headline).lineLimit(1).minimumScaleFactor(0.72).privacySensitive()
+            }
+            Spacer(minLength: 0)
+            if let target = entry.departure {
+                let cal = Calendar.current
+                let days = cal.dateComponents([.day], from: cal.startOfDay(for: entry.date),
+                                              to: cal.startOfDay(for: target)).day ?? 0
+                Text(days > 0 ? String(days) : days == 0 ? label("Bugün", "Today", "Sot", "Azi") :
+                     label("Geçti", "Past", "Kaloi", "Trecut"))
+                    .font(.system(size: 38, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.l2tGold).minimumScaleFactor(0.5).lineLimit(1)
+                if days > 0 {
+                    Text(label("gün kaldı", days == 1 ? "day left" : "days left", "ditë", days == 1 ? "zi" : "zile"))
+                        .font(.subheadline.bold())
+                }
+                Text(target, style: .date).font(.caption).lineLimit(1).privacySensitive()
+            } else {
+                Text(label("Tarih seçmek için aracı düzenle", "Edit the widget to pick a date",
+                           "Ndrysho miniaplikacionin për të zgjedhur datën", "Editează widgetul pentru a alege data"))
+                    .font(.subheadline.bold()).minimumScaleFactor(0.75)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .foregroundStyle(.white)
+    }
 }
 
 private extension Color {

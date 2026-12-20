@@ -33,13 +33,14 @@ function hookHost() {
   return {react,render(fn){for(let i=0;i<20;i++){cursor=0;dirty=false;effects=[];tree=fn();effects.forEach(e=>e());if(!dirty)return tree;}throw Error('Render loop');},dispose(){slots.forEach(s=>s?.cleanup?.());}};
 }
 const fixture = overrides => ({id:'a1',origin_code:'IST',destination_code:'LHR',origin_label:'Istanbul',destination_label:'London',departure_date:'2099-01-01',created_at:'2026-10-01',is_active:true,status:'active',notify_email:true,notify_push:false,...overrides});
-function harness() {
+function harness(storage) {
   const host=hookHost(), requests=[], notices=[], timers=new Map(); let timerId=0;
   const call=(kind,...args)=>{const task=deferred();requests.push({kind,args,...task});return task.promise;};
   const copy=(_,en)=>en;
   class ApiError extends Error {}
   const api={ApiError,requestJson:async()=>({data:{price_alert_email:true,price_alert_push:false,comments:true,replies:true,follows:true}}),listAlerts:token=>call('list',token),deleteAlert:(...a)=>call('delete',...a),restoreAlert:(...a)=>call('restore',...a),updateAlert:(...a)=>call('patch',...a),createAlert:(...a)=>call('create',...a)};
   const {PriceAlertsScreen}=load('mobile/src/screens/PriceAlertsScreen.tsx',{
+    '../lib/alertWindow':load('mobile/src/lib/alertWindow.ts',{'./dates':load('mobile/src/lib/dates.ts',{})},{localStorage:storage}),
     react:host.react,'react/jsx-runtime':{jsx,jsxs:jsx},
     '../components/AirportField':{AirportField:'AirportField'},'../components/DateTimeField':{DateTimeField:'DateTimeField'},'../components/Icon':{Icon:'Icon'},'../components/TravelToolArtwork':{TravelToolArtwork:'TravelToolArtwork'},'../components/PageHero':{PageHero:'PageHero'},
     '../lib/api':api,'../components/NotificationPreferences':{NotificationPreferences:'NotificationPreferences'},'../lib/dates':load('mobile/src/lib/dates.ts',{}),'../lib/push':{enablePushForUser:async()=>({ok:true}),isPushAvailable:()=>false},
@@ -51,6 +52,115 @@ function harness() {
   h.render(); return h;
 }
 async function ready(overrides) {const h=harness();h.requests[0].resolve([fixture(overrides)]);await h.settle();return h;}
+
+const dates = load("mobile/src/lib/dates.ts",{});
+const tracking = load("mobile/src/lib/alertWindow.ts",{"./dates":dates});
+const day = n => dates.localIsoDate(14 + n);
+function flexibleForm(h) {
+  button(h.tree,'Create alert').props.onClick(); h.render();
+  for (const [index,iata] of ['IST','LHR'].entries()) {
+    nodes(h.tree).filter(n=>n.type==='AirportField')[index].props.onChange({iata,city:iata});
+    h.render();
+  }
+  nodes(h.tree).find(n=>n.type==='DateTimeField').props.onChange(day(0));h.render();
+  button(h.tree,'3 days').props.onClick();h.render();
+}
+function authorize(h) {
+  const label=nodes(h.tree).find(n=>n.props?.className==='alert-batch-confirm');
+  nodes(label).find(n=>n.type==='input').props.onChange({target:{checked:true}});h.render();
+}
+function submit(h) {
+  void nodes(h.tree).find(n=>n.type==='form').props.onSubmit({preventDefault(){}});
+  h.render();
+}
+
+test('Flexible departures roll through month, year and leap-day boundaries without timezone drift',()=>{
+  for(const [start,end] of [['2028-02-28','2028-03-01'],['2027-12-31','2028-01-02'],['2027-03-27','2027-03-29']]){
+    assert.equal(tracking.alertWindow([],'IST','LHR',start,3).dates.at(-1),end);
+  }
+  assert.equal(tracking.alertWindow([],'IST','LHR','2027-02-29',3).dates.length,0);
+  assert.equal(tracking.alertWindow([],'IST','LHR','2027-02-28',4).dates.length,0);
+});
+
+test("Consent and quotas guard multiple alerts. On partial failure, retry skips paused and confirmed dates",async()=>{
+  const existing=fixture({departure_date:day(1),status:"paused",is_active:false});
+  const h=await ready(existing);
+  try {
+    flexibleForm(h);
+    assert.match(text(h.tree),/Already tracked/);
+    submit(h); assert.equal(h.requests.length,1);
+    authorize(h);submit(h);
+    assert.equal(h.requests.at(-1).args[0].departureDate,day(0));
+    h.requests.at(-1).resolve({success:true});await h.settle();
+    assert.equal(h.requests.at(-1).args[0].departureDate,day(2));
+    h.requests.at(-1).reject(Error("offline"));await h.settle();
+    assert.equal(h.requests.at(-1).kind,"list");
+    h.requests.at(-1).resolve([existing,fixture({id:"a2",departure_date:day(0)})]);await h.settle();
+    assert.match(text(h.tree),/Confirmed 1\/2/);
+    submit(h);assert.equal(h.requests.at(-1).kind,"list");
+    authorize(h);submit(h);
+    assert.deepEqual(h.requests.filter(r=>r.kind==="create").map(r=>r.args[0].departureDate),[day(0),day(2),day(2)]);
+    h.requests.at(-1).resolve({success:true});await h.settle();
+    assert.equal(h.requests.at(-1).kind,"list");
+    assert.match(h.notices.at(-1),/Alerts created: 1/);
+  } finally { h.dispose(); }
+  const limited=harness();
+  try {
+    limited.requests[0].resolve(Array.from({length:9},(_,i)=>fixture({id:String(i)})));await limited.settle();
+    flexibleForm(limited);submit(limited);
+    assert.match(text(limited.tree),/Available slots: 1/);
+    assert.equal(limited.requests.length,1);
+  } finally {limited.dispose();}
+});
+
+test("Leaving the screen after the first request stops later departures",async()=>{
+  const h=await ready();
+  flexibleForm(h);authorize(h);submit(h);
+  h.dispose();
+  h.requests.at(-1).resolve({success:true});await tick();
+  assert.equal(h.requests.filter(r=>r.kind==="create").length,1);
+});
+
+test('Only verified, unique observations are charted. Stale failed scans, future dates, mixed currencies and unrelated alerts cannot add values',()=>{
+  const scan=(n,more={})=>fixture({last_checked_at:new Date(1000*n).toISOString(),last_checked_price:1500+n,...more});
+  let history={};
+  for(let i=1;i<=42;i++)history=tracking.observePrices(history,[scan(i)]);
+  assert.equal(history.a1.points.length,30);
+  assert.equal(history.a1.points[0].price,1513);
+  for(const extra of [scan(42),scan(43,{last_error_message:'error'}),scan(44,{error_count:1}),scan(45,{last_checked_price:NaN}),scan(46,{last_checked_at:'invalid'}),scan(1e10)]){
+    assert.equal(JSON.stringify(tracking.observePrices(history,[extra])),JSON.stringify(history));
+  }
+  assert.equal(tracking.observePrices(history,[scan(42,{currency:"EUR"})]).a1.points.length,1);
+  assert.equal(Object.keys(tracking.observePrices(history,[])).length,0);
+  const flat=tracking.priceChart([{at:1,price:2},{at:4,price:2}]);
+  assert.ok(flat.every(point=>Number.isFinite(point.x)&&point.y===44));
+});
+
+test("Device chart persists only account-scoped fare checks and clearing it survives reloading the same scan",async()=>{
+  const map=new Map();
+  const local={getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};
+  const scan=n=>fixture({last_checked_at:new Date(n*10000).toISOString(),last_checked_price:1200+n});
+  const h=harness(local);
+  try{
+    h.requests[0].resolve([scan(1)]);await h.settle();
+    assert.match(text(h.tree),/two separate checks/);
+    button(h.tree,"Refresh").props.onClick();h.requests.at(-1).resolve([scan(2)]);await h.settle();
+    assert.equal(nodes(h.tree).filter(n=>n.type==='circle').length,2);
+    const [storageKey,value]=[...map.entries()][0];
+    assert.match(storageKey,/owner$/);assert.doesNotMatch(value,/IST|LHR|London|Istanbul|token/);
+    button(h.tree,"Clear history on this device").props.onClick();h.render();
+    assert.equal(button(h.tree,"Clear history on this device"),undefined);
+  }finally{h.dispose();}
+  const again=harness(local);
+  try {
+    again.requests[0].resolve([scan(2)]);await again.settle();
+    assert.equal(button(again.tree,"Clear history on this device"),undefined);
+    button(again.tree,"Refresh").props.onClick();again.requests.at(-1).resolve([scan(3)]);await again.settle();
+    assert.ok(button(again.tree,"Clear history on this device"));
+    button(again.tree,"Delete alert").props.onClick();again.requests.at(-1).resolve({success:true});await again.settle();
+    assert.equal(map.size,0);
+  } finally {again.dispose();}
+});
 
 test('Expired alert shows a clear state and no resume/channel controls, while deletion remains available',async()=>{
   const h=await ready({departure_date:'2020-01-01',is_active:false,status:'paused'});

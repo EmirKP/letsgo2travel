@@ -56,6 +56,7 @@ export type TripExpense = {
 export type TripCollaborationWorkspace = {
   trip: Omit<SharedTripSummary, "role" | "memberCount" | "updatedAt">;
   myRole: TripMemberRole;
+  itineraryAvailable?: boolean;
   members: TripCollaborationMember[];
   options: TripPlanOption[];
   budget: { currency: string; targetAmount: number; updatedAt: string | null };

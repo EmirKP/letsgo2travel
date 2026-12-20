@@ -41,7 +41,7 @@ function fixture(savedOnly = false, countryCode) {
     } },
     './city-discovery.css': {},
   };
-  for (const name of ['Icon', 'CountryFlag', 'DestinationPhoto', 'CityPhotoCredits', 'CityHeartButton']) {
+  for (const name of ['Icon', 'CountryFlag', 'DestinationPhoto', 'CityPhotoCredits', 'CityHeartButton', 'CountryGallery']) {
     imports['../components/' + name] = { [name]: name };
   }
   const document = { body: {}, activeElement: null };

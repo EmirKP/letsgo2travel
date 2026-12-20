@@ -1,5 +1,18 @@
 // Bundled Romanian interface and editorial copy.
 export const RO_MESSAGES: Record<string, string> = {
+  "Your favourite change was rejected. Please retry.": "Modificarea listei de favorite a fost refuzată. Încearcă din nou.",
+  "Your favourites are on this device. Sync will retry automatically.": "Favoritele sunt salvate pe acest dispozitiv. Sincronizarea se va relua automat.",
+  "Hide photo": "Ascunde fotografia",
+  "View real photo": "Vezi fotografia reală",
+  "Could not prepare the PDF. Try again.": "Fișierul PDF nu a putut fi pregătit. Încearcă din nou.",
+  "Export full itinerary as PDF": "Exportă itinerarul complet în format PDF",
+  "Pause photos": "Întrerupe derularea fotografiilor",
+  "Could not save your favourite. Check device storage and retry.": "Favoritul nu a putut fi salvat. Verifică spațiul de stocare și încearcă din nou.",
+  "Saved on this device. Will sync when connected.": "Salvat pe acest dispozitiv. Se va sincroniza la reconectare.",
+  "Popular cities": "Orașe populare",
+  "Europe by overnight stays": "Europa după numărul de înnoptări",
+  "Saved on this device. Waiting to sync.": "Salvat pe acest dispozitiv. Se așteaptă sincronizarea.",
+  "Collect passport stamps, compare city budgets and move remaining stops to tomorrow.": "Adună ștampile în pașaport, compară bugetele orașelor și mută opririle rămase pe mâine.",
   "Apple Maps is unavailable. Using the backup map.": "Apple Maps nu este disponibil. Folosim harta de rezervă.",
   "Retry Apple Maps": "Încearcă din nou Apple Maps",
   "From your favorites": "Din favoritele tale",

@@ -127,6 +127,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     return cached || null;
   });
   const [undo,setUndo] = useState<MapJourney|null>(null);
+  const [exporting, setExporting] = useState(false);
   const [step,setStep] = useState<'setup'|'map'>(() => initialJourney && validateMapJourney(initialJourney) ? 'map':'setup');
   const [surveyValues,setSurveyValues]=useState<JourneySurveyValues|undefined>(()=>journey?.planning?{area:{...journey.center,name:journey.city},dayCount:journey.dayCount,startDate:journey.startDate,firstDayStartTime:journey.firstDayStartTime,...journey.planning.preferences}:undefined);
   const [signInSurvey,setSignInSurvey]=useState<ReturnType<typeof takeJourneySurveySignIn>>(null);
@@ -894,6 +895,17 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
                 setNotice(copy('Yakınlık ve mevcut yol sürelerine göre düzenlendi. Sabit saatler ve öncelikler korundu.','Arranged using proximity and available travel times. Fixed times and priorities are preserved.','U rregullua sipas afërsisë dhe kohëve të disponueshme. Orët fikse dhe përparësitë ruhen.'));
               }}>{copy('Rotayı iyileştir','Improve route','Përmirëso itinerarin')}</button>
             </div>
+            {journey.stops.length > 0 && <button type="button" className="mj-text-button mj-pdf" disabled={exporting}
+              onClick={async () => {
+                if (exporting) return;
+                setExporting(true);
+                try {
+                  const {exportJourneyPdf} = await import('../lib/journeyPrint');
+                  if (alive.current && savedCurrent.current === journey) await exportJourneyPdf(journey, locale, legs);
+                } catch {
+                  if (alive.current) setError(locale==='ro'?'Nu am putut pregăti PDF-ul. Încearcă din nou.':copy('PDF hazırlanamadı. Tekrar dene.','Could not prepare the PDF. Try again.','PDF nuk u përgatit. Provo sërish.'));
+                } finally { if (alive.current) setExporting(false); }
+              }}><Icon name="share" size={16}/>{exporting ? '…' : locale==='ro'?'Exportă programul complet în PDF':copy('Tüm programı PDF olarak çıkar','Export full itinerary as PDF','Eksporto itinerarin e plotë si PDF')}</button>}
             {visibleRoutes.length>0&&<small className="mj-walking-summary">
               {visibleRoutes.length<eligibleDays.length?copy('Hesaplanan günler · ','Calculated days · ','Ditët e llogaritura · '):''}{walkingSource}{' '}
               {walkingSource.includes('FOSSGIS')&&<button type="button" className="mj-text-button" onClick={()=>void openExternal('https://www.openstreetmap.org/fixthemap')}>{locale==='ro'?'Corectează harta':copy('Haritayı düzelt','Fix the map','Korrigjo hartën')}</button>}

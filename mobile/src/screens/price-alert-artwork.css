@@ -56,3 +56,32 @@
 .alert-global-preferences summary { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 700; min-height: 36px; }
 .alert-global-preferences summary span { flex: 1; }
 .alert-global-preferences p { color: var(--theme-muted, #64748b); font-size: 14px; line-height: 1.6; }
+.alerts-screen .alert-window { min-width: 0; margin: 0; padding: 0; border: 0; }
+.alerts-screen .alert-window legend { padding: 0; margin-bottom: 8px; font-size: .9rem; font-weight: 650; }
+.alert-window > div:first-of-type { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.alerts-screen .alert-window button {
+  min-height: 44px;
+  border: 1px solid var(--theme-border, #b6cbe6);
+  border-radius: 14px;
+  background: transparent;
+  color: inherit;
+  font-weight: 650;
+}
+.alerts-screen .alert-window button[aria-pressed=true] { background: #075bd1; border-color: #075bd1; color: #fff; }
+.alert-window-preview { display: grid; gap: 6px; margin-top: 10px; font-size: .9rem; line-height: 1.45; }
+.alert-window-preview span, .alert-history li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+.alerts-screen .alert-form .alert-batch-confirm { display: flex; flex-direction: row; align-items: center; gap: 10px; min-height: 44px; line-height: 1.45; }
+.alerts-screen .alert-batch-confirm input[type=checkbox] { flex: 0 0 20px; width: 20px; height: 20px; min-height: 0; }
+.alert-history { font-size: .87rem; line-height: 1.5; border-block: 1px solid var(--theme-border, #c1d0e0); }
+.alert-history summary { line-height: 1.5; padding: 12px 0; cursor: pointer; font-weight: 700; }
+.alert-history p { margin: 0 0 10px; color: var(--theme-muted, inherit); }
+.alert-history svg { display: block; width: 100%; height: auto; color: var(--theme-link, #1467d5); }
+.alert-history ol { padding: 0; margin: 8px 0 0; }
+.alert-history li { font-variant-numeric: tabular-nums; padding: 3px 0; }
+.alerts-screen .alert-history button { min-height: 44px; font-size: .85rem; border: 0; padding: 0; background: transparent; color: var(--theme-link, #1467d5); text-decoration: underline; }

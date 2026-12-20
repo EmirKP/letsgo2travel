@@ -179,7 +179,16 @@ export function AppleJourneyMap(props: JourneyMapProps) {
       // MapKit observes its own container size. We only report the changed geographic
       // viewport, without rebuilding the map or resetting the user's camera.
       if (typeof ResizeObserver !== 'undefined') {
-        observer = new ResizeObserver(() => { if (!disposed) { report?.(); setSizeRevision(value => value + 1); } });
+        let width = -1, height = -1;
+        observer = new ResizeObserver(() => {
+          const hostElement = host.current;
+          if (disposed || !hostElement) return;
+          const w = hostElement.clientWidth, h = hostElement.clientHeight;
+          if (w === width && h === height) return;
+          width = w; height = h;
+          if (w === 0 || h === 0) return;
+          report?.(); setSizeRevision(value => value + 1);
+        });
         observer.observe(host.current);
       }
       report();

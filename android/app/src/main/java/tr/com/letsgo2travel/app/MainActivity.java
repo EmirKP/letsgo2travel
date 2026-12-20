@@ -29,6 +29,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(KeyboardStatePlugin.class);
         registerPlugin(AppSettingsPlugin.class);
         registerPlugin(JourneyMoviePlugin.class);
+        registerPlugin(JourneyPdfPlugin.class);
         registerPlugin(AndroidDeviceStoragePlugin.class);
         super.onCreate(savedInstanceState);
 

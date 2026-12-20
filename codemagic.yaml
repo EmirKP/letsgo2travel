@@ -148,7 +148,7 @@ workflows:
       events:
         - tag
       tag_patterns:
-        - pattern: testflight-20261217-apple-maps
+        - pattern: testflight-20261220-passport
           include: true
     environment:
       <<: *ios_environment

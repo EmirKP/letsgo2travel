@@ -244,6 +244,25 @@ function journeyHub({ trips = [], ...initial } = {}) {
  return { h, d, calls, tripReads, snapshotWrites, tree, travelSelection: load('mobile/src/lib/travelSelection.ts') };
 }
 
+test("Transfer time responds to arrival delay and extra steps, rejects invalid data and resets on airport change", () => {
+ const {h,tree}=journeyHub({initialTool:"airport"});
+ const airport=screen=>find(screen,'AirportField',p=>p.label==='Transfer airport');
+ airport(tree).props.onChange({iata:'IST',city:'Istanbul'});
+ const delay=value=>{find(h.render(),'input',p=>p.min==='0'&&p.max==='1440').props.onChange({target:{value}});return h.render();};
+ const result=tree=>text(find(tree,'Sheet',p=>p.title==='Airport & transfer assistant').props.children);
+ const delayed=delay("30");
+ assert.match(result(delayed),/Time left \(min\): 90/);
+ assert.match(result(delayed),/Confirm your connection requirements/);
+ const bag=find(delayed,'label',p=>text(p.children).includes('I must recheck baggage'));
+ find(bag,'input',p=>p.type==='checkbox').props.onChange({target:{checked:true}});
+ assert.match(result(h.render()),/High connection risk/);
+ assert.match(result(delay("130")),/No connection time left/);
+ for(const value of ['-1','','1441','12.1'])assert.match(result(delay(value)),/Enter whole minutes/);
+ airport(delay("80")).props.onChange({iata:'LHR',city:'London'});
+ assert.match(result(h.render()),/Time left \(min\): 120/);
+ h.dispose();
+});
+
 function journalRecoveryHub(localeCopy=(_tr,en)=>en) {
  const h=hooks(),d=device(),notices=[],writes=[];let writeDenied=false,sequence=0;
  const originalSet=d.window.localStorage.setItem;d.window.localStorage.setItem=(key,value)=>{if(writeDenied)throw Error('quota');writes.push({key,value});originalSet(key,value);};

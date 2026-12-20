@@ -220,15 +220,15 @@
     "retrieved": "2026-10-26"
   },
   "GB-london": {
-    "file": "gb-london.webp",
+    "file": "gb-london-landmark.webp",
     "city": "London",
-    "title": "London_Skyline_(125508655).jpeg",
-    "author": "Ilya Grigorik",
-    "source": "https://commons.wikimedia.org/wiki/File:London_Skyline_(125508655).jpeg",
-    "license": "CC BY-SA 3.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "title": "Big Ben from the Westminster Bridge",
+    "author": "Ryan Schwark",
+    "source": "https://commons.wikimedia.org/wiki/File:Big_Ben_from_the_Westminster_Bridge.jpg",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
     "changes": "Resized and converted to WebP; displayed with responsive crop.",
-    "retrieved": "2026-10-26"
+    "retrieved": "2026-12-20"
   },
   "GR-athens": {
     "file": "gr-athens.webp",
@@ -286,15 +286,15 @@
     "retrieved": "2026-10-26"
   },
   "IE-dublin": {
-    "file": "ie-dublin.webp",
+    "file": "ie-dublin-landmark.webp",
     "city": "Dublin",
-    "title": "Dublin_-_aerial_-_2025-07-07_01.jpg",
-    "author": "瑞丽江的河水",
-    "source": "https://commons.wikimedia.org/wiki/File:Dublin_-_aerial_-_2025-07-07_01.jpg",
-    "license": "CC BY-SA 4.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "title": "Dublin Ha' Penny Bridge 1",
+    "author": "Zairon",
+    "source": "https://commons.wikimedia.org/wiki/File:Dublin_Ha%27_Penny_Bridge_1.jpg",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
     "changes": "Resized and converted to WebP; displayed with responsive crop.",
-    "retrieved": "2026-10-26"
+    "retrieved": "2026-12-20"
   },
   "IT-florence": {
     "file": "it-florence.webp",

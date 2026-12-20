@@ -1,0 +1,36 @@
+{
+  "sourceLanguage" : "tr",
+  "strings" : {
+    "Departure" : {
+      "comment" : "Travel countdown widget editor. The user selects the day their trip begins.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Departure date" } },
+        "ro" : { "stringUnit" : { "state" : "translated", "value" : "Data plecării" } },
+        "sq" : { "stringUnit" : { "state" : "translated", "value" : "Data e nisjes" } },
+        "tr" : { "stringUnit" : { "state" : "translated", "value" : "Gidiş tarihi" } }
+      }
+    },
+    "Destination" : {
+      "comment" : "Travel countdown widget editor. The user types a city or other destination.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Destination" } },
+        "ro" : { "stringUnit" : { "state" : "translated", "value" : "Destinație" } },
+        "sq" : { "stringUnit" : { "state" : "translated", "value" : "Destinacioni" } },
+        "tr" : { "stringUnit" : { "state" : "translated", "value" : "Gideceğin yer" } }
+      }
+    },
+    "Travel countdown" : {
+      "comment" : "Gallery description for the travel countdown widget.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "See how many days are left until your next trip." } },
+        "ro" : { "stringUnit" : { "state" : "translated", "value" : "Vezi câte zile mai sunt până la următoarea călătorie." } },
+        "sq" : { "stringUnit" : { "state" : "translated", "value" : "Shih sa ditë kanë mbetur deri në udhëtimin e radhës." } },
+        "tr" : { "stringUnit" : { "state" : "translated", "value" : "Sıradaki seyahatine kaç gün kaldığını gör." } }
+      }
+    }
+  },
+  "version" : "1.0"
+}

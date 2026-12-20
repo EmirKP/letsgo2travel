@@ -15,27 +15,27 @@ export function ReleaseNotesSheet({ open, onClose }: { open: boolean; onClose: (
   const [preview, setPreview] = useState(false);
   const t = (tr: string, en: string, sq: string, ro: string) => locale === "ro" ? ro : copy(tr, en, sq);
   const changes = [
-    ["calendar", t("Sıradaki adımın", "Your next step", "Hapi i radhës", "Următorul pas"),
-      t("Hazırlıklarını ve günün rotasını ana ekrandan takip et. Son günün duraklarını tamamlayınca seyahatini bitir ve özetini gör.",
-        "Track your preparations and daily route from Home. After the last day's stops, finish your trip and see the recap.",
-        "Ndiq përgatitjet dhe itinerarin ditor nga ekrani kryesor. Pas ndalesës së fundit, mbyll udhëtimin dhe shiko përmbledhjen.",
-        "Urmărește pregătirile și traseul zilei pe ecranul principal. După ultimele opriri, încheie călătoria și vezi rezumatul.")],
-    ["map", t("Haritada 20 yeni simge", "20 new landmarks", "20 monumente të reja", "20 de obiective noi"),
-      t("Yeni üç boyutlu yapıları keşfet. Hava değişirse rota önerilerini karşılaştır, istediğin değişikliği geri al.",
-        "Explore new 3D landmarks. If the weather changes, compare route suggestions and undo edits.",
-        "Zbulo monumentet e reja në 3D. Nëse moti ndryshon, krahaso sugjerimet dhe zhbëj ndryshimet.",
-        "Descoperă noile obiective 3D. Dacă vremea se schimbă, compară sugestiile de traseu și anulează modificările.")],
-    ["offline", t("İnternetsiz seyahat", "Travel offline", "Udhëto pa internet", "Călătorește offline"),
-      t("Yola çıkmadan önce Planlar’dan seyahatini çevrimdışı hazırla. Günün durakları ve adresleri yanında olsun.",
-        "Prepare your offline trip in Plans before leaving. Keep the day's stops and addresses handy.",
-        "Para nisjes, përgatit udhëtimin pa internet te Planet. Mbaji pranë ndalesat dhe adresat e ditës.",
-        "Pregătește călătoria offline în Planuri înainte de plecare. Păstrează la îndemână opririle și adresele zilei.")],
+    ["passport", t("Pasaportunu aç", "Open your passport", "Hap pasaportën", "Deschide pașaportul"),
+      t("Profil → Dijital pasaportum. Kapağa dokun, sayfaları kaydır ve istersen konumunla bu cihaza damga ekle.",
+        "In Profile, open My digital passport. Tap the cover, swipe the pages and optionally stamp your location on this device.",
+        "Te Profili hap pasaportën digjitale. Prek kopertinën, shfleto faqet dhe, nëse do, merr vulën e vendndodhjes.",
+        "În Profil, deschide pașaportul digital. Atinge coperta, răsfoiește paginile și adaugă opțional o ștampilă de locație.")],
+    ["globe", t("İki şehri karşılaştır", "Compare two cities", "Krahaso dy qytete", "Compară două orașe"),
+      t("Bütçede şehirleri karşılaştırırken uçuş ve vizeyi kişi başına, transferi tüm grup için gir.",
+        "In your budget, enter flights and visas per person and transfers for the entire group.",
+        "Te buxheti vendos fluturimet dhe vizat për person, transfertat për gjithë grupin.",
+        "În buget, introdu zborul și viza per persoană, iar transferul pentru întregul grup.")],
+    ["map", t("Kalanları yarına taşı", "Move stops to tomorrow", "Kalo ndalesat për nesër", "Mută opririle pe mâine"),
+      t("Gezi sırasında Rotayı uyarla bölümünden kalan durakları incele ve birlikte ertesi güne taşı.",
+        "During your trip, open Adapt route to review remaining stops and move them together to the next day.",
+        "Gjatë udhëtimit hap përshtatjen e itinerarit dhe kalo ndalesat e mbetura së bashku në ditën tjetër.",
+        "În timpul călătoriei, adaptează traseul, verifică opririle rămase și mută-le împreună pe ziua următoare.")],
   ] as const;
   return <Sheet open={open} title={t(`Sürüm ${config.appVersion}`, `Version ${config.appVersion}`, `Versioni ${config.appVersion}`, `Versiunea ${config.appVersion}`)} onClose={onClose} size="large" className="trip-news">
     <section className="release-content" aria-labelledby={headingId} tabIndex={0}>
       <div className="release-hero">
         <small>BUILD {config.buildNumber}</small>
-        <h3 id={headingId}>{t("İlk hazırlıktan son durağa", "From packing to the last stop", "Nga përgatitjet te ndalesa e fundit", "De la bagaj la ultima oprire")}</h3>
+        <h3 id={headingId}>{t("Her geziden bir damga", "A stamp for every trip", "Një vulë për çdo udhëtim", "O ștampilă pentru fiecare călătorie")}</h3>
         {Trial&&<>
           <p>{t("İstanbul ve Paris’i örnek planlarla dene. Kendi kayıtların değişmez.",
             "Try İstanbul and Paris with sample trips. Your records stay unchanged.",

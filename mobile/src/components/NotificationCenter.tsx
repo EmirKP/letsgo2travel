@@ -170,11 +170,11 @@ function NotificationCenterSession({ open, ownerId, accessToken, online, onClose
       id: `release-${releaseId}`,
       title: `LetsGo2Travel ${config.appVersion}`,
       message: copy(
-        "Rotanı haritada önizle, günlük planını ana ekrandan takip et ve duraklarını çevrimdışı da gör.",
-        "Preview your route on the map, follow your daily plan from Home and view your stops offline.",
-        "Shiko paraprakisht itinerarin në hartë, ndiq planin e ditës nga ekrani kryesor dhe shiko ndalesat pa internet.",
+        "Dijital pasaportunda damga biriktir, şehir bütçelerini karşılaştır ve kalan durakları yarına taşı.",
+        "Collect passport stamps, compare city budgets and move remaining stops to tomorrow.",
+        "Mblidh vula në pasaportë, krahaso buxhetet e qyteteve dhe kalo ndalesat e mbetura për nesër.",
       ),
-      createdAt: "2026-12-17T09:00:00.000Z",
+      createdAt: "2026-12-20T15:00:00.000Z",
       kind: "release",
       view: "home",
     }];

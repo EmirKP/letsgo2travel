@@ -49,6 +49,11 @@
 .country-fact-detail-visual .country-fact-diagram--plugs { width:100%; max-width:360px; gap:8px; }
 .country-fact-detail-visual .country-fact-diagram--plugs>svg { flex-basis:78px; width:78px; max-width:calc(50% - 5px); }
 .country-fact-detail-visual .country-fact-diagram--driving { width:154px; }
+.country-fact-example { margin:12px 0 0; text-align:center; }
+.country-fact-example img { display:block; margin:auto; width:auto; max-width:100%; max-height:172px; object-fit:contain; }
+.country-fact-example figcaption { display:flex; flex-wrap:wrap; gap:0 10px; justify-content:center; }
+.country-fact-example button { display:inline-flex; align-items:center; gap:5px; padding:3px; min-height:44px; overflow-wrap:anywhere; border:0; color:var(--theme-link,#1761cf); background:none; font-size:12px; }
+.country-fact-example button svg { flex:none; }
 .country-fact-detail-visual .country-fact-diagram--time { width:100%; max-width:260px; gap:24px; }
 .country-fact-numbers,.country-fact-sources { margin:14px 0 0; padding:0; list-style:none; }
 .country-fact-numbers li { display:flex; justify-content:space-between; gap:12px; padding:10px 0; border-top:1px solid var(--theme-border,#dce6f3); font-size:13px; line-height:1.4; }

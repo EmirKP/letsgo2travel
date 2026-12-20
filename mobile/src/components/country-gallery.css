@@ -1,0 +1,35 @@
+.country-gallery { margin:0 0 16px; }
+.country-gallery-frame {
+  position:relative; isolation:isolate; display:flex; align-items:flex-end; gap:8px;
+  min-height:clamp(165px,48vw,282px); padding:72px 12px 14px 17px;
+  background:#132847; color:#fff; border-radius:22px; overflow:hidden;
+  touch-action:pan-y pinch-zoom;
+}
+.country-gallery-frame img {
+  position:absolute; inset:0; z-index:-2; width:100%; height:100%; object-fit:cover;
+  object-position:center 43%; pointer-events:none; opacity:0; transition:opacity 380ms ease;
+}
+.country-gallery-frame img.is-active { opacity:1; }
+.country-gallery-frame::before {
+  content:""; position:absolute; inset:0; z-index:-1;
+  background:linear-gradient(to bottom,#05173555,transparent 39%,#051735e6);
+}
+.country-gallery-frame strong {
+  flex:1; color:white; line-height:1.14; letter-spacing:-.025em; font-size:clamp(18px,4.6vw,26px);
+  padding:8px 0; overflow-wrap:anywhere; text-shadow:0 1px 4px #011630ba;
+}
+.country-gallery-frame button {
+  display:grid; place-items:center; min-width:44px; min-height:44px; padding:0;
+  color:white; background:#07183499; border:1px solid #ffffff5e; border-radius:50%;
+}
+.country-gallery-frame button:focus-visible { outline:3px solid #ffdc44; outline-offset:2px; }
+.country-gallery-controls { display:flex; gap:6px; }
+.country-gallery-pause { position:absolute; top:12px; right:12px; }
+.country-gallery-dots { position:absolute; top:26px; left:17px; display:flex; gap:5px; }
+.country-gallery-dots i { height:5px; width:12px; border-radius:4px; background:#ffffffbe; box-shadow:0 1px 4px #07183466; }
+.country-gallery-dots i.is-active { width:24px; background:#ffdb26; }
+.country-gallery .city-photo-credits.is-compact { margin:5px 0 0; }
+.city-discovery .city-discovery-card[data-city="LHR"] img { object-position:right center; }
+@media (prefers-reduced-motion:reduce) {
+  .country-gallery-frame img { transition:none; }
+}

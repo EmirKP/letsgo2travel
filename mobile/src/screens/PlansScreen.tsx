@@ -29,6 +29,7 @@ import {
   getSavedTravelEvents,
   removeSavedTravelEvent,
   saveRoutePlan,
+  toggleFavoriteDestination,
   toggleSavedTravelEvent,
 } from "../lib/storage";
 import type { AuthUser, PlannerInput, RoutePlan, RouteSuggestion, SavedRoutePlan, TravelEvent, ViewId } from "../types";
@@ -122,6 +123,18 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
   const [initialLibrary] = useState(() => readSavedLibrarySnapshot(ownerId));
   const [routes, setRoutes] = useState<SavedRoutePlan[]>(initialLibrary.routes.items);
   const [favorites, setFavorites] = useState(initialLibrary.favorites.items);
+  const [favoritesPending, setFavoritesPending] = useState(Boolean(initialLibrary.favorites.pending));
+  const [removedFavorite, setRemovedFavorite] = useState<{ owner: typeof ownerId; alpha3: string; name: string } | null>(null);
+  const changeFavorite = (country: { alpha3: string; name: string }, save: boolean) => {
+    try {
+      // Explicit removal must never toggle an already-removed country back on.
+      setFavorites(toggleFavoriteDestination(country, ownerId, save));
+      setRemovedFavorite(save ? null : { owner: ownerId, alpha3: country.alpha3, name: country.name });
+      if (save) onNotice(copy(`${country.name} favorilerine eklendi.`, `${country.name} added to favourites.`, `${country.name} u shtua te të preferuarat.`));
+    } catch {
+      onNotice(locale === "ro" ? "Nu am putut salva modificarea. Verifică spațiul disponibil și încearcă din nou." : copy("Favori kaydedilemedi. Cihaz alanını kontrol edip tekrar dene.", "Could not save your favourite. Check device storage and retry.", "Nuk u ruajt. Kontrollo hapësirën e pajisjes dhe provo përsëri."));
+    }
+  };
   const [libraryTab, setLibraryTab] = useState<LibrarySection>(inviteCode ? "shared" : initialTool ? "travel" : initialSection || "all");
   const [query, setQuery] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
@@ -258,7 +271,10 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
     let routeError = snapshot.routes.unavailable, eventError = false;
     try { setRouteQueue(ownerId ? readRouteOutbox(ownerId) : {}); if (!routeError) setRoutes(snapshot.routes.items); }
     catch { routeError = true; setRouteQueue(null); }
-    if (!snapshot.favorites.unavailable) setFavorites(snapshot.favorites.items);
+    if (!snapshot.favorites.unavailable) {
+      setFavorites(snapshot.favorites.items);
+      setFavoritesPending(Boolean(snapshot.favorites.pending));
+    }
     try { setSavedEvents(getSavedTravelEvents(ownerId)); } catch { eventError = true; }
     setLocalReadError({ routes: routeError, favorites: snapshot.favorites.unavailable, events: eventError });
   }, [ownerId]);
@@ -504,13 +520,26 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
 
       </section>}
       {libraryTab === "countries" && <section className="saved-country-section">
+        {removedFavorite && removedFavorite.owner === ownerId && !favorites.some(item => item.alpha3 === removedFavorite.alpha3) &&
+          <div className="saved-country-undo" role="status">
+            <span>{copy(`${removedFavorite.name} favorilerden çıkarıldı.`, `${removedFavorite.name} removed from favourites.`, `${removedFavorite.name} u hoq nga të preferuarat.`)}</span>
+            <button type="button" onClick={() => changeFavorite(removedFavorite, true)}>{locale === "ro" ? "Anulează" : copy("Geri al", "Undo", "Zhbëj")}</button>
+          </div>}
+        {favoritesPending && <p className="plans-storage-note" role="status">{locale === "ro" ? "Salvat pe dispozitiv. Se așteaptă sincronizarea." : copy("Cihazda kayıtlı. Eşitleme bekleniyor.", "Saved on this device. Waiting to sync.", "U ruajt në pajisje. Në pritje të sinkronizimit.")}</p>}
         {visibleFavorites.map(country => {
           const destination = DISCOVERY_DESTINATIONS.find(item => item.alpha3 === country.alpha3);
           const displayName = countryName(country.alpha3, country.name);
-          return <button type="button" className="saved-country-row" data-guide="saved-country-open" key={country.alpha3} onClick={() => destination ? onOpenDestination(destination.code) : setUnavailableCountry(country)}>
-            {destination ? <img src={destinationArtwork(destination.code)} alt="" loading="lazy" width="64" height="52" /> : <CountryFlag code={alpha2FromAlpha3(country.alpha3)} label={displayName} />}
-            <span><strong>{displayName}</strong><small>{copy("Favori ülken", "Your favourite country")}</small></span><Icon name="heart" size={19} />
-          </button>;
+          return <div className="saved-country-item" key={country.alpha3}>
+            <button type="button" className="saved-country-row" data-guide="saved-country-open" onClick={() => destination ? onOpenDestination(destination.code) : setUnavailableCountry(country)}>
+              {destination ? <img src={destinationArtwork(destination.code)} alt="" loading="lazy" width="64" height="52" /> : <CountryFlag code={alpha2FromAlpha3(country.alpha3)} label={displayName} />}
+              <span><strong>{displayName}</strong><small>{copy("Favori ülken", "Your favourite country")}</small></span>
+            </button>
+            <button type="button" className="saved-country-remove" disabled={localReadError.favorites}
+              aria-label={copy(`${displayName} ülkesini favorilerden çıkar`, `Remove ${displayName} from favourite countries`, `Hiq ${displayName} nga shtetet e preferuara`)}
+              onClick={() => changeFavorite({ alpha3: country.alpha3, name: displayName }, false)}>
+              <Icon name="heart" size={21} />
+            </button>
+          </div>;
         })}
         {libraryTab === "countries" && !favorites.length && !localReadError.favorites && <Empty icon="globe" title={copy("Yeni bir yerle başla","Start with a new place")} text={copy("Keşfet'teki kalbe dokun; favori ülkelerin burada olsun.","Tap a heart in Explore to keep your favourite countries here.")} action={copy("Ülkeleri keşfet","Explore countries")} onAction={() => onNavigate("explore")} />}
       </section>}

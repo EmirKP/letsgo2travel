@@ -773,7 +773,12 @@ function exploreHarness(initialQuery, locale = 'tr', profileFixture = {}) {
     useEffect(fn, deps) { const i = cursor++, previous = slots[i]; if (!previous || changed(previous.deps, deps)) effects.push(() => { previous?.cleanup?.(); slots[i].cleanup = fn(); }); slots[i] = { ...previous, deps, effect: fn }; },
   };
   const i18n = { locale, copy: (tr, en) => locale === 'tr' ? tr : en };
-  let favorites = profileFixture.local || [];
+  // Exercise the durable per-account favourite queue with an isolated device.
+  const disk = profileFixture.disk || new Map();
+  const localStorage = { getItem: key => disk.get(key) ?? null, setItem: (key,value) => disk.set(key,value), removeItem: key => disk.delete(key) };
+  const device = pureModules({ CustomEvent, window: { localStorage, dispatchEvent() {} } });
+  const storage = { ...device('mobile/src/lib/storage.ts'), getPendingGuestDataSync: () => profileFixture.pending ? { profile: true } : null };
+  if (profileFixture.local) storage.setFavoriteDestinations(profileFixture.local, profileFixture.ownerId);
   const profileWrites = [];
   const entryCalls = [];
   const imports = {
@@ -789,12 +794,17 @@ function exploreHarness(initialQuery, locale = 'tr', profileFixture = {}) {
     '../lib/profileSync': profileSync,
     '../data/artwork': artwork, '../data/routes': routes, '../../../lib/planner-passport': passport,
     '../data/homeDestinations': home, '../lib/searchText': search, '../lib/localeFormatting': localeFormatting,
-    '../lib/storage': { getFavoriteDestinations: () => favorites, setFavoriteDestinations: next => { favorites = next; }, toggleFavoriteDestination: destination => { favorites = favorites.some(item => item.alpha3 === destination.alpha3) ? favorites.filter(item => item.alpha3 !== destination.alpha3) : [...favorites, { ...destination, createdAt: '2026-10-10' }]; return favorites; }, getPendingGuestDataSync: () => profileFixture.pending ? { profile: true } : null, addRecentDestination() {} }, '../lib/supabaseData': { getUserProfile: profileFixture.read || (async () => profileFixture.remote), updateUserProfile: (...args) => { profileWrites.push(args); return profileFixture.write?.(...args); }, getSupabaseDataErrorMessage: (_, fallback) => fallback },
+    '../lib/storage': storage, '../lib/supabaseData': { getUserProfile: profileFixture.read || (async () => profileFixture.remote), updateUserProfile: (...args) => { profileWrites.push(args); return profileFixture.write?.(...args); }, getSupabaseDataErrorMessage: (_, fallback) => fallback },
     '../lib/i18n': { useI18n: () => i18n }, '../hooks/usePassportPreference': { usePassportPreference: () => (profileFixture.passport || { country: 'TR', type: 'ordinary' }) },
     '../components/CountryPicker': { CountryPicker: 'CountryPicker' }, '../../../lib/country-intelligence/passports': { PASSPORTS: {} },
     '../lib/passportPreference': { hasPassportPreference: value => Boolean(value.country && value.type), preferredEntry: (...args) => { entryCalls.push(args); return { label: 'Verify current entry rules', visaFree: true }; } }, '../data/passport-index.json': {},
   };
   const listeners = { addEventListener() {}, removeEventListener() {} };
+  imports['../lib/favoriteSync'] = load('lib/favoriteSync.ts', {
+    '../data/countryCodes': countryCodes, './accountResume': imports['../lib/accountResume'],
+    './profileCountries': profileCountries, './profileSync': profileSync, './storage': storage,
+    './supabaseData': imports['../lib/supabaseData'],
+  });
   const { ExploreScreen } = load('screens/ExploreScreen.tsx', imports, { window: listeners, document: listeners });
   const calls = { planned: [], navigated: [] };
   let props = { initialSearchQuery: initialQuery, searchRequestId: 1, ownerId: profileFixture.ownerId || null, accessToken: profileFixture.ownerId ? 'token-a' : '', onNotice() {}, onNavigate: view => calls.navigated.push(view), onBuildRoute: route => calls.planned.push(route) };
@@ -808,8 +818,53 @@ function exploreHarness(initialQuery, locale = 'tr', profileFixture = {}) {
     }
     throw Error('Unstable Explore fixture');
   };
-  return { render, calls, profileWrites, profileSync, entryCalls, get favorites() { return favorites; }, reactivate: () => { slots.forEach(slot => { if (slot?.effect) { slot.cleanup?.(); slot.cleanup = slot.effect(); } }); return render(); }, dispose: () => slots.forEach(slot => slot?.cleanup?.()) };
+  return { render, calls, profileWrites, profileSync, entryCalls, storage, sync: imports['../lib/favoriteSync'], get favorites() { return storage.getFavoriteDestinations(profileFixture.ownerId); }, reactivate: () => { slots.forEach(slot => { if (slot?.effect) { slot.cleanup?.(); slot.cleanup = slot.effect(); } }); return render(); }, dispose: () => slots.forEach(slot => slot?.cleanup?.()) };
 }
+
+test('Offline removal survives relaunch, owner changes, stale GET and network loss, then rebases on web favourites', async () => {
+  const disk = new Map(), ownerId = 'a', germany = {alpha3:'DEU',name:'Germany',createdAt:'2026-12-19'};
+  const h = exploreHarness('', 'en', {disk,ownerId,local:[germany]});
+  h.storage.setFavoriteDestinations([germany], 'b');
+  h.storage.toggleFavoriteDestination(germany, ownerId, false);
+  assert.equal(h.favorites.length, 0);
+  assert.equal(h.storage.getFavoriteDestinations('b').length, 1);
+  let failures = 1;
+  const resumed = exploreHarness('', 'en', {disk,ownerId,remote:{wishlistCountries:['276','250','legacy']},write:(_user,update) => {
+    if (failures--) throw Object.assign(Error('offline'),{code:'network'});
+    return update;
+  }});
+  resumed.storage.setFavoriteDestinations([germany],ownerId);
+  assert.equal(resumed.favorites.length, 0);
+  assert.equal(await resumed.sync.flushFavorites(ownerId,'mock'),'pending');
+  assert.equal(resumed.storage.readFavoriteEdits(ownerId).length, 1);
+  assert.deepEqual(Array.from((await resumed.sync.flushFavorites(ownerId,'mock')).saved).sort(),['250','legacy']);
+  assert.deepEqual(Array.from(resumed.favorites, row => row.alpha3), ['FRA']);
+  assert.equal(await resumed.sync.flushFavorites(ownerId,'mock'),'idle');
+  assert.equal(resumed.profileWrites.length, 2);
+  assert.equal(resumed.storage.getFavoriteDestinations('b').length,1);
+});
+
+test('A conflicting device edit is rebased and a late acknowledgement never drops a newer intent', async () => {
+  let finish, calls = 0;
+  const c={alpha3:'DEU',name:'Germany'};
+  const h = exploreHarness('', 'en', {ownerId:'a',remote:{wishlistCountries:['250']},write:(_owner,update) => {
+    if (++calls === 1) throw Object.assign(Error('stale'),{code:'conflict'});
+    if (calls === 2) return new Promise(resolve => { finish=()=>resolve(update); });
+    return update;
+  }});
+  h.storage.toggleFavoriteDestination(c,'a',true);
+  const pending = h.sync.flushFavorites('a','mock',[]);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(Array.from(h.profileWrites[1][1].wishlistCountries).sort(), ['250','276']);
+  assert.deepEqual(Array.from(h.profileWrites[1][3]),['250']);
+  h.storage.toggleFavoriteDestination(c,'a',false);
+  finish(); await pending;
+  assert.equal(h.storage.readFavoriteEdits('a')[0].saved, false);
+  assert.deepEqual(Array.from(h.favorites,row=>row.alpha3),['FRA']);
+  await h.sync.flushFavorites('a','mock');
+  assert.equal(h.storage.readFavoriteEdits('a').length, 0);
+  assert.deepEqual(Array.from(h.profileWrites[2][1].wishlistCountries),['250']);
+});
 
 test('Explore fallback forwards the typed place and real country actions while active travel dates affect entry labels only', () => {
   const h = exploreHarness('Bergen', 'en', { activeTrip: { startDate: '2026-11-05', city: 'Tirana', countryCode: 'AL' } });

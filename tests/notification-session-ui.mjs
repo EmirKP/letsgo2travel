@@ -111,7 +111,7 @@ function centerHarness(initial={},write,locale='en') {
     '../lib/api':{getVisaAppointmentNotifications:token=>request('visa',token),listAlerts:token=>request('alert',token),markVisaAppointmentNotificationRead:async()=>{}},
     '../lib/storage':{getReadNotificationIds:owner=>reads.get(owner)||[],getSavedRoutePlans:()=>[],hasSeenRelease:()=>true,
       markNotificationsRead:(ids,owner)=>{const next=[...new Set([...(reads.get(owner)||[]),...ids])];reads.set(owner,next);return next;}},
-    '../lib/config':{config:{appVersion:'1.4.3',buildNumber:'test'},releaseId:'test'},
+    '../lib/config':{config:{appVersion:'1.4.4',buildNumber:'test'},releaseId:'test'},
     './Icon':{Icon:'icon'},'./Sheet':{Sheet:'sheet'},'../lib/i18n':{useI18n:()=>({copy,locale,dateLocale:'en-GB'})},
     '../lib/social':{socialRead:(_params,token,signal)=>request('social',token,signal),socialWrite:async(action,value,token)=>{writes.push({action,value,token});if(write)return write(action,value,token);}},
   },{window:{addEventListener(){},removeEventListener(){}}});
@@ -120,16 +120,16 @@ function centerHarness(initial={},write,locale='en') {
 }
 const socialButton=(h,id)=>nodes(h.tree).find(node=>node.type==='button'&&text(node).includes(`@person-${id}`));
 
-test('Release announcement shows localized route highlights and opens the release notes',()=>{
+test('Release announcement shows localized passport highlights and opens the release notes',()=>{
   for(const [locale,highlights] of Object.entries({
-    tr:/haritada.*günlük planını.*çevrimdışı/,en:/map.*daily plan.*offline/,
-    sq:/hartë.*planin e ditës.*pa internet/,ro:/hartă.*planul zilei.*offline/,
+    tr:/pasaportunda.*bütçelerini.*yarına/,en:/passport.*budgets.*tomorrow/,
+    sq:/pasaportë.*buxhetet.*nesër/,ro:/pașaport.*bugetele.*mâine/,
   })){
     let opened=0;
     const h=centerHarness({online:false,onOpenRelease(){opened++;}},undefined,locale);
     try{
-      const row=nodes(h.tree).find(node=>node.type==='button'&&text(node).includes('LetsGo2Travel 1.4.3'));
-      assert.ok(row,locale);assert.match(text(row),highlights);assert.match(text(row),/2026-12-17/);
+      const row=nodes(h.tree).find(node=>node.type==='button'&&text(node).includes('LetsGo2Travel 1.4.4'));
+      assert.ok(row,locale);assert.match(text(row),highlights);assert.match(text(row),/2026-12-20/);
       assert.doesNotMatch(text(row),/Build/);assert.equal(h.unread.at(-1),0);
       row.props.onClick();assert.equal(opened,1);assert.deepEqual([...h.reads.get('owner-one')],['release-test']);
     }finally{h.dispose();}

@@ -1,3 +1,8 @@
+.social-share-route {margin:12px 0; padding:0 12px; border:1px solid var(--social-line); border-radius:14px; overflow-wrap:anywhere}
+.social-share-route summary {cursor:pointer; padding:14px 0; font-size:15px; font-weight:700; color:var(--theme-link,#0766ef)}
+.social-share-route :is(p, ol) {font-size:14px; line-height:1.6; white-space:pre-line; color:var(--social-ink)}
+.social-share-route select {width:100%; min-height:46px; font-size:16px; color:var(--social-ink); background:var(--social-soft); padding:8px; border-radius:10px}
+.social-share-route[open] {padding-bottom:12px}
 .social-hub, .social-sheet, .social-gallery-region { --social-card: var(--theme-surface, #fff); --social-soft: var(--theme-soft, #f1f5fb); --social-ink: var(--theme-ink, #102039); --social-muted: var(--theme-muted, #657790); --social-line: var(--theme-border, #dce5ef); color: var(--social-ink); }
 .social-hub { display: grid; gap: 20px; padding: 18px 0 24px; }
 .social-hub-heading, .social-collection-heading { display: flex; justify-content: space-between; align-items: center; gap: 14px; }

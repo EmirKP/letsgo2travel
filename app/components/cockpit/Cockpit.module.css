@@ -1,3 +1,7 @@
+.mobileRoute { margin-top: 18px; padding-top: 14px; border-top: 1px solid currentColor; }
+.mobileRoute summary { cursor: pointer; font-weight: 700; padding-block: 8px; }
+.mobileRoute svg { display: block; max-width: 100%; height: auto; margin: 12px auto; }
+.mobileRoute a { display: block; text-align: center; padding-block: 10px; color: inherit; }
 .page {
   --navy-950: #031824;
   --navy-900: #06283a;

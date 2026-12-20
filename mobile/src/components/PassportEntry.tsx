@@ -1,0 +1,75 @@
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { useI18n } from '../lib/i18n';
+import { passportSummary } from '../lib/memoryPassport';
+import { tripCountdown } from '../lib/explorerGoals';
+import { alpha2FromAlpha3 } from '../data/countryIso';
+import { cityDirectory } from '../data/cityDestinations';
+import { Icon } from './Icon';
+import { CityPhotoCredits } from './CityPhotoCredits';
+import type { TravelVerification } from '../types';
+import './digital-passport.css';
+
+const PassportBook = lazy(() => import('./PassportBook'));
+const TravelStory = lazy(() => import('./TravelStory'));
+
+export function ExplorerLandscape({codes}:{codes:string[]}) {
+  const {locale,copy}=useI18n();
+  const photos=useMemo(()=>{
+    const directory=cityDirectory(locale);
+    return codes.flatMap(code=>{
+      const item=directory.find(place=>place.countryCode===alpha2FromAlpha3(code));
+      return item?[item]:[];
+    }).slice(0,8);
+  },[codes,locale]);
+  const surface=useRef<HTMLDivElement>(null);
+  const [at,setAt]=useState(0);
+  const [pause,setPause]=useState(false);
+  const photo=photos[at%photos.length];
+  useEffect(()=>{
+    const root=surface.current;
+    if(!root||pause||photos.length<2||typeof IntersectionObserver==='undefined')return;
+    const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
+    let visible=false, timer:number|undefined;
+    const update=()=>{
+      clearInterval(timer);
+      if(visible&&!document.hidden&&!reduced.matches)
+        timer=window.setInterval(()=>setAt(n=>(n+1)%photos.length),6500);
+    };
+    const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;update()});
+    observer.observe(root);
+    document.addEventListener('visibilitychange',update);
+    reduced.addEventListener('change',update);
+    return ()=>{clearInterval(timer);observer.disconnect();document.removeEventListener('visibilitychange',update);reduced.removeEventListener('change',update)};
+  },[pause,photos.length]);
+  if(!photo)return null;
+  const label=locale==='ro'?'Pauză fotografii':copy('Fotoğrafları duraklat','Pause photos','Ndalo fotot');
+  return <><div ref={surface} className="exp-landscape" aria-hidden="true">
+    <img key={photo.photo} src={photo.photo} alt="" decoding="async"/>
+  </div><div className="exp-photo-line">
+    <span>{photo.country}</span>
+    <CityPhotoCredits destinations={photos} compact/>
+    {photos.length>1&&<button type="button" aria-label={label} aria-pressed={pause} onClick={()=>setPause(!pause)}>{pause?'▶':'Ⅱ'}</button>}
+  </div></>;
+}
+
+type Props={ownerId?:string|null;codes:string[];approved:TravelVerification[];edit:()=>void;add?:(code:string)=>void};
+export function PassportEntry({ownerId,codes,approved,edit,add}:Props){
+  const {locale,copy,dateLocale}=useI18n();
+  const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
+  const [open,setOpen]=useState(false);
+  const summary=useMemo(()=>passportSummary(codes),[codes]);
+  const upcoming=tripCountdown(ownerId);
+  const title=t('Dijital pasaportum','My digital passport','Pasaporta ime digjitale','Pașaportul meu digital');
+  return <div className="dp-entry">
+    <button type="button" className="dp-entry-link" aria-haspopup="dialog" onClick={()=>setOpen(true)}>
+      <span className="dp-mini" aria-hidden="true"><Icon name="globe" size={28}/><i>LG2T</i></span>
+      <span><strong>{title}</strong><small>{summary.codes.length} / {summary.total} {t('ülke ve bölge','countries and territories','vende dhe territore','țări și teritorii')} · {summary.ratio.toLocaleString(dateLocale,{style:'percent',maximumFractionDigits:1})}</small></span>
+      <Icon name="chevron" size={18}/>
+    </button>
+    {upcoming&&<p className="dp-departure"><Icon name="plane" size={17}/>{upcoming.destination} · {upcoming.days===0?t('Bugün','Today','Sot','Azi'):t(`${upcoming.days} gün kaldı`,`${upcoming.days} ${upcoming.days===1?'day':'days'} left`,`Edhe ${upcoming.days} ditë`,`${upcoming.days} ${upcoming.days===1?'zi':'zile'}`)}</p>}
+    {summary.codes.length>0&&<div className="dp-story">
+      <Suspense fallback={null}><TravelStory source={{kind:'world',codes:summary.codes}}/></Suspense>
+    </div>}
+    {open&&<Suspense fallback={<p role="status">{title}…</p>}><PassportBook title={title} ownerId={ownerId} codes={summary.codes} approved={approved} add={add} edit={()=>{setOpen(false);edit()}} close={()=>setOpen(false)}/></Suspense>}
+  </div>;
+}

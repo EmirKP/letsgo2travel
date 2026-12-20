@@ -19,6 +19,7 @@ import {
 
 const ROUTES_KEY = "l2t.mobile.saved-routes.v1";
 const FAVORITES_KEY = "l2t.mobile.favorite-destinations.v1";
+const FAVORITE_EDITS_KEY = "l2t.mobile.favorite-edits.v1";
 const VISITED_KEY = "l2t.mobile.visited-countries.v1";
 const RECENT_KEY = "l2t.mobile.recent-destinations.v1";
 const READ_NOTIFICATIONS_KEY = "l2t.mobile.read-notifications.v1";
@@ -207,8 +208,46 @@ export function deleteRoutePlan(id: string, ownerId?: string | null) {
   return next;
 }
 
+// Keep one explicit desired state per country, never an offline copy of the
+// entire profile. A later profile read must not undo an unacknowledged edit.
+export type FavoriteEdit = FavoriteDestination & { saved: boolean; revision: string };
+
+export function readFavoriteEdits(ownerId: string): FavoriteEdit[] {
+  const raw = window.localStorage.getItem(scopedKey(FAVORITE_EDITS_KEY, authenticatedOwnerId(ownerId)));
+  if (raw === null) return [];
+  const edits = JSON.parse(raw);
+  if (!Array.isArray(edits) || edits.length > COUNTRY_COLLECTION_LIMIT ||
+      edits.some(edit => !edit || !/^[A-Z]{3}$/.test(edit.alpha3) || typeof edit.name !== "string" ||
+        typeof edit.createdAt !== "string" || typeof edit.saved !== "boolean" || !edit.revision || typeof edit.revision !== "string")) {
+    throw new Error("Invalid favourite edits");
+  }
+  return edits;
+}
+
+export function applyFavoriteEdits(items: FavoriteDestination[], edits: FavoriteEdit[]) {
+  if (!edits.length) return items;
+  const changed = new Set(edits.map(edit => edit.alpha3));
+  const saved = edits.filter(edit => edit.saved).map(({ alpha3, name, createdAt }) => ({ alpha3, name, createdAt }));
+  return [...saved, ...items.filter(item => !changed.has(item.alpha3))];
+}
+
 export function getFavoriteDestinations(ownerId?: string | null) {
-  return readScoped<FavoriteDestination>(FAVORITES_KEY, ownerId);
+  const base = readScoped<FavoriteDestination>(FAVORITES_KEY, ownerId);
+  if (!ownerId) return base;
+  try { return applyFavoriteEdits(base, readFavoriteEdits(ownerId)); }
+  catch { return base; }
+}
+
+// Persist the server snapshot before acknowledging edits. An interrupted
+// save can safely repeat. A tap while the request ran has a new revision.
+export function settleFavoriteEdits(ownerId: string, sent: FavoriteEdit[], snapshot?: FavoriteDestination[]) {
+  const done = new Set(sent.map(edit => edit.revision));
+  const remaining = readFavoriteEdits(ownerId).filter(edit => !done.has(edit.revision));
+  if (snapshot) window.localStorage.setItem(scopedKey(FAVORITES_KEY, ownerId), JSON.stringify(snapshot));
+  const key = scopedKey(FAVORITE_EDITS_KEY, ownerId);
+  if (remaining.length) window.localStorage.setItem(key, JSON.stringify(remaining));
+  else window.localStorage.removeItem(key);
+  emitChange();
 }
 
 function readLibraryItems<T>(base: string, ownerId?: string | null): { items: T[]; guestLegacy: boolean } {
@@ -227,10 +266,10 @@ function readLibraryItems<T>(base: string, ownerId?: string | null): { items: T[
 // opening or retrying the library never creates a marker or rewrites a record.
 export function readSavedLibrarySnapshot(ownerId?: string | null): {
   routes: { items: SavedRoutePlan[]; unavailable: boolean };
-  favorites: { items: FavoriteDestination[]; unavailable: boolean };
+  favorites: { items: FavoriteDestination[]; unavailable: boolean; pending?: boolean };
 } {
   let routes: { items: SavedRoutePlan[]; unavailable: boolean };
-  let favorites: { items: FavoriteDestination[]; unavailable: boolean };
+  let favorites: { items: FavoriteDestination[]; unavailable: boolean; pending?: boolean };
   let baseRoutes: SavedRoutePlan[] = [], baseUnavailable = false;
   try { baseRoutes = readLibraryItems<SavedRoutePlan>(ROUTES_KEY, ownerId).items; }
   catch { baseUnavailable = true; }
@@ -238,7 +277,11 @@ export function readSavedLibrarySnapshot(ownerId?: string | null): {
   // Its verified saves remain usable, while the base warning stays visible.
   try { routes = { items: routesWithOutbox(baseRoutes, ownerId), unavailable: baseUnavailable }; }
   catch { routes = { items: [], unavailable: true }; }
-  try { favorites = { items: readLibraryItems<FavoriteDestination>(FAVORITES_KEY, ownerId).items, unavailable: false }; }
+  try {
+    const edits = ownerId ? readFavoriteEdits(ownerId) : [];
+    const base = readLibraryItems<FavoriteDestination>(FAVORITES_KEY, ownerId).items;
+    favorites = { items: applyFavoriteEdits(base, edits), unavailable: false, ...(edits.length ? { pending: true } : {}) };
+  }
   catch { favorites = { items: [], unavailable: true }; }
   return { routes, favorites };
 }
@@ -248,13 +291,25 @@ export function setFavoriteDestinations(destinations: FavoriteDestination[], own
   return destinations;
 }
 
-export function toggleFavoriteDestination(destination: Omit<FavoriteDestination, "createdAt">, ownerId?: string | null) {
-  const current = getFavoriteDestinations(ownerId);
-  const exists = current.some((item) => item.alpha3 === destination.alpha3);
-  const next = exists
-    ? current.filter((item) => item.alpha3 !== destination.alpha3)
-    : [{ ...destination, createdAt: new Date().toISOString() }, ...current];
-  write(scopedKey(FAVORITES_KEY, ownerId), next, COUNTRY_COLLECTION_LIMIT);
+export function toggleFavoriteDestination(destination: Omit<FavoriteDestination, "createdAt">, ownerId?: string | null, desired?: boolean) {
+  const { alpha3, name } = destination;
+  if (!/^[A-Z]{3}$/.test(alpha3)) throw new Error("Invalid country");
+  const base = readLibraryItems<FavoriteDestination>(FAVORITES_KEY, ownerId).items;
+  const edits = ownerId ? readFavoriteEdits(ownerId) : [];
+  const current = applyFavoriteEdits(base, edits);
+  const exists = current.some(item => item.alpha3 === alpha3);
+  if (desired === exists) return current;
+  const edit = { alpha3, name, createdAt: new Date().toISOString(), saved: !exists, revision: createId() };
+  const next = applyFavoriteEdits(current, [edit]);
+  if (ownerId) {
+    const pending = [edit, ...edits.filter(item => item.alpha3 !== alpha3)];
+    if (pending.length > COUNTRY_COLLECTION_LIMIT) throw new Error("Too many favourite edits");
+    window.localStorage.setItem(scopedKey(FAVORITE_EDITS_KEY, ownerId), JSON.stringify(pending));
+    window.dispatchEvent(new CustomEvent("l2t:favorite-edit", { detail: { ownerId } }));
+  } else {
+    window.localStorage.setItem(scopedKey(FAVORITES_KEY), JSON.stringify(next));
+  }
+  emitChange();
   return next;
 }
 
@@ -270,7 +325,7 @@ export function getVisitedCountries(ownerId?: string | null) {
 export function getProfileDestinationsForPendingSync(ownerId: string) {
   const accountId = authenticatedOwnerId(ownerId);
   return {
-    favorites: readRequired<FavoriteDestination>(scopedKey(FAVORITES_KEY, accountId)),
+    favorites: applyFavoriteEdits(readRequired<FavoriteDestination>(scopedKey(FAVORITES_KEY, accountId)), readFavoriteEdits(accountId)),
     visitedCountries: readRequired<FavoriteDestination>(scopedKey(VISITED_KEY, accountId)),
   };
 }

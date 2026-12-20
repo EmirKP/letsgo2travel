@@ -85,6 +85,7 @@ const { AccountDeletionRequestSummary } = loadSource("mobile/src/components/Acco
   "../lib/personalTravelCards": {},
   "../lib/communityPreferences": {},
   "../lib/journeySurveyDraft": {}, "../lib/plannerSignInDraft": {},
+  "../lib/guestPassportKeys": {},
 });
 const summary = (request) => renderToStaticMarkup(React.createElement(AccountDeletionRequestSummary, { request, email: "fixture@example.com" }));
 await test("pending summary shows server submission, 30-day deadline and result email", () => {
@@ -132,6 +133,7 @@ function deletionPanel({ failRequest=false, failCleanup=false, failFollows=false
     '../lib/i18n':{useI18n:()=>i18n},'../lib/personalTravelCards':{clearPersonalTravelCards:owner=>{cleared.push(owner);return !failCleanup;}},
     '../lib/communityPreferences':{clearCommunityFollows:owner=>{followsCleared.push(owner);return !failFollows;}},
     '../lib/plannerSignInDraft':{clearPlannerRecoveryDraft:()=>true},
+    '../lib/guestPassportKeys':{clearDevicePassport:()=>true},
     '../lib/journeySurveyDraft':{clearOwnerJourneySurveyDrafts:owner=>{draftsCleared.push(owner);return !failDrafts;}},
     '../lib/native':{},'./Icon':{Icon:'Icon'},'./SupportSheet':{SupportSheet:'SupportSheet'},'./account-deletion.css':{},
   });

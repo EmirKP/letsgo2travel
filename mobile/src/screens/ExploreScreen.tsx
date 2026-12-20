@@ -9,11 +9,11 @@ import { DestinationPhoto } from "../components/DestinationPhoto";
 import { alpha2FromAlpha3 } from "../data/countryIso";
 import { Sheet } from "../components/Sheet";
 import { DISCOVERY_DESTINATIONS, dailyDiscovery, localizedDiscovery, type DiscoveryDestination } from "../data/discovery";
-import { profileIdsForAlpha3 } from "../data/countryCodes";
+import { flushFavorites } from "../lib/favoriteSync";
 import { randomRoute, routeByDestinationCode } from "../data/routes";
 import { homeSearchDestinations } from "../data/homeDestinations";
 import { reconcileProfileCountries } from "../lib/profileCountries";
-import { pendingProfileWrites, trackProfileWrite } from "../lib/profileSync";
+import { favoriteVersion, pendingProfileWrites } from "../lib/profileSync";
 import { onAccountResume } from "../lib/accountResume";
 import { normalizeSearchText } from "../lib/searchText";
 import {
@@ -23,7 +23,7 @@ import {
   setFavoriteDestinations,
   toggleFavoriteDestination,
 } from "../lib/storage";
-import { getSupabaseDataErrorMessage, getUserProfile, updateUserProfile } from "../lib/supabaseData";
+import { getSupabaseDataErrorMessage, getUserProfile } from "../lib/supabaseData";
 import { useI18n } from "../lib/i18n";
 import type { RouteSuggestion, ViewId } from "../types";
 
@@ -40,12 +40,13 @@ import "../components/feature-entry-artwork.css";
 
 const categories = ["Tümü", "Vizesiz", "Şehir", "Deniz", "Uzak rota"] as const;
 
-export function ExploreScreen({ initialDestinationCode, initialSearchQuery = "", searchRequestId = 0, ownerId, accessToken, onNavigate, onSurprise, onBuildRoute, onNotice, onPlanPlace, onOpenCountryGuide, onOpenCountryEvents, savedRouteIds = [], onToggleSaved, onOpenSavedRoute }: {
+export function ExploreScreen({ initialDestinationCode, initialSearchQuery = "", searchRequestId = 0, ownerId, accessToken, online = true, onNavigate, onSurprise, onBuildRoute, onNotice, onPlanPlace, onOpenCountryGuide, onOpenCountryEvents, savedRouteIds = [], onToggleSaved, onOpenSavedRoute }: {
   initialDestinationCode?: string;
   initialSearchQuery?: string;
   searchRequestId?: number;
   ownerId?: string | null;
   accessToken: string;
+  online?: boolean;
   onNavigate: (view: ViewId) => void;
   onSurprise: (route: RouteSuggestion) => void;
   onBuildRoute: (route: RouteSuggestion) => void;
@@ -77,10 +78,8 @@ export function ExploreScreen({ initialDestinationCode, initialSearchQuery = "",
   const [query, setQuery] = useState(initialSearchQuery);
   const searchInput = useRef<HTMLInputElement>(null);
   const [favorites, setFavorites] = useState(() => getFavoriteDestinations(ownerId));
-  const [favoritesReady, setFavoritesReady] = useState(!ownerId);
   const [favoritesRetry, setFavoritesRetry] = useState(0);
-  const [favoritesError, setFavoritesError] = useState(false);
-  const [remoteWishlist, setRemoteWishlist] = useState<string[]>([]);
+  const [remoteWishlist, setRemoteWishlist] = useState<string[]>();
   const [favoriteBusy, setFavoriteBusy] = useState("");
   const favoriteWrite = useRef<Promise<unknown> | null>(null);
   const [selectedDestinationValue, setSelectedDestination] = useState<DiscoveryDestination | null>(() => { const item = DISCOVERY_DESTINATIONS.find(item => item.code === initialDestinationCode || item.alpha3 === initialDestinationCode); return item ? localizedDiscovery(item, locale) : null; });
@@ -131,30 +130,28 @@ export function ExploreScreen({ initialDestinationCode, initialSearchQuery = "",
   useEffect(() => {
     let active = true;
     setFavorites(getFavoriteDestinations(ownerId));
-    setRemoteWishlist([]);
-    setFavoritesReady(!ownerId);
-    setFavoritesError(false);
-    if (!ownerId || !accessToken) return () => { active = false; };
+    setRemoteWishlist(undefined);
+    if (!ownerId || !accessToken || !online) return () => { active = false; };
     const refresh = async () => {
       // Token refresh and Activity return may reconnect while a save is pending.
       const pending = pendingProfileWrites(ownerId);
       if (pending) await pending;
       if (!active) return;
+      const version = favoriteVersion(ownerId);
       const profile = await getUserProfile(ownerId, accessToken);
       if (!active) return;
       if (!profile) throw new Error("profile missing");
+      if (version !== favoriteVersion(ownerId)) return;
       const merged = reconcileProfileCountries(profile.wishlistCountries, getFavoriteDestinations(ownerId), Boolean(getPendingGuestDataSync(ownerId)?.profile));
       setFavoriteDestinations(merged, ownerId);
-      setFavorites(merged);
+      setFavorites(getFavoriteDestinations(ownerId));
       setRemoteWishlist(profile.wishlistCountries);
-      setFavoritesReady(true);
     };
     void refresh().catch((error) => {
-      if (active) setFavoritesError(true);
       if (active) onNotice(getSupabaseDataErrorMessage(error, copy("Favoriler web hesabından alınamadı.", "Favourites could not be loaded from your web account.")));
     });
     return () => { active = false; };
-  }, [accessToken, copy, onNotice, ownerId, favoritesRetry]);
+  }, [accessToken, copy, onNotice, ownerId, favoritesRetry, online]);
 
   useEffect(() => onAccountResume(() => {
     if (ownerId && accessToken && !favoriteBusy) setFavoritesRetry(value => value + 1);
@@ -207,33 +204,28 @@ export function ExploreScreen({ initialDestinationCode, initialSearchQuery = "",
 
   const toggleFavorite = async (destination: DiscoveryDestination) => {
     if (favoriteWrite.current || favoriteBusy) return;
-    if (ownerId && !favoritesReady) {
-      if (favoritesError) setFavoritesRetry(value => value + 1);
-      onNotice(copy("Favorilerin yükleniyor. Biraz sonra tekrar dene.", "Your favourites are loading. Please try again shortly.", "Të preferuarat po ngarkohen. Provo sërish pas pak."));
+    const saved = !favorites.some(item => item.alpha3 === destination.alpha3);
+    try {
+      setFavorites(toggleFavoriteDestination({ alpha3: destination.alpha3, name: destination.country }, ownerId, saved));
+    } catch {
+      onNotice(locale === "ro" ? "Nu am putut salva modificarea. Verifică spațiul disponibil și încearcă din nou." : copy("Favori kaydedilemedi. Cihaz alanını kontrol edip tekrar dene.", "Could not save your favourite. Check device storage and retry.", "Nuk u ruajt. Kontrollo hapësirën e pajisjes dhe provo përsëri."));
       return;
     }
-    const previous = getFavoriteDestinations(ownerId);
-    const next = toggleFavoriteDestination({ alpha3: destination.alpha3, name: destination.country }, ownerId);
-    setFavorites(next);
-    const saved = next.some((item) => item.alpha3 === destination.alpha3);
-    if (!ownerId || !accessToken) {
-      onNotice(saved ? copy(`${destination.country} favorilerine eklendi.`, `${destination.country} added to favourites.`, `${destination.country} u shtua te të preferuarat.`) : copy(`${destination.country} favorilerden çıkarıldı.`, `${destination.country} removed from favourites.`, `${destination.country} u hoq nga të preferuarat.`));
+    const localMessage = saved ? copy(`${destination.country} favorilerine eklendi.`, `${destination.country} added to favourites.`, `${destination.country} u shtua te të preferuarat.`) : copy(`${destination.country} favorilerden çıkarıldı.`, `${destination.country} removed from favourites.`, `${destination.country} u hoq nga të preferuarat.`);
+    const queued = locale === "ro" ? "Salvat pe dispozitiv. Se va sincroniza la reconectare." : copy("Cihazda kayıtlı. Bağlantı gelince eşitlenecek.", "Saved on this device. Will sync when connected.", "U ruajt në pajisje. Do të sinkronizohet kur të lidhesh.");
+    if (!ownerId || !accessToken || !online) {
+      onNotice(ownerId ? queued : localMessage);
       return;
     }
     setFavoriteBusy(destination.alpha3);
     try {
-      const pending = trackProfileWrite(ownerId, updateUserProfile(ownerId, {
-        wishlistCountries: profileIdsForAlpha3(remoteWishlist, next.map((item) => item.alpha3)),
-      }, accessToken));
+      const pending = flushFavorites(ownerId, accessToken, remoteWishlist);
       favoriteWrite.current = pending;
-      const updated = await pending;
-      if (!updated) throw new Error("profile missing");
-      setRemoteWishlist(updated.wishlistCountries);
-      onNotice(saved ? copy(`${destination.country} web hesabınla eşitlendi.`, `${destination.country} synced with your web account.`, `${destination.country} u sinkronizua me llogarinë tënde në web.`) : copy(`${destination.country} favorilerden çıkarıldı.`, `${destination.country} removed from favourites.`, `${destination.country} u hoq nga të preferuarat.`));
-    } catch (error) {
-      setFavoriteDestinations(previous, ownerId);
-      setFavorites(previous);
-      onNotice(getSupabaseDataErrorMessage(error, copy("Favori kaydedilemedi; değişiklik geri alındı.", "The favourite could not be saved; the change was reverted.")));
+      const result = await pending;
+      setRemoteWishlist(typeof result === "object" ? result.saved : undefined);
+      setFavorites(getFavoriteDestinations(ownerId));
+      if (result === "rejected") onNotice(copy("Favori kaydedilemedi; değişiklik geri alındı.", "The favourite could not be saved; the change was reverted."));
+      else onNotice(result === "pending" ? queued : localMessage);
     } finally {
       favoriteWrite.current = null;
       setFavoriteBusy("");
