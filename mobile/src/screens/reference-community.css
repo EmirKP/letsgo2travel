@@ -1,5 +1,6 @@
 /* Community reference: photographic welcome, white social surface, blue/yellow actions. */
 .editorial-app.view-community { max-width: 850px; margin-inline: auto; }
+.community-visit-badge { display:block; width:fit-content; max-width:100%; font-size:.73rem; line-height:1.4; padding:3px 8px; border-radius:10px; background:color-mix(in srgb,#1977ff 12%,transparent); font-weight:650; overflow-wrap:anywhere; }
 .app-shell.editorial-app.view-community::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); background: var(--theme-page, #093459); pointer-events: none; z-index: 50; }
 .editorial-app.view-community .app-content { max-width: 850px; width: 100%; }
 .editorial-app.view-community .screen.community-social { display: block; padding: 0; background: var(--theme-page, #fff); }

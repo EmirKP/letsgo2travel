@@ -19,6 +19,42 @@ import vaticanMuseums from "../assets/city-destinations/rome-vatican-museums.web
 import trastevere from "../assets/city-destinations/rome-trastevere.webp";
 import villaBorghese from "../assets/city-destinations/rome-villa-borghese.webp";
 import romePhotoCredits from "../assets/city-destinations/rome-photo-credits.json";
+import bangkok from "../assets/city-guide/bangkok.webp";
+import hongKong from "../assets/city-guide/hong-kong.webp";
+import macau from "../assets/city-guide/macau.webp";
+import dubai from "../assets/city-guide/dubai.webp";
+import mecca from "../assets/city-guide/mecca.webp";
+import antalyaMarina from "../assets/city-guide/antalya-marina.webp";
+import kualaLumpur from "../assets/city-guide/kuala-lumpur.webp";
+import seville from "../assets/city-guide/seville.webp";
+import kyoto from "../assets/city-guide/kyoto.webp";
+import osaka from "../assets/city-guide/osaka.webp";
+import cappadocia from "../assets/city-guide/cappadocia.webp";
+import istanbul from "../assets/destination-artwork/istanbul-bosphorus.webp";
+import previewSJJ from "../assets/city-guide/compact/sjj.webp";
+import previewOTP from "../assets/city-guide/compact/otp.webp";
+import previewBEG from "../assets/city-guide/compact/beg.webp";
+import previewVNO from "../assets/city-guide/compact/vno.webp";
+import previewTGD from "../assets/city-guide/compact/tgd.webp";
+import previewATH from "../assets/city-guide/compact/ath.webp";
+import previewOPO from "../assets/city-guide/compact/opo.webp";
+import previewSZG from "../assets/city-guide/compact/szg.webp";
+import previewLUX from "../assets/city-guide/compact/lux.webp";
+import previewDBV from "../assets/city-guide/compact/dbv.webp";
+import previewARN from "../assets/city-guide/compact/arn.webp";
+import previewLJU from "../assets/city-guide/compact/lju.webp";
+import previewLHR from "../assets/city-guide/compact/lhr.webp";
+import previewOST from "../assets/city-guide/compact/ost.webp";
+import previewORK from "../assets/city-guide/compact/ork.webp";
+import previewAMS from "../assets/city-guide/compact/ams.webp";
+import previewDUB from "../assets/city-guide/compact/dub.webp";
+import previewBKK from "../assets/city-guide/compact/bkk.webp";
+import previewQCA from "../assets/city-guide/compact/qca.webp";
+import previewAYT from "../assets/city-guide/compact/ayt.webp";
+import previewKUL from "../assets/city-guide/compact/kul.webp";
+import previewSVQ from "../assets/city-guide/compact/svq.webp";
+import previewUKY from "../assets/city-guide/compact/uky.webp";
+import previewKIX from "../assets/city-guide/compact/kix.webp";
 
 import coverBRU from "../assets/city-essentials/bru-atomium.webp";
 import coverGVA from "../assets/city-essentials/gva-jet-deau.webp";
@@ -251,4 +287,119 @@ export function cityDestination(code: string, locale: AppLocale): CityDestinatio
   const canonical = code.trim().toUpperCase();
   const destination = DESTINATIONS.find(item => item.code === canonical);
   return destination ? presentCity(destination, locale) : null;
+}
+
+// The largest photos also have a 384px-high WebP with the same framing.
+// Leave smaller originals alone. Width descriptors let the WebView choose
+// based on actual screen density instead of decoding every full-size image.
+const compactPhotos: Partial<Record<string, [string, number, number]>> = {
+  SJJ: [previewSJJ, 307, 680],
+  OTP: [previewOTP, 467, 840],
+  BEG: [previewBEG, 512, 840],
+  VNO: [previewVNO, 576, 960],
+  TGD: [previewTGD, 542, 960],
+  ATH: [previewATH, 683, 960],
+  OPO: [previewOPO, 623, 960],
+  SZG: [previewSZG, 576, 960],
+  LUX: [previewLUX, 577, 960],
+  DBV: [previewDBV, 619, 960],
+  ARN: [previewARN, 580, 960],
+  LJU: [previewLJU, 512, 960],
+  LHR: [previewLHR, 512, 960],
+  OST: [previewOST, 599, 960],
+  ORK: [previewORK, 512, 960],
+  AMS: [previewAMS, 576, 960],
+  DUB: [previewDUB, 511, 960],
+  BKK: [previewBKK, 288, 810],
+  QCA: [previewQCA, 613, 1000],
+  AYT: [previewAYT, 683, 1080],
+  KUL: [previewKUL, 256, 720],
+  SVQ: [previewSVQ, 512, 1080],
+  UKY: [previewUKY, 512, 1080],
+  KIX: [previewKIX, 576, 960],
+};
+export function cityImageSizes(city: { code: string; photo: string }, layout: 'portrait' | 'gallery') {
+  const alternative = compactPhotos[city.code];
+  if (!alternative) return {};
+  const [compact, width, original] = alternative;
+  // A portrait card fits landscape photos by height, not by box width.
+  const scale = Math.max(1, 1.5 * width / 384);
+  const sizes = layout === 'portrait'
+    ? `(max-width: 371px) ${Math.ceil(104 * scale)}px, (max-width: 528px) ${Math.ceil(28 * scale)}vw, ${Math.ceil(148 * scale)}px`
+    : '(max-width: 540px) 100vw, 880px';
+  return { srcSet: `${compact} ${width}w, ${city.photo} ${original}w`, sizes };
+}
+
+// Photography for the country guide and world arrivals. These editorial slides
+// carry no route, airport or budget promise, unlike the full planning catalogue.
+type GuidePhoto = {
+  code: string; countryCode: string; name: string | Labels; country: Labels;
+  photo: string; photoCredit: NonNullable<CityDestination['photoCredit']>;
+};
+function commonsCredit(title: string, author: string, license = "CC0 1.0", path = "publicdomain/zero/1.0") {
+  return { title: title.replaceAll("_", " "), author, license,
+    source: "https://commons.wikimedia.org/wiki/File:" + encodeURIComponent(title),
+    licenseUrl: "https://creativecommons.org/" + path + "/" };
+}
+const GUIDE_PHOTOS: GuidePhoto[] = [
+  { code: "IST", countryCode: "TR", name: { tr: "İstanbul", en: "Istanbul", sq: "Stamboll", ro: "Istanbul" },
+    country: { tr: "Türkiye", en: "Türkiye", sq: "Turqi", ro: "Turcia" }, photo: istanbul,
+    photoCredit: { title: "Scenic View of Istanbul Skyline and Bosphorus", author: "Bünyamin Yıldız",
+      source: "https://www.pexels.com/photo/scenic-view-of-istanbul-skyline-and-bosphorus-30339388/",
+      license: "Pexels", licenseUrl: "https://www.pexels.com/license/" } },
+  { code: "BKK", countryCode: "TH", name: "Bangkok",
+    country: { tr: "Tayland", en: "Thailand", sq: "Tajlandë", ro: "Thailanda" }, photo: bangkok,
+    photoCredit: commonsCredit("Bangkok_Wat_Arun.jpg", "Cun Cun", "CC BY-SA 4.0", "licenses/by-sa/4.0") },
+  { code: "HKG", countryCode: "HK", name: "Hong Kong",
+    country: { tr: "Çin", en: "China", sq: "Kinë", ro: "China" }, photo: hongKong,
+    photoCredit: commonsCredit("Hong_Kong_Skyline1.jpg", "Mustang Joe") },
+  { code: "MFM", countryCode: "MO", name: { tr: "Makao", en: "Macau", sq: "Makao", ro: "Macao" },
+    country: { tr: "Çin", en: "China", sq: "Kinë", ro: "China" }, photo: macau,
+    photoCredit: commonsCredit("Ruins_of_Saint_Paul_in_Macau.jpg", "Kent Wong") },
+  { code: "DXB", countryCode: "AE", name: "Dubai",
+    country: { tr: "BAE", en: "UAE", sq: "EBA", ro: "EAU" }, photo: dubai,
+    photoCredit: commonsCredit("Burj_Khalifa_Dubai_UAE_(14159904937).jpg", "Gary Bembridge", "CC BY 2.0", "licenses/by/2.0") },
+  { code: "QCA", countryCode: "SA", name: { tr: "Mekke", en: "Mecca", sq: "Mekë", ro: "Mecca" },
+    country: { tr: "Suudi Arabistan", en: "Saudi Arabia", sq: "Arabia Saudite", ro: "Arabia Saudită" }, photo: mecca,
+    photoCredit: commonsCredit("Al-Kaaba_in_Mecca.jpg", "Farazbinyusuf") },
+  { code: "AYT", countryCode: "TR", name: { tr: "Antalya", en: "Antalya", sq: "Antalia", ro: "Antalya" },
+    country: { tr: "Türkiye", en: "Türkiye", sq: "Turqi", ro: "Turcia" }, photo: antalyaMarina,
+    photoCredit: commonsCredit("Antalya_marina.jpg", "Hasan.unal") },
+  { code: "KUL", countryCode: "MY", name: "Kuala Lumpur",
+    country: { tr: "Malezya", en: "Malaysia", sq: "Malajzi", ro: "Malaezia" }, photo: kualaLumpur,
+    photoCredit: commonsCredit("Kuala_Lumpur-Petronas_Towers-Night_View.jpg", "davysim9210") },
+  { code: "SVQ", countryCode: "ES", name: { tr: "Sevilla", en: "Seville", sq: "Sevilja", ro: "Sevilla" },
+    country: { tr: "İspanya", en: "Spain", sq: "Spanjë", ro: "Spania" }, photo: seville,
+    photoCredit: commonsCredit("SevillaPlazaDeEspanaCanalAgua.jpg", "John Picken") },
+  { code: "UKY", countryCode: "JP", name: { tr: "Kyoto", en: "Kyoto", sq: "Kioto", ro: "Kyoto" },
+    country: { tr: "Japonya", en: "Japan", sq: "Japoni", ro: "Japonia" }, photo: kyoto,
+    photoCredit: commonsCredit("Kinkaku-ji,_Kyoto.jpg", "27curlyta") },
+  { code: "KIX", countryCode: "JP", name: { tr: "Osaka", en: "Osaka", sq: "Osaka", ro: "Osaka" },
+    country: { tr: "Japonya", en: "Japan", sq: "Japoni", ro: "Japonia" }, photo: osaka,
+    photoCredit: commonsCredit("20190121_Osaka_Castle-2.jpg", "Balon Greyjoy") },
+  { code: "NAV", countryCode: "TR", name: { tr: "Kapadokya", en: "Cappadocia", sq: "Kapadokia", ro: "Capadocia" },
+    country: { tr: "Türkiye", en: "Türkiye", sq: "Turqi", ro: "Turcia" }, photo: cappadocia,
+    photoCredit: commonsCredit("CappadociaBalloons.jpg", "İlkerkatik", "CC BY-SA 3.0", "licenses/by-sa/3.0") },
+];
+
+export function supplementalCities(locale: AppLocale) {
+  return GUIDE_PHOTOS.map(item => ({ ...item, country: item.country[locale],
+    name: typeof item.name === "string" ? item.name : item.name[locale],
+    photoCredit: { ...item.photoCredit } }));
+}
+
+// International arrivals in millions, not nights or the overall attractiveness index.
+// Euromonitor International, Top 100 City Destinations Index 2025.
+// https://www.statista.com/chart/35880/top-cities-for-international-visitors-in-2025/
+const arrivals2025 = [
+  ['BKK',30.3], ['HKG',23.2], ['LHR',22.7], ['MFM',20.4], ['IST',19.7],
+  ['DXB',19.5], ['QCA',18.7], ['AYT',18.6], ['CDG',18.3], ['KUL',17.3],
+] as const;
+
+export function worldArrivals(locale: AppLocale) {
+  const guide = [...cityDirectory(locale, true), ...supplementalCities(locale)];
+  return arrivals2025.flatMap(([code, millions], i) => {
+    const city = guide.find(row => row.code === code);
+    return city ? [{ ...city, rank: i + 1, millions }] : [];
+  });
 }

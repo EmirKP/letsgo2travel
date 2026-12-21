@@ -1,0 +1,30 @@
+.flight-fare-map {
+  --fare-ink:var(--theme-ink,#132847);
+  --fare-accent:var(--theme-link,#075bbe);
+  --fare-muted:var(--theme-muted,#516683);
+  border-radius:20px; border:1px solid var(--theme-border,#d5e4f7);
+  text-align:start; background:var(--theme-surface,#fff); color:var(--fare-ink);
+  margin:12px 0; overflow:hidden; max-width:100%; min-width:0;
+}
+.flight-fare-map summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:9px; min-height:52px; padding:12px 15px; font-size:15px; font-weight:740; }
+.flight-fare-map summary::-webkit-details-marker { display:none; }
+.flight-fare-map summary svg { flex:none; color:var(--fare-accent); }
+.flight-fare-map summary svg:last-child { margin-left:auto; transform:rotate(90deg); }
+.flight-fare-map[open] summary svg:last-child { transform:rotate(-90deg); }
+.flight-fare-map :is(button, summary):focus-visible { outline:3px solid var(--fare-accent); outline-offset:-4px; }
+.flight-fare-map figure { margin:0; }
+.flight-fare-chart { display:block; width:100%; height:auto; background:linear-gradient(#ebf6fd,#d0e8ff); overflow:hidden; }
+.flight-fare-land { fill:#9abddd; stroke:#f5fbff; stroke-width:.8px; }
+.flight-fare-line { stroke:#0a52ac; }
+:root[data-theme="dark"] .flight-fare-chart { background:linear-gradient(#0e2038,#122f51); }
+:root[data-theme="dark"] .flight-fare-land { fill:#234b72; stroke:#355e85; }
+:root[data-theme="dark"] .flight-fare-line { stroke:#a6d7ff; }
+.flight-fare-map figcaption { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:5px; padding:14px 15px; font-size:13px; }
+.flight-fare-map figcaption strong { font-size:15px; }
+.flight-fare-map figcaption small { width:100%; color:var(--fare-muted); font-size:12px; }
+.flight-fare-map ol { display:grid; gap:4px; list-style:none; padding:0 10px; margin:0; max-height:210px; overflow:auto; }
+.flight-fare-map li button { border:1px solid transparent; color:var(--fare-ink); background:none; display:flex; justify-content:space-between; align-items:center; text-align:start; min-height:48px; padding:8px 11px; width:100%; gap:5px; font-size:14px; font-weight:680; border-radius:14px; overflow-wrap:anywhere; }
+.flight-fare-map li button[aria-pressed="true"] { border-color:var(--fare-accent); background:#146ed011; color:var(--fare-accent); }
+.flight-fare-map li time { display:block; font-size:12px; font-weight:500; color:var(--fare-muted); }
+.flight-fare-map li strong { text-align:end; }
+.flight-fare-map > p { margin:10px 15px 14px; font-size:12px; line-height:1.45; color:var(--fare-muted); }

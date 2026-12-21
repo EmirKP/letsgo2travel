@@ -7,6 +7,7 @@ import { cityDirectory } from '../data/cityDestinations';
 import { Icon } from './Icon';
 import { CityPhotoCredits } from './CityPhotoCredits';
 import type { TravelVerification } from '../types';
+import type { VisitProof } from '../lib/useVisitProof';
 import './digital-passport.css';
 
 const PassportBook = lazy(() => import('./PassportBook'));
@@ -52,12 +53,18 @@ export function ExplorerLandscape({codes}:{codes:string[]}) {
   </div></>;
 }
 
-type Props={ownerId?:string|null;codes:string[];approved:TravelVerification[];edit:()=>void;add?:(code:string)=>void};
-export function PassportEntry({ownerId,codes,approved,edit,add}:Props){
+type Props={
+  ownerId?:string|null;codes:string[];approved:TravelVerification[];
+  collectedCodes?:string[];verification?:VisitProof;
+  edit:()=>void;add?:(code:string)=>void;
+};
+export function PassportEntry({ownerId,codes,collectedCodes=codes,verification,approved,edit,add}:Props){
   const {locale,copy,dateLocale}=useI18n();
   const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
   const [open,setOpen]=useState(false);
-  const summary=useMemo(()=>passportSummary(codes),[codes]);
+  const summary=useMemo(()=>passportSummary(collectedCodes),[collectedCodes]);
+  // Private stamps contribute to the collection, never to the shared story.
+  const profile=useMemo(()=>passportSummary(codes),[codes]);
   const upcoming=tripCountdown(ownerId);
   const title=t('Dijital pasaportum','My digital passport','Pasaporta ime digjitale','Pașaportul meu digital');
   return <div className="dp-entry">
@@ -67,9 +74,9 @@ export function PassportEntry({ownerId,codes,approved,edit,add}:Props){
       <Icon name="chevron" size={18}/>
     </button>
     {upcoming&&<p className="dp-departure"><Icon name="plane" size={17}/>{upcoming.destination} · {upcoming.days===0?t('Bugün','Today','Sot','Azi'):t(`${upcoming.days} gün kaldı`,`${upcoming.days} ${upcoming.days===1?'day':'days'} left`,`Edhe ${upcoming.days} ditë`,`${upcoming.days} ${upcoming.days===1?'zi':'zile'}`)}</p>}
-    {summary.codes.length>0&&<div className="dp-story">
-      <Suspense fallback={null}><TravelStory source={{kind:'world',codes:summary.codes}}/></Suspense>
+    {profile.codes.length>0&&<div className="dp-story">
+      <Suspense fallback={null}><TravelStory source={{kind:'world',codes:profile.codes}}/></Suspense>
     </div>}
-    {open&&<Suspense fallback={<p role="status">{title}…</p>}><PassportBook title={title} ownerId={ownerId} codes={summary.codes} approved={approved} add={add} edit={()=>{setOpen(false);edit()}} close={()=>setOpen(false)}/></Suspense>}
+    {open&&<Suspense fallback={<p role="status">{title}…</p>}><PassportBook key={ownerId||'guest'} title={title} ownerId={ownerId} codes={profile.codes} approved={approved} verification={verification} add={add} edit={()=>{setOpen(false);edit()}} close={()=>setOpen(false)}/></Suspense>}
   </div>;
 }

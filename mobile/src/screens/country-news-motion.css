@@ -1,3 +1,24 @@
+.editorial-app:not(.view-home) .screen.country-news-screen > .page-hero {
+  display:flex;
+  align-items:center;
+  padding:26px 20px;
+  min-height:192px;
+  background:
+    linear-gradient(90deg, #052951 3%, #052951dd 30%, transparent 70%),
+    url('../assets/country-guide/news-atlas.svg') right bottom / auto 100% no-repeat,
+    linear-gradient(132deg,#062549 12%,#104a9a 65%,#177bec);
+}
+.editorial-app:not(.view-home) .country-news-screen .page-hero .page-hero-copy { max-width:61%; }
+.editorial-app:not(.view-home) .country-news-screen .page-hero h1 { text-wrap:balance; overflow-wrap:anywhere; }
+.editorial-app:not(.view-home) .country-news-screen .page-hero p { color:#e6f3ff; text-wrap:pretty; line-height:1.4; }
+@media (max-width:400px) {
+  .editorial-app:not(.view-home) .screen.country-news-screen > .page-hero {
+    background-size:cover, 76% auto, cover;
+    background-position:center, right center, center;
+  }
+  .editorial-app:not(.view-home) .country-news-screen .page-hero .page-hero-copy { max-width:57%; }
+}
+
 /* A long publisher must wrap inside the card rather than widen the grid. */
 .country-news-screen .ci-content,
 .country-news-screen .ci-section,

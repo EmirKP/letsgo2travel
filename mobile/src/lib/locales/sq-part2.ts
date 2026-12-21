@@ -368,7 +368,7 @@ export const SQ_PART2: Record<string, string> = {
   "Personal ideas, routes and more": "Ide personale, itinerare dhe më shumë",
   "Phone notification": "Njoftim në telefon",
   "Phone notifications are available only in the installed app. You can continue with email.": "Njoftimet në telefon janë të disponueshme vetëm në aplikacionin e instaluar. Mund të vazhdosh me email.",
-  "Phone notifications are on. You will be notified when a fare reaches your target.": "Njoftimet në telefon janë aktive. Do të njoftohesh kur çmimi të arrijë objektivin tënd.",
+  "Phone notifications are on. You can choose app update notifications separately.": "Njoftimet në telefon janë aktive. Njoftimet për përditësimet e aplikacionit mund t’i zgjedhësh veçmas.",
   "Phone notifications disabled for this alert.": "Njoftimet në telefon u çaktivizuan për këtë alarm.",
   "Photo guide": "Udhëzues nga fotografia",
   "Photo processing is in progress…": "Fotografia po përpunohet…",

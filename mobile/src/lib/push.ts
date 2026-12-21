@@ -1,4 +1,6 @@
-import { disablePushDevice, registerPushDevice } from "./api";
+import { isAppVersion, isPushId, UPDATE_CONSENT_VERSION, type UpdateLanguage } from "../../../lib/push/update-contract";
+import { disablePushDevice, registerPushDevice, requestJson } from "./api";
+import { config } from "./config";
 import { addPluginListener, isNativePlatform, nativePlatform, plugin } from "./capacitor";
 import {
   createPushOperationQueue,
@@ -52,6 +54,18 @@ function readStoredDeviceId(): string | null {
   }
 }
 
+const deviceListeners = new Set<() => void>();
+
+export function subscribePushDevice(listener: () => void) {
+  deviceListeners.add(listener);
+  return () => { deviceListeners.delete(listener); };
+}
+
+export function currentPushDeviceId() {
+  const id = readStoredDeviceId();
+  return isPushId(id) ? id : null;
+}
+
 function storeDeviceId(id: string | null) {
   try {
     if (id) window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, id);
@@ -59,6 +73,7 @@ function storeDeviceId(id: string | null) {
   } catch {
     // Depolama yoksa akış bozulmaz; logout'ta sunucu tarafı kapatma atlanır.
   }
+  deviceListeners.forEach(listener => listener());
 }
 
 function readStoredPushPreference(): StoredPushPreference {
@@ -150,6 +165,35 @@ export async function getPushPermissionState(): Promise<PushPermissionSummary> {
   } catch {
     return "unsupported";
   }
+}
+
+// Serialize changes with token rotation and logout. Reads and revocation
+// remain available after system notifications have been turned off.
+export function requestUpdateConsent(
+  deviceId: string, accessToken: string, signal: AbortSignal,
+  change?: { enabled: boolean; language: UpdateLanguage },
+) {
+  return enqueuePushOperation(async () => {
+    if (!isNativePlatform() || !accessToken || signal.aborted || currentPushDeviceId() !== deviceId) {
+      throw new Error("No active push registration");
+    }
+    if (change?.enabled && (!isPushEnabledForDevice() || await getPushPermissionState() !== "granted")) {
+      throw new Error("Phone notifications are off");
+    }
+    if (signal.aborted || currentPushDeviceId() !== deviceId) throw new Error("Registration changed");
+    const path = "/api/push-devices/updates";
+    const response = await requestJson<{ enabled: boolean }>(change ? path : `${path}?deviceId=${deviceId}`, {
+      method: change ? "PATCH" : "GET",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      body: change && { ...change, deviceId, consentVersion: UPDATE_CONSENT_VERSION, appVersion: config.appVersion },
+      signal,
+      timeoutMs: 10_000,
+    });
+    if (typeof response?.enabled !== "boolean" || (change && response.enabled !== change.enabled)) {
+      throw new Error("Unconfirmed update notification preference");
+    }
+    return response.enabled;
+  });
 }
 
 async function waitForRegistrationToken(push: PushPluginSurface): Promise<string | null> {
@@ -396,16 +440,25 @@ export function hasInMemoryPushToken() {
   return Boolean(lastToken);
 }
 
-// Bildirime dokunulduğunda "Fiyat Alarmlarım" ekranını açar. Web'de sessiz no-op.
-export function initPushTapListener(onOpenAlerts: () => void): () => void {
+// Never open an arbitrary URL supplied by the push payload.
+export function initPushTapListener(onOpenAlerts: () => void, onOpenStore: (url: string) => void): () => void {
   let listener: PushListenerHandle | null = null;
   let active = true;
   if (isNativePlatform()) {
     void addPluginListener("PushNotifications", "pushNotificationActionPerformed", (payload) => {
+      if (!active) return;
       const notification = payload.notification && typeof payload.notification === "object"
         ? payload.notification as { data?: Record<string, unknown> }
         : null;
       const screen = typeof notification?.data?.screen === "string" ? notification.data.screen : "";
+      if (screen === "app-update") {
+        const version = notification?.data?.version;
+        if (!isAppVersion(version)) return;
+        const platform = nativePlatform();
+        if (platform === "ios") onOpenStore("https://apps.apple.com/app/id6798807237");
+        if (platform === "android") onOpenStore("https://play.google.com/store/apps/details?id=tr.com.letsgo2travel.app");
+        return;
+      }
       if (!screen || screen === "price-alerts") onOpenAlerts();
     }).then((handle) => {
       if (!active) {

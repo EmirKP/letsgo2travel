@@ -32,7 +32,7 @@ export function SharedItinerary({ accessToken, trip, label, dateText }: Props) {
   }, []);
 
   const refresh = useCallback(async () => {
-    if (document.visibilityState !== "visible" || activeRead.current || writing.current) return;
+    if (document.visibilityState !== "visible" || navigator.onLine === false || activeRead.current || writing.current) return;
     const read = new AbortController();
     activeRead.current = read;
     try {
@@ -54,10 +54,12 @@ export function SharedItinerary({ accessToken, trip, label, dateText }: Props) {
   useEffect(() => {
     if (!open) return;
     void refresh();
-    const timer = window.setInterval(refresh, 25000);
+    const timer = window.setInterval(refresh, 8000);
+    window.addEventListener("online", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       window.clearInterval(timer);
+      window.removeEventListener("online", refresh);
       document.removeEventListener("visibilitychange", refresh);
       activeRead.current?.abort(); activeRead.current = null;
     };

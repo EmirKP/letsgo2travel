@@ -45,7 +45,8 @@ public final class JourneyMoviePlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "JourneyMovie"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "share", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "shareStory", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "shareStory", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "shareCalendar", returnType: CAPPluginReturnPromise)
     ]
 
     @objc func share(_ call: CAPPluginCall) {
@@ -54,6 +55,17 @@ public final class JourneyMoviePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func shareStory(_ call: CAPPluginCall) {
         send(call, story: true)
+    }
+
+    @objc func shareCalendar(_ call: CAPPluginCall) {
+        guard let value = call.getString("calendar"), value.utf8.count <= 8192,
+              value.hasPrefix("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"),
+              value.hasSuffix("END:VCALENDAR\r\n"),
+              !value.contains("://") else {
+            call.reject("Invalid calendar")
+            return
+        }
+        shareFile(call, data: Data(value.utf8), ext: "ics")
     }
 
     private func send(_ call: CAPPluginCall, story: Bool) {
@@ -83,12 +95,18 @@ public final class JourneyMoviePlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject("Invalid film type")
                 return
             }
+            self.shareFile(call, data: data, ext: ext)
+        }
+    }
+
+    private func shareFile(_ call: CAPPluginCall, data: Data, ext: String) {
+        DispatchQueue.global(qos: .userInitiated).async {
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("LetsGo2Travel-\(UUID().uuidString).\(ext)")
             do {
                 try data.write(to: url, options: [.atomic, .completeFileProtection])
             } catch {
-                call.reject("Film unavailable")
+                call.reject("File unavailable")
                 return
             }
             DispatchQueue.main.async {

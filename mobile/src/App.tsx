@@ -57,7 +57,7 @@ import type { EventTripIntent } from "./lib/eventTripIntent";
 import { validJourneyIntent, type CockpitJourneyIntent } from "./lib/cockpitJourney";
 import { addPluginListener, isNativePlatform, plugin } from "./lib/capacitor";
 import { releaseId } from "./lib/config";
-import { impact } from "./lib/native";
+import { impact, openExternal } from "./lib/native";
 import { tripIdFromUrl, tripItineraryFromUrl } from "./lib/deepLink";
 import { tripInviteFromUrl, pendingTripInvite, rememberTripInvite } from "./lib/tripCollaboration";
 import { initFlightReminderTapListener } from "./lib/liveActivity";
@@ -768,9 +768,12 @@ export default function App() {
   }, [activeView]);
 
   useEffect(() => {
-    // Bildirime dokunulduğunda "Fiyat Alarmlarım" ekranı açılır (web'de sessiz no-op).
-    return initPushTapListener(() => navigate("alerts"));
-  }, [navigate]);
+    return initPushTapListener(() => navigate("alerts"), url => {
+      void openExternal(url).then(opened => {
+        if (!opened) showNotice(copy("Mağaza açılamadı. Mağazada LetsGo2Travel’ı ara.", "Could not open the store. Search for LetsGo2Travel in your app store.", "Dyqani nuk u hap. Kërko LetsGo2Travel në dyqanin e aplikacioneve."));
+      });
+    });
+  }, [navigate, copy, showNotice]);
 
   useEffect(() => {
     // Dinleyici/getter, giriş eşitlemesinden ÖNCE kurulur. Böylece soğuk

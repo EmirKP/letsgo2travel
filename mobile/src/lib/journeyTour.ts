@@ -206,6 +206,15 @@ export function useTourLocation(active:boolean,visible:boolean,scope:string,sess
 export type WalkToStop = {route:MapDirections;origin:Coordinates;target:string};
 // Walk directions are requested on demand, never on each GPS fix. A static
 // provider instruction must not be presented as a live turn prompt.
+export function stopTransportLink(destination:Coordinates,google:boolean,mode:"walking"|"transit"|"driving") {
+  const {latitude,longitude}=destination;
+  if (!Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180) return "";
+  const query=encodeURIComponent(latitude+','+longitude);
+  const flag={walking:"w",transit:"r",driving:"d"}[mode];
+  return google ? "https://www.google.com/maps/dir/?api=1&travelmode="+mode+"&destination="+query
+    : "https://maps.apple.com/?dirflg="+flag+"&daddr="+query;
+}
+
 export function useWalkToStop(target:string, destination:Coordinates|undefined, location:Coordinates|undefined, locale:string) {
   const [walk,setWalk]=useState<WalkToStop>();
   const [status,setStatus]=useState<'idle'|'loading'|'failed'>('idle');
@@ -215,21 +224,18 @@ export function useWalkToStop(target:string, destination:Coordinates|undefined, 
     setWalk(undefined);setStatus('idle');
     return ()=>{current.current?.abort();current.current=null;};
   },[target,locale,hasFix]);
-  const open=async(external=false)=>{
+  const open=async(external=false,mode:"walking"|"transit"|"driving"="walking")=>{
     if(!destination || current.current)return;
     const {latitude,longitude}=destination;
-    const query=encodeURIComponent(latitude+','+longitude);
     const controller=new AbortController();
     current.current=controller;setStatus('loading');
     try {
-      if(location && usesOpenJourneyMap() && !external && distanceKm(location,destination)>=0.005){
+      if(location && mode==="walking" && usesOpenJourneyMap() && !external && distanceKm(location,destination)>=0.005){
         const route=await getMapDirections(location,{latitude,longitude},'walking',locale,controller.signal);
         if(!controller.signal.aborted)setWalk({route,target,origin:location});
       }else{
-        const url=usesOpenJourneyMap()
-          ? 'https://www.google.com/maps/dir/?api=1&travelmode=walking&destination='+query
-          : 'https://maps.apple.com/?dirflg=w&daddr='+query;
-        if(!await openExternal(url))throw new Error('directions-unavailable');
+        const url=stopTransportLink(destination,usesOpenJourneyMap(),mode);
+        if(!url||!await openExternal(url))throw new Error('directions-unavailable');
       }
       if(!controller.signal.aborted)setStatus('idle');
     }catch{if(!controller.signal.aborted)setStatus('failed');}

@@ -7,6 +7,7 @@ import { CommunityProfileInline } from "../components/CommunityProfileSheet";
 import { AppearancePicker } from "../components/AppearancePicker";
 import { TextSizePicker } from "../components/TextSizePicker";
 import { NotificationPreferences } from "../components/NotificationPreferences";
+import { UpdateAnnouncementPreference } from "../components/UpdateAnnouncementPreference";
 import { Sheet } from "../components/Sheet";
 import { CommunityBlocksSheet } from "../components/CommunitySafetySheet";
 import { LegalSheet, type LegalSlug } from "../components/LegalSheet";
@@ -41,12 +42,18 @@ import type { SocialPlace } from "../lib/social";
 import "./reference-community-profile.css";
 import "./profile-passport-polish.css";
 import { ExplorerLandscape, PassportEntry } from '../components/PassportEntry';
+import { ExplorerHighlights } from '../components/ExplorerHighlights';
+import { cardHandle, cardTotals, explorerCollection } from '../lib/explorerCollection';
+import { useVisitProof } from '../lib/useVisitProof';
+import { readVisitSeals } from '../lib/visitSeal';
+import { readJourneyStamps, subscribeStamps } from '../lib/journeyStamps';
 import { TravelMemoriesEntry } from '../components/TravelMemoriesEntry';
 import "./profile-feature-artwork.css";
 import "./profile-community.css";
 import { normalizeSearchText } from "../lib/searchText";
 import "../components/country-picker-search.css";
 import "./profile-motion.css";
+import "../components/explorer-highlights.css";
 
 function displayName(user: AuthUser | null) {
   if (!user) return "Misafir Kaşif";
@@ -62,6 +69,12 @@ function explorerLevel(count: number) {
 
 function profileIdsForDestinations(original: string[], destinations: FavoriteDestination[]) {
   return profileIdsForAlpha3(original, destinations.map(country => country.alpha3));
+}
+
+const emptyVerifications: TravelVerification[] = [];
+function localStamps(ownerId?: string | null) {
+  try { return readVisitSeals(ownerId); }
+  catch { return []; } // Unreadable local stamps remain untouched.
 }
 
 type ProfileScreenProps = {
@@ -131,6 +144,8 @@ export function ProfileScreen(props: ProfileScreenProps) {
 
 function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedCountriesRequest = 0, onVisitedCountriesHandled, onOpenLeague, onOpenAccount, onSaveProfileIdentity, profileEditRequest = 0, onProfileEditHandled, onProfileEditingChange, onNavigate, onOpenRelease, onOpenOnboarding, onNotice, onOpenCommunityQuestion, onAddSocialPlace }: ProfileScreenProps) {
   const { copy, countryName, locale } = useI18n();
+  const t = (tr: string, en: string, sq: string, ro: string) => locale === "ro" ? ro : copy(tr, en, sq);
+  const verification = useVisitProof(user?.id, accessToken);
   const [tick, setTick] = useState(0);
   const identityRef = useRef<HTMLElement>(null);
   const [visitedOpen, setVisitedOpen] = useState(false);
@@ -167,7 +182,7 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
   }, [onNotice]);
   const [verificationState, setVerificationState] = useState<{ owner: string | null; rows: TravelVerification[]; status: "loading" | "ready" | "error" }>({ owner: null, rows: [], status: "ready" });
   const verificationOwnerMatches = verificationState.owner === (user?.id || null);
-  const verifications = verificationOwnerMatches ? verificationState.rows : [];
+  const verifications = verificationOwnerMatches ? verificationState.rows : emptyVerifications;
   const verificationLoading = Boolean(user && (!verificationOwnerMatches || verificationState.status === "loading"));
   const verificationError = verificationOwnerMatches && verificationState.status === "error";
   const [verificationOpen, setVerificationOpen] = useState(false);
@@ -181,8 +196,12 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
   useEffect(() => {
     const update = () => setTick((value) => value + 1);
     window.addEventListener("l2t:storage-change", update);
-    return () => window.removeEventListener("l2t:storage-change", update);
-  }, []);
+    const unsubscribe = subscribeStamps(ownerId, update);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("l2t:storage-change", update);
+    };
+  }, [ownerId]);
 
   useEffect(() => {
     let active = true;
@@ -266,15 +285,21 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
   const routes = useMemo(() => getSavedRoutePlans(ownerId), [ownerId, tick]);
   const rawName = displayName(user);
   const name = !user && rawName === "Misafir Kaşif" ? copy("Misafir Kaşif", "Guest Explorer") : rawName;
-  const approvedCount = countApprovedCountries(verifications);
+  const documentedCount = countApprovedCountries(verifications);
+  const approvedCount = countApprovedCountries(verifications, verification.seals.map(seal => seal.code));
   const level = explorerLevel(approvedCount);
   const localizedLevel = level === "Dünya Gezgini" ? copy(level, "World Traveller") : level === "Balkan Kaşifi" ? copy(level, "Balkan Explorer") : level === "Rota Meraklısı" ? copy(level, "Route Enthusiast") : copy(level, "New Explorer");
   const progress = Math.min(100, Math.max(0, Math.round((approvedCount / 25) * 100)));
-  const verificationStatusText = verificationLoading
+  const verificationStatusText = verificationLoading || verification.loading
     ? copy("Doğrulamalar yükleniyor…", "Loading verifications…", "Duke ngarkuar verifikimet…")
-    : verificationError ? copy("Doğrulama durumu alınamadı", "Verification status unavailable", "Statusi i verifikimit nuk është i disponueshëm") : "";
+    : verificationError || (verification.error && !verification.enabled) ? copy("Doğrulama durumu alınamadı", "Verification status unavailable", "Statusi i verifikimit nuk është i disponueshëm") : "";
   const visitedCodes = useMemo(() => new Set(visited.map(item => item.alpha3)), [visited]);
   const passportCodes = useMemo(() => [...visitedCodes], [visitedCodes]);
+  // Project online visits onto the map without ever rewriting manual marks.
+  const mapCodes = useMemo(() => [...new Set([...passportCodes, ...verification.seals.map(seal => seal.code)])], [passportCodes, verification.seals]);
+  const collection = useMemo(() => explorerCollection(passportCodes, verifications, verification.seals,
+    localStamps(ownerId), readJourneyStamps(ownerId)), [ownerId, passportCodes, verifications, verification.seals]);
+  const totals = cardTotals(collection, routes.length, favorites.length, verificationStatusText ? null : approvedCount);
   const visitedPreview = useMemo(() => visited.slice(0, 3).map(item => countryName(item.alpha3, item.name)).join(" · "), [countryName, visited]);
 
   const updatePreference = (key: keyof MobilePreferences, value: boolean) => {
@@ -311,7 +336,7 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
       if (result.ok) {
         setPushEnabled(true);
         setPushState("granted");
-        onNotice(copy("Telefon bildirimleri açıldı. Fiyat alarmların hedefe inince bildirim gelir.", "Phone notifications are on. You will be notified when a fare reaches your target."));
+        onNotice(copy("Telefon bildirimleri açıldı. Güncelleme duyurularını ayrıca seçebilirsin.", "Phone notifications are on. You can choose app update notifications separately."));
       } else if (result.reason === "denied") {
         setPushState("denied");
         onNotice(copy("Bildirim izni verilmedi. İzni cihaz ayarlarından açabilirsin; e-posta bildirimleri çalışmaya devam eder.", "Notification permission was denied. Enable it in device settings; email alerts will keep working."));
@@ -407,7 +432,7 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
     try {
       const shared = await shareContent({
         title: copy("LetsGo2Travel Kaşif Kartım", "My LetsGo2Travel Explorer Card"),
-        text: copy(`${name} · ${level}\n${visited.length} ülke ziyaret ettim, ${favorites.length} ülkeyi favoriledim.`, `${name} · ${localizedLevel}\nI visited ${visited.length} countries and saved ${favorites.length} countries.`, `${name} · ${localizedLevel}\nKam vizituar ${visited.length} shtete dhe kam ruajtur ${favorites.length} shtete.`),
+        text: t(`${totals.countries} ülke ziyaret ettim, ${favorites.length} ülkeyi favoriledim.`, `I visited ${totals.countries} countries and saved ${favorites.length} countries.`, `Kam vizituar ${totals.countries} shtete dhe kam ruajtur ${favorites.length} shtete.`, `Am vizitat ${totals.countries} țări și am salvat ${favorites.length} țări.`),
         url: "https://www.letsgo2travel.com.tr",
       });
       if (active.current) onNotice(shared ? copy("Kaşif kartın paylaşmaya hazır.", "Your Explorer Card is ready to share.") : copy("Paylaşım açılamadı.", "Sharing could not be opened."));
@@ -419,13 +444,24 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
 
   return <div className="screen profile-screen reference-profile profile-polished">
     <section className="explorer-card">
-      <div className="explorer-card-head"><span className="profile-feature-artwork"><TravelToolArtwork kind="globe" size={48} /></span><div><small>{copy("KAŞİF KARTIN", "YOUR EXPLORER CARD")}</small><strong>{localizedLevel}</strong></div><button type="button" aria-busy={shareBusy} aria-disabled={shareBusy} onClick={() => void shareCard()} aria-label={copy("Kaşif kartını paylaş", "Share Explorer Card")}>{shareBusy ? <span className="button-loader" /> : <Icon name="share" size={18} />}</button></div>
-      <div className="explorer-stats"><div><strong>{visited.length}</strong><span>{copy("Ülke", "Countries")}</span></div><div><strong>{routes.length}</strong><span>{copy("Rota", "Routes")}</span></div><div><strong>{favorites.length}</strong><span>{copy("Favori", "Favourites")}</span></div></div>
+      <div className="explorer-card-head"><span className="profile-feature-artwork"><TravelToolArtwork kind="globe" size={48} /></span>
+        <div><small>{copy("KAŞİF KARTIN", "YOUR EXPLORER CARD")}</small><strong>{verificationStatusText ? t("Seyahatlerim", "My travels", "Udhëtimet e mia", "Călătoriile mele") : localizedLevel}</strong></div>
+        <button type="button" aria-busy={shareBusy} aria-disabled={shareBusy} onClick={() => void shareCard()} aria-label={copy("Kaşif kartını paylaş", "Share Explorer Card")} title={t("Özeti metin olarak paylaş", "Share summary as text", "Ndaj përmbledhjen si tekst", "Trimite rezumatul ca text")}>{shareBusy ? <span className="button-loader" /> : <Icon name="share" size={18} />}</button>
+      </div>
+      <div className="explorer-stats">
+        <div><strong>{totals.countries}</strong><span>{copy("Ülke", "Countries")}</span></div>
+        <div><strong>{totals.cities}</strong><span>{t("Şehir", "Cities", "Qytete", "Orașe")}</span></div>
+        <div><strong>{totals.continents}</strong><span>{t("Kıta", "Continents", "Kontinente", "Continente")}</span></div>
+        <div><strong>{totals.routes}</strong><span>{copy("Rota", "Routes")}</span></div>
+        <div><strong>{totals.favourites}</strong><span>{copy("Favori", "Favourites")}</span></div>
+        <div><strong>{totals.stamps}</strong><span>{t("Damga", "Stamps", "Vula", "Ștampile")}</span></div>
+      </div>
       <p className="explorer-verification-note">{verificationStatusText || copy(`${approvedCount} doğrulanmış ülke · ${approvedCount * 10} lig puanı`, `${approvedCount} verified countries · ${approvedCount * 10} league points`, `${approvedCount} shtete të verifikuara · ${approvedCount * 10} pikë lige`)}</p>
-      <div className="explorer-progress"><span><i style={{ transform: `scaleX(${progress / 100})` }} /></span><small>{approvedCount >= 25 ? copy("Dünya Gezgini seviyesindesin", "You are a World Traveller") : copy(`${Math.max(0, 25 - approvedCount)} doğrulanmış ülke sonra Dünya Gezgini`, `${Math.max(0, 25 - approvedCount)} verified countries to World Traveller`, `Edhe ${Math.max(0, 25 - approvedCount)} shtete për Eksplorues të Botës`)}</small></div>
-      <ExplorerLandscape codes={passportCodes}/>
+      {!verificationStatusText && <div className="explorer-progress"><span><i style={{ transform: `scaleX(${progress / 100})` }} /></span><small>{approvedCount >= 25 ? copy("Dünya Gezgini seviyesindesin", "You are a World Traveller") : copy(`${Math.max(0, 25 - approvedCount)} doğrulanmış ülke sonra Dünya Gezgini`, `${Math.max(0, 25 - approvedCount)} verified countries to World Traveller`, `Edhe ${Math.max(0, 25 - approvedCount)} shtete për Eksplorues të Botës`)}</small></div>}
+      <ExplorerHighlights collection={collection} totals={totals} handle={cardHandle(profile?.username)} level={verificationStatusText ? "" : localizedLevel}/>
+      <ExplorerLandscape codes={collection.codes}/>
     </section>
-    <PassportEntry ownerId={ownerId} codes={passportCodes} approved={verifications} edit={()=>setVisitedOpen(true)}
+    <PassportEntry ownerId={ownerId} codes={passportCodes} collectedCodes={collection.codes} approved={verifications} verification={verification} edit={()=>setVisitedOpen(true)}
       add={profileBusy || (user && (profileLoading || profileError || !profile)) ? undefined : code=>{
         const country=COUNTRY_LIST.find(row=>row.alpha3===code);
         if(country&&!getVisitedCountries(ownerId).some(row=>row.alpha3===code))void toggleCountry(country);
@@ -433,7 +469,7 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
     <section className="profile-hero" ref={identityRef}>
       <div className="profile-identity">
         <ProfilePhoto key={user?.id || "guest"} userId={user?.id} accessToken={accessToken} name={name} onSignIn={onOpenAccount} onNotice={guardedNotice}/>
-        <div><small>{user ? approvedCount > 0 ? copy("BELGELİ GEZGİN", "VERIFIED TRAVELLER") : copy("HESAP AÇIK", "SIGNED IN") : copy("MİSAFİR MODU", "GUEST MODE")}</small><h1>{name}</h1><p>{user?.email || copy("Kayıtlarını bu cihazda güvenle saklıyorsun.", "Your saved items are kept safely on this device.")}</p></div>
+        <div><small>{user ? documentedCount > 0 ? copy("BELGELİ GEZGİN", "VERIFIED TRAVELLER") : copy("HESAP AÇIK", "SIGNED IN") : copy("MİSAFİR MODU", "GUEST MODE")}</small><h1>{name}</h1><p>{user?.email || copy("Kayıtlarını bu cihazda güvenle saklıyorsun.", "Your saved items are kept safely on this device.")}</p></div>
       </div>
       <button className="profile-account-action" aria-haspopup="dialog" onClick={onOpenAccount} aria-label={user ? copy("Hesabı yönet", "Manage account") : copy("Giriş yap", "Sign in")}><Icon name={user ? "settings" : "user"} size={18} /><span>{user ? copy("Hesap", "Account") : copy("Giriş yap", "Sign in")}</span></button>
     </section>
@@ -460,7 +496,7 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
       <div className="section-heading"><div><span>{copy("SEYAHAT PROFİLİN", "YOUR TRAVEL PROFILE")}</span><h2>{copy("Kaşif alanın", "Explorer space")}</h2></div></div>
       {isAdmin && <div className="profile-action-list profile-admin-list"><button className="admin-entry" onClick={() => onNavigate("admin")}><span className="profile-feature-artwork"><TravelToolArtwork kind="settings" size={56} /></span><div><strong>{copy("Admin Paneli", "Admin Console")}</strong><small>{copy("Site ve uygulamanın canlı yönetim merkezi", "Live management for web and app")}</small></div><Icon name="chevron" size={17} /></button></div>}
       <div className="profile-action-list profile-travel-shortcuts">
-        <TravelMemoriesEntry key={ownerId||'guest'} ownerId={ownerId} visited={[...visitedCodes]} onEdit={()=>setVisitedOpen(true)}/>
+        <TravelMemoriesEntry key={ownerId||'guest'} ownerId={ownerId} visited={mapCodes} onEdit={()=>setVisitedOpen(true)}/>
         <button onClick={() => onNavigate("passport")}><span className="profile-feature-artwork"><TravelToolArtwork kind="passport" size={76} /></span><div><strong>{copy("Pasaport tercihim", "My passport preference", "Preferenca ime e pasaportës")}</strong><small>{copy("Seyahatte kullanacağın ülke ve pasaport türü", "Issuing country and passport type for your trip", "Shteti lëshues dhe lloji i pasaportës për udhëtimin")}</small></div><Icon name="chevron" size={17} /></button>
         <button aria-haspopup="dialog" onClick={() => setVisitedOpen(true)}><span className="profile-feature-artwork"><TravelToolArtwork kind="globe" size={76} /></span><div><strong>{copy("Ziyaret ettiğim ülkeler", "Countries I've visited")}</strong><small>{visited.length ? visitedPreview : copy("Haritana ilk ülkeyi ekle", "Add your first country")}</small></div><Icon name="chevron" size={17} /></button>
         <button onClick={() => onNavigate("trips")}><span className="profile-feature-artwork"><TravelToolArtwork kind="saved" size={76} /></span><div><strong>{copy("Kaydedilenler", "Saved")}</strong><small>{copy("Seyahatlerin, uçuşların, rotaların ve diğer kayıtların", "Your trips, flights, routes and saved items", "Udhëtimet, fluturimet, itineraret dhe ruajtjet e tua")}</small></div><Icon name="chevron" size={17} /></button>
@@ -484,6 +520,7 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
       <div className="settings-card">
         <label><span><Icon name="bell" size={19} /><em><strong>{copy("Uygulama içi bildirimler", "In-app notifications")}</strong><small>{copy("Rota ve vize güncellemeleri", "Route and visa updates")}</small></em></span><input type="checkbox" checked={preferences.inAppNotifications} onChange={(event) => updatePreference("inAppNotifications", event.target.checked)} /></label>
         <button disabled={pushBusy || pushState === "unsupported"} onClick={() => void togglePushSetting()}><span><Icon name="bell" size={19} /><em><strong>{copy("Telefon bildirimleri", "Phone notifications")}</strong><small>{pushStateText}</small></em></span>{pushBusy ? <span className="button-loader dark" /> : <Icon name="chevron" size={17} />}</button>
+        {user && accessToken && <UpdateAnnouncementPreference accessToken={accessToken} pushEnabled={pushEnabled} pushBusy={pushBusy} />}
         {user && pushEnabled && (
           <button disabled={testBusy} onClick={() => void sendTestPush()}><span><Icon name="sparkles" size={19} /><em><strong>{copy("Test bildirimi gönder", "Send test notification")}</strong><small>{copy("Bildirimlerin bu cihazda çalıştığını doğrula", "Check that notifications work on this device")}</small></em></span>{testBusy ? <span className="button-loader dark" /> : <Icon name="chevron" size={17} />}</button>
         )}

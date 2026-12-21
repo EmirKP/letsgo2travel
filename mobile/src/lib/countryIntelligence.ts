@@ -5,6 +5,7 @@ export type { Advisory, CountryBrief, CostData, InflationData, NewsItem, Rate } 
 
 const cache = new Map<string, { value: unknown; until: number }>();
 const pending = new Map<string, Promise<unknown>>();
+const reportLevels = new Set(["avoid-all", "essential-only", "regional", "no-specific-warning", "unavailable"]);
 export function loadCountryData<T>(path: string, refresh = false): Promise<T> {
   const saved = cache.get(path);
   if (!refresh && saved && saved.until > Date.now()) return Promise.resolve(saved.value as T);
@@ -54,7 +55,13 @@ export function useAdvisories(codes: string[]) {
         const batch = batches.shift()!;
         try {
           const data = await loadCountryData<{ data: Advisory[] }>(`/api/country-advisories?countries=${batch.join(",")}`);
-          if (current) setState(prev => ({ key, rows: [...prev.rows, ...data.data] }));
+          // React may run the updater after this try/catch. A missing array
+          // or malformed badge must leave advice unverified, not crash the list.
+          if (!current || !Array.isArray(data?.data)) continue;
+          const rows = data.data.filter(row => row && batch.includes(row.code) && reportLevels.has(row.level)
+            && (row.reports == null || (Array.isArray(row.reports)
+              && row.reports.every(report => report && report.code === row.code && reportLevels.has(report.level)))));
+          if (rows.length) setState(prev => ({ key, rows: [...prev.rows, ...rows] }));
         } catch { /* Missing advice is labelled unverified by the badge. */ }
       }
     };

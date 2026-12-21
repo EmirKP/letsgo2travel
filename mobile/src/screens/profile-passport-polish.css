@@ -107,6 +107,20 @@
 .editorial-app .screen.profile-polished .profile-travel-shortcuts small { font-size: 12px; line-height: 1.5; }
 .editorial-app .screen.profile-polished .profile-preference-group > summary small,
 .editorial-app .screen.profile-polished .settings-card small { font-size: 12px; }
+@media (forced-colors: none) {
+  .profile-polished .settings-card input[role="switch"] {
+    -webkit-appearance: none;
+    appearance: none;
+    margin: 0;
+    border: 0;
+    border-radius: 99px;
+    background: radial-gradient(circle at 12px center, #fff 9px, transparent 10px) #64748b;
+  }
+  .profile-polished .settings-card input[role="switch"]:checked {
+    background: radial-gradient(circle at calc(100% - 12px) center, #fff 9px, transparent 10px) #0066ef;
+  }
+  .profile-polished .settings-card input[role="switch"]:disabled { opacity: .55; }
+}
 .editorial-app .screen.profile-polished .profile-action-list > button:active { background: var(--theme-soft, #f4f8ff); }
 .editorial-app .screen.profile-polished .visited-helper { color: var(--theme-muted, #53647c); font-size: 13px; line-height: 1.6; }
 .editorial-app .screen.profile-polished .visited-country-list > button { min-height: 58px; }

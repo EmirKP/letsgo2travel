@@ -12,7 +12,7 @@ export async function GET(request: Request) {
     const limit = Number.isFinite(raw) ? Math.max(1, Math.min(100, Math.floor(raw))) : 50;
     const { data, error } = await supabase.rpc("get_verified_explorer_league", { p_country_aliases: explorerCountryAliases, p_limit: limit });
     if (error || !Array.isArray(data)) return NextResponse.json({ error: "Sıralama yüklenemedi. Tekrar dene." }, { status: 503, headers });
-    return NextResponse.json({ data: data.map(row => ({ username: String(row.username).slice(0, 40), visited_count: Number(row.visited_count), points: Number(row.points), level: String(row.level).slice(0, 80), badges: ["belgeli_gezgin"] })), basis: "approved_documentary_visits" }, { headers });
+    return NextResponse.json({ data: data.map(row => ({ username: String(row.username).slice(0, 40), visited_count: Number(row.visited_count), points: Number(row.points), level: String(row.level).slice(0, 80), badges: ["verified_visit"] })), basis: "verified_distinct_countries" }, { headers });
   } catch {
     return NextResponse.json({ error: "Sıralama yüklenemedi." }, { status: 503, headers });
   }

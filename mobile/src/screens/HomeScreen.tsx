@@ -12,7 +12,7 @@ import { listCockpitTrips, type CockpitTrip } from "../lib/supabaseData";
 import { localIsoDate } from "../lib/dates";
 import { homeJourneyStep, nextHomeJourney } from "../lib/homeJourney";
 import { searchApp, type GlobalSearchResult } from "../lib/globalSearch";
-import { cityDestinations, popularCities, type CityDestination } from "../data/cityDestinations";
+import { cityDestinations, cityImageSizes, popularCities, worldArrivals, type CityDestination } from "../data/cityDestinations";
 import daylight from "../assets/home-reference/santorini-daylight-v3.webp";
 import festival from "../assets/home-reference/event-festival-v3.webp";
 import coastal from "../assets/home-reference/coastal-banner.webp";
@@ -94,7 +94,7 @@ const HomeCityTile = memo(function HomeCityTile({ city, eager, saved, saveLabel,
   const longName = city.name.split(/\s+/u).some(word => Array.from(word).length >= compactAt);
   return <article className="rh-city-tile" data-home-city-code={city.code} data-home-long-name={longName ? "true" : undefined}>
     <button type="button" onPointerDown={onPrepare} onFocus={onPrepare} className={`rh-city-card rh-city-card-v2 rh-city-${city.code.toLowerCase()}`} aria-label={city.name} aria-describedby={`home-city-${city.code}-country`} onClick={() => onOpen(city)}>
-      <img src={city.photo} alt="" width={400} height={600} loading={eager ? "eager" : "lazy"} decoding="async"/>
+      <img {...cityImageSizes(city, "portrait")} src={city.photo} alt="" width={400} height={600} loading={eager ? "eager" : "lazy"} decoding="async"/>
       <span className="rh-city-caption rh-city-caption-v2"><span className="rh-city-name-line"><strong>{city.name}</strong></span><small id={`home-city-${city.code}-country`}>{city.country}</small></span>
     </button>
     {onToggle && <CityHeartButton className="rh-city-heart" label={`${city.name}: ${saveLabel}`} saved={saved} onToggle={() => onToggle(city.code)}/>}
@@ -171,11 +171,55 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
   savedRouteIds?: string[];
 }) {
   const { locale, copy, dateLocale } = useI18n();
-  const [popularOnly, setPopularOnly] = useState(false);
+  const cityLabel = useCallback((tr: string, en: string, sq: string, ro: string) =>
+    locale === 'ro' ? ro : copy(tr, en, sq), [locale, copy]);
+  const [cityView, setCityView] = useState<'all' | 'europe' | 'world'>('all');
+  const popularOnly = cityView === 'europe';
   const cities = useMemo(() => cityDestinations(locale, true), [locale]);
   const stripCities = useMemo(() => popularOnly ? popularCities(cities) : cities, [cities, popularOnly]);
-  const cityScope = JSON.stringify([ownerId || null, locale, popularOnly]);
+  const globalCities = useMemo(() => cityView === 'world' ? worldArrivals(locale) : [], [cityView, locale]);
+  const cityScope = JSON.stringify([ownerId || null, locale, cityView]);
   const cityStrip = useRef<HTMLElement | null>(null);
+  const [carouselPaused, setCarouselPaused] = useState(() => cityStripPositions.has(cityScope));
+  const [motionAllowed, setMotionAllowed] = useState(false);
+  // Advance by one native snap point. Swiping, focusing a card or scrolling
+  // with the wheel stops autoplay until the traveller explicitly restarts it.
+  useEffect(() => {
+    const row = cityStrip.current;
+    if (!row?.scrollBy || typeof IntersectionObserver === "undefined") return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let visible = false;
+    let timer: number | undefined;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (!visible || document.hidden || motion.matches || carouselPaused) return;
+      timer = window.setTimeout(() => {
+        const first = row.children[0] as HTMLElement | undefined;
+        const second = row.children[1] as HTMLElement | undefined;
+        if (!first || !second || row.scrollLeft + row.clientWidth >= row.scrollWidth - 2) {
+          setCarouselPaused(true);
+          return;
+        }
+        row.scrollBy({ left: second.offsetLeft - first.offsetLeft, behavior: "smooth" });
+        schedule();
+      }, 6500);
+    };
+    const motionChange = () => { setMotionAllowed(!motion.matches); schedule(); };
+    const observer = new IntersectionObserver(entries => {
+      visible = entries.some(e => e.isIntersecting && e.intersectionRatio >= .7);
+      schedule();
+    }, { threshold: .7 });
+    observer.observe(row);
+    motionChange();
+    motion.addEventListener?.("change", motionChange);
+    document.addEventListener("visibilitychange", schedule);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", schedule);
+      motion.removeEventListener?.("change", motionChange);
+    };
+  }, [carouselPaused, cityScope]);
   const cityVisibility = useRef<IntersectionObserver | null>(null);
   const bindCityStrip = useCallback((element: HTMLElement | null) => {
     if (cityStrip.current === element) return;
@@ -330,7 +374,32 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
   }, [cityScope]);
   const toggleFromStrip = useCallback((code: string) => cityActions.current.onToggleCitySaved?.(code), []);
   const canSave = Boolean(onToggleCitySaved);
+  const [mapError, setMapError] = useState(false);
+  const openWebsite = useCallback(async (url: string) => {
+    setCarouselPaused(true);
+    setMapError(false);
+    try {
+      const { openExternal } = await import("../lib/native");
+      if (!(await openExternal(url))) setMapError(true);
+    } catch { setMapError(true); }
+  }, []);
   const cityTiles = useMemo(() => {
+    if (cityView === 'world') {
+      const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+      const unit = cityLabel('mn', 'M', 'mln', 'mil.');
+      const open = cityLabel('Haritada gör', 'See on map', 'Shih në hartë', 'Vezi pe hartă');
+      return globalCities.map((city, index) => <article key={city.code} className="rh-city-tile rh-world-tile" data-home-city-code={city.code}>
+        <button type="button" className={`rh-city-card rh-city-card-v2 rh-city-${city.code.toLowerCase()}`}
+          aria-label={`${city.rank}. ${city.name} · ${number.format(city.millions)} ${unit} · ${open}`}
+          onClick={() => void openWebsite('https://maps.apple.com/?q=' + encodeURIComponent(city.name + ', ' + city.country))}>
+          <img {...cityImageSizes(city, "portrait")} src={city.photo} alt="" loading={index < 4 ? 'eager' : 'lazy'} decoding="async" width={400} height={600}/>
+          <span className="rh-world-rank">{city.rank}</span>
+          <span className="rh-city-caption rh-city-caption-v2"><span className="rh-city-name-line"><strong>{city.name}</strong></span>
+            <small>{number.format(city.millions)} {unit} <Icon name="external" size={12}/></small>
+          </span>
+        </button>
+      </article>);
+    }
     const removeLabel = locale === "ro" ? "Elimină din salvate" : copy("Kaydedilenlerden çıkar", "Remove from saved", "Hiqe nga të ruajturat");
     const saveLabel = locale === "ro" ? "Salvează orașul" : copy("Şehri kaydet", "Save city", "Ruaj qytetin");
     return stripCities.map((city, index) => {
@@ -339,7 +408,14 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
         saved={saved} saveLabel={saved ? removeLabel : saveLabel} onPrepare={onPrepareCity}
         onOpen={openFromStrip} onToggle={canSave ? toggleFromStrip : undefined}/>;
     });
-  }, [stripCities, copy, locale, openFromStrip, onPrepareCity, canSave, toggleFromStrip, savedCityCodes]);
+  }, [stripCities, copy, locale, openFromStrip, onPrepareCity, canSave, toggleFromStrip, savedCityCodes, cityView, globalCities, openWebsite, cityLabel]);
+  const pauseCarousel = () => setCarouselPaused(true);
+  const chooseCityView = (next: typeof cityView) => {
+    if (next === cityView) return;
+    setCityView(next);
+    setMapError(false);
+    setCarouselPaused(true);
+  };
 
   return <div className="screen home-screen reference-home">
     {review&&<TripFinishSheet key={review.finalStart} owner={ownerId} token={accessToken} view={review} offline={offline}
@@ -380,19 +456,44 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
     <div className="rh-content">
       <section className="rh-city-discovery" aria-labelledby="rh-city-title">
         <div className="rh-city-section-bar">
-          <div className="rh-city-heading"><HeadingArtwork kind="city"/><h2 id="rh-city-title">{copy("Bir şehirle başla", "Start with a city", "Fillo me një qytet")}</h2></div>
+          <div className="rh-city-heading"><HeadingArtwork kind="city"/><h2 id="rh-city-title">{cityView === 'world'
+            ? cityLabel('Dünyanın en çok ziyaret edilen şehirleri', 'Most visited cities worldwide', 'Qytetet më të vizituara në botë', 'Cele mai vizitate orașe din lume')
+            : copy("Bir şehirle başla", "Start with a city", "Fillo me një qytet")}</h2></div>
           <button type="button" className="rh-city-view-all" onPointerDown={onPrepareCatalogue} onFocus={onPrepareCatalogue} aria-label={countryCatalogLabels[locale].action} onClick={() => { rememberCityStrip(cityStrip.current, cityScope); if (onOpenAllCities) onOpenAllCities(); else onNavigate("explore"); }}>{countryCatalogLabels[locale].label}<Arrow/></button>
         </div>
         <div className="rh-city-sort" role="group" aria-labelledby="rh-city-title">
-          <button type="button" aria-pressed={!popularOnly} onClick={() => setPopularOnly(false)}>
-            {locale === "ro" ? "Toate orașele" : copy("Tüm şehirler", "All cities", "Të gjitha qytetet")}
+          <button type="button" aria-pressed={cityView === 'all'} onClick={() => chooseCityView("all")}>
+            {locale === "ro" ? "Toate" : copy("Tümü", "All", "Të gjitha")}
           </button>
-          <button type="button" aria-pressed={popularOnly} onClick={() => setPopularOnly(true)}>
-            {locale === "ro" ? "Populare" : copy("Popüler şehirler", "Popular cities", "Qytete të njohura")}
+          <button type="button" aria-pressed={cityView === 'world'} onClick={() => chooseCityView("world")}>
+            {cityLabel("İlk 10", "Top 10", "Top 10", "Top 10")}
           </button>
+          <button type="button" aria-pressed={popularOnly} onClick={() => chooseCityView("europe")}>
+            {locale === "ro" ? "Europa" : copy("Avrupa", "Europe", "Evropë")}
+          </button>
+          {motionAllowed && <button type="button" className="rh-city-pause"
+            aria-label={carouselPaused ? cityLabel("Kaydırmayı sürdür", "Resume scrolling", "Vazhdo lëvizjen", "Reia derularea")
+              : cityLabel("Kaydırmayı duraklat", "Pause scrolling", "Ndalo lëvizjen", "Oprește derularea")}
+            onClick={() => {
+              const row = cityStrip.current;
+              if (carouselPaused && row && row.scrollLeft + row.clientWidth >= row.scrollWidth - 2) row.scrollLeft = 0;
+              setCarouselPaused(!carouselPaused);
+            }}>
+            <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor">
+              <path d={carouselPaused ? 'M4 1L15 8L4 15Z' : 'M3 2H7V14H3ZM9 2H13V14H9Z'}/>
+            </svg>
+          </button>}
         </div>
         {popularOnly && <p className="rh-city-source" role="status">{locale === "ro" ? "După numărul de înnoptări în Europa" : copy("Avrupa’da geceleme sayısına göre", "Europe by overnight stays", "Sipas netqëndrimeve në Evropë")} · Eurostat 2025</p>}
-        <nav key={cityScope} className="rh-city-chips" ref={bindCityStrip} onScroll={event => rememberCityStrip(event.currentTarget, cityScope)} aria-label={copy("Hızlı keşfet", "Quick discoveries", "Zbulime të shpejta")}>{cityTiles}</nav>
+        {cityView === 'world' && <p className="rh-city-source" role="status">
+          <span>{cityLabel("Uluslararası varışlar", "International arrivals", "Mbërritje ndërkombëtare", "Sosiri internaționale")}</span>
+          <button type="button" onClick={() => void openWebsite("https://www.statista.com/chart/35880/top-cities-for-international-visitors-in-2025/")}>Euromonitor 2025 <Icon name="external" size={12}/></button>
+        </p>}
+        {mapError && <p className="rh-city-source" role="alert">{cityLabel('Bağlantı açılamadı. Tekrar dene.', 'Could not open the link. Try again.', 'Lidhja nuk u hap. Provo përsëri.', 'Linkul nu s-a deschis. Încearcă din nou.')}</p>}
+        <nav key={cityScope} className="rh-city-chips" ref={bindCityStrip} onScroll={event => rememberCityStrip(event.currentTarget, cityScope)}
+          onPointerDown={pauseCarousel} onWheel={pauseCarousel} onFocus={pauseCarousel} onKeyDown={pauseCarousel}
+          aria-label={copy("Hızlı keşfet", "Quick discoveries", "Zbulime të shpejta")}>{cityTiles}</nav>
+        {cityView === 'world' && <CityPhotoCredits destinations={globalCities} compact/>}
       </section>
       <div className="rh-shortcuts-heading"><div className="rh-shortcuts-title"><HeadingArtwork kind="shortcuts"/><h2>{copy("Kısayollarım", "My shortcuts", "Shkurtoret e mia")}</h2></div><button type="button" aria-haspopup="dialog" onClick={() => setEditingShortcuts(true)}><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 15l-1 6Z"/></svg>{copy("Düzenle", "Edit", "Ndrysho")}</button></div>
       <nav className="rh-features" style={{ "--shortcut-count": features.length } as CSSProperties} aria-label={copy("Seyahatini planla", "Plan your journey", "Planifiko udhëtimin")}>{features.map(feature => <button key={feature.id} data-guide={feature.id === "route" ? "home-route" : undefined} type="button" aria-label={`${feature.label} — ${feature.text}`} onClick={() => feature.tool && onOpenTool ? onOpenTool(feature.tool) : onNavigate(feature.view)}><TravelToolArtwork kind={feature.icon} size={68}/><strong><span className="rh-shortcut-full">{feature.label}</span><span className="rh-shortcut-compact">{compactShortcutLabels[feature.id] || feature.label}</span></strong><small>{feature.text}</small></button>)}</nav>

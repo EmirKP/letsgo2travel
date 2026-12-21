@@ -17,6 +17,11 @@
 .bc-content {padding: 0 14px 14px; gap: 14px;}
 .bc-content p, .bc-content small, .bc-grid label span {font-size: 13px; line-height: 1.4; margin: 0; color: var(--budget-muted);}
 .bc-content p[role="alert"] {color: var(--budget-ink); font-weight: 650;}
+.bc-content .bc-extras { border-top: 1px solid var(--budget-line); min-width: 0; overflow-wrap: anywhere; }
+.bc-extras summary { padding: 12px 0; }
+.bc-extras small { display: block; }
+.bc-extras label { display:grid; gap:4px; font-size:13px; margin-top:10px; min-width:0; }
+.bc-extras input { width:100%; min-width:0; min-height:44px; padding-inline:7px; background:var(--budget-soft); color:var(--budget-ink); border:1px solid var(--budget-line); border-radius:10px; font-size:16px; }
 .bc-grid, .bc-duo {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;}
 .bc-grid label {align-content: end;}
 .bc-grid label:first-child {grid-column: 1 / -1;}
@@ -55,4 +60,19 @@
 .bc-duo strong, .bc-subtotal {color: var(--budget-blue); font-weight: 750; font-size: 16px;}
 .bc-duo {padding-top: 12px; border-top: 1px solid var(--budget-line);}
 .bc-comparison :focus-visible {outline: 2px solid var(--budget-blue); outline-offset: 2px;}
+.bc-split {min-width:0; overflow-wrap:anywhere; padding:0 12px; border-radius:14px; border:1px solid var(--budget-line);}
+.bc-split summary {padding:14px 0;}
+.bc-split[open] {padding-bottom:12px;}
+.bc-stays {margin:9px 0; padding:0; list-style:none;}
+.bc-stays li {display:grid;grid-template-columns:minmax(0,1fr) minmax(96px,36%) auto;gap:6px;align-items:center;min-height:56px;padding:7px 0;border-top:1px solid var(--budget-line);font-size:14px;line-height:1.3;}
+.bc-stays small {display:block;font-variant-numeric:tabular-nums;}
+.bc-stays button {width:44px;min-height:44px;border-radius:12px;border:0;background:var(--budget-soft);color:var(--budget-blue);font-size:20px;}
+.bc-stays li>span {text-align:center;font-weight:650;}
+.bc-split-total {display:grid;gap:5px;padding:12px;margin:12px 0;border-radius:12px;background:var(--budget-soft);font-variant-numeric:tabular-nums;}
+.bc-split-total strong {font-size:16px;line-height:1.4;color:var(--budget-blue);}
+@media(max-width:360px){
+ .bc-stays li {grid-template-columns:minmax(0,1fr) auto;}
+ .bc-stays li>div {grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;}
+ .bc-stays li>span {text-align:start;}
+}
 @media (max-width: 350px) { .bc-grid, .bc-duo {grid-template-columns: minmax(0,1fr);} }

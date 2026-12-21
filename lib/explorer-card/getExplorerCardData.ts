@@ -158,12 +158,15 @@ export async function getExplorerCardData(
     ]);
 
   if (verificationResult.error) throw new Error("Onaylı ziyaretler alınamadı; kaşif puanı gösterilemedi.");
-  const verifiedCount = countApprovedCountries(verificationResult.data || []);
+  const visitResult = await supabase.from("verified_visits").select("user_id,country_code").eq("user_id",userId);
+  if (visitResult?.error) throw new Error("Ziyaret bilgisi alınamadı.");
+  const verifiedCount = countApprovedCountries(verificationResult.data || [],
+    (visitResult?.data || []).filter(row => row.user_id===userId).map(row => row.country_code));
   const verifiedRows = verificationResult.data || [];
   const applyVerifiedScore = (card: ExplorerCardData): ExplorerCardData => ({ ...card,
     level: { key: verifiedCount >= 25 ? "world" : verifiedCount >= 10 ? "experienced" : verifiedCount >= 5 ? "traveler" : "new", label: verifiedExplorerLevel(verifiedCount), number: verifiedCount >= 25 ? 4 : verifiedCount >= 10 ? 3 : verifiedCount >= 5 ? 2 : 1 },
     stats: { ...card.stats, verifiedCountries: verifiedCount, explorerPoints: verifiedCount * 10 },
-    documentedTraveler: verifiedCount > 0,
+    documentedTraveler: countApprovedCountries(verifiedRows) > 0,
     verifiedCountryNames: [...new Set(verifiedRows.filter(row => row.status === "approved" && row.verification_method === "document").map(row => explorerCountryAliases[String(row.country_code || "").trim().toUpperCase()]).filter(Boolean))].map(code => ISO_COUNTRIES.find(country => country.alpha3 === code)?.name || code),
     achievements: [{ id: "first-verification", title: "İlk keşfini doğrula", detail: "Onaylanan farklı ülkeler sayılır", progress: Math.min(verifiedCount, 1), target: 1 }, { id: "world-traveller", title: "Dünya Gezgini", detail: "25 farklı ülke ziyaretini doğrula", progress: Math.min(verifiedCount, 25), target: 25 }],
     // Legacy summary percentiles use a different ledger; do not export them as the new league rank.

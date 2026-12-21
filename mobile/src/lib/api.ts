@@ -325,7 +325,7 @@ export async function registerPushDevice(params: { platform: string; token: stri
   return requestJson<{ success: boolean; deviceId?: string }>("/api/push-devices", {
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}` },
-    body: { platform: params.platform, token: params.token },
+    body: { platform: params.platform, token: params.token, appVersion: config.appVersion, language: localeFromStorage() },
   });
 }
 

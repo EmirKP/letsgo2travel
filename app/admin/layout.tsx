@@ -12,6 +12,7 @@ type SessionPayload = {
 
 function roleCanAccess(path: string, role: string) {
   if (path.startsWith("/admin/etkinlikler")) return role === "super_admin";
+  if (path.startsWith("/admin/guncelleme-duyurulari")) return role === "super_admin";
   if (["admin", "super_admin"].includes(role)) return true;
 
   const moderatorPrefixes = [

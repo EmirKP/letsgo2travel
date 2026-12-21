@@ -1,5 +1,14 @@
 // Bundled Romanian interface and editorial copy.
 export const RO_MESSAGES: Record<string, string> = {
+  "App update notifications": "Notificări despre actualizările aplicației",
+  "Your preference could not be confirmed. Check again.": "Nu am putut confirma preferința ta. Verifică din nou.",
+  "Phone notifications are off. You can still withdraw your consent here.": "Notificările pe telefon sunt oprite. Îți poți retrage în continuare acordul aici.",
+  "To hear about new versions, turn on phone notifications first.": "Pentru a afla despre versiunile noi, activează mai întâi notificările pe telefon.",
+  "We'll notify this device about new versions. Turn this off at any time.": "Vei primi pe acest dispozitiv notificări despre versiunile noi. Le poți dezactiva oricând.",
+  "Off by default. Notify this device when a new version is available.": "Oprite în mod implicit. Anunță-mă pe acest dispozitiv când apare o versiune nouă.",
+  "Could not open the store. Search for LetsGo2Travel in your app store.": "Magazinul nu s-a deschis. Caută LetsGo2Travel în magazinul de aplicații.",
+  "Phone notifications are on. You can choose app update notifications separately.": "Notificările pe telefon sunt activate. Poți alege separat notificările despre actualizările aplicației.",
+  "✓ Visit verified": "✓ Vizită verificată",
   "Your favourite change was rejected. Please retry.": "Modificarea listei de favorite a fost refuzată. Încearcă din nou.",
   "Your favourites are on this device. Sync will retry automatically.": "Favoritele sunt salvate pe acest dispozitiv. Sincronizarea se va relua automat.",
   "Hide photo": "Ascunde fotografia",

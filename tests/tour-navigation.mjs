@@ -50,6 +50,7 @@ function walkingHarness(platform='ios',low=false) {
   const render=(fn,...args)=>{i=0;const output=fn(...args);while(queue.length)queue.shift()();return output;};
   const stop={id:'gate',latitude:0,longitude:0};
   return {
+    transport:emitted.stopTransportLink,
     location:(conserve=false,visible=true,target=stop)=>render(emitted.useTourLocation,true,visible,'day-1','run',conserve,target),
     play:(paused=false)=>render(emitted.useTourPlayback,true,true,paused,false),
     get watch(){return watch;},get policy(){return policy;},battery,intervals,frames,timers,
@@ -61,6 +62,19 @@ function walkingHarness(platform='ios',low=false) {
     dispose:()=>slots.forEach(slot=>slot?.release?.()),
   };
 }
+
+test('Next-stop transit and driving links send only the target to the chosen map provider',()=>{
+  const {transport}=walkingHarness();
+  for (const [mode,flag] of [['walking','w'],['transit','r'],['driving','d']]){
+    const dest={latitude:48.85,longitude:2.35};
+    const apple=new URL(transport(dest,false,mode)), google=new URL(transport(dest,true,mode));
+    assert.equal(apple.hostname,'maps.apple.com');
+    assert.deepEqual(Object.fromEntries(apple.searchParams),{dirflg:flag,daddr:'48.85,2.35'});
+    assert.equal(google.hostname,'www.google.com');
+    assert.deepEqual(Object.fromEntries(google.searchParams),{api:'1',travelmode:mode,destination:'48.85,2.35'});
+  }
+  assert.equal(transport({latitude:400,longitude:20},true,'driving'),'');
+});
 
 test('Foreground GPS coalesces jitter but preserves turns, accuracy changes, approach and real expiry',()=>{
   const h=walkingHarness();

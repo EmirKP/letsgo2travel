@@ -11,6 +11,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
 
 @CapacitorPlugin(name = "JourneyMovie")
 public class JourneyMoviePlugin extends Plugin {
@@ -21,6 +22,16 @@ public class JourneyMoviePlugin extends Plugin {
     @PluginMethod
     public void shareStory(PluginCall call) {
         sendMedia(call, true);
+    }
+    @PluginMethod
+    public void shareCalendar(PluginCall call) {
+        String value = call.getString("calendar");
+        if (value == null || value.length() > 8192 || !value.startsWith("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n")
+            || !value.endsWith("END:VCALENDAR\r\n") || value.contains("://")) {
+            call.reject("Invalid calendar");
+            return;
+        }
+        shareFile(call, value.getBytes(StandardCharsets.UTF_8), ".ics", "text/calendar");
     }
     private void sendMedia(PluginCall call, boolean story) {
         String raw = call.getString("base64");
@@ -39,6 +50,15 @@ public class JourneyMoviePlugin extends Plugin {
                     if ((movie[i] & 255) != header[i]) throw new IllegalArgumentException();
                 }
             } else if (!mp4 && !webm) throw new IllegalArgumentException();
+            shareFile(call, movie, story ? ".png" : mp4 ? ".mp4" : ".webm",
+                story ? "image/png" : mp4 ? "video/mp4" : "video/webm");
+        } catch (Exception error) {
+            call.reject("Film unavailable");
+        }
+    }
+
+    private void shareFile(PluginCall call, byte[] data, String extension, String mimeType) {
+        try {
             File dir = new File(getContext().getCacheDir(), "travel-films");
             if (!dir.isDirectory() && !dir.mkdirs()) throw new java.io.IOException();
             // A receiving application may read the attachment after the chooser closes.
@@ -47,11 +67,11 @@ public class JourneyMoviePlugin extends Plugin {
                 if (entry.isFile() && entry.getName().startsWith("LetsGo2Travel-")
                     && entry.lastModified() < System.currentTimeMillis() - 86400000L) entry.delete();
             }
-            File file = File.createTempFile("LetsGo2Travel-", story ? ".png" : mp4 ? ".mp4" : ".webm", dir);
-            try (FileOutputStream out = new FileOutputStream(file)) { out.write(movie); }
+            File file = File.createTempFile("LetsGo2Travel-", extension, dir);
+            try (FileOutputStream out = new FileOutputStream(file)) { out.write(data); }
             Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
             Intent send = new Intent(Intent.ACTION_SEND)
-                    .setType(story ? "image/png" : mp4 ? "video/mp4" : "video/webm")
+                    .setType(mimeType)
                     .putExtra(Intent.EXTRA_STREAM, uri)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             send.setClipData(ClipData.newRawUri("LetsGo2Travel", uri));
@@ -65,7 +85,7 @@ public class JourneyMoviePlugin extends Plugin {
                 }
             });
         } catch (Exception error) {
-            call.reject("Film unavailable");
+            call.reject("File unavailable");
         }
     }
 }

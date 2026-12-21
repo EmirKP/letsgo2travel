@@ -41,7 +41,7 @@ function harness(storage) {
   const api={ApiError,requestJson:async()=>({data:{price_alert_email:true,price_alert_push:false,comments:true,replies:true,follows:true}}),listAlerts:token=>call('list',token),deleteAlert:(...a)=>call('delete',...a),restoreAlert:(...a)=>call('restore',...a),updateAlert:(...a)=>call('patch',...a),createAlert:(...a)=>call('create',...a)};
   const {PriceAlertsScreen}=load('mobile/src/screens/PriceAlertsScreen.tsx',{
     '../lib/alertWindow':load('mobile/src/lib/alertWindow.ts',{'./dates':load('mobile/src/lib/dates.ts',{})},{localStorage:storage}),
-    react:host.react,'react/jsx-runtime':{jsx,jsxs:jsx},
+    react:{...host.react, lazy:()=> 'FlightFareMap', Suspense:'Suspense'},'react/jsx-runtime':{jsx,jsxs:jsx},
     '../components/AirportField':{AirportField:'AirportField'},'../components/DateTimeField':{DateTimeField:'DateTimeField'},'../components/Icon':{Icon:'Icon'},'../components/TravelToolArtwork':{TravelToolArtwork:'TravelToolArtwork'},'../components/PageHero':{PageHero:'PageHero'},
     '../lib/api':api,'../components/NotificationPreferences':{NotificationPreferences:'NotificationPreferences'},'../lib/dates':load('mobile/src/lib/dates.ts',{}),'../lib/push':{enablePushForUser:async()=>({ok:true}),isPushAvailable:()=>false},
     '../lib/localeFormatting':{formatAppDate:(date)=>date.toISOString()},'../lib/i18n':{useI18n:()=>({copy,dateLocale:'en-GB',locale:'en'})},'../lib/locale':{translateCopy:(_,__,en)=>en},
@@ -56,6 +56,55 @@ async function ready(overrides) {const h=harness();h.requests[0].resolve([fixtur
 const dates = load("mobile/src/lib/dates.ts",{});
 const tracking = load("mobile/src/lib/alertWindow.ts",{"./dates":dates});
 const day = n => dates.localIsoDate(14 + n);
+
+test('Fare map accepts only recorded checks for current trips and excludes errors, cleared history, expired and unsupported input', () => {
+  const now = Date.parse('2027-01-25T12:00:00Z');
+  const scan = fixture({last_checked_at:'2027-01-24T14:10:00Z', last_checked_price:276.25, currency:'EUR', departure_date:'2027-01-28'});
+  const history = tracking.observePrices({}, [scan], now);
+  const fares = (change={}, previous=history) => tracking.fareChecks([{...scan,...change}], previous, '2027-01-25', now);
+  assert.deepEqual(JSON.parse(JSON.stringify(fares())), [{
+    id:'a1', from:'IST', to:'LHR', price:276.25, currency:'EUR', date:'2027-01-28', at:Date.parse(scan.last_checked_at)
+  }]);
+  for (const change of [
+    {origin_code:'LHR'}, {destination_code:'?'}, {status:'cancelled'}, {status:'expired'},
+    {last_error_message:'scan failed'}, {error_count:1}, {departure_date:'2027-01-24'},
+    {last_checked_price:null,target_price:200,base_price:900}, {last_checked_price:275.5},
+    {currency:'USD'}, {currency:'invalid'}, {last_checked_at:'2027-01-26T12:00:00Z'}
+  ]) assert.equal(fares(change).length,0);
+  assert.equal(fares({}, {}).length,0);
+  assert.equal(fares({}, {a1:{...history.a1,clearedThrough:now}}).length,0);
+});
+
+test('Fare map retains the last known scan during reconnect and hides it when cleared or account changes', async () => {
+  const h = await ready({last_checked_at:'2026-02-01T12:00:00Z',last_checked_price:1300});
+  const map = () => nodes(h.tree).find(node => node.type === 'FlightFareMap');
+  try {
+    assert.equal(map().props.checks[0].price, 1300);
+    button(h.tree, 'Refresh').props.onClick();
+    h.requests.at(-1).reject(Error('offline')); await h.settle();
+    assert.equal(map().props.checks[0].price, 1300);
+    button(h.tree,'Clear history on this device').props.onClick();h.render();
+    assert.equal(map(),undefined);
+    button(h.tree,'Refresh').props.onClick();
+    h.requests.at(-1).resolve([fixture({last_checked_at:'2026-02-02T12:00:00Z',last_checked_price:1275})]);await h.settle();
+    assert.equal(map().props.checks[0].price,1275);
+    h.render({user:{id:'another'},accessToken:'other'});
+    assert.equal(map(),undefined);
+  } finally {h.dispose();}
+});
+
+test('Offline projected positions use the local airport catalog and preserve both Chișinău identifiers', () => {
+  const points = JSON.parse(readFileSync('mobile/src/data/fareMapPoints.json','utf8'));
+  const catalog = new Set(JSON.parse(readFileSync('lib/airports-dataset.json','utf8')).map(item => item.iata));
+  assert.ok(Object.keys(points).length >= 6800);
+  for (const [iata,[x,y]] of Object.entries(points)) {
+    assert.ok(catalog.has(iata));
+    assert.ok(Number.isFinite(x) && x >= 0 && x <= 800 && Number.isFinite(y) && y >= 0 && y <= 400);
+  }
+  assert.deepEqual(points.KIV, points.RMO);
+  assert.ok(points.LHR[0] < points.IST[0] && points.IST[0] < points.DXB[0]);
+  assert.ok(points.IST[1] > points.LHR[1]);
+});
 function flexibleForm(h) {
   button(h.tree,'Create alert').props.onClick(); h.render();
   for (const [index,iata] of ['IST','LHR'].entries()) {
@@ -80,6 +129,9 @@ test('Flexible departures roll through month, year and leap-day boundaries witho
   }
   assert.equal(tracking.alertWindow([],'IST','LHR','2027-02-29',3).dates.length,0);
   assert.equal(tracking.alertWindow([],'IST','LHR','2027-02-28',4).dates.length,0);
+  assert.equal(tracking.alertWindow([],'IST','LHR','2027-12-31',7).dates.at(-1),'2028-01-06');
+  assert.equal(tracking.alertWindow([],'IST','LHR','2028-02-26',5).dates.at(-1),'2028-03-01');
+  assert.equal(tracking.alertWindow([],'IST','LHR','2028-02-26',8).dates.length,0);
 });
 
 test("Consent and quotas guard multiple alerts. On partial failure, retry skips paused and confirmed dates",async()=>{

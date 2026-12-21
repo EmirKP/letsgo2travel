@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { CityPhotoCredits } from './CityPhotoCredits';
 import { Icon } from './Icon';
-import { cityDestination, type CityDestination } from '../data/cityDestinations';
+import { cityDestination, cityDirectory, cityImageSizes, supplementalCities, type CityDestination } from '../data/cityDestinations';
 import type { AppLocale } from '../lib/locale';
 import './country-gallery.css';
 
@@ -24,7 +24,15 @@ async function landmarks(cities: Slide[], locale: AppLocale): Promise<Slide[]> {
   });
 }
 
-export function CountryGallery({ cities, country }: { cities: Slide[]; country: string }) {
+export function CountryGuideGallery({ code, country }: { code: string; country: string }) {
+  const { locale } = useI18n();
+  const cities = useMemo(() => cityDirectory(locale, true).filter(city => city.countryCode === code), [code, locale]);
+  return <CountryGallery key={code + locale} cities={cities} countryCode={code} country={country} showCredits/>;
+}
+
+export function CountryGallery({ cities, country, countryCode, showCredits = false }: {
+  cities: Slide[]; country: string; countryCode?: string; showCredits?: boolean;
+}) {
   const { locale, copy } = useI18n();
   const label = (tr: string, en: string, sq: string, ro: string) => locale === 'ro' ? ro : copy(tr, en, sq);
   const frame = useRef<HTMLDivElement>(null);
@@ -35,23 +43,31 @@ export function CountryGallery({ cities, country }: { cities: Slide[]; country: 
   const [paused, setPaused] = useState(false);
   const [visible, setVisible] = useState(false);
   const [reduce, setReduce] = useState(true);
+  const group = useMemo(() => {
+    const additional = supplementalCities(locale).filter(city => city.countryCode === countryCode);
+    const all = [...cities, ...additional];
+    // Put each country's distinct cities before any additional sights.
+    const order = countryCode === 'IT' ? ['FCO','VCE','FLR'] : countryCode === 'GB' ? ['LHR','EDI','CWL','BFS']
+      : countryCode === 'ES' ? ['MAD','BCN','SVQ'] : undefined;
+    return order ? all.sort((a,b) => (order.indexOf(a.code) + 1 || 99) - (order.indexOf(b.code) + 1 || 99)) : all;
+  }, [cities, countryCode, locale]);
   const photos = useMemo(() => {
     const seen = new Set(failed);
-    return [...cities, ...extras].filter(item => {
+    return [...group, ...extras].filter(item => {
       if (!item.photo || seen.has(item.photo)) return false;
       seen.add(item.photo);
       return true;
     }).slice(0, 5);
-  }, [cities, extras, failed]);
+  }, [group, extras, failed]);
   const current = index % (photos.length || 1);
 
   useEffect(() => {
     let active = true;
-    if (cities.length) void landmarks(cities, locale).then(rows => {
+    if (cities.length && group.length < 3) void landmarks(cities, locale).then(rows => {
       if (active) setExtras(rows);
     }).catch(() => { /* The bundled primary image remains usable. */ });
     return () => { active = false; };
-  }, [cities, locale]);
+  }, [cities, group.length, locale]);
 
   useEffect(() => {
     const view = frame.current;
@@ -91,7 +107,7 @@ export function CountryGallery({ cities, country }: { cities: Slide[]; country: 
   const previousLabel = label('Önceki fotoğraf', 'Previous photo', 'Fotoja e mëparshme', 'Fotografia anterioară');
   const nextLabel = label('Sonraki fotoğraf', 'Next photo', 'Fotoja tjetër', 'Fotografia următoare');
   return <div className="country-gallery" role="group" aria-label={country}>
-    <div className="country-gallery-frame" ref={frame}
+    <div className="country-gallery-frame" ref={frame} data-playing={playing}
       onKeyDown={event => {
         if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
           event.preventDefault(); move(event.key === 'ArrowRight' ? 1 : -1);
@@ -110,7 +126,7 @@ export function CountryGallery({ cities, country }: { cities: Slide[]; country: 
         start.current = null;
         if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy) * 1.4) move(dx < 0 ? 1 : -1);
       }}>
-      {photos.map((slide, i) => <img key={slide.photo} aria-hidden="true" alt="" src={slide.photo} draggable={false}
+      {photos.map((slide, i) => <img key={slide.photo} aria-hidden="true" alt="" {...cityImageSizes(slide, 'gallery')} src={slide.photo} data-city={slide.code} draggable={false}
         className={i === current ? 'is-active' : ''} decoding="async" loading={i === current ? 'eager' : 'lazy'}
         onError={() => setFailed(previous => [...previous, slide.photo])}/>)}
       <strong aria-live={paused || reduce ? 'polite' : 'off'}>{active.name}</strong>
@@ -130,6 +146,6 @@ export function CountryGallery({ cities, country }: { cities: Slide[]; country: 
         </div>
       </>}
     </div>
-    {extras.length > 0 && <CityPhotoCredits compact destinations={photos.filter(item => !cities.includes(item))}/>}
+    <CityPhotoCredits compact destinations={showCredits ? photos : photos.filter(item => !cities.includes(item))}/>
   </div>;
 }

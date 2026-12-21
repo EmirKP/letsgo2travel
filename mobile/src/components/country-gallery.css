@@ -10,6 +10,9 @@
   object-position:center 43%; pointer-events:none; opacity:0; transition:opacity 380ms ease;
 }
 .country-gallery-frame img.is-active { opacity:1; }
+.country-gallery-frame img[data-city="LHR"] { object-position:right center; }
+.country-gallery-frame img[data-city="IST"] { object-position:72% 60%; }
+.country-gallery-frame img[data-city="BKK"], .country-gallery-frame img[data-city="KUL"] { object-position:center 10%; }
 .country-gallery-frame::before {
   content:""; position:absolute; inset:0; z-index:-1;
   background:linear-gradient(to bottom,#05173555,transparent 39%,#051735e6);
@@ -28,8 +31,14 @@
 .country-gallery-dots { position:absolute; top:26px; left:17px; display:flex; gap:5px; }
 .country-gallery-dots i { height:5px; width:12px; border-radius:4px; background:#ffffffbe; box-shadow:0 1px 4px #07183466; }
 .country-gallery-dots i.is-active { width:24px; background:#ffdb26; }
+.country-gallery-frame[data-playing="true"] .country-gallery-dots i.is-active { position:relative; background:#07183488; overflow:hidden; }
+.country-gallery-frame[data-playing="true"] .country-gallery-dots i.is-active::before {
+  position:absolute; inset:0; content:""; background:#ffdb26; transform-origin:left center; animation:country-photo-progress 5s linear;
+}
+@keyframes country-photo-progress { from { transform:scaleX(0); } to { transform:scaleX(1); } }
 .country-gallery .city-photo-credits.is-compact { margin:5px 0 0; }
 .city-discovery .city-discovery-card[data-city="LHR"] img { object-position:right center; }
 @media (prefers-reduced-motion:reduce) {
   .country-gallery-frame img { transition:none; }
+  .country-gallery-frame[data-playing="true"] .country-gallery-dots i.is-active::before { animation:none; }
 }

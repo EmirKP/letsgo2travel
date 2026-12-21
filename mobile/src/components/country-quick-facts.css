@@ -1,3 +1,8 @@
+.country-quick-facts .country-fact-card .country-guide-rate {
+  grid-column:1/-1; display:grid; gap:2px; align-self:end; color:var(--theme-link,#075fbd);
+  font-size:12px; line-height:1.35; font-weight:720; overflow-wrap:anywhere;
+}
+.country-guide-rate > span { color:var(--theme-muted,#5d708c); font-weight:500; font-size:11px; }
 .country-quick-facts {
   --fact-icon-soft: #eaf3ff;
   --fact-icon-accent: #ffda39;

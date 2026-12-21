@@ -1,8 +1,10 @@
 import Link from "next/link";
 import LogoutButton from "./components/LogoutButton";
-import { LayoutDashboard, Settings, ShieldCheck, Users, Trophy, BarChart3, CalendarSearch, CalendarDays, MessageSquare } from "lucide-react";
+import { currentAdminSession } from "@/lib/admin-server";
+import { BellRing, LayoutDashboard, Settings, ShieldCheck, Users, Trophy, BarChart3, CalendarSearch, CalendarDays, MessageSquare } from "lucide-react";
 
-export default function AdminHome() {
+export default async function AdminHome() {
+  const session = await currentAdminSession();
   return (
     <section className="l2t-page l2t-wrap" style={{ minHeight: "80vh", padding: "40px 0" }}>
       <div className="l2t-page-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "40px" }}>
@@ -14,7 +16,15 @@ export default function AdminHome() {
         <LogoutButton />
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "24px" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: "24px" }}>
+        {session?.role === "super_admin" && (
+          <Link href="/admin/guncelleme-duyurulari" prefetch={false} className="glass-panel hover-tilt" style={{ padding: "32px", borderRadius: "24px", background: "#fff", textDecoration: "none", display: "flex", flexDirection: "column", gap: "16px" }}>
+            <BellRing size={32} color="var(--color-secondary)" />
+            <h3 style={{ margin: 0, fontSize: "1.5rem", color: "var(--l2t-navy)" }}>Güncelleme duyuruları</h3>
+            <p style={{ margin: 0, color: "var(--l2t-soft)", lineHeight: "1.6" }}>Yeni sürümü yalnızca duyurulara izin veren cihazlara bildir.</p>
+            <span style={{ color: "#2563eb", fontWeight: "700", marginTop: "auto" }}>Duyuru hazırla &rarr;</span>
+          </Link>
+        )}
         <Link href="/admin/destek" className="glass-panel hover-tilt" style={{ padding: "32px", borderRadius: "24px", background: "#fff", textDecoration: "none", display: "flex", flexDirection: "column", gap: "16px" }}>
           <MessageSquare size={32} color="#2563eb" />
           <h3 style={{ margin: 0, fontSize: "1.5rem", color: "var(--l2t-navy)" }}>Sorun Bildirimleri</h3>

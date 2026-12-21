@@ -10,7 +10,7 @@ export function alertWindow(alerts: FlightAlert[], origin: string, destination: 
   const counted = alerts.filter(item => item.status === "active" || item.status === "paused");
   const taken = new Set(counted.filter(item => item.origin_code === origin && item.destination_code === destination).map(item => item.departure_date));
   const dates: string[] = [];
-  if (isCalendarDate(start) && [1, 2, 3].includes(days)) {
+  if (isCalendarDate(start) && [1, 2, 3, 5, 7].includes(days)) {
     const date = new Date(start + "T12:00:00Z");
     for (let i = 0; i < days; i++) {
       dates.push(date.toISOString().slice(0, 10));
@@ -71,6 +71,32 @@ export function observePrices(previous: PriceHistory, alerts: FlightAlert[], now
     if (points.length || clearedThrough) next[item.id] = { currency, clearedThrough, points };
   }
   return next;
+}
+
+export type FareCheck = {
+  id: string; from: string; to: string; date: string;
+  price: number; currency: string; at: number;
+};
+
+// Only pair currently authenticated route metadata with a recorded, successful
+// scan. Do not write airports or personal travel dates to the on-device history.
+export function fareChecks(alerts: FlightAlert[], history: PriceHistory, today: string, now = Date.now()): FareCheck[] {
+  const rows: FareCheck[] = [];
+  for (const alert of alerts) {
+    const { id, origin_code: from, destination_code: to, departure_date: date } = alert;
+    if (!id || !/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to) || from === to) continue;
+    const rawCurrency = (alert as FlightAlert & { currency?: string }).currency;
+    if (rawCurrency != null && !/^[A-Z]{3}$/.test(rawCurrency)) continue;
+    if (!isCalendarDate(date) || date < today || alert.status === 'cancelled' || alert.status === 'expired') continue;
+    const check = checkedPrice(alert, now);
+    const series = history[id];
+    const currency = alertCurrency(alert);
+    if (!check || !series || series.currency !== currency || series.clearedThrough >= check.at) continue;
+    const last = series.points?.at(-1);
+    if (last?.at !== check.at || last.price !== check.price) continue;
+    rows.push({ id, from, to, date, price: check.price, currency, at: check.at });
+  }
+  return rows.sort((a,b) => a.date.localeCompare(b.date) || a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
 }
 
 export function priceChart(points: PricePoint[]) {

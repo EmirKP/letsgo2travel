@@ -292,3 +292,48 @@ test('The city directory carries every localized label and attribution without p
     }
   } finally { routes.routeByDestinationCode = lookup; }
 });
+
+test('World gallery keeps separate visitor and overnight metrics and individually sourced guide photos', () => {
+  const order = ['BKK','HKG','LHR','MFM','IST','DXB','QCA','AYT','CDG','KUL'];
+  const arrivals = [30.3,23.2,22.7,20.4,19.7,19.5,18.7,18.6,18.3,17.3];
+  for (const locale of ['tr', 'en', 'sq', 'ro']) {
+    const cities = catalog.worldArrivals(locale);
+    assert.deepEqual(plain(cities.map(row => row.code)), order);
+    assert.deepEqual(plain(cities.map(row => row.millions)), arrivals);
+    assert.deepEqual(plain(cities.map(row => row.rank)), [1,2,3,4,5,6,7,8,9,10]);
+    const supplementary = catalog.supplementalCities(locale);
+    assert.equal(new Set(supplementary.map(city => city.photo)).size, 12);
+    for (const city of supplementary) {
+      assert.ok(city.name && city.country && existsSync(city.photo));
+      assert.ok(city.photoCredit.author && city.photoCredit.title && city.photoCredit.license);
+      assert.match(city.photoCredit.source, /^https:\/\/(commons\.wikimedia\.org|www\.pexels\.com)\//);
+      assert.match(city.photoCredit.licenseUrl, /^https:\/\/(creativecommons\.org|www\.pexels\.com)\//);
+      assert.equal(cities.some(c => c.code === city.code), order.includes(city.code));
+    }
+    const full = [...catalog.cityDirectory(locale, true), ...supplementary];
+    assert.equal(new Set(full.map(city => city.code)).size, full.length);
+    for (const [country,group] of Object.entries({ TR:['IST','AYT','NAV'], ES:['MAD','BCN','SVQ'], JP:['HND','UKY','KIX'], IT:['FCO','VCE','FLR'], GB:['LHR','EDI','CWL','BFS'] })) {
+      for (const code of group) assert.ok(full.some(city => city.code === code && city.countryCode === country));
+    }
+  }
+});
+
+test('Large city photographs get smaller WebP choices without replacing the original or mixing places', () => {
+  const full = [...catalog.cityDirectory('tr', true), ...catalog.supplementalCities('tr')];
+  const choices = new Set();
+  for (const city of full) {
+    const card = catalog.cityImageSizes(city, 'portrait');
+    if (!card.srcSet) continue;
+    const pair = card.srcSet.split(', ');
+    assert.equal(pair.length, 2);
+    const [compact, small] = pair[0].split(' ');
+    const [original, large] = pair[1].split(' ');
+    assert.equal(original, city.photo);
+    assert.ok(compact.endsWith('/' + city.code.toLowerCase() + '.webp'));
+    assert.ok(parseInt(small, 10) < parseInt(large, 10));
+    assert.ok(statSync(compact).size < statSync(original).size);
+    assert.notEqual(card.sizes, catalog.cityImageSizes(city, 'gallery').sizes);
+    choices.add(compact);
+  }
+  assert.equal(choices.size, 24);
+});

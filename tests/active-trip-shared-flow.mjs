@@ -52,7 +52,10 @@ const sourceTrip = (id='trip-a') => ({id,title:'Paris trip',destinationCity:'Par
 test('Shared route only reads while open and visible, sends explicit edits once and preserves drafts on concurrent changes',async()=>{
   const h=hooks(), calls=[],intervals=new Set();
   const document={visibilityState:'visible',addEventListener(){},removeEventListener(){}};
-  const window={setInterval(fn,ms){assert.equal(ms,25000);intervals.add(fn);return fn;},clearInterval(fn){intervals.delete(fn);},confirm:()=>true};
+  const online=new Set(),navigator={onLine:true};
+  const window={setInterval(fn,ms){assert.equal(ms,8000);intervals.add(fn);return fn;},clearInterval(fn){intervals.delete(fn);},confirm:()=>true,
+    addEventListener(name,fn){assert.equal(name,'online');online.add(fn);},
+    removeEventListener(name,fn){assert.equal(name,'online');online.delete(fn);}};
   let route={revision:0,role:'owner',stops:[]},rejectWrite=false;
   const requestJson=async(path,opts)=>{
     assert.equal(opts.headers.Authorization,'Bearer fake');calls.push(opts.method||'GET');
@@ -66,7 +69,7 @@ test('Shared route only reads while open and visible, sends explicit edits once 
   };
   const {SharedItinerary}=load('mobile/src/components/SharedItinerary.tsx',{
     react:h.react,'../lib/api':{requestJson},'../lib/id':{createId:()=> 'stop-id'},'../lib/dates':dates,'./DateTimeField':{DateTimeField:'DateTimeField'},
-  },{document,window,AbortController,encodeURIComponent});
+  },{document,window,navigator,AbortController,encodeURIComponent});
   const click=async name=>{button(h.render(),name).props.onClick();h.render();await tick();};
   const submit=()=>find(h.render(),'form').props.onSubmit({preventDefault(){}});
   h.start(SharedItinerary,{trip:sourceTrip(),accessToken:'fake',label:(_tr,en)=>en,dateText:day=>day});
@@ -82,8 +85,10 @@ test('Shared route only reads while open and visible, sends explicit edits once 
   assert.equal(find(view,'input').props.value,'My draft');assert.equal(button(view,'Save to route'),undefined);
   assert.equal(route.stops[0].title,'Louvre');assert.equal(calls.at(-1),'GET');
   await click('Cancel');route={...route,role:'viewer',revision:4,stops:[{id:'remote',title:'Eiffel',day:'2026-10-12'}]};
+  navigator.onLine=false;const before=calls.length;await poll();assert.equal(calls.length,before);
+  navigator.onLine=true;assert.equal(online.size,1);await [...online][0]();assert.equal(calls.length,before+1);
   await poll();view=h.render();assert.match(text(view),/Eiffel/);assert.equal(button(view,'Add stop'),undefined);assert.equal(button(view,'Edit'),undefined);
-  await click('Shared route −');h.render();assert.equal(intervals.size,0);h.close();
+  await click('Shared route −');h.render();assert.equal(intervals.size,0);assert.equal(online.size,0);h.close();
 });
 function contextFixture() {
   const h=hooks(),d=device();

@@ -55,6 +55,7 @@ type CommunityAnswer = {
   authorId: string | null;
   isStarter?: boolean;
   isOfficial?: boolean;
+  visitBadge?: string;
   profileKey?: string | null;
   avatarUrl?: string | null;
 };
@@ -591,6 +592,8 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
 
   const postByline = useCallback((item: CommunityAnswer | CommunityQuestion, scopeCountry: string) => <div className="community-post-byline cs-post-identity">
     {authorButton(item)}
+    {"visitBadge" in item && !!scopeCountry && scopeCountry!=="ZZ" && item.visitBadge===scopeCountry &&
+      <span className="community-visit-badge">{locale==="ro"?"✓ Vizită verificată":copy("✓ Ziyaret doğrulandı","✓ Visit verified","✓ Vizitë e verifikuar")}</span>}
     <p className="community-post-context"><time dateTime={item.createdAt}>{formatQuestionDate(item.createdAt, dateLocale)}</time><span className="community-meta-separator" aria-hidden="true">·</span><span className="community-post-country" aria-label={locale === "ro" ? "Țara subiectului" : copy("Konu ülkesi", "Topic country", "Vendi i temës")}>{questionScopeLabel(scopeCountry, questionCountryLabels, copy("Genel", "General"))}</span></p>
   </div>, [authorButton, copy, dateLocale, locale, questionCountryLabels]);
 

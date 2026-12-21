@@ -251,6 +251,14 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
           onApply={value=>{if(!busy){goToNext();onApply(value);setChanged(true);closeSheet();}}} onClose={closeSheet}/>:
         sheet==='guide'?<div className="jt-feature">
           <button className="jt-back" onClick={closeSheet}><Icon name="back" size={16}/>{routeBack}</button>
+          {!restricted&&active&&next&&<>
+            <small>{t('Haritada yol tarifi','Directions in Maps','Drejtimet në hartë','Indicații în hărți')} · {next.place.name}</small>
+            <div className="jt-row">
+              <button type="button" disabled={leg.status==='loading'} onClick={()=>void leg.open(true,'transit')}>{t('Toplu taşıma','Public transport','Transport publik','Transport public')}</button>
+              <button type="button" disabled={leg.status==='loading'} onClick={()=>void leg.open(true,'driving')}>{t('Araç / taksi rotası','Driving / taxi route','Rrugë për makinë ose taksi','Traseu auto / taxi')}</button>
+            </div>
+            {leg.status==='failed'&&<p role="alert">{t('Yol tarifi açılamadı.','Directions unavailable.','Udhëzimet mungojnë.','Indicațiile nu sunt disponibile.')}</p>}
+          </>}
           {!restricted&&<button className="jt-choice" onClick={()=>openAdapt()}><Icon name="sparkles"/>{adaptLabel}<Icon name="chevron" size={16}/></button>}
           {!restricted&&<><button className="jt-choice" aria-pressed={talk} onClick={toggleSpeech}><Icon name="book"/>{voiceLabel}<span>{talk?t('Açık','On','Aktiv','Activ'):t('Aç','Enable','Aktivizo','Activează')}</span></button>
           <small>{t('Uygulama açıkken konumuna göre yakındaki simgeleri ve durakları anlatır.','Uses location to narrate nearby sights and stops while the app is open.','Tregon për vendet afër duke përdorur vendndodhjen kur aplikacioni është i hapur.','Prezintă obiectivele din apropiere folosind locația cât timp aplicația e deschisă.')}</small>

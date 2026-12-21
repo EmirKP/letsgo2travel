@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { markWonder, readWonders, weeklyGoals, wonders } from '../lib/explorerGoals';
 import { useI18n } from '../lib/i18n';
 import { CountryFlag } from './CountryFlag';
+import { ExplorerMilestones } from './ExplorerMilestones';
 
-export function ExplorerGoals({ownerId}:{ownerId?:string|null}){
+export function ExplorerGoals({ownerId,countries}:{ownerId?:string|null;countries:string[]}){
   const {locale,copy}=useI18n();
   const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
   const [selection,show]=useState(()=>{try{return readWonders(ownerId)}catch{return null}});
@@ -11,6 +12,7 @@ export function ExplorerGoals({ownerId}:{ownerId?:string|null}){
   const [week]=useState(()=>{try{return weeklyGoals(ownerId)}catch{return null}});
   const index=({tr:1,en:2,sq:3,ro:4} as const)[locale];
   return <div className="dp-goals">
+    <ExplorerMilestones key={ownerId || 'guest'} ownerId={ownerId} countries={countries}/>
     {week&&<details>
       <summary>{t('Bu haftanın görevleri','Weekly goals','Synimet e javës','Obiectivele săptămânii')} · {Number(week.city)+Number(week.journal)}/2</summary>
       <p>{week.journal?'✓':'○'} {t('Seyahat günlüğüne bir anı ekle','Add a travel journal entry','Shto një kujtim në ditar','Scrie în jurnalul de călătorie')}</p>

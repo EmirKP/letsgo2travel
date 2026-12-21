@@ -1,5 +1,5 @@
 import { formatAppDate } from "../lib/localeFormatting";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AirportField } from "../components/AirportField";
 import { DateTimeField } from "../components/DateTimeField";
 import { Icon } from "../components/Icon";
@@ -11,11 +11,13 @@ import { NotificationPreferences } from "../components/NotificationPreferences";
 import type { SocialNotificationPreferences } from "../../../lib/community/social-contract";
 import type { AirportOption } from "../lib/airports";
 import { clampLocalDate, isPastLocalDate, localIsoDate } from "../lib/dates";
-import { alertCurrency, alertWindow, checkedPrice, observePrices, priceChart, readPriceHistory, savePriceHistory, type PriceHistory } from "../lib/alertWindow";
+import { alertCurrency, alertWindow, checkedPrice, fareChecks, observePrices, priceChart, readPriceHistory, savePriceHistory, type PriceHistory } from "../lib/alertWindow";
 import { enablePushForUser, isPushAvailable } from "../lib/push";
 import type { AuthUser, FlightAlert } from "../types";
 import { useI18n } from "../lib/i18n";
 import { translateCopy, type AppLocale } from '../lib/locale';
+
+const FlightFareMap = lazy(() => import("../components/FlightFareMap"));
 
 type PriceAlertsScreenProps = {
   user: AuthUser | null;
@@ -103,6 +105,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
   const { copy, dateLocale, locale } = useI18n();
   const label = (tr: string, en: string, sq: string, ro: string) => locale === "ro" ? ro : copy(tr, en, sq);
   const [alerts, setAlerts] = useState<FlightAlert[]>([]);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -172,6 +175,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
       const next = await listAlerts(accessToken);
       if (generation !== loadGeneration.current) return;
       const visible = next.filter((alert) => !deletedIds.current.has(alert.id));
+      setLoadedFor(user.id);
       setAlerts(visible);
       storeHistory(observePrices(historyCache.current ?? readPriceHistory(user.id), visible));
     } catch (requestError) {
@@ -437,6 +441,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
     </div>;
   }
 
+  const mapped = loadedFor === user.id ? fareChecks(alerts, history, localIsoDate(0)) : [];
   return <div className="screen alerts-screen">
     <PageHero scene="city" title={copy("Fiyat Alarmlarım", "Price Alerts")} subtitle={copy("Takip ettiğin rotalar, tek bir yerde.", "Your tracked routes, all in one place.")} />
 
@@ -476,7 +481,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
       </div>
       <fieldset className="alert-window">
         <legend>{label("Takip edilecek tarihler", "Dates to track", "Datat për t’u ndjekur", "Date de urmărit")}</legend>
-        <div>{[1, 2, 3].map(n => <button key={n} type="button" aria-pressed={n === days} onClick={() => { setDays(n); setConfirmed(""); setActionError(""); }}>
+        <div style={{flexWrap:"wrap"}}>{[1, 2, 3, 5, 7].map(n => <button key={n} type="button" aria-pressed={n === days} onClick={() => { setDays(n); setConfirmed(""); setActionError(""); }}>
           {n === 1 ? label("Tek gün", "One day", "Një ditë", "O zi") : n + " " + label("gün", "days", "ditë", "zile")}
         </button>)}</div>
         {days > 1 && <div aria-live="polite" className="alert-window-preview">
@@ -518,6 +523,9 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
     </div>}
 
     {historyTemporary && <p role="status">{label("Cihazdaki fiyat geçmişi güncellenemedi.", "Could not update price history on this device.", "Historiku i çmimeve në pajisje nuk u përditësua.", "Nu s-a putut actualiza istoricul prețurilor pe acest dispozitiv.")}</p>}
+    {mapped.length > 0 && !formOpen && <Suspense fallback={null}>
+      <FlightFareMap key={user.id} checks={mapped}/>
+    </Suspense>}
     <div className="saved-list alert-list" aria-busy={loading}>
       {loading && !alerts.length
         ? <div className="skeleton-list" role="status" aria-label={copy("Fiyat alarmları yükleniyor", "Loading price alerts")}><div /><div /></div>

@@ -8,6 +8,8 @@ import { normalizeSearchText } from "../lib/searchText";
 // Harita geometrisi (~135 KB) ana pakete girmesin diye tembel yüklenir;
 // ekran açılırken kısa bir yer tutucu görünür.
 const PassportWorldMap = lazy(() => import("../components/PassportWorldMap").then((mod) => ({ default: mod.PassportWorldMap })));
+const CountryGuideGallery = lazy(() => import("../components/CountryGallery").then(mod => ({ default: mod.CountryGuideGallery })));
+const TravelPrep = lazy(() => import("../components/TravelPrep"));
 import type { Country } from "../types";
 import { Icon } from "../components/Icon";
 import { CountryAdvisory, CountryRiskBadge } from "../components/CountryAdvisory";
@@ -52,6 +54,8 @@ export function PassportScreen({ onOpenCountryNews, ownerId }: { onOpenCountryNe
   const activeTrip = useActiveTripContext(ownerId);
   const [dateOverride, setDateOverride] = useState<string | null>(null);
   const travelDate = dateOverride ?? activeTrip?.startDate ?? '';
+  const [prepOpen, setPrepOpen] = useState(false);
+  const prepTitle = { tr: "Seyahat hazırlığı", en: "Travel preparation", sq: "Përgatitja për udhëtim", ro: "Pregătiri de călătorie" }[locale];
   const now = useCurrentTime();
   const referenceDate = travelDate || new Date(now).toISOString().slice(0, 10);
   const { country: passport, type: passportType, setPreference } = usePassportPreference();
@@ -215,6 +219,15 @@ export function PassportScreen({ onOpenCountryNews, ownerId }: { onOpenCountryNe
 
       </section>
 
+      <button type="button" className="secondary-wide" aria-haspopup="dialog" onClick={() => setPrepOpen(true)}>
+        <Icon name="calendar" size={18}/>{prepTitle}<Icon name="chevron" size={15}/>
+      </button>
+      {prepOpen && <Sheet title={prepTitle} size="large" open onClose={() => setPrepOpen(false)}>
+        <Suspense fallback={<p role="status">{prepTitle}…</p>}>
+          <TravelPrep key={ownerId || 'guest'} travelDate={travelDate}/>
+        </Suspense>
+      </Sheet>}
+
       <section className="passport-discovery" aria-labelledby="passport-discovery-heading">
       <div className="passport-section-heading"><div><h2 id="passport-discovery-heading">{copy("Nereye gitmek istersin?", "Where would you like to go?")}</h2></div></div>
       <label className="sr-only" htmlFor="passport-country-search">{copy("Ülke ara", "Search country")}</label>
@@ -290,6 +303,9 @@ export function PassportScreen({ onOpenCountryNews, ownerId }: { onOpenCountryNe
           <p className={`passport-source-badge source-${entry?.provenance}`}>{entry?.provenance === "official" ? copy("Resmî kaynak kontrol edildi", "Official source reviewed", "Burimi zyrtar u kontrollua") : entry?.provenance === "dated-index" ? copy("Tarihli ön bilgi · Resmî teyit gerekli", "Dated guidance · Official confirmation needed", "Të dhëna orientuese · Duhet konfirmim zyrtar") : copy("Bu eşleşme doğrulanmadı", "This pair has not been verified", "Ky kombinim nuk është verifikuar")}</p>
           <div className="info-box"><Icon name="alert" size={20}/><p>{entry ? copy(...entry.note) : ""}</p></div>
           <CountryAdvisory code={alpha2FromAlpha3(selected.alpha3)} onOpenNews={code => { closeCountry(); onOpenCountryNews(code); }}/>
+          <Suspense fallback={null}>
+            <CountryGuideGallery code={alpha2FromAlpha3(selected.alpha3)} country={names.get(selected.alpha3) || selected.name}/>
+          </Suspense>
           <div className="detail-list">
             <div><span>{copy("Ülke kodu", "Country code")}</span><strong>{selected.alpha3}</strong></div>
             <div><span>{copy("Giriş sınıfı", "Entry category")}</span><strong>{labelOf(status)}</strong></div>

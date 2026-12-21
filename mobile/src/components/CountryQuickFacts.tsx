@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { countryPracticalInfo, countryTimeDifference } from "../../../lib/travel-assistant/country-practical";
 import { evidenceStatus } from "../../../lib/travel-assistant/evidence";
 import { CURRENCIES } from "../../../lib/travel-assistant/money";
@@ -19,6 +19,9 @@ import typeC from "../assets/country-guide/socket-c.webp";
 import typeE from "../assets/country-guide/socket-e.webp";
 import typeF from "../assets/country-guide/socket-f.webp";
 import typeG from "../assets/country-guide/socket-g.webp";
+
+const CountryCurrencyRate = lazy(() => import("./CountryCurrencyRate"));
+const CountryGuideGallery = lazy(() => import("./CountryGallery").then(mod => ({ default: mod.CountryGuideGallery })));
 
 type Example = { image: string; author: string; source: string; licence?: '3.0' | '4.0' };
 const commons = 'https://commons.wikimedia.org/wiki/File:';
@@ -214,10 +217,14 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
 
   return <section className="country-quick-facts country-quick-facts--compact" aria-labelledby={`${id}-heading`}>
     <header className="country-quick-facts-heading"><span className="country-guide-marker" aria-hidden="true"><Icon name="compass" size={24}/></span><div><span className="country-guide-eyebrow">{copy("Seyahat bilgileri", "Travel essentials", "Informacione udhëtimi")}</span><h3 id={`${id}-heading`}>{countryLabel || country.toUpperCase()}</h3></div></header>
+    <Suspense fallback={null}><CountryGuideGallery code={country.trim().toUpperCase()} country={countryLabel || country.toUpperCase()}/></Suspense>
     <div className="country-quick-facts-grid">{facts.map(fact => <button key={fact.id} ref={node => { if (node) cards.current[fact.id] = node; else delete cards.current[fact.id]; }} type="button" className={`country-fact-card country-fact-${fact.id}`} aria-expanded={selected === fact.id} aria-controls={detailId} onClick={() => toggleDetail(fact.id)}>
       <span className="country-fact-art" aria-hidden="true"><FactPictogram kind={fact.id}/></span>
       <span className="country-fact-label">{fact.label}</span>
       <strong className={fact.value.length > 18 ? "country-fact-value-long" : undefined}>{fact.value}</strong><small>{fact.hint}</small><span className="country-fact-chevron" aria-hidden="true"><Icon name="chevron" size={14}/></span>
+      {fact.id === 'currency' && convertibleCurrency && currencyCodes.length === 1 && <Suspense fallback={null}>
+        <CountryCurrencyRate key={convertibleCurrency} base={convertibleCurrency} now={now}/>
+      </Suspense>}
     </button>)}</div>
     <section className="country-fact-detail" id={detailId} hidden={!detail} aria-labelledby={`${detailId}-heading`} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); closeDetail(); } }}>
       {detail && <><div className="country-fact-detail-heading"><h4 id={`${detailId}-heading`} ref={headingRef} tabIndex={-1}>{detail.label}</h4><button type="button" onClick={closeDetail} aria-label={copy("Bilgi ayrıntısını kapat", "Close fact details", "Mbyll hollësitë")}><Icon name="close" size={18}/></button></div>{detail.id === "plugs" && power && <div className="country-fact-detail-visual"><CountryFactDiagram kind="plugs" plugTypes={power.types}/></div>}{detail.id === "driving" && driving && <div className="country-fact-detail-visual"><CountryFactDiagram kind="driving" drivingSide={driving.side}/></div>}{detail.id === "time" && difference && <div className="country-fact-detail-visual"><CountryFactDiagram kind="time" targetClock={targetClock || undefined} deviceClock={deviceClock || undefined} targetLabel={timeCity} deviceLabel={copy("Sen", "You", "Ti")}/></div>}<p>{detail.body}</p>{detail.notice && <p className="country-fact-provenance" role="status">{detail.notice}</p>}

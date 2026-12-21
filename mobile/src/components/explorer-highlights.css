@@ -1,0 +1,123 @@
+/* The profile uses the same navy/gold ticket palette as its story. */
+.editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-card {
+  min-width: 0;
+  isolation: isolate;
+  background: radial-gradient(ellipse at top right, #1671d4, transparent 72%), linear-gradient(126deg, #073272, #072049);
+  border-color: #93c8ff49;
+  box-shadow: 0 6px 16px #0d28591f;
+}
+.profile-screen .explorer-card .exp-landscape::after {
+  background: linear-gradient(113deg, #031739eb, #09254988), linear-gradient(transparent, #031735c9);
+}
+.editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-card-head small { color: #ffdf62; font-size: .65rem; }
+.editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-card-head strong { font-size: 1.1rem; }
+.editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-stats {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  row-gap: 12px;
+  margin: 16px 0 12px;
+}
+.editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-stats > div:nth-child(3n) { border-right: 0; }
+.editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-stats span {
+  font-size: .75rem;
+  overflow-wrap: anywhere;
+}
+.editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-stats strong { font-size: 1.35rem; }
+.editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-card .explorer-verification-note {
+  color: #fff;
+  font-size: .8rem;
+  margin: 0 0 7px;
+  opacity: 1;
+}
+.editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-progress small { font-size: .72rem; }
+.explorer-card .ec-stamps {
+  display: flex;
+  gap: 9px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
+  list-style: none;
+  margin: 13px 0 0;
+  padding: 0;
+  scrollbar-width: thin;
+  scrollbar-color: #d6eaff99 transparent;
+}
+.explorer-card .ec-stamps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  max-width: 97%;
+  padding: 8px 12px;
+  scroll-snap-align: start;
+  background: #02183e91;
+  border: 1px solid #deebff52;
+  border-radius: 12px;
+  color: white;
+}
+.ec-stamps li > span:first-child { display: grid; color: #ffde55; place-items: center; width: 26px; flex-shrink: 0; }
+.ec-stamps li > span:last-child { min-width: 0; }
+.explorer-card .ec-stamps strong, .explorer-card .ec-stamps small {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: .83rem;
+  line-height: 1.35;
+  color: inherit;
+}
+.explorer-card .ec-stamps small { color: #deedff; font-size: .72rem; margin-top: 1px; }
+.explorer-card .ec-make {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 11px;
+  margin-top: 13px;
+  background: #ffdc36;
+  color: #071f48;
+  font-weight: 750;
+  font-size: .85rem;
+  border: 0;
+  border-radius: 13px;
+  overflow-wrap: anywhere;
+}
+.explorer-card .ec-make svg { flex: none; }
+.explorer-card .ec-make svg:last-child { margin-inline-start: auto; }
+.explorer-card .ec-stamps:focus-visible,
+.explorer-card .ec-make:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.explorer-card .ec-make:active { opacity: .86; }
+.ec-share { display: grid; gap: 12px; color: var(--theme-ink, #0a2552); }
+.ec-share fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
+.ec-share legend { font-size: .86rem; font-weight: 700; padding: 0; }
+.ec-share label {
+  min-height: 44px;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+.ec-share label + label { border-top: 1px solid var(--theme-line, #8da2ba55); }
+.ec-share input[type="checkbox"] {
+  width: 21px;
+  height: 21px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: #0762ec;
+}
+.ec-share .ec-preview { display: grid; justify-items: center; gap: 8px; margin: 0; }
+.ec-share canvas {
+  display: block;
+  width: min(100%, 248px, 25vh);
+  width: min(100%, 248px, 25svh);
+  aspect-ratio: 9 / 16;
+  height: auto;
+  border-radius: 14px;
+  background: #05204b;
+  box-shadow: 0 7px 18px #071a4024;
+}
+.ec-share figcaption, .ec-share p { color: var(--theme-muted, #536884); font-size: .79rem; line-height: 1.5; margin: 0; text-align: center; }
+@media (min-width: 630px) and (min-height: 450px) {
+  .ec-share { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
+  .ec-share .ec-preview { grid-row: 1 / span 4; align-self: start; }
+}

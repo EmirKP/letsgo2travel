@@ -137,9 +137,26 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         isOfficial: officialAuthors.has(answer.user_id),
       }, answer.author_name)),
     );
+    // Only opted-in badges for visible authors and this topic's country. Never send a visit date.
+    const country = countryCodeFromForumSlug(question.country_slug);
+    const badges = new Set<string>();
+    if (country && country !== "ZZ" && authorIds.some(Boolean)) {
+      try {
+        const { explorerCountryAliases } = await import("@/lib/leaderboard/countries");
+        const code = explorerCountryAliases[country];
+        if (code) {
+          const proof = await supabase.from("verified_visits").select("user_id")
+            .eq("country_code", code).eq("show_badge", true).in("user_id", [...new Set(authorIds.filter(Boolean))]);
+          if (!proof.error) proof.data?.forEach(row => badges.add(row.user_id));
+        }
+      } catch { /* An optional badge must not block access to a discussion. */ }
+    }
     const totalAnswerCount = Math.max(Number(count) || 0, serialized.answers.length);
     const data = {
       ...serialized,
+      ...(badges.has(question.author_id) ? { visitBadge: country } : {}),
+      answers: serialized.answers.map((answer, index) =>
+        badges.has(answers?.[index]?.user_id) ? {...answer,visitBadge:country} : answer),
       totalAnswerCount,
       shownAnswerCount: serialized.answers.length,
       hiddenAnswerCount: isPaywalled && !hasFullAccess

@@ -238,7 +238,7 @@ test('A favourite country without a ready-made route keeps its country context i
 });
 
 test('Profile keeps four independent Explorer shortcuts, including Saved and Price Alerts', () => {
-  const { profileHarness } = declarations('tests/auth-profile-regressions.mjs', ['jsx', 'tick', 'deferred', 'load', 'host', 'nodes', 'text', 'countries', 'codes', 'iso', 'profileCountries', 'i18n', 'profileHarness']);
+  const { profileHarness } = declarations('tests/auth-profile-regressions.mjs', ['jsx', 'tick', 'deferred', 'load', 'host', 'nodes', 'text', 'countries', 'codes', 'iso', 'cardCountries', 'cardCollection', 'profileCountries', 'i18n', 'profileHarness']);
   const h = profileHarness(), navigation = [];
   try {
     const view = h.render({ onNavigate: value => navigation.push(value) });

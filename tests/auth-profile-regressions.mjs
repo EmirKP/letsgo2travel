@@ -33,6 +33,12 @@ function text(value){if(Array.isArray(value))return value.map(text).join('');ret
 const countries=load('mobile/src/data/countries.ts',{'./iso3166.json':JSON.parse(readFileSync(`${repo}/mobile/src/data/iso3166.json`,'utf8'))});
 const codes=load('mobile/src/data/countryCodes.ts',{'./countries':countries});
 const iso=load('mobile/src/data/countryIso.ts',{'./countries':countries});
+const cardCountries=load('lib/leaderboard/countries.ts',{'../countries/isoSource':{ISO_COUNTRIES:countries.ISO_3166}});
+const cardCollection=load('mobile/src/lib/explorerCollection.ts',{
+ '../../../lib/leaderboard/countries':cardCountries,
+ '../data/countryIso':iso,
+ '../data/communityDiscovery':load('mobile/src/data/communityDiscovery.ts',{'./countries':countries}),
+});
 const profileCountries=load('mobile/src/lib/profileCountries.ts',{'../data/countries':countries,'../data/countryCodes':codes});
 const i18n={copy:(_,en)=>en,countryName:(_,name)=>name,locale:'en'};
 function profileHarness({remote,local=[],verificationRows=[],verificationFailure=false,pendingImport=false,holdVerifications=false,holdPush=false,holdShare=false,locale='en',pushPermission='unsupported',devicePush=false,sync=load('mobile/src/lib/profileSync.ts',{})}={}){
@@ -49,12 +55,18 @@ function profileHarness({remote,local=[],verificationRows=[],verificationFailure
   '../lib/searchText':load('mobile/src/lib/searchText.ts',{}),
   '../components/JourneyStampCollection':{JourneyStampCollection:'JourneyStampCollection'},
   '../components/PassportEntry':{PassportEntry:'PassportEntry',ExplorerLandscape:'ExplorerLandscape'},
+  '../components/ExplorerHighlights':{ExplorerHighlights:'ExplorerHighlights'},
+  '../lib/explorerCollection':cardCollection,
+  '../lib/useVisitProof':{useVisitProof:owner=>({enabled:true,loading:false,error:false,seals:get(owner,'proofs')})},
+  '../lib/visitSeal':{readVisitSeals:owner=>get(owner,'localSeals')},
+  '../lib/journeyStamps':{readJourneyStamps:owner=>get(owner,'stamps'),subscribeStamps:()=>()=>{}},
   '../components/TravelMemoriesEntry':{TravelMemoriesEntry:'TravelMemoriesEntry'},
   react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'fragment'},
   '../components/TravelToolArtwork':{TravelToolArtwork:'TravelToolArtwork'},
   '../components/NotificationPreferences':{NotificationPreferences:'NotificationPreferences'},
   '../components/CommunityProfileSheet':{CommunityProfileInline:'CommunityProfileInline'},
   '../components/AppearancePicker':{AppearancePicker:'AppearancePicker'}, '../components/TextSizePicker':{TextSizePicker:'TextSizePicker'},
+  '../components/UpdateAnnouncementPreference':{UpdateAnnouncementPreference:'UpdateAnnouncementPreference'},
   '../../../lib/leaderboard/verified':load('lib/leaderboard/verified.ts',{'./countries':load('lib/leaderboard/countries.ts',{'../countries/isoSource':{ISO_COUNTRIES:countries.ISO_3166}})}),
   '../components/Icon':{Icon:'Icon'},'../components/ProfilePhoto':{ProfilePhoto:'ProfilePhoto'},'../components/Sheet':{Sheet:'Sheet'},'../components/CommunitySafetySheet':{CommunityBlocksSheet:'Blocks'},'../components/LegalSheet':{LegalSheet:'Legal'},'../components/VerificationForm':{VerificationForm:'VerificationForm'},
   '../components/SupportSheet':{SupportSheet:'SupportSheet'},
@@ -336,7 +348,47 @@ test('Explorer sharing describes saved country favourites as countries rather th
   const view=h.render({user:{id:'b'},ownerId:'b',accessToken:'token-b'});
   nodes(view).find(node=>node.type==='button'&&node.props['aria-label']==='Share Explorer Card').props.onClick();await tick();
   assert.equal(h.shares.length,1);assert.match(h.shares[0].text,/saved 2 countries/);assert.doesNotMatch(h.shares[0].text,/saved 2 routes/);
+  assert.doesNotMatch(h.shares[0].text,/User A|Gezgin|@/,'Text share omits names and account details');
   assert.equal(h.shares[0].url,'https://www.letsgo2travel.com.tr');
+ }finally{h.h.dispose();}
+});
+
+test('Explorer card and passport share one deduplicated collection without persisting local stamps on the map',async()=>{
+ const h=profileHarness({remote:{...base,visitedCountries:['TUR']},verificationRows:[
+   {country_code:'FR',status:'approved',verification_method:'document'},
+   {country_code:'JP',status:'pending',verification_method:'document'},
+ ]});
+ try{
+  h.storage.set('a:proofs',[{code:'FRA',date:'2026-11-22'},{code:'USA',date:'2026-11-21'}]);
+  h.storage.set('a:localSeals',[{code:'FRA',date:'2026-10-20'},{code:'EGY',date:'2026-11-03'}]);
+  h.storage.set('a:stamps',[{key:'paris',city:'Paris',date:'2026-11-22'}]);
+  await tick();
+  const view=h.render();
+  const {totals,collection}=nodes(view).find(n=>n.type==='ExplorerHighlights').props;
+  assert.deepEqual({...totals},{countries:4,cities:1,continents:4,stamps:4,routes:0,favourites:0,verified:2});
+  assert.match(text(view),/2 verified countries · 20 league points/);
+  assert.deepEqual(Array.from(nodes(view).find(n=>n.type==='PassportEntry').props.collectedCodes),['FRA','USA','EGY','TUR']);
+  assert.deepEqual(Array.from(nodes(view).find(n=>n.type==='TravelMemoriesEntry').props.visited),['TUR','FRA','USA']);
+  assert.deepEqual(h.get('a','visited').map(c=>c.alpha3).join(''),'TUR');
+  assert.equal(collection.countries[0].date,'2026-11-22');
+  assert.equal(collection.countries[3].date,'');
+  const other=h.render({user:{id:'b'},ownerId:'b',accessToken:'token-b'});
+  const b=nodes(other).find(n=>n.type==='ExplorerHighlights').props;
+  assert.equal(b.collection.codes.length,0);
+  assert.equal(b.collection.cities.length,0);
+  assert.equal(b.totals.verified,null);
+ }finally{h.h.dispose();}
+});
+
+test('A GPS-only traveller earns league credits without a document-only badge',async()=>{
+ const h=profileHarness({remote:base});
+ try{
+  h.storage.set('a:proofs',[{code:'BEL',date:'2026-11-21'}]);
+  await tick();
+  const view=h.render();
+  assert.match(text(view),/1 verified countries · 10 league points/);
+  assert.doesNotMatch(text(view),/VERIFIED TRAVELLER/);
+  assert.match(text(view),/SIGNED IN/);
  }finally{h.h.dispose();}
 });
 

@@ -5,10 +5,114 @@ import { readJourneyStamps, subscribeStamps, type CityStamp } from '../lib/journ
 import { Icon } from './Icon';
 import './journey-stamps.css';
 
+// Ink engravings drawn on a 48 × 40 grid. The first city per country is
+// also its passport emblem. Existing stamps may have any of four local names.
+const engravings: [country:string, names:string, path:string][] = [
+  // Eiffel Tower, Sultanahmet, Colosseum
+  ['FRA','paris|parisi','M24 2v4m-1 0h2l1 11 3 8 8 10h-6q-7-10-14 0h-6l8-10 3-8zM18 25h12M20 17h8M3 35h42'],
+  ['TUR','istanbul|stamboll|stambolli','M3 34h42M6 34V15l2-8 2 8v19m28 0V15l2-8 2 8v19M13 34V22q0-8 11-10 11 2 11 10v12M13 22h22M24 12V7M20 34v-5q4-6 8 0v5M5 20h6m26 0h6'],
+  ['ITA','roma|rome','M4 34V12Q14 6 28 6v7q11 0 16 4v17zM4 24q21-9 40 0M10 32v-4q2-5 4 0v4M21 32v-5q3-6 6 0v5M34 32v-4q2-5 4 0v4M10 18v-3m6 1v-3m6 2v-3'],
+  // Meru shrine, temple gate and lantern
+  ['IDN','bali','M24 3v4M12 14q8-1 12-8 4 7 12 8zM9 21q8-1 11-7h8q3 6 11 7zM6 28q8-1 12-7h12q4 6 12 7zM15 28v6m18-6v6m-11-6v6h4v-6M5 34h38'],
+  ['JPN','tokyo|tokio','M4 7q19 5 40 0l-3 6H7zM6 18h36M12 13l-2 22m6-22-1 22m17-22 1 22m3-22 2 22M6 35h36M24 13v5m-4 4q4-4 8 0v6q-4 5-8 0zM24 31v2'],
+  // Sebilj fountain, Romanian Athenaeum, Pyramid of Tirana
+  ['BIH','sarajevo|sarajeve|saraybosna','M23 3v4M13 14q1-7 10-7t11 7M6 17l7-4h21l8 4-5 3H11zM14 20v12h20V20M19 22v8m10-8v8m-6-5h2M10 32h28M6 35h36'],
+  ['ROU','bucharest|bukres|bucuresti|bukuresht','M11 15q1-9 13-10 12 1 13 10v16H11zM7 21l17-9 17 9zM14 22v9m6-9v9m8-9v9m6-9v9M8 31h32M4 35h40M24 3v2'],
+  ['ALB','tirana|tiran|tirane','M3 33l17-24h8l17 24zM11 33L22 9m-3 24 4-24m6 24L25 9m12 24L27 9M17 9h14M24 4v5M6 23l5-1m26 0 5 1'],
+  // Kalemegdan, House of Blackheads, Gediminas Tower
+  ['SRB','belgrade|belgrad|beograd','M4 35V12h4v4h4v-4h4v22m16 0V12h4v4h4v-4h4v23M4 34h40M16 22h16M20 34v-6q4-5 8 0v6M24 21V5l7 3-7 3M10 22v3m28-3v3'],
+  ['LVA','riga|rige','M5 34V22h4v-6h4v-5h4V6l6 5v5h4v6h3v12M2 34h44M29 22l7-11 7 11v12M13 34v-6q4-5 8 0v6M17 17a2 2 0 1 0 0 4 2 2 0 1 0 0-4M36 11V5m0 18v4'],
+  ['LTU','vilnius','M2 35q22-17 44 0M13 27V12l6-3h12l5 3v15M19 9v17M14 17h22M26 9V2l7 2-7 2M24 21v2m6-2v2m-6-10v1m6-1v1'],
+  // Cathedral spire, Millenium Bridge, two round towers of Viru Gate
+  ['FRA','strasbourg|strazburg|strasburg','M10 35V16l5-14 5 14v6h19v13M5 35h38M20 16h17v6M11 17h9m-5 8v5m-1-17h2M26 35v-5q3-7 6 0v5M25 16l5-6 5 6'],
+  ['MNE','podgorica|podgorice','M3 30h42M8 35q5-3 10 0t10 0t10 0M11 30L17 4l2 26M17 5l26 25M18 11l17 19M18 18l9 12M17 6L5 30'],
+  ['EST','tallinn|talin','M4 34V16h11v18M2 16L9 4l8 12M33 34V16h11v18M31 16l8-12 7 12M15 25h18M9 21v4m30-4v4M2 34h44M19 34v-3q5-8 10 0v3'],
+  // Palace of Culture, St Mary's Basilica, Bratislava Castle, Gdańsk crane
+  ['POL','warsaw|varsova|varshave|varsovia|warszawa','M24 2v6M4 35h40M7 35V25h6v-6h5V9h12v10h5v6h6v10M20 35v-9h8v9M24 12a3 3 0 1 0 .01 6A3 3 0 0 0 24 12M13 29v2m22-2v2'],
+  ['POL','krakow|krakov|cracovia','M4 35h40M7 35V14h11v21M6 14l2-6 2 2 3-8 2 8 2-2 3 6M30 35V18h11v17M29 18q-1-6 6-9 8 3 7 9M35 9V5M18 22l6-6 6 6M22 35v-7h4v7M12 19v4m23 0v4'],
+  ['SVK','bratislava|bratislave','M4 35V13l4-8 4 8v21M36 34V13l4-8 4 8v22M12 17h24M12 13h24M16 13V9l3-6 3 6v4M26 13V9l3-6 3 6v4M17 23v3m14-3v3M21 35v-5q3-5 6 0v5M3 35h42'],
+  ['POL','gdansk','M5 35V21h9v13M34 34V21h9v14M10 21l6-12h16l6 12M15 19h18v6H15zM18 19V5h12v14M20 34v-9m8 9v-9M2 35h44M22 10v3m4-3v3'],
+  // Belém tower, parliament, St Mark's patterned roof
+  ['PRT','lisbon|lizbon|lisbone|lisabona|lisboa','M8 29V7h4v4h4V7h4v4h4V7h4v22M8 16h20M13 20v3m5-3v3m5-3v3M28 24h8v-5h6v10M35 19l4-6 4 6M5 29h39M4 34q5-3 10 0t10 0t10 0t10 0'],
+  ['HUN','budapest|budapeste|budapesta','M2 34h44M4 34V20l3-9 3 9v13m28 0V20l3-9 3 9v14M10 25h7V16h14v9h7M17 16q0-7 7-10 7 3 7 10M24 3v3m-6 14h12m-9 14v-9h6v9M14 28v2m20-2v2'],
+  ['HRV','zagreb','M6 34V24l6-12h21l8 12v10zM6 24h35M12 18l4-4 5 6 5-6 5 6 3-4M18 34v-4q5-6 10 0v4M28 12V7l5-5 5 5v11M29 8h9M10 28v2m26-2v2'],
+  // Acropolis, Dom Luís bridge, Cardiff keep
+  ['GRC','athens|atina|athine|atena|athina','M3 16L24 5l21 11zM6 20h36M8 20v11m6-11v11m7-11v11m6-11v11m7-11v11m6-11v11M6 31h36M3 35h42M24 10v2'],
+  ['PRT','porto','M3 12h42M3 16h42M3 32h42M6 32c7-21 29-21 36 0M6 16v16m6-16v6m6-6v3m12-3v3m6-3v6m6-6v16M14 36h20'],
+  ['GBR','london|londra|londer','M2 35h44M8 35V16h12v19M6 16l4-5 4-9 4 9 4 5M10 11h8M14 19a4 4 0 1 0 .01 8A4 4 0 0 0 14 19M14 20v3h2M20 25h8v-5l4-4 4 4v5h6v10M25 30v2m6-2v2m6-2v2'],
+  ['GBR','cardiff|kardif','M5 34V14h7v6h14v-6h4v5h6v-5h5v20M12 19V9h4v3h5V9h5v11M14 21h10v13M17 34v-6q2-4 4 0v6M7 26h4m18-1v3m6-3v3M3 34h42'],
+  // Fourvière, Charles Bridge, Brandenburg Gate, Atomium
+  ['FRA','lyon|lion','M3 35h42M6 35V11l4-6 4 6v24m20 0V11l4-6 4 6v24M5 12h10m18 0h10M14 17l10-7 10 7v4H14M24 10V4M20 35v-6q4-6 8 0v6M10 19v5m28-5v5'],
+  ['CZE','prague|prag|prage|praga|praha','M2 35h44M7 35V13h13v11m-14-11 3-9 4 5 4-5 4 9M13 17v4M7 25h38M10 35v-4q3-4 6 0v4M18 35q6-15 12 0m0 0q6-15 12 0M37 24v-9m-3 5h6'],
+  ['DEU','berlin','M3 34h42M5 17h38L40 12H8zM8 21h32M9 21v13m6-13v13m6-13v13m6-13v13m6-13v13m6-13v13M18 12l-4-6 7 3 3-6 3 6 7-3-4 6'],
+  ['BEL','brussels|bruksel|brukseli|bruxelles|brussel','M24 3a3 3 0 1 0 .01 6A3 3 0 0 0 24 3M8 11a3 3 0 1 0 .01 6A3 3 0 0 0 8 11M40 11a3 3 0 1 0 .01 6A3 3 0 0 0 40 11M24 17a3 3 0 1 0 .01 6A3 3 0 0 0 24 17M11 29a3 3 0 1 0 .01 6A3 3 0 0 0 11 29M37 29a3 3 0 1 0 .01 6A3 3 0 0 0 37 29M10 12l11-5m6 0 11 5M24 9v8m-13-2 10 4m6 0 10-4M8 17l2 12m30-12-2 12M14 30l8-8m4 0 8 8M14 33h20'],
+  // St Stephen's, Hohensalzburg, viaduct, city walls
+  ['AUT','vienna|viyana|vjena|vjene|viena|wien','M3 35h42M7 35V23l6-8 12 8v12M25 23l6-17 5 17v12m-8-13h7m-5 5v3m2-24V2M7 23h18M14 35v-6q3-5 6 0v6M36 26l5-8 3 8v9'],
+  ['AUT','salzburg','M2 35q24-22 44 0M9 28V16h7V9h7v6h7v-5l4-4 4 4v18M15 21v-2m17 2v-2M5 16h11m14-6h8M2 22l4-7m36 8 4 5'],
+  ['LUX','luxembourg|luksemburg|luxemburg','M2 15h44M2 19h44M5 35V19m37 0v16M5 35q4-29 9 0m0 0q10-30 20 0m0 0q4-29 8 0M27 15V7h7v8M34 10l5-7 4 7v5M18 35q5-3 11 0'],
+  ['HRV','dubrovnik','M3 35q8-4 15 0t14 0t13 0M4 31V16l7-2 7 2v15M18 20h6v3h6v-3h5V9l4-5 4 5v22M4 30h39M11 20v4m28-11v3M20 19l6-8 6 8'],
+  // City Hall, dragon, Promenade des Anglais
+  ['SWE','stockholm|stokholm','M3 31h42M7 30V15h20v15M27 30V10h10v20M26 10l6-7 6 7M12 30v-6q2-5 4 0v6m3 0v-6q2-5 4 0v6M32 15v3M4 35h14m6 0h20'],
+  ['SVN','ljubljana|lubjane','M2 34h44M9 31q13-2 10-14L10 6q15 2 18 12l5-8 3 4h8l-4 5h-6l-2 7 5 4M26 21l-4 10m5-1h-6M14 23q-12 3-8-7M26 13l-1-8 7 6'],
+  ['FRA','nice|nisa|nice ville','M3 28h42M5 33q4-3 9 0t9 0t9 0t9 0M17 27q1-9-3-14m-9 6q4-9 10-6 6-4 11 4M5 10q4-6 10 3 0-9 7-8m12 11a5 5 0 1 0 .01 10A5 5 0 0 0 34 16'],
+  // Belfast City Hall, Elbphilharmonie, Duomo, Bruges belfry
+  ['GBR','belfast','M3 34h42M4 34V20l4-5 4 5v14M36 34V20l4-5 4 5v14M12 22h24M15 22V14h18v8M15 14Q16 6 24 6t9 8M24 6V3M18 26v8m6-8v8m6-8v8M4 22h8m24 0h8'],
+  ['DEU','hamburg','M5 30V10q10 10 19-1 7 7 19-5v26zM5 22h38M12 17v2m7-2v2m7-4v4m8-6v6M5 35q4-3 9 0t9 0t9 0t9 0'],
+  ['ITA','florence|floransa|firence|florenta|firenze','M2 35h44M12 35V23h24v12M10 23q1-11 14-16 13 5 14 16M17 23q0-9 7-16 7 7 7 16M22 7V3h4v4M16 28h16M4 35V14h6v9M3 10h8M36 28h7v7'],
+  ['BEL','bruges|brugge','M4 35h40M7 35V23h10v12m14 0V23h10v12M17 23V13h14v10M20 13V7l4-4 4 4v6M24 16a2 2 0 1 0 .01 4A2 2 0 0 0 24 16M21 35v-8q3-5 6 0v8M6 27h9m18 0h9'],
+  // Helsinki Cathedral, Puerta de Alcalá, Rialto Bridge
+  ['FIN','helsinki','M4 35h40M8 31h32M10 31V20H6l4-7 4 7v10M34 30V20l4-7 4 7h-4v11M14 20l10-6 10 6zM18 14v-2a6 6 0 0 1 12 0v2M24 6V3M19 23v8m5-8v8m5-8v8'],
+  ['ESP','madrid','M3 34h42M4 34V14h40v20M14 14V9h6l4-5 4 5h6v5M4 18h40M8 34v-9q3-7 6 0v9m6 0V24q4-8 8 0v10m6 0v-9q3-7 6 0v9'],
+  ['ITA','venice|venedik|venetia|venezia','M2 31q22-17 44 0M3 25l17-11h8l17 11M5 34q19-17 38 0M19 21v-9q5-6 10 0v9M10 22v3m5-6v4m9-8v6m9-2v4m5-1v3M16 36h16'],
+  // Ha'penny Bridge, Shandon tower, canal houses
+  ['IRL','dublin','M2 33q22-26 44 0M3 26q21-22 42 0M9 21v5m7-9v5m8-7v6m8-4v5m7-1v5M24 15V8m-3-3h6v4h-6zM18 34h12M9 37h30'],
+  ['IRL','cork|kork','M3 35h42M15 35V18h18v17M18 18v-6h12v6M20 12V8h8v4M24 8V3l6 2-6 2M24 21a4 4 0 1 0 .01 8A4 4 0 0 0 24 21M5 35V24h10m18 0h8v11'],
+  ['NLD','amsterdam','M3 31V15l6-6 7 6v16m0 0V11h5V5h6v6h5v20m0 0V16l6-6 7 6v15zM8 19v3m15-7v4m4-4v4m10 0v3M6 35h9m5 0h10m5 0h8M21 31v-7h6v7'],
+  // Sagrada Família, Jet d'Eau, Scottish castle
+  ['ESP','barcelona|barselona|barcelone','M3 35h42M7 35l3-26 3 20 4-24 3 17 4-11 4 11 3-17 4 24 3-20 3 26M24 11V3m-3 3h6M18 35q6-17 12 0M24 21v2'],
+  ['CHE','geneva|cenevre|gjeneve|geneve','M3 31h42M7 35h20m5 0h8M23 30Q23-4 31 8q2 3 1 7M26 30q0-12 2-14M3 25l8-9 10 9m10 0 6-7 8 8M18 6l-4 2-5-2'],
+  ['GBR','edinburgh|edinburg','M2 35l11-11h20l13 11M7 29V16h6v-6h9v4h7V8l5-4 5 4v20M15 19v2m6-2v2m13-9v4M10 35l4-5h12l7 5M26 24v-6'],
+  // Nyhavn, Oslo opera house
+  ['DNK','copenhagen|kopenhag|kopenhage|copenhaga|kobenhavn','M3 27h42M5 27V14l5-6 5 6v13m0-11 5-5 5 5v11m0-8 6-7 6 7v8M10 17v3m10-2v3M28 31h15l-4 4h-8zM35 30V6l9 12h-9M4 33h14'],
+  ['NOR','oslo','M2 31l26-18 17 18zM12 24l21-8 7 2v7M16 26l14-5 9 10M16 20V9h13v5M4 35h40M10 30l5-4'],
+  // Trip centres and popular destinations outside the budget catalogue
+  ['MDA','chisinau|kisinev|kishinev|kishinau|chisineu|kishinjov','M4 35h40M7 35V11h34v24M5 11h38l-5-5H10zM7 19h34M16 35v-8a8 8 0 0 1 16 0v8M24 12a3 3 0 1 0 .01 6A3 3 0 0 0 24 12M11 23v9m26-9v9'],
+  ['TUR','antalya|antalia','M2 34h44M6 34V13h36v21M3 13l3-4h36l3 4M6 17h36M9 34v-9q4-8 8 0v9m3 0V23q4-9 8 0v11m3 0v-9q4-8 8 0v9M22 5h4'],
+  ['TUR','bodrum','M3 31h42M7 31V17h13v7h10V12h5v4h4v-4h4v19M7 17l6-5 7 5M14 22v2m22 0v2M3 35q6-3 11 0t11 0t11 0t9 0M13 12V3l7 2-7 3'],
+  ['TUR','kapadokya|cappadocia|capadocia|goreme|kapadokia','M9 23C-7 2 30-6 20 17l-5 6zM12 23Q6 1 13 4q6 0 1 19M4 13h17M10 27h5v4h-5zM20 35l7-16 7 16 5-11 5 11zM24 19l3-5 4 5zm12 5 3-4 3 4z'],
+  ['XKK','pristina|prishtina|prishtine|pristine','M4 35h40M7 34V17h11v9h12V17h11v17M7 17a5.5 5.5 0 0 1 11 0m12 0a5.5 5.5 0 0 1 11 0M18 25V11a6 6 0 0 1 12 0v14M11 21v3m13-11v8m13 0v3M20 35v-5h8v5'],
+  ['ARE','dubai|dubay','M3 35h42M12 35V25h5v-6h3v-7h4V2m0 7h3v7h3v7h4v12M24 12v23M5 35V21h4v14m29 0V14l5 7v14'],
+  ['ESP','sevilla|seville|sevilja','M4 31V13h7v18M4 13l4-9 3 9M37 31V13h7v18m-7-18 3-9 4 9M11 21q13 5 26 0M11 26q13 5 26 0M18 23v-6q6-8 12 0v6M4 31q20 6 40 0M20 36h8'],
+  ['JPN','kyoto|kioto','M24 2v6M12 12l12-5 12 5zM17 12l-7 6h28l-7-6M15 18l-7 6h32l-7-6M13 24l-7 6h36l-7-6M13 30v5h22v-5M23 30v5M3 35h42'],
+  ['JPN','osaka','M4 35l5-8h30l5 8zM11 27v-7h26v7M8 20l9-6h14l9 6M15 15V9l9-5 9 5v6M12 9h24M14 14h20M20 23v3m8-3v3M24 4V2'],
+  ['GEO','tbilisi|tiflis','M2 34h44M9 34V23l7-5v-6l8-6 8 6v6l7 5v11M16 12h16M24 2v4M13 24l11-7 11 7M19 34v-7q5-6 10 0v7M5 28h4m30 0h4'],
+  ['AZE','baku|baki|bakı','M2 34h44M8 34Q4 18 17 11q-2 11 3 16M18 34Q16 15 30 4c-3 16 4 16 2 30M35 18q10 7 6 16M25 18v10'],
+  ['USA','new york|new york city|nyc','M3 35h42M19 35V22h3V10h2V3m0 7h2v12h4v13M5 34V19h8v16m21-1V15h8v20M9 23v3m29-5v3M17 16l-5-5m19 1 4-5'],
+  ['EGY','cairo|kahire|kairo','M2 33l16-25 16 25zM18 8l6 25M28 23l6-10 12 20H34M7 10a3 3 0 1 0 .01 6A3 3 0 0 0 7 10M11 36h22'],
+  ['AUS','sydney|sidney','M2 31h44M6 35h36M13 31 4 15q18 0 21 16M19 18q0-8 6-13 9 9 7 21m-7 5q7-16 19-14l-7 14M18 31l-6-11m19 11 6-8'],
+  ['THA','bangkok|bangkokut|bangkoku','M3 35h42M15 35l4-12 2-11 3-10 3 10 2 11 4 12M19 23h10M21 17h6M20 30h8M5 35l4-18 4 18m22 0 4-18 4 18M4 29h9m22 0h9'],
+  ['HKG','hong kong|hongkong','M3 30h42M10 30V10l13 6v14L10 15l13 7-13 8M29 30V11q5-12 10 0v19M34 9v17M5 35h16m5 0h12'],
+  ['MAC','macau|macao|makao','M4 35h40M6 31V19l6-2v-6h6l6-7 6 7h6v6l6 2v12zM8 21h32M13 16h22M24 11v1M12 25v3m24-3v3M20 31v-5q4-6 8 0v5'],
+  ['SAU','mekke|mecca|meke|makkah','M11 30V14l13-4 13 4v16l-13 5zM24 10v25M11 19l13-4 13 4M4 30V11l2-6 2 6m32 0 2-6 2 6v19M30 29v-7l4 1v6'],
+  ['MYS','kuala lumpur','M4 35h40M8 35V18h2v-6h3V8l2-6 2 6v4h3v6h2v17m4 0V18h2v-6h3V8l2-6 2 6v4h3v6h2v17M8 22h32M8 27h32M14 17v18m20-18v18'],
+];
+
+const byCity = new Map<string,string>();
+const byCountry = new Map<string,string>();
+const normalizeCity = (key:string) => key.split(',')[0].normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').trim();
+for(const [code, aliases, path] of engravings){
+  for(const alias of aliases.split('|')) byCity.set(normalizeCity(alias),path);
+  if(!byCountry.has(code)) byCountry.set(code,path);
+}
+
+export function CountryEngraving({code}:{code:string}){
+  const d=byCountry.get(code);
+  return d?<svg className="dp-engraving" viewBox="0 0 48 40" aria-hidden="true" stroke="currentColor" fill="none" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={d}/></svg>:null;
+}
+
 function stampGlyph(key:string){
-  if(key==='paris')return 'M23 3h2l1 12 3 8 7 10h-6q-6-9-12 0h-6l7-10 3-8zM18 24h12M20 17h8';
-  if(key==='istanbul')return 'M4 33h40M8 32V16l2-7 2 7v16m24 0V16l2-7 2 7v16M14 32V22q0-8 10-10 10 2 10 10v10M14 22h20M24 12V7M21 32v-5q3-4 6 0v5';
-  if(key==='roma')return 'M4 33V14l26-7v6l10 2v18zM4 23l26-4 10 2M9 32v-4q2-5 4 0v4M18 32v-5q2-5 4 0v5M27 32v-5q2-5 4 0v5';
+  const drawing=byCity.get(normalizeCity(key));
+  if(drawing)return drawing;
   const motifs=[
     'M4 32h40M9 32V17l15-9 15 9v15M7 17h34M16 17v15M24 17v15M32 17v15',
     'M4 32l12-19 8 13 7-10 13 16H4M10 23l6-2 5 1M30 9a4 4 0 1 1 8 0a4 4 0 1 1-8 0',
@@ -23,7 +127,7 @@ const stampDateOptions = {day:'numeric',month:'short',year:'numeric',timeZone:'U
 function StampFace({stamp,format}:{stamp:CityStamp;format:(date:Date)=>string}){
   const date=format(new Date(stamp.date+'T12:00:00Z'));
   return <div className="l2t-stamp">
-    <svg viewBox="0 0 48 40" aria-hidden="true" stroke="currentColor" fill="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={stampGlyph(stamp.key)}/></svg>
+    <svg viewBox="0 0 48 40" aria-hidden="true" stroke="currentColor" fill="none" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={stampGlyph(stamp.key)}/></svg>
     <strong>{stamp.city}</strong><time dateTime={stamp.date}>{date}</time>
   </div>;
 }

@@ -125,7 +125,7 @@ export function CityDiscoveryScreen({ onBack, onOpenCity, onOpenCountry, onSearc
       {selected && <span className="city-discovery-selected-flag" aria-hidden="true"><CountryFlag code={selected.code} label={selected.name}/></span>}
       <div><h1 id="city-discovery-title">{selected?.name || label('Ülke bulunamadı', 'Country not found', 'Shteti nuk u gjet', 'Țara nu a fost găsită')}</h1></div>
     </header></>}
-    {selected && !savedOnly && !needle && <CountryGallery key={selected.code + locale} cities={selected.cities} country={selected.name}/>}
+    {selected && !savedOnly && !needle && <CountryGallery key={selected.code + locale} cities={selected.cities} countryCode={selected.code} country={selected.name}/>}
     <div className="city-discovery-filters" role="group" aria-label={label('Şehir listesi', 'City list', 'Lista e qyteteve', 'Lista orașelor')}>
       <button type="button" aria-pressed={!savedOnly} onClick={() => setSavedOnly(false)}>{label('Tümü', 'All', 'Të gjitha', 'Toate')}</button>
       <button type="button" aria-pressed={savedOnly} onClick={() => setSavedOnly(true)}><Icon name="heart" size={16}/>{label('Kaydettiklerim', 'Saved', 'Të ruajturat', 'Salvate')}</button>
