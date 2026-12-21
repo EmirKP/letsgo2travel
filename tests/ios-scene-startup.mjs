@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import plist from 'plist';
+import { createRequire } from 'node:module';
 
+const plist = createRequire(import.meta.url)('plist');
 const read = name => readFileSync(new URL('../ios/App/' + name, import.meta.url), 'utf8');
 const info = plist.parse(read('App/Info.plist'));
 const source = read('App/AppDelegate.swift');

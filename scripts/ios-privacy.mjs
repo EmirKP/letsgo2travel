@@ -1,5 +1,6 @@
-// plist is the parser already installed by the pinned Capacitor CLI dependency.
-import plist from "plist";
+import { createRequire } from "node:module";
+
+const plist = createRequire(import.meta.url)("plist");
 
 const typePrefix = "NSPrivacyCollectedDataType";
 const functionality = `${typePrefix}PurposeAppFunctionality`;

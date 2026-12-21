@@ -82,6 +82,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.4.3",
     "i18n-iso-countries": "7.14.0",
+    "plist": "5.0.1",
     "topojson-client": "3.1.0",
     "ts-node": "^10.9.2",
     "typescript": "^5",

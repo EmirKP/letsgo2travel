@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import plist from "plist";
+import { createRequire } from "node:module";
 import { validateIosPrivacyManifest } from "../scripts/ios-privacy.mjs";
 
+const plist = createRequire(import.meta.url)("plist");
 const source = await readFile(new URL("../ios/App/App/PrivacyInfo.xcprivacy", import.meta.url), "utf8");
 const change = (mutate) => {
   const manifest = plist.parse(source);
