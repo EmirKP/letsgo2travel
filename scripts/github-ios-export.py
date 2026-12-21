@@ -15,6 +15,7 @@ def configure(work, project, entitlements):
     bundle = "tr.com.letsgo2travel.app"
     expected = {"app": bundle, "widget": bundle + ".FlightActivityWidget"}
     profiles = {}
+    profile_ids = {}
     teams, certs = set(), set()
     for name, target in expected.items():
         profile = plistlib.loads((work / (name + ".plist")).read_bytes())
@@ -24,7 +25,12 @@ def configure(work, project, entitlements):
             raise ValueError("Wrong release profile")
         teams.add(team)
         certs.add(certificate)
-        profiles[target] = str(uuid.UUID(profile["UUID"])).upper()
+        if profile["Name"] != "L2T GH internal 144 140 " + name.capitalize():
+            raise ValueError("Unexpected profile name")
+        if str(uuid.UUID(profile["UUID"])) != profile["UUID"].lower():
+            raise ValueError("Malformed profile identifier")
+        profiles[target] = profile["Name"]
+        profile_ids[target] = profile["UUID"]
     team, = teams
     leaf, = certs
     # macOS identifies code-signing certificates by this fingerprint.
@@ -49,6 +55,7 @@ def configure(work, project, entitlements):
             'CODE_SIGN_IDENTITY = "Apple Distribution";',
             '"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";',
             f"DEVELOPMENT_TEAM = {team};",
+            f'PROVISIONING_PROFILE = "{profile_ids[target]}";',
             f'PROVISIONING_PROFILE_SPECIFIER = "{profiles[target]}";',
         ]
         return block.replace("CODE_SIGN_STYLE = Automatic;", "\n\t\t\t\t".join(settings))

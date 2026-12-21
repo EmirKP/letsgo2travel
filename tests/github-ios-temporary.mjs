@@ -52,6 +52,16 @@ test('a local run validates the known public settings without stamping local fil
   assert.deepEqual(files.map(text),previous);
 });
 
+test('both Release targets preserve the profile ID and use the Apple name for the specifier', () => {
+  const exporter = text('scripts/github-ios-export.py');
+  assert.ok(signer.includes('print(profile["UUID"])'));
+  assert.ok(exporter.includes('profile_ids[target] = profile["UUID"]'));
+  assert.ok(exporter.includes('profiles[target] = profile["Name"]'));
+  assert.ok(exporter.includes('PROVISIONING_PROFILE = "{profile_ids[target]}"'));
+  assert.ok(exporter.includes('PROVISIONING_PROFILE_SPECIFIER = "{profiles[target]}"'));
+  assert.ok(exporter.includes('if changed != set(profiles):'));
+});
+
 test('the uploader checks both targets, guards against reusing 140 and performs exactly one upload', () => {
   assert.match(uploader,/FlightActivityWidget\.appex/);
   assert.match(uploader,/CFBundleVersion.*"140"/);

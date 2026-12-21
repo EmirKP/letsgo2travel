@@ -10,12 +10,15 @@ umask 077
 work="$(mktemp -d "$RUNNER_TEMP/sign.XXXXXXXX")"
 keychain="$work/signing.keychain-db"
 profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
-mkdir -p "$profiles"
+mobile_profiles="$HOME/Library/MobileDevice/Provisioning Profiles"
+mkdir -p "$profiles" "$mobile_profiles"
 cleanup() {
   if [[ -e "$keychain" ]]; then security delete-keychain "$keychain" >/dev/null 2>&1 || true; fi
   rm -f "$work/sign.p12" "$work/app" "$work/widget" "$work/keychain.log" "$work/sign.log" "$work/build.log"
   if [[ -n "${app_profile:-}" ]]; then rm -f "$app_profile"; fi
   if [[ -n "${widget_profile:-}" ]]; then rm -f "$widget_profile"; fi
+  if [[ -n "${app_copy:-}" ]]; then rm -f "$app_copy"; fi
+  if [[ -n "${widget_copy:-}" ]]; then rm -f "$widget_copy"; fi
 }
 trap cleanup EXIT
 
@@ -34,7 +37,9 @@ if (attrs["application-identifier"] != team+"."+sys.argv[1]
 if sys.argv[1].endswith(".app") and (attrs.get("aps-environment") != "production"
         or "Default" not in attrs.get("com.apple.developer.applesignin", [])):
     raise SystemExit("Missing Apple sign-in or push entitlement")
-print(str(uuid.UUID(profile["UUID"])).upper())
+if str(uuid.UUID(profile["UUID"])) != profile["UUID"].lower():
+    raise SystemExit("Malformed profile identifier")
+print(profile["UUID"])
 ' "$expected")" || return 1
   target="$profiles/$id.mobileprovision"
   [[ ! -e "$target" ]] || return 1
@@ -48,6 +53,15 @@ unset P12_BASE64 APP_PROFILE_BASE64 WIDGET_PROFILE_BASE64
 echo 'Checking App Store profiles for both bundle identifiers'
 app_profile="$(install_profile "$work/app" tr.com.letsgo2travel.app)"
 widget_profile="$(install_profile "$work/widget" tr.com.letsgo2travel.app.FlightActivityWidget)"
+# Some Xcode tools still consult the MobileDevice location. Keep Apple's original
+# profile identifiers in both locations and never replace a pre-existing profile.
+if [[ ! "$profiles" -ef "$mobile_profiles" ]]; then
+  [[ ! -e "$mobile_profiles/${app_profile##*/}" && ! -e "$mobile_profiles/${widget_profile##*/}" ]] || exit 1
+  app_copy="$mobile_profiles/${app_profile##*/}"
+  widget_copy="$mobile_profiles/${widget_profile##*/}"
+  install -m 600 "$app_profile" "$app_copy"
+  install -m 600 "$widget_profile" "$widget_copy"
+fi
 echo 'Preparing the temporary signing keychain'
 pass="$(openssl rand -hex 32)"
 security create-keychain -p "$pass" "$keychain"
