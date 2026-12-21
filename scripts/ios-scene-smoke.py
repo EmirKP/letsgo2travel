@@ -28,9 +28,11 @@ def check_scene(app):
 
 def smoke(udid, derived):
     sim("boot", udid)
+    # Allow a cold Release build to finish before measuring either launch.
+    # The simulator install, startup and process checks have separate limits.
     subprocess.run(["xcodebuild", "-quiet", "-project", "ios/App/App.xcodeproj", "-scheme", "App",
                     "-configuration", "Release", "-sdk", "iphonesimulator", "-destination", "id=" + udid,
-                    "-derivedDataPath", derived, "ONLY_ACTIVE_ARCH=YES", "build"], check=True, timeout=600)
+                    "-derivedDataPath", derived, "ONLY_ACTIVE_ARCH=YES", "build"], check=True, timeout=1500)
     app = Path(derived) / "Build/Products/Release-iphonesimulator/App.app"
     bundle = check_scene(app)
     sim("bootstatus", udid, timeout=180)
