@@ -78,6 +78,30 @@ function flight() {
     departureAt: '2026-09-28T19:00:00.000Z', arrivalAt: '2026-09-28T23:30:00.000Z', departureDate: '2026-09-28', departureTime: '22:00', arrivalDate: '2026-09-29', arrivalTime: '00:30' };
 }
 const dates = load('mobile/src/lib/dates.ts', {});
+
+test('Flight change permission is private to the selected trip, explicit, revocable and iOS only',async()=>{
+  for(const ios of [true,false]){
+    const host=hookHost(), calls=[];
+    const component=load('mobile/src/components/FlightChangeAlerts.tsx',{
+      react:host.react, 'react/jsx-runtime':jsxRuntime,
+      '../lib/i18n':{useI18n:()=>({locale:'tr'})},'../lib/capacitor':{isIOSNative:()=>ios},
+      '../lib/api':{requestJson:async(path,options)=>{
+        calls.push({path,...options});
+        return {protocol:3,enabled:options.body.enabled??false,available:true};
+      }},
+    }).default;
+    host.start(component,{tripId:'fixture',accessToken:'session'});
+    await tick();
+    if(!ios){assert.equal(host.render(),null);assert.equal(calls.length,0);host.dispose();continue;}
+    assert.equal(calls.length,1);assert.equal(calls[0].body.tripId,'fixture');assert.equal('enabled' in calls[0].body,false);
+    assert.equal(calls[0].headers.Authorization,'Bearer session');
+    const action=()=>nodes(host.render()).find(node=>node.type==='button');
+    assert.match(text(action()),/bildir/);await action().props.onClick();
+    assert.match(text(action()),/kapat/);await action().props.onClick();
+    assert.deepEqual(calls.map(c=>c.body.enabled),[undefined,true,false]);
+    host.dispose();assert.ok(calls[0].signal.aborted);
+  }
+});
 const cockpitForm = load('mobile/src/lib/cockpitForm.ts', { './dates': dates, '../../../lib/airport-time-zones': airportZones, '../../../lib/zoned-time': zones });
 const countryData = load('mobile/src/data/countries.ts', { './iso3166.json': { default: JSON.parse(readFileSync('mobile/src/data/iso3166.json', 'utf8')) } });
 const countryIso = load('mobile/src/data/countryIso.ts', { './countries': countryData });

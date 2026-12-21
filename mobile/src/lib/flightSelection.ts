@@ -27,7 +27,7 @@ export function parseFlightMatch(value: unknown, number?: string, date?: string)
     for (const timing of [p.departure, p.arrival]) {
       if (timing.revisedAt !== null && (typeof timing.revisedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T.+Z$/.test(timing.revisedAt) || !Number.isFinite(Date.parse(timing.revisedAt)))) return null;
     }
-    const expected = flightProgress(p.status, p.sourceUpdatedAt, p.departure.revisedAt, p.arrival.revisedAt, new Date(f.fetchedAt));
+    const expected = flightProgress(p.status, p.sourceUpdatedAt, p.departure.revisedAt, p.arrival.revisedAt, new Date(f.fetchedAt), p.departureGate);
     if (p.phase !== expected.phase || (p.sourceUpdatedAt !== null && !expected.sourceUpdatedAt)
       || (p.freshUntil === null) !== (expected.freshUntil === null)
       || p.freshUntil && Date.parse(p.freshUntil) !== Date.parse(expected.freshUntil!)

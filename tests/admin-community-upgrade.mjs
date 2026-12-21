@@ -250,7 +250,7 @@ test('League failure is a retryable error, never an invented empty ranking', asy
   const response = await route.GET(); assert.equal(response.status, 503); assert.equal(response.body.data, undefined);
 });
 
-test('Real answer route accepts seed discussion replies, preserves moderation and normal country permissions', async () => {
+test('Real answer route opens ordinary discussions while preserving moderation, blocks and protected country permissions', async () => {
   let topic = { id: uid, seed_key: 'starter-20260930-01', author_id: null, status: 'published', country_slug: 'turkiye', category: 'Ülke Bazlı Sorunlar', is_paywalled: false };
   let action = 'visible', permitted = true, signedIn = true, permissionChecks = 0;
   const db = dbMock(call => call.table === 'forum_topics' ? { data: topic, error: null } : { data: [{ id: 'reply-id' }], error: null });
@@ -259,7 +259,7 @@ test('Real answer route accepts seed discussion replies, preserves moderation an
     '@/lib/community/safety': { canCommunityUsersInteract: async () => permitted },
     '@/lib/community/moderation': { moderateUserText: () => ({ action }) },
     '@/lib/community/permissions': { getCountryPermission: async () => { permissionChecks++; return { canAnswer: false }; } },
-    '@/lib/community/forum-sync': { countryCodeFromForumSlug: () => 'TR', forumStatusFromModeration: value => value === 'visible' ? 'published' : 'pending', GENERAL_FORUM_COUNTRY_CODE: 'ZZ' },
+    '@/lib/community/forum-sync': { ...load('lib/community/forum-sync.ts', {'../countries/isoSource':{ISO_COUNTRIES:iso}}), countryCodeFromForumSlug: () => 'TR' },
     '@/lib/authenticated-user': { requireAuthenticatedUser: async () => signedIn ? ({ ok: true, supabase: db, user: { id: uid, user_metadata: { full_name: 'Real traveller' } } }) : ({ ok: false, response: json({ error: 'Sign in' }, { status: 401 }) }) },
     '@/lib/community/starter-topic': starter,
   });
@@ -272,6 +272,13 @@ test('Real answer route accepts seed discussion replies, preserves moderation an
   assert.equal(db.calls.filter(call => call.table === 'forum_replies').at(-1).insert.status, 'pending');
   permitted = false; assert.equal((await route.POST(request())).status, 403); permitted = true;
   topic = { ...topic, seed_key: null, author_id: 'f09a2026-0930-4000-8000-000000000002' };
+  assert.equal((await route.POST(request())).status, 200); assert.equal(permissionChecks, 0);
+  assert.equal(db.calls.filter(call => call.table === 'forum_replies').at(-1).insert.status, 'pending');
+  topic.is_paywalled = true;
   assert.equal((await route.POST(request())).status, 403); assert.equal(permissionChecks, 1);
+  topic.is_paywalled = false; topic.category = 'Vize & Konsolosluk';
+  assert.equal((await route.POST(request())).status, 403); assert.equal(permissionChecks, 2);
+  topic.category = 'Ülke Bazlı Sorunlar'; topic.status = 'closed';
+  assert.equal((await route.POST(request())).status, 404);
   signedIn = false; assert.equal((await route.POST(request())).status, 401);
 });

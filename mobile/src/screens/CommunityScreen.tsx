@@ -69,6 +69,7 @@ type CommunityQuestionDetail = Omit<CommunityQuestion, "answerCount"> & {
   shownAnswerCount?: number;
   hiddenAnswerCount?: number;
   hasFullAccess?: boolean;
+  openDiscussion?: boolean;
   nextOffset?: number | null;
 };
 
@@ -687,8 +688,8 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
         await openDetail(detail.id);
       }
     } catch (requestError) {
-      // 403: cevap için Belgeli Gezgin doğrulaması gerekir — teknik detay
-      // göstermeden anlaşılır biçimde aktarılır.
+      // Open discussions have no badge requirement. Protected topics and
+      // blocked interactions may still reject a write.
       if (!active.current || generation !== detailGeneration.current) return;
       onNotice(locale === "tr" && requestError instanceof ApiError && requestError.message
         ? requestError.message
@@ -978,7 +979,9 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
         {user ? <div className="community-answer-form">
           <div className="community-answer-form-heading">
             <span><Icon name="users" size={18} /></span>
-            <div><strong>{copy("Deneyimini paylaş", "Share your experience")}</strong><small>{copy("Kısa, açık ve kişisel bilgi içermeyen bir cevap yaz.", "Write a clear answer without personal information.")}</small></div>
+            <div><strong>{copy("Deneyimini paylaş", "Share your experience")}</strong><small>{detail.openDiscussion === true
+              ? locale === "ro" ? "Nu ai nevoie de insignă. Evită datele personale." : copy("Bu tartışma için rozet gerekmez. Kişisel bilgilerini paylaşma.", "No badge needed here. Keep personal information private.", "Nuk nevojitet distinktiv. Mos ndaj të dhëna personale.")
+              : copy("Kısa, açık ve kişisel bilgi içermeyen bir cevap yaz.", "Write a clear answer without personal information.")}</small></div>
           </div>
           <label htmlFor="community-answer-body"><span>{copy("Cevabın", "Your answer")}</span><textarea ref={answerInput} disabled={answerPosting} id="community-answer-body" value={answerBody} maxLength={4000} onChange={(event) => updateAnswerDraft(event.target.value)} placeholder={copy("Yaşadığın deneyimi ve faydalı ayrıntıları buraya yaz…", "Write your experience and useful details here…")} /></label>
           <div className="community-answer-form-meta"><small>{answerBody.trim().length < 3 ? copy("Göndermek için en az 3 karakter yaz.", "Write at least 3 characters to send.") : copy("Göndermeye hazır", "Ready to send")}</small><span>{answerRemaining}</span></div>

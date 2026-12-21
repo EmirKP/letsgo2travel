@@ -14,8 +14,39 @@ const safety=load('lib/community/safety.ts');
 const avatars=load('lib/profile-photo.ts');
 const profiles=load('lib/community/profiles.ts',{'@/lib/profile-photo':avatars,'./safety':safety,'./forum-sync':{countryCodeFromForumSlug:()=>null}});
 const contract=load('lib/community/social-contract.ts');
-const social=load('lib/community/social.ts',{'./safety':safety,'./profiles':profiles,'./social-contract':contract});
+const iso=load('lib/countries/isoSource.ts',{'./iso3166.json':{default:JSON.parse(readFileSync('lib/countries/iso3166.json','utf8'))}});
+const badges=load('lib/community/visit-badges.ts',{'./safety':safety,'../countries/isoSource':iso});
+const social=load('lib/community/social.ts',{'./safety':safety,'./profiles':profiles,'./social-contract':contract,'./visit-badges':badges});
 const moderation=load('lib/community/moderation.ts');
+
+test('Only separate matching social consent displays a post or comment badge, without visit dates or identities on unrelated rows',async()=>{
+  const author=userId=>({key:'user:'+userId,userId,username:'reader',visitBadge:'BE'});
+  const post={id,author:author(a),status:'published',place:{name:'Brugge',countryCode:'BE'},visitBadge:'TR'};
+  const comment={author:author(b),status:'published',body:'ok',visitBadge:'BE'};
+  const input={post,comments:{items:[comment,{...comment,isDeleted:true},{...comment,status:'pending'}]}};
+  const shown=[{user_id:a,country_code:'BEL',show_badge:true,show_social_badge:false,visit_day:'2020-09-01'},
+    {user_id:b,country_code:'BEL',show_badge:false,show_social_badge:true}];
+  let queried=0;
+  const db={from(table){assert.equal(table,'verified_visits');queried++;
+    const filters=[];
+    return {select(keys){assert.equal(keys,'user_id,country_code');return this;},
+      eq(k,v){assert.equal(k,'show_social_badge');filters.push(r=>r[k]===v);return this;},
+      in(k,v){filters.push(r=>v.includes(r[k]));return this;},
+      then(resolve){return resolve({data:shown.filter(row=>filters.every(check=>check(row)))});}};
+  }};
+  const data=await social.hydrateSocialData(db,input);
+  assert.equal(queried,1);assert.equal(data.post.visitBadge,undefined);
+  assert.equal(data.post.author.visitBadge,undefined);
+  assert.deepEqual(copy(data.comments.items.map(row=>row.visitBadge)),['BE',null,null]);
+  assert.doesNotMatch(JSON.stringify(data),/2020|visit_day|country_code|show_badge|show_social_badge/);
+  shown[0].show_social_badge=true;shown[1].show_social_badge=false;
+  const changed=await social.hydrateSocialData(db,input);
+  assert.equal(changed.post.visitBadge,'BE');assert.equal(changed.comments.items[0].visitBadge,undefined);
+  const page=await social.hydrateSocialData(db,{items:[post,{...post,place:{countryCode:'TR'}},{...post,place:null},{...post,status:'hidden'}]});
+  assert.deepEqual(copy(page.items.map(row=>row.visitBadge)),['BE',null,null,null]);
+  const unavailable=await social.hydrateSocialData({},input);
+  assert.equal(unavailable.post.visitBadge,undefined);assert.equal(unavailable.comments.items[0].visitBadge,undefined);
+});
 const body=input=>new Request('https://example.com/api/country-community/social',{method:'POST',body:JSON.stringify(input)});
 
 test('social parser validates precise positions, privacy, Unicode lengths, comment/report ownership inputs and bounded actual streams',async()=>{

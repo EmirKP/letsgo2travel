@@ -10,6 +10,11 @@ import { VisitProofPanel } from './VisitProofPanel';
 import type { VisitProof } from '../lib/useVisitProof';
 import { prepareStampSound, strikeStamp } from '../lib/stampFeedback';
 import { ExplorerGoals } from './ExplorerGoals';
+import { collectedCities } from '../lib/explorerCollection';
+import type { PastVisit } from '../lib/pastVisits';
+import type { ExplorerHighlightsProps } from './ExplorerHighlights';
+import { PastVisitPanel } from './PastVisitPanel';
+import { StampActions } from './StampActions';
 import { CountryFlag } from './CountryFlag';
 import { Icon } from './Icon';
 import { Sheet } from './Sheet';
@@ -47,19 +52,20 @@ function StampPress(){
     <path d="M12 75h100" stroke="#ffdf9a" strokeWidth="3" strokeLinecap="round"/>
   </svg>;
 }
-type Props={title:string;ownerId?:string|null;codes:string[];approved:TravelVerification[];verification?:VisitProof;edit:()=>void;close:()=>void;add?:(code:string)=>void};
+type Props={title:string;ownerId?:string|null;codes:string[];approved:TravelVerification[];verification?:VisitProof;edit:()=>void;close:()=>void;add?:(code:string)=>void;pastVisits?:PastVisit[]|null;card?:ExplorerHighlightsProps};
 type Selection = { code:string; source:'local'|'proof' };
-export default function PassportBook({title,ownerId,codes,approved,verification,edit,close,add}:Props){
+export default function PassportBook({title,ownerId,codes,approved,verification,edit,close,add,pastVisits,card}:Props){
   const {locale,copy,countryName,dateLocale}=useI18n();
   const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
   const name=(code:string)=>countryName(code,names.get(code)||code);
   const format=useMemo(()=>createAppDateFormatter(dateLocale,{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}),[dateLocale]);
-  const [cities,loadCities]=useState(()=>readJourneyStamps(ownerId));
+  const [earned,loadCities]=useState(()=>readJourneyStamps(ownerId));
+  const cities=useMemo(()=>collectedCities(earned,pastVisits||[]),[earned,pastVisits]);
   useEffect(()=>subscribeStamps(ownerId,()=>loadCities(readJourneyStamps(ownerId))),[ownerId]);
   const [seals,setSeals]=useState(()=>{try{return readVisitSeals(ownerId)}catch{return null}});
   const confirmed=useMemo(()=>approvedCountries(approved),[approved]);
   const proofs=verification?.seals??[];
-  const entries=[...new Set([...proofs.map(s=>s.code),...(seals||[]).map(s=>s.code),...confirmed,...codes])];
+  const entries=[...new Set([...proofs.map(s=>s.code),...(seals||[]).map(s=>s.code),...confirmed,...codes,...(pastVisits||[]).map(row=>row.code)])];
   const pages=Math.max(1,Math.ceil(entries.length/4)+Math.ceil(cities.length/4));
   const [requested,go]=useState(0);
   const book=useRef<HTMLDivElement>(null);
@@ -217,7 +223,11 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
                 }}>
                 {face}{pressing&&<StampPress/>}
               </button>:<div key={code} className="dp-stamp">{face}</div>;
-            }):cities.slice(cityPage*4,cityPage*4+4).map(city=><CitySeal key={city.key} stamp={city}/>)}
+            }):cities.slice(cityPage*4,cityPage*4+4).map(city=>city.manual?
+              <div key={city.key} className="dp-stamp dp-manual-city"><CountryFlag code={city.code}/>
+                <strong>{city.city}</strong><small>{t('Elle eklendi','Added manually','U shtua me dorë','Adăugat manual')}</small>
+                <time dateTime={city.date}>{format(new Date(city.date+'T12:00:00Z'))}</time>
+              </div>:<CitySeal key={city.key} stamp={city}/>)}
           </div>}
           <div className="dp-imprint">LETSGO2TRAVEL &nbsp; ✦ &nbsp; {t('Anı defteri','Travel journal','Ditar udhëtimi','Jurnal de călătorie')}</div>
         </div>}
@@ -253,6 +263,7 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
         {!isProof&&<button type="button" onClick={()=>removing?remove():askRemove(true)}>{removing?t('Damgayı silmeyi onayla','Confirm removal','Konfirmo fshirjen','Confirmă ștergerea'):t('Cihazdaki damgayı sil','Delete device stamp','Fshi vulën në pajisje','Șterge ștampila de pe dispozitiv')}</button>}
         <button type="button" onClick={()=>turn(page)}>{t('Kapat','Close','Mbyll','Închide')}</button>
       </div>}
+      {award&&<StampActions key={selected?.source+award.code+award.date} ownerId={ownerId} stamp={award} country={name(award.code)} verified={isProof} card={card}/>}
       {typeof AudioContext!=='undefined'&&<label className="dp-sound"><input type="checkbox" checked={audible} onChange={event=>{
         if(event.currentTarget.checked){
           audio.current=prepareStampSound(audio.current);
@@ -265,6 +276,7 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
       <button className={verification?.enabled?'secondary-wide':'primary-wide'} type="button" disabled={pending||!seals||verification?.busy} onClick={()=>void check()}><Icon name="compass" size={19}/>{pending?t('Konum kontrol ediliyor…','Checking location…','Duke kontrolluar…','Se verifică locația…'):verification?.enabled?t('Yalnızca bu cihaza damga ekle','Stamp on this device only','Vulë vetëm në këtë pajisje','Ștampilă doar pe acest dispozitiv'):t('Konumla damga al','Stamp my location','Merr vulën me vendndodhje','Obține ștampila prin locație')}</button>
       <p className="dp-privacy">{t('Konumun bir kez kontrol edilir. Yalnızca ülke ve tarih bu cihazda saklanır. Lig puanın değişmez.','One location check. Only country and date stay on this device. No league points.','Vendndodhja kontrollohet një herë. Vetëm shteti dhe data ruhen në pajisje. Pa pikë lige.','Locația se verifică o dată. Doar țara și data rămân pe dispozitiv. Fără puncte în ligă.')}</p>
       <button type="button" className="secondary-wide" onClick={edit}>{t('Ziyaret ettiğim ülkeleri düzenle','Edit visited countries','Ndrysho shtetet e vizituara','Editează țările vizitate')}</button>
+      <PastVisitPanel ownerId={ownerId} visits={pastVisits}/>
       <ExplorerGoals ownerId={ownerId} countries={entries}/>
     </div>
   </Sheet>;

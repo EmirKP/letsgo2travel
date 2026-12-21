@@ -4,10 +4,13 @@ import { passportSummary } from '../lib/memoryPassport';
 import { tripCountdown } from '../lib/explorerGoals';
 import { alpha2FromAlpha3 } from '../data/countryIso';
 import { cityDirectory } from '../data/cityDestinations';
+import { countryPhotos } from '../data/countryGalleryPhotos';
 import { Icon } from './Icon';
 import { CityPhotoCredits } from './CityPhotoCredits';
 import type { TravelVerification } from '../types';
 import type { VisitProof } from '../lib/useVisitProof';
+import type { PastVisit } from '../lib/pastVisits';
+import type { ExplorerHighlightsProps } from './ExplorerHighlights';
 import './digital-passport.css';
 
 const PassportBook = lazy(() => import('./PassportBook'));
@@ -16,16 +19,16 @@ const TravelStory = lazy(() => import('./TravelStory'));
 export function ExplorerLandscape({codes}:{codes:string[]}) {
   const {locale,copy}=useI18n();
   const photos=useMemo(()=>{
-    const directory=cityDirectory(locale);
+    const directory=cityDirectory(locale,true);
     return codes.flatMap(code=>{
-      const item=directory.find(place=>place.countryCode===alpha2FromAlpha3(code));
+      const item=countryPhotos(directory,alpha2FromAlpha3(code),locale)[0];
       return item?[item]:[];
-    }).slice(0,8);
+    });
   },[codes,locale]);
   const surface=useRef<HTMLDivElement>(null);
   const [at,setAt]=useState(0);
   const [pause,setPause]=useState(false);
-  const photo=photos[at%photos.length];
+  const photo=photos.length ? photos[at%photos.length] : undefined;
   useEffect(()=>{
     const root=surface.current;
     if(!root||pause||photos.length<2||typeof IntersectionObserver==='undefined')return;
@@ -56,9 +59,10 @@ export function ExplorerLandscape({codes}:{codes:string[]}) {
 type Props={
   ownerId?:string|null;codes:string[];approved:TravelVerification[];
   collectedCodes?:string[];verification?:VisitProof;
+  pastVisits?:PastVisit[]|null;card?:ExplorerHighlightsProps;
   edit:()=>void;add?:(code:string)=>void;
 };
-export function PassportEntry({ownerId,codes,collectedCodes=codes,verification,approved,edit,add}:Props){
+export function PassportEntry({ownerId,codes,collectedCodes=codes,verification,approved,edit,add,pastVisits,card}:Props){
   const {locale,copy,dateLocale}=useI18n();
   const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
   const [open,setOpen]=useState(false);
@@ -77,6 +81,7 @@ export function PassportEntry({ownerId,codes,collectedCodes=codes,verification,a
     {profile.codes.length>0&&<div className="dp-story">
       <Suspense fallback={null}><TravelStory source={{kind:'world',codes:profile.codes}}/></Suspense>
     </div>}
-    {open&&<Suspense fallback={<p role="status">{title}…</p>}><PassportBook key={ownerId||'guest'} title={title} ownerId={ownerId} codes={profile.codes} approved={approved} verification={verification} add={add} edit={()=>{setOpen(false);edit()}} close={()=>setOpen(false)}/></Suspense>}
+    {open&&<Suspense fallback={<p role="status">{title}…</p>}><PassportBook key={ownerId||'guest'} title={title} ownerId={ownerId} codes={profile.codes} approved={approved} verification={verification}
+      pastVisits={pastVisits} card={card} add={add} edit={()=>{setOpen(false);edit()}} close={()=>setOpen(false)}/></Suspense>}
   </div>;
 }

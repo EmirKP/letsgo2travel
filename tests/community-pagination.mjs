@@ -11,18 +11,19 @@ function load(file,imports={}){
 const iso=load('lib/countries/isoSource.ts',{'./iso3166.json':JSON.parse(readFileSync('lib/countries/iso3166.json','utf8'))});
 const sync=load('lib/community/forum-sync.ts',{'../countries/isoSource':iso});
 const safety=load('lib/community/safety.ts');
+const badges=load('lib/community/visit-badges.ts',{'./safety':safety,'../countries/isoSource':iso});
 const serializers=load('lib/community/serializers.ts');
 const next={NextResponse:{json:(body,init={})=>({body:plain(body),status:init.status||200,headers:new Headers(init.headers)})}};
 const id='f09a2026-0930-4000-8000-000000000099';
 const blocked='f09a2026-0930-4000-8000-000000000098';
 const topic=(n,slug='japonya')=>({id:`f09a2026-0930-4000-8000-${String(n).padStart(12,'0')}`,country_slug:slug,title:`Topic ${n}`,content:'Travel discussion',author_name:'traveller',author_id:null,status:'published',created_at:`2026-09-${String(30-Math.floor(n/40)).padStart(2,'0')}T12:00:00Z`});
-function dbFixture(topics,replies=[]){
+function dbFixture(topics,replies=[],visits=[]){
  const calls=[];let locked=false,unlocked=false,fail=false;
  const db={calls,from(table){
   const call={table,eq:[],or:[],in:[],orders:[],range:null};calls.push(call);
   const query={select(){return query;},eq(k,v){call.eq.push([k,v]);return query;},in(k,v){call.in.push([k,v]);return query;},or(v){call.or.push(v);return query;},order(k,options){call.orders.push([k,options]);return query;},range(a,b){call.range=[a,b];return query;},maybeSingle(){call.single=true;return query;},then(resolve){
    if(fail)return Promise.resolve({data:null,error:{code:'42501'}}).then(resolve);
-   let rows=(table==='forum_topics'?topics:replies).filter(row=>call.eq.every(([k,v])=>row[k]===v)&&call.in.every(([k,v])=>v.includes(row[k])));
+   let rows=(table==='forum_topics'?topics:table==='verified_visits'?visits:replies).filter(row=>call.eq.every(([k,v])=>row[k]===v)&&call.in.every(([k,v])=>v.includes(row[k])));
    for(const expression of call.or){
     if(expression.includes('.not.in.')){const column=expression.split('.')[0];rows=rows.filter(row=>row[column]!==blocked);}
     if(expression.includes('title.ilike.')){const needle=expression.match(/title\.ilike\.%([^%]*)%/)[1].toLowerCase();rows=rows.filter(row=>[row.title,row.content,row.author_name].some(v=>v?.toLowerCase().includes(needle)));}
@@ -40,8 +41,22 @@ function dbFixture(topics,replies=[]){
 }
 function routes(fixture,viewer={ok:true,userId:id,hiddenUserIds:[blocked]}){
  const imports={'next/server':next,'@/lib/community/viewer':{communityViewer:async()=>viewer},'@/lib/community/safety':safety,'@/lib/community/serializers':serializers,'@/lib/community/forum-sync':sync,'@/lib/supabaseAdmin':{getSupabaseAdmin:()=>fixture.db},'@/lib/community/photos':{communityPhotoTopics:async()=>new Set()},'@/lib/community/profiles':{communityAuthorAvatars:async()=>new Map(),communityOfficialAuthors:async()=>new Set([id])}};
+ imports['@/lib/community/visit-badges']=badges;
  return {feed:load('app/api/country-community/feed/route.ts',imports),detail:load('app/api/country-community/questions/[id]/route.ts',imports)};
 }
+
+test('Forum consent is independent of social consent and the open discussion hint excludes visa topics',async()=>{
+ const parent={...topic(99),id,author_id:id,is_paywalled:false,category:'Ülke Bazlı Sorunlar'};
+ const proof={user_id:id,country_code:'JPN',show_badge:false,show_social_badge:true};
+ const {feed,detail}=routes(dbFixture([parent],[],[proof]));
+ const read=async()=> (await detail.GET(new Request('https://test'),{params:Promise.resolve({id})})).body.data;
+ assert.equal((await read()).visitBadge,undefined);assert.equal((await read()).openDiscussion,true);
+ proof.show_badge=true;
+ assert.equal((await feed.GET(new Request('https://test'))).body.data[0].visitBadge,'JP');
+ assert.equal((await read()).visitBadge,'JP');
+ parent.category='Vize & Konsolosluk';assert.equal((await read()).openDiscussion,false);
+ proof.show_badge=false;assert.equal((await read()).visitBadge,undefined);
+});
 
 test('forum feed and detail propagate authoritative official badges to question and reply authors',async()=>{
  const parent={...topic(99),id,author_id:id};

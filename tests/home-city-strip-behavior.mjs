@@ -55,6 +55,9 @@ function homeFixture() {
     view = host.start(Home, { ...guestHomeProps, ownerId: owner,
       onOpenCity: code => opened.push(code), onToggleCitySaved: code => saved.push(code),
       savedCityCodes: ['CDG'], onOpenAllCities: () => catalogs.push(language), onNavigate: value => navigated.push(value), ...options });
+    const sort = find(view, 'div', props => props.className === 'rh-city-sort');
+    const all = nodes(sort).filter(node => node.type === 'button')[1];
+    if (!all.props['aria-pressed']) { all.props.onClick(); view = host.render(); }
     const nav = find(view, 'nav', props => props.className === 'rh-city-chips');
     const articles = nodes(nav).filter(node => node.type === 'article');
     const cards = articles.map((article, index) => ({ dataset: { homeCityCode: article.props['data-home-city-code'] }, offsetLeft: 6 + index * (width + 7), offsetWidth: width }));

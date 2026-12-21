@@ -69,7 +69,8 @@ const Badge=production('mobile/src/components/OfficialBadge.tsx',{'../lib/i18n':
 function element(node, fallbackKey="fixture") {
  if(Array.isArray(node))return node.map((item,index)=>element(item,`${fallbackKey}-${index}`));if(!node||typeof node!=='object')return node;
  const type={CommunityAvatar:Avatar,CountryFlag:Flag,OfficialBadge:Badge,Icon,fragment:React.Fragment}[node.type]||node.type;
- const {children:items,ref,...props}=node.props;
+ const {children:items,...props}=node.props;
+ delete props.ref;
  return React.createElement(type,{...props,key:node.key??fallbackKey},element(items,`${fallbackKey}-child`));
 }
 test('Production metadata snapshots render with real avatars/flags and semantic keyboard order for browser layout verification',()=>{

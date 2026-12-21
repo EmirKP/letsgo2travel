@@ -219,7 +219,10 @@ export function CityDestinationScreen({ destination, saved, onToggleSaved, onPla
           <button type="button" className="city-detail-primary" onClick={onOpenReadyRoute}>{label('Rotayı aç', 'Open route', 'Hap itinerarin', 'Deschide traseul')}<Icon name="chevron" size={17}/></button>
         </div>
       </section>}
-      <CityPhotoCredits destinations={[destination, ...highlights.map(point => ({ code: point.id, name: point.name, photoCredit: point.photoCredit })), ...essentialPhotos]}/>
+      <CityPhotoCredits destinations={[
+        ...(destination.heroPhotoCredit && essentialPhotos.some(item=>item.photoCredit?.source===destination.heroPhotoCredit?.source)
+          ? [] : [{code:destination.code,name:destination.name,photoCredit:destination.heroPhotoCredit||destination.photoCredit}]),
+        ...highlights.map(point => ({ code: point.id, name: point.name, photoCredit: point.photoCredit })), ...essentialPhotos]}/>
     </div>
     {(selectedCard || selectedRoute) && <Sheet open title={selectedCard?.name || routeTitle} onClose={closeDetail} size="large" className="city-detail-sheet">
       {selectedCard && <div className="city-place-detail">

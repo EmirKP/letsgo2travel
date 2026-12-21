@@ -58,6 +58,7 @@ function profileHarness({remote,local=[],verificationRows=[],verificationFailure
   '../components/ExplorerHighlights':{ExplorerHighlights:'ExplorerHighlights'},
   '../lib/explorerCollection':cardCollection,
   '../lib/useVisitProof':{useVisitProof:owner=>({enabled:true,loading:false,error:false,seals:get(owner,'proofs')})},
+  '../lib/pastVisits':{readPastVisits:owner=>get(owner,'past')},
   '../lib/visitSeal':{readVisitSeals:owner=>get(owner,'localSeals')},
   '../lib/journeyStamps':{readJourneyStamps:owner=>get(owner,'stamps'),subscribeStamps:()=>()=>{}},
   '../components/TravelMemoriesEntry':{TravelMemoriesEntry:'TravelMemoriesEntry'},
@@ -372,6 +373,10 @@ test('Explorer card and passport share one deduplicated collection without persi
   assert.deepEqual(h.get('a','visited').map(c=>c.alpha3).join(''),'TUR');
   assert.equal(collection.countries[0].date,'2026-11-22');
   assert.equal(collection.countries[3].date,'');
+  nodes(view).find(n=>n.type==='button'&&text(n).includes('Verified Traveller')).props.onClick();
+  const verifiedView=h.render();
+  assert.match(text(verifiedView),/2 approved countries · 1 pending/);
+  assert.equal(nodes(verifiedView).filter(n=>n.type==='article'&&text(n).includes('Verified by location')).length,2);
   const other=h.render({user:{id:'b'},ownerId:'b',accessToken:'token-b'});
   const b=nodes(other).find(n=>n.type==='ExplorerHighlights').props;
   assert.equal(b.collection.codes.length,0);
@@ -389,6 +394,11 @@ test('A GPS-only traveller earns league credits without a document-only badge',a
   assert.match(text(view),/1 verified countries · 10 league points/);
   assert.doesNotMatch(text(view),/VERIFIED TRAVELLER/);
   assert.match(text(view),/SIGNED IN/);
+  nodes(view).find(n=>n.type==='button'&&text(n).includes('Verified Traveller')).props.onClick();
+  const history=h.render();
+  assert.match(text(history),/1 approved country/);
+  assert.match(text(history),/Verified by location.*2026-11-21/);
+  assert.doesNotMatch(text(history),/No verifications yet/);
  }finally{h.h.dispose();}
 });
 

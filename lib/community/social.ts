@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { COMMUNITY_PRIVATE_HEADERS, COMMUNITY_UUID } from "./safety";
 import { signedCommunityAvatars } from "./profiles";
 import { SOCIAL_PHOTO_BUCKET } from "./social-contract";
+import { visibleVisitBadges } from "./visit-badges";
 
 type RecordValue = Record<string, unknown>;
 export const socialRecord = (input: unknown): RecordValue => input !== null && typeof input === "object" && !Array.isArray(input) ? input as RecordValue : {};
@@ -88,8 +89,47 @@ export function socialError(error?: { code?: string } | null) {
   return Response.json({ error: message }, { status, headers: COMMUNITY_PRIVATE_HEADERS });
 }
 
+// Only match explicit place tags on rows returned by the audience-filtered
+// RPC. Never infer a country from caption text, the viewer or coordinates.
+async function socialBadges(db: SupabaseClient, input: unknown, postedComment?: string) {
+  const candidates = new Map<RecordValue, { authorId: string; countryCode: string }>();
+  const include = (value: unknown, countryCode: unknown) => {
+    const row = socialRecord(value), author = socialRecord(row.author);
+    if (typeof countryCode !== "string" || row.status !== "published" || row.isDeleted || !socialUuid(author.userId)
+      || author.key !== `user:${author.userId}`) return;
+    candidates.set(row, { authorId: author.userId, countryCode });
+  };
+  const includePost = (value: unknown) => {
+    const post = socialRecord(value);
+    if (post.status !== "published" || !socialUuid(post.id)) return;
+    const country = socialRecord(post.place).countryCode;
+    include(value, country);
+    return country;
+  };
+  const page = socialRecord(input);
+  if (page.post) {
+    const country = includePost(page.post);
+    const comments = socialRecord(page.comments).items;
+    if (Array.isArray(comments)) comments.forEach(comment => include(comment, country));
+  } else if (Array.isArray(page.items)) page.items.forEach(includePost);
+  else if (socialUuid(postedComment) && page.status === "published") {
+    // A successful comment creation returns the comment without the parent.
+    // Resolve the tag from that post, never from fields supplied with the reply.
+    try {
+      const post = await db.from("travel_social_posts").select("place").eq("id", postedComment)
+        .eq("status", "published").is("deleted_at", null).maybeSingle();
+      if (!post.error) include(page, socialRecord(post.data?.place).countryCode);
+    } catch { /* Optional visibility. */ }
+  } else includePost(page);
+  const hasBadge = await visibleVisitBadges(db, "social", [...candidates.values()]);
+  return (row: RecordValue) => {
+    const item = candidates.get(row);
+    return item && hasBadge(item.authorId, item.countryCode) ? item.countryCode : undefined;
+  };
+}
+
 /** Strip private avatar paths, signing only avatars explicitly shared by RPC identity. */
-export async function hydrateSocialData(db: SupabaseClient, input: unknown): Promise<unknown> {
+export async function hydrateSocialData(db: SupabaseClient, input: unknown, postedComment?: string): Promise<unknown> {
   const identities: Array<{ userId: unknown; avatarPath: unknown }> = [];
   const gather = (value: unknown) => {
     if (Array.isArray(value)) { value.forEach(gather); return; }
@@ -98,12 +138,14 @@ export async function hydrateSocialData(db: SupabaseClient, input: unknown): Pro
     Object.values(row).forEach(item => { if (item && typeof item === "object") gather(item); });
   };
   gather(input);
-  const urls = await signedCommunityAvatars(db, identities);
+  const [urls, badgeFor] = await Promise.all([signedCommunityAvatars(db, identities), socialBadges(db, input, postedComment)]);
   const clean = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(clean);
     if (!value || typeof value !== "object") return value;
     const row = socialRecord(value);
-    const result = Object.fromEntries(Object.entries(row).filter(([key]) => key !== "avatarPath").map(([key, item]) => [key, clean(item)]));
+    const result = Object.fromEntries(Object.entries(row).filter(([key]) => key !== "avatarPath" && key !== "visitBadge").map(([key, item]) => [key, clean(item)]));
+    const badge = badgeFor(row);
+    if (badge) result.visitBadge = badge;
     if (typeof row.userId === "string" && row.key) {
       result.avatarUrl = urls.get(row.userId) || null;
       result.isOfficial = socialUuid(row.userId) && row.isOfficial === true;

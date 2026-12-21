@@ -27,6 +27,7 @@ function harness(overrides={}) {
     if(state.dbError) return {error:{message:env.AERODATABOX_API_KEY},data:null};
     if(name==='reserve_flight_lookup_refresh') return {data:{kind:state.kind,trip,flight:state.kind==='terminal'?null:original,expiresAt:state.kind==='terminal'?null:'2026-10-03T09:50:00Z'},error:null};
     if(name==='consume_flight_lookup_quota') return {data:state.quota,error:null};
+    if(name==='flight_change_alert_preference') return {data:args.p_enabled??false,error:null};
     if(name==='finish_flight_lookup_refresh') return {data:{kind:state.finishKind??args.p_outcome,trip,flight:args.p_outcome==='terminal'?null:args.p_flight,expiresAt:args.p_outcome==='terminal'?null:args.p_expires_at},error:null};
     throw new Error(`Unexpected RPC ${name}`);
   }})};
@@ -46,8 +47,25 @@ function harness(overrides={}) {
   }
   const api=load('app/api/cockpit/flight-trips/refresh/route.ts');
   const request=(body={tripId,requestId},version='3')=>new Request('https://app.example/api/cockpit/flight-trips/refresh',{method:'POST',headers:{Authorization:'Bearer NONFUNCTIONAL_SESSION','X-Flight-Lookup-Version':version},body:JSON.stringify(body)});
-  return {api,state,calls,env,request};
+  return {api,state,calls,env,request,alerts:()=>load('app/api/cockpit/flight-trips/alerts/route.ts')};
 }
+
+test('Flight change opt-in requires explicit boolean, authenticated owner and commercial background capabilities',async()=>{
+  const h=harness(),post=body=>h.alerts().POST(h.request(body));
+  assert.equal((await post({tripId,enabled:true})).status,503);
+  assert.equal((await post({tripId,enabled:'true'})).status,400);
+  assert.equal(h.calls.rpc.length,0);
+  assert.equal((await post({tripId,enabled:false})).status,200);
+  const ready=harness({FLIGHT_LOOKUP_NATIVE_DISPLAY_ALLOWED:'true',FLIGHT_LOOKUP_BACKGROUND_ENABLED:'true',CRON_SECRET:'fixture',APNS_TEAM_ID:'fixture',APNS_KEY_ID:'fixture',APNS_PRIVATE_KEY:'fixture'});
+  for(const enabled of [undefined,true,false]) {
+    const response=await ready.alerts().POST(ready.request({tripId,enabled,userId:'not-the-session'}));
+    assert.deepEqual(await response.json(),{protocol:3,enabled:enabled??false,available:true});
+    assert.deepEqual(ready.calls.rpc.at(-1).args,{p_user:owner,p_trip_id:tripId,p_enabled:enabled??null});
+  }
+  ready.state.auth=false;
+  assert.equal((await ready.alerts().POST(ready.request({tripId,enabled:true}))).status,401);
+  assert.equal(ready.calls.rpc.length,3);assert.equal(ready.calls.provider.length,0);
+});
 
 test('Refresh requires commercial rights, v3 auth and UUIDs before any reservation or quota',async()=>{
   for(const env of [{FLIGHT_LOOKUP_ENABLED:'false'},{FLIGHT_LOOKUP_MODE:'trial',FLIGHT_LOOKUP_TRIAL_USER_IDS:owner},{FLIGHT_LOOKUP_RECEIPT_SECRET:''}]) {

@@ -8,7 +8,7 @@ import ts from 'typescript';
 
 const require = createRequire(import.meta.url);
 function harness() {
-  const state = { now: Date.parse('2026-10-11T01:00:00Z'), user: { id: 'owner', email: 'owner@example.test' }, rows: [], preferences: [], mailCalls: 0, mutationError: false, beforeUpdate: null };
+  const state = { now: Date.parse('2026-10-11T01:00:00Z'), user: { id: 'owner', email: 'owner@example.test' }, rows: [], preferences: [], inserts: 0, mailCalls: 0, mutationError: false, beforeUpdate: null };
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [state.now])); } static now() { return state.now; } }
   const db = {
     auth: { getUser: async () => ({ data: { user: state.user }, error: null }) },
@@ -24,12 +24,20 @@ function harness() {
         order: () => q, limit: () => q,
         update: value => { op = 'update'; payload = value; return q; },
         insert: value => { op = 'insert'; payload = value; return q; },
+        delete: () => { op = 'delete'; return q; },
         then: resolve => {
           if (op === 'update') state.beforeUpdate?.();
           if (state.mutationError && op !== 'select') return resolve({ error: { message: 'database unavailable' }, data: null });
           let rows = (table === 'community_notification_preferences' ? state.preferences : state.rows).filter(row => filters.every(fn => fn(row)));
           if (op === 'update') rows.forEach(row => Object.assign(row, payload));
-          if (op === 'insert') { const row = { id: `new-${state.rows.length}`, is_active: true, cancelled_at: null, ...payload }; state.rows.push(row); rows = [row]; }
+          if (op === 'delete') state.rows = state.rows.filter(row => !rows.includes(row));
+          if (op === 'insert') {
+            state.inserts++;
+            rows = [payload].flat().map((item,i) => ({ id: `new-${state.rows.length + i}`, is_active: true, cancelled_at: null, ...item }));
+            state.rows.push(...rows);
+            state.afterInsert?.();
+            rows.reverse(); // Real INSERT responses are not ordered.
+          }
           resolve({ data: single ? (rows[0] ? { ...rows[0] } : null) : rows.map(row => ({ ...row })), count: count ? rows.length : undefined, error: null });
         },
       };
@@ -45,7 +53,7 @@ function harness() {
     vm.runInNewContext(`(function(require,module,exports){${code}\n})`, { Date: Clock, Intl, Buffer, URL, URLSearchParams, process: { env: {} }, console })(name => {
       if (name === 'next/server') return { NextResponse: { json: (body, options) => Response.json(body, options) } };
       if (name === '@/lib/supabaseAdmin') return { getSupabaseAdmin: () => db };
-      if (name === '@/lib/mail') return { sendMailAndLog: async () => { state.mailCalls++; return { success: true }; }, generateAlertCreatedEmailHtml: () => '' };
+      if (name === '@/lib/mail') return { ...load('lib/mail.ts'), sendMailAndLog: async mail => { state.mailCalls++; state.mail = mail; return { success: !state.failMail }; } };
       if (name === './structured-data') return { siteUrl: path => `https://example.test${path}` };
       if (name.startsWith('@/')) return load(name.slice(2));
       if (name.startsWith('.')) return load(path.resolve(path.dirname(full), name));
@@ -59,6 +67,119 @@ function harness() {
   const alert = overrides => ({ id: 'a1', user_id: 'owner', email: 'owner@example.test', departure_date: '2026-11-10', status: 'active', is_active: true, notify_email: true, notify_push: false, cancelled_at: null, ...overrides });
   return { state, db, list, item, request, params, alert, load };
 }
+
+const departures = n => Array.from({length:n}, (_, i) => '2026-11-' + (10+i));
+const selection = n => ({
+  originCode:'IST', destinationCode:'LHR', tripType:'one_way', departureDates:departures(n),
+  timeZone:'Europe/Istanbul', notifyEmail:true, notifyPush:false, email:'override@example.test'
+});
+
+test('A flexible selection uses one INSERT and one confirmation with a separate cancellation link per date', async () => {
+  for (const [n,locale,headline] of [[2,'tr','Fiyat alarmlarınız'],[3,'en-US','Your price alerts'],[5,'sq','Njoftimet e çmimeve'],[7,'ro','Alertele de preț']]) {
+    const h=harness(), payload=selection(n);
+    const request=h.request('POST',payload);
+    request.headers.set('Accept-Language',locale);
+    const result=await h.list.POST(request);
+    assert.equal(result.status,200);
+    assert.deepEqual((await result.json()).createdDates,payload.departureDates);
+    assert.equal(h.state.inserts,1);
+    assert.equal(h.state.rows.length,n);
+    assert.equal(h.state.mailCalls,1);
+    assert.equal(h.state.mail.to,h.state.user.email);
+    assert.ok(h.state.mail.subject.includes(headline));
+    assert.ok(h.state.mail.html.includes(headline));
+    assert(!h.state.rows.some(row=>row.email!==h.state.user.email || row.user_id!==h.state.user.id));
+    assert.equal(new Set(h.state.rows.map(row=>row.manage_token_hash)).size,n);
+    const links=[...h.state.mail.html.matchAll(/href="([^"]+)"/g)].map(m=>new URL(m[1]));
+    assert.equal(links.length,n);
+    const helpers=h.load('lib/price-alerts.ts');
+    for(const [index,link] of links.entries()){
+      const row=h.state.rows[index];
+      assert.equal(link.pathname,`/api/flight-alerts/${row.id}/unsubscribe`);
+      assert.equal(helpers.hashAlertToken(link.searchParams.get('token')),row.manage_token_hash);
+    }
+    // A retry of the same selection cannot duplicate mail or rows.
+    assert.equal((await h.list.POST(h.request('POST',payload))).status,409);
+    assert.equal(h.state.inserts,1);
+    assert.equal(h.state.mailCalls,1);
+  }
+});
+
+test('A legacy single-date guest can still track a round trip with one confirmation link', async()=>{
+  const h=harness();
+  const request=h.request('POST',{originCode:'IST',destinationCode:'LHR',email:'guest@example.test',
+    departureDate:'2026-11-10',tripType:'round_trip',returnDate:'2026-11-14'});
+  request.headers.delete('Authorization');
+  const result=await h.list.POST(request);
+  assert.equal(result.status,200);
+  const data=await result.json();
+  assert.equal(data.createdDates,undefined);
+  assert.equal(data.id,h.state.rows[0].id);
+  assert.equal(h.state.rows[0].user_id,null);
+  assert.equal(h.state.rows[0].return_date,'2026-11-14');
+  assert.equal(h.state.mail.to,'guest@example.test');
+  assert.equal(h.state.mail.html.match(/href=/g).length,1);
+});
+
+test('Hourly quota counts date selections and still stops the fourth attempt',async()=>{
+  const h=harness();
+  for(const [n,code] of ['LHR','FCO','CDG','OTP'].entries()){
+    const response=await h.list.POST(h.request('POST',{...selection(2),destinationCode:code}));
+    assert.equal(response.status,n<3?200:429);
+  }
+  assert.equal(h.state.rows.length,6);
+  h.state.now+=3_600_000;
+  assert.equal((await h.list.POST(h.request('POST',{...selection(2),destinationCode:'OTP'}))).status,200);
+});
+
+test('Batches require a signed-in owner, one-way dates within one week and no legacy fallback date',async()=>{
+  const h=harness();
+  const guest=h.request('POST',selection(5));
+  guest.headers.delete('Authorization');
+  assert.equal((await h.list.POST(guest)).status,401);
+  for(const changes of [
+    {departureDate:'2026-11-10'},{tripType:'round_trip'}, {departureDates:departures(8)},
+    {departureDates:[]},{departureDates:departures(1)}, {departureDates:['2026-11-10','2026-11-17']},
+    {departureDates:['2026-11-10','2026-11-10']}, {departureDates:departures(2).reverse()},
+    {departureDates:['2027-02-28','2027-02-29']}, {departureDates:['2028-10-10','2028-10-13']},
+    {departureDates:['2026-10-10','2026-10-11']}, {departureDates:['2026-11-10',null]},
+  ]) {
+    h.state.now+=3_600_000;
+    assert.equal((await h.list.POST(h.request('POST',{...selection(2),...changes}))).status,400,JSON.stringify(changes));
+  }
+  assert.equal(h.state.rows.length,0);
+  assert.equal(h.state.mailCalls,0);
+});
+
+test('Quota and existing dates reject the whole batch, including paused records and concurrent writes',async()=>{
+  const h=harness();
+  const paused=h.alert({origin_code:'IST',destination_code:'LHR',departure_date:'2026-11-11',status:'paused'});
+  h.state.rows=[paused];
+  assert.equal((await h.list.POST(h.request('POST',selection(3)))).status,409);
+  h.state.rows=Array.from({length:4},(_,idx)=>h.alert({id:String(idx),origin_code:'IST',destination_code:'OTP'}));
+  assert.equal((await h.list.POST(h.request('POST',selection(7)))).status,409);
+  assert.equal(h.state.inserts,0);
+  h.state.rows=[];
+  h.state.afterInsert=()=>h.state.rows.push(paused);
+  assert.equal((await h.list.POST(h.request('POST',selection(5)))).status,409);
+  assert.deepEqual(h.state.rows,[paused]);
+  assert.equal(h.state.mailCalls,0);
+});
+
+test('A missing middle date is skipped. A failed mail-only confirmation rolls back only new dates',async()=>{
+  const h=harness(),paused=h.alert({origin_code:'IST',destination_code:'LHR',departure_date:'2026-11-11',status:'paused'});
+  h.state.rows=[paused];
+  const body={...selection(2),departureDates:['2026-11-10','2026-11-12']};
+  h.state.failMail=true;
+  assert.equal((await h.list.POST(h.request('POST',body))).status,503);
+  assert.deepEqual(h.state.rows,[paused]);
+  h.state.preferences=[{user_id:'owner',price_alert_email:false,price_alert_push:true}];
+  const retry=await h.list.POST(h.request('POST',{...body,notifyPush:true}));
+  assert.equal(retry.status,200);
+  assert.deepEqual((await retry.json()).channels,{email:false,push:true});
+  assert.equal(h.state.rows.length,3);
+  assert.equal(h.state.mailCalls,1);
+});
 
 test('Deleting persists across refresh and reload; stale cron status cannot resurrect a tombstone', async () => {
   const h = harness(); h.state.rows = [h.alert()];

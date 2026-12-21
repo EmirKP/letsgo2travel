@@ -12,6 +12,10 @@ const require = createRequire(import.meta.url);
 const localeFormatting = realLocaleModule('../lib/localeFormatting');
 const places = ['Paris', 'İstanbul', 'San Cristóbal de La Laguna', 'Roma', 'Madrid'];
 const syntheticStamps = places.map((city, i) => ({city, key: String(i), date:'2026-07-30'}));
+const explorerCollection = {};
+vm.runInNewContext(ts.transpileModule(readFileSync('mobile/src/lib/explorerCollection.ts','utf8'), {
+  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+}).outputText, { exports: explorerCollection, require: () => ({}) });
 
 function component(name, locale) {
   const i18n = {
@@ -24,6 +28,8 @@ function component(name, locale) {
     './Sheet': { Sheet: ({children})=>children }, './Icon': { Icon: ()=>null },
     './TravelDayBudget': { TravelDayBudget: ()=>null }, './CountryFlag': {CountryFlag: ()=>null},
     './ExplorerGoals': {ExplorerGoals:()=>null}, '../data/countries': {COUNTRY_LIST:[]},
+    '../lib/explorerCollection': explorerCollection, './PastVisitPanel': {PastVisitPanel:()=>null},
+    './StampActions': {StampActions:()=>null},
     '../lib/journeyStamps': {readJourneyStamps:()=>syntheticStamps}, '../lib/visitSeal': {readVisitSeals:()=>[]},
   };
   const {outputText} = ts.transpileModule(readFileSync('mobile/src/components/'+name+'.tsx','utf8'), {

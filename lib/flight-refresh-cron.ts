@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { translateAppCopy } from './locale-copy';
+import { currentFlightTime, FLIGHT_STATUS_FRESHNESS_MS } from "./flight-progress";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { LiveActivityUpdatePayload, LiveActivityEndPayload } from "./push/apns";
 import type { FlightMatch } from "./flight-lookup";
@@ -11,6 +11,28 @@ type Settings = NonNullable<ReturnType<typeof flightLookupSettings>>;
 type Job = { trip_id: string; user_id: string; lease_id: string; generation: number };
 type Envelope = { tripId: string; userId: string; generation: number; terminal: boolean; flight: FlightMatch | null; expiresAt: string | null; language: string; tokens: { id: string }[] };
 type Transport = (token: string, payload: LiveActivityUpdatePayload | LiveActivityEndPayload) => Promise<{ ok: boolean; shouldDisableToken: boolean }>;
+
+const alertCopy = {
+  tr: { title: "Uçuş güncellemesi", gate: "Biniş kapısı değişti.", time: "Uçuş saati değişti.", status: "Uçuş durumu değişti.", check: "Havayolundan doğrula." },
+  en: { title: "Flight update", gate: "Your boarding gate changed.", time: "Your flight time changed.", status: "Your flight status changed.", check: "Check with your airline." },
+  sq: { title: "Përditësim fluturimi", gate: "Porta e imbarkimit ndryshoi.", time: "Orari i fluturimit ndryshoi.", status: "Statusi i fluturimit ndryshoi.", check: "Konfirmo me kompaninë ajrore." },
+  ro: { title: "Actualizare zbor", gate: "Poarta de îmbarcare s-a schimbat.", time: "Ora zborului s-a schimbat.", status: "Starea zborului s-a schimbat.", check: "Verifică la compania aeriană." },
+};
+
+// Keep the itinerary, actual times and gate out of the lock-screen alert.
+function flightChange(before: FlightMatch | null, after: FlightMatch, language: string) {
+  const a = before?.progress, b = after.progress;
+  if (!before || !a?.sourceUpdatedAt || !b?.sourceUpdatedAt || !(Date.parse(b.sourceUpdatedAt) > Date.parse(a.sourceUpdatedAt))) return;
+  const gate = a.departureGate && b.departureGate && a.departureGate !== b.departureGate && b.phase === "upcoming";
+  const time = (["departure", "arrival"] as const).some(movement => {
+    if (movement === "departure" && b.phase === "en-route") return false;
+    const delta = Date.parse(currentFlightTime(after, movement)) - Date.parse(currentFlightTime(before, movement));
+    return Math.abs(delta) >= 60_000;
+  });
+  const copy = alertCopy[language === "tr" || language === "ro" || language === "sq" ? language : "en"];
+  const changes = [gate && copy.gate, time && copy.time, !gate && !time && a.status !== b.status && copy.status].filter(Boolean);
+  if (changes.length) return { title: copy.title, body: [...changes, copy.check].join(" ") };
+}
 
 /** This worker only updates existing activities. A lease, token/session fence and
  * monotonic APNs timestamp prevent delayed work from restarting a closed card. */
@@ -26,30 +48,31 @@ export async function runFlightRefreshCron(supabase: SupabaseClient, settings: S
     if (result.error) throw new Error("flight-background-storage");
     return result.data;
   };
-  const jobs = await rpc("claim_flight_native_refresh_batch", { p_limit: 10 }) as Job[];
+  const jobs = await rpc("claim_flight_change_refresh_batch", { p_limit: 10 }) as Job[];
   if (!Array.isArray(jobs) || jobs.length > 10) throw new Error("flight-background-batch");
   summary.claimed = jobs.length;
   const work = async (job: Job) => {
     if (clock() > deadline - 25000) { summary.deferred++; return; }
     try {
       const before = await rpc("read_flight_native_refresh", { p_trip_id: job.trip_id, p_lease_id: job.lease_id }) as Envelope | null;
-      if (!before || before.userId !== job.user_id || !Array.isArray(before.tokens) || !before.tokens.length) { summary.skipped++; return; }
+      if (!before || before.tripId !== job.trip_id || before.userId !== job.user_id || !Array.isArray(before.tokens) || !before.tokens.length) { summary.skipped++; return; }
       if (!before.terminal) {
         const result = await refresh(supabase, job.user_id, job.trip_id, job.lease_id, settings);
         if (result.status !== 200) { summary.failed++; return; }
         if (result.body.cached !== true) summary.refreshed++;
       }
       const latest = await rpc("read_flight_native_refresh", { p_trip_id: job.trip_id, p_lease_id: job.lease_id }) as Envelope | null;
-      if (!latest || latest.userId !== job.user_id || !Array.isArray(latest.tokens)) { summary.skipped++; return; }
+      if (!latest || latest.tripId !== job.trip_id || latest.userId !== job.user_id || !Array.isArray(latest.tokens)) { summary.skipped++; return; }
       const f = latest.flight, p = f?.progress, now = clock();
       if (!Number.isSafeInteger(latest.generation) || latest.generation * 1000 > now + 30000) { summary.skipped++; return; }
       // Retrieval does not make an old source fresh. Unknown/stale provider
       // status does not refresh an OS card as though it were a new observation.
       if (!latest.terminal && (!f || f.nativeDisplayAllowed !== true || !p?.sourceUpdatedAt || !p.freshUntil
-        || Date.parse(p.freshUntil) <= now || !latest.expiresAt || Date.parse(latest.expiresAt) <= now
-        || p.phase === "arrived" || p.phase === "unavailable")) { summary.skipped++; return; }
-      const changed = Boolean(p && before.flight?.progress && p.sourceUpdatedAt !== before.flight.progress.sourceUpdatedAt
-        && (p.status !== before.flight.progress.status || p.departure.revisedAt !== before.flight.progress.departure.revisedAt || p.arrival.revisedAt !== before.flight.progress.arrival.revisedAt));
+        || !(Date.parse(p.freshUntil) > now) || !latest.expiresAt || !(Date.parse(latest.expiresAt) > now)
+        || !(Date.parse(p.sourceUpdatedAt) > now - FLIGHT_STATUS_FRESHNESS_MS && Date.parse(p.sourceUpdatedAt) <= now + 30_000)
+        || (before.flight?.progress?.sourceUpdatedAt && Date.parse(p.sourceUpdatedAt) < Date.parse(before.flight.progress.sourceUpdatedAt))
+        || (p.phase !== "upcoming" && p.phase !== "en-route"))) { summary.skipped++; return; }
+      const alert = f && !latest.terminal && flightChange(before.flight, f, latest.language);
       const payload: LiveActivityUpdatePayload | LiveActivityEndPayload = latest.terminal
         ? { event: "end", collapseId: `fl-${job.trip_id}`, timestampMs: latest.generation * 1000, departureAtMs: 0 }
         : { event: "update", collapseId: `fl-${job.trip_id}`, timestampMs: latest.generation * 1000,
@@ -57,10 +80,7 @@ export async function runFlightRefreshCron(supabase: SupabaseClient, settings: S
           provider: { status: p!.status, updatedAtMs: Date.parse(p!.sourceUpdatedAt!), freshUntilMs: Date.parse(p!.freshUntil!), expiresAtMs: Date.parse(latest.expiresAt!),
             ...(p!.departure.revisedAt ? { revisedDepartureAtMs: Date.parse(p!.departure.revisedAt), departureKind: p!.departure.revisedKind || "unknown" } : {}),
             ...(p!.arrival.revisedAt ? { revisedArrivalAtMs: Date.parse(p!.arrival.revisedAt), arrivalKind: p!.arrival.revisedKind || "unknown" } : {}) },
-          ...(changed ? { alert: {
-            title: translateAppCopy(latest.language, 'Uçuş güncellemesi', 'Flight update', 'Përditësim fluturimi'),
-            body: translateAppCopy(latest.language, 'Uçuşunda güncelleme var. Güncel bilgileri aç.', 'Your flight has an update. Open the latest details.', 'Ka një përditësim për fluturimin tënd. Hap hollësitë e fundit.'),
-          } } : {}) };
+          ...(alert ? { alert } : {}) };
       const deliver = async (token: { id: string }) => {
         if (clock() > deadline - 12000) { summary.deferred++; return; }
         const claim = randomUUID();

@@ -6,7 +6,7 @@ import { shareStory } from '../lib/travelStory';
 import type { ExplorerHighlightsProps } from './ExplorerHighlights';
 import { Icon } from './Icon';
 
-export default function ExplorerShare({ collection, totals, handle, level }: ExplorerHighlightsProps) {
+export default function ExplorerShare({ collection, totals, handle, level, singleStamp }: ExplorerHighlightsProps & { singleStamp?: boolean }) {
   const { copy, locale } = useI18n();
   const t = (tr: string, en: string, sq: string, ro: string) => locale === 'ro' ? ro : copy(tr, en, sq);
   const [privacy, setPrivacy] = useState<CardPrivacy>(privateCard);
@@ -21,8 +21,10 @@ export default function ExplorerShare({ collection, totals, handle, level }: Exp
   const hasDates = collection.countries.slice(0, 3).some(country => country.date);
   const summary = [
     level, art.handle,
-    t(`${totals.countries} ülke`, `${totals.countries} countries`, `${totals.countries} shtete`, `${totals.countries} țări`),
-    t(`${totals.cities} şehir`, `${totals.cities} cities`, `${totals.cities} qytete`, `${totals.cities} orașe`),
+    totals.countries===1 ? t('1 ülke','1 country','1 shtet','1 țară') :
+      t(`${totals.countries} ülke`, `${totals.countries} countries`, `${totals.countries} shtete`, `${totals.countries} țări`),
+    totals.cities===1 ? t('1 şehir','1 city','1 qytet','1 oraș') :
+      t(`${totals.cities} şehir`, `${totals.cities} cities`, `${totals.cities} qytete`, `${totals.cities} orașe`),
     ...art.highlights.map(({ code, date }) => [code, date].filter(Boolean).join(' ')),
   ].filter(Boolean).join(' · ');
 
@@ -66,7 +68,8 @@ export default function ExplorerShare({ collection, totals, handle, level }: Exp
         onChange={e => setPrivacy({ ...privacy, handle: e.target.checked })}/>{handle}</label>}
       {totals.countries > 0 && <label><input type="checkbox" checked={privacy.countries}
         onChange={e => setPrivacy({ ...privacy, countries: e.target.checked, dates: false })}/>
-        {t('Pasaportumdan ülkeler', 'Countries from my passport', 'Shtete nga pasaporta ime', 'Țări din pașaportul meu')}
+        {singleStamp ? t('Bu damganın ülkesi', 'Country of this stamp', 'Shteti i kësaj vule', 'Țara acestei ștampile') :
+          t('Pasaportumdan ülkeler', 'Countries from my passport', 'Shtete nga pasaporta ime', 'Țări din pașaportul meu')}
       </label>}
       {privacy.countries && hasDates && <label><input type="checkbox" checked={privacy.dates}
         onChange={e => setPrivacy({ ...privacy, dates: e.target.checked })}/>

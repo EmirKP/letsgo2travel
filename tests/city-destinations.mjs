@@ -35,6 +35,42 @@ const budgetPhotos = load('mobile/src/data/budgetCityPhotos.ts').BUDGET_CITY_PHO
 const benchmarks = load('lib/country-intelligence/city-benchmarks.ts').CITY_BENCHMARKS;
 const plain = value => JSON.parse(JSON.stringify(value));
 
+test('Country galleries stay in-country, preserve the first photo and expose each author and license in every language',()=>{
+  const {countryPhotos,gallerySlides}=load('mobile/src/data/countryGalleryPhotos.ts');
+  const {countrySights}=load('mobile/src/data/countryGalleryDetails.ts');
+  const covers=new Map();
+  for(const locale of ['tr','en','sq','ro']){
+    const cities=catalog.cityDirectory(locale,true);
+    const codes=new Set([...cities,...catalog.supplementalCities(locale)].map(row=>row.countryCode));
+    assert.equal(codes.size,40);
+    let total=0;
+    for(const countryCode of codes){
+      const cover=countryPhotos(cities,countryCode,locale);
+      const all=[...cover,...countrySights(cities,countryCode,locale)];
+      const photos=gallerySlides(all);
+      assert.ok(photos.length>0&&photos.length<=5,countryCode);
+      assert.equal(photos[0].photo,cover[0].photo);
+      if(locale==='tr')covers.set(countryCode,photos[0].photo);
+      assert.equal(photos[0].photo,covers.get(countryCode));
+      assert.equal(new Set(photos.map(p=>p.photoCredit.source)).size,photos.length);
+      assert.ok(gallerySlides(all,[photos[0].photo]).every(p=>p.photo!==photos[0].photo));
+      for(const p of photos){
+        assert.equal(p.countryCode,countryCode);
+        assert.ok(existsSync(p.photo)&&p.name&&p.photoCredit.author&&p.photoCredit.title&&p.photoCredit.license);
+        assert.match(p.photoCredit.source,/^https:\/\/(commons\.wikimedia\.org|www\.pexels\.com)\//);
+        assert.match(p.photoCredit.licenseUrl,/^https:\/\/(creativecommons\.org|www\.pexels\.com|commons\.wikimedia\.org)\//);
+        assert.doesNotMatch(p.photo,/vatican-museums/);
+        if(p.code.endsWith('-cover'))assert.equal(catalog.cityImageSizes(p,'gallery').srcSet,undefined);
+      }
+      if(['AE','MO'].includes(countryCode))assert.ok(photos.length>=3);
+      total+=photos.length;
+    }
+    assert.ok(total>=148);
+    assert.deepEqual(plain(countryPhotos(cities,'ZZ',locale)),[]);
+    assert.deepEqual(plain(gallerySlides([{code:'FCO',photo:'missing.webp'}])),[]);
+  }
+});
+
 test('Optional European nights ranking and licensed landmark covers preserve the full browse and detail catalog',()=>{
   for(const locale of ['tr','en','sq','ro']){
     const all=catalog.cityDestinations(locale,true);
@@ -44,7 +80,15 @@ test('Optional European nights ranking and licensed landmark covers preserve the
     assert.deepEqual(plain(ranked.slice(0,3).map(city=>city.code)),['CDG','FCO','MAD']);
     assert.deepEqual(plain(all.map(x=>x.code)),plain(canonical.map(x=>x.code)));
     const changed=all.filter((city,index)=>city.photo!==canonical[index].photo);
-    assert.equal(changed.length,21);
+    assert.equal(changed.length,26);
+    const renewed={CDG:'louvre',FCO:'rome-hero',SJJ:'sjj-bascarsija',BEG:'beg-saint-sava',TIA:'tia-skanderbeg-square'};
+    for(const [code,filename] of Object.entries(renewed)){
+      assert.ok(changed.find(row=>row.code===code)?.photo.endsWith('/'+filename+'.webp'));
+      const detail=catalog.cityDestination(code,locale);
+      assert.equal(detail.heroPhoto,changed.find(row=>row.code===code).photo);
+      assert.equal(detail.heroPhotoCredit.source,changed.find(row=>row.code===code).photoCredit.source);
+      assert.equal(catalog.cityImageSizes(canonical.find(row=>row.code===code),'portrait').srcSet,undefined);
+    }
     for(const city of changed){
       assert.ok(existsSync(city.photo));
       assert.ok(city.photoCredit.author && city.photoCredit.source.startsWith("https://") && city.photoCredit.licenseUrl.startsWith("https://"));

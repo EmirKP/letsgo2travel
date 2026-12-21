@@ -9,6 +9,8 @@ export const RO_MESSAGES: Record<string, string> = {
   "Could not open the store. Search for LetsGo2Travel in your app store.": "Magazinul nu s-a deschis. Caută LetsGo2Travel în magazinul de aplicații.",
   "Phone notifications are on. You can choose app update notifications separately.": "Notificările pe telefon sunt activate. Poți alege separat notificările despre actualizările aplicației.",
   "✓ Visit verified": "✓ Vizită verificată",
+  "Visit verified": "Vizită verificată",
+  "No badge needed here. Keep personal information private.": "Nu ai nevoie de insignă. Evită datele personale.",
   "Your favourite change was rejected. Please retry.": "Modificarea listei de favorite a fost refuzată. Încearcă din nou.",
   "Your favourites are on this device. Sync will retry automatically.": "Favoritele sunt salvate pe acest dispozitiv. Sincronizarea se va relua automat.",
   "Hide photo": "Ascunde fotografia",

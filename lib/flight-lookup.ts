@@ -88,7 +88,7 @@ export function inspectFlightMatches(payload: unknown, query: { flightNumber: st
       const parsed = scheduled(value, zone);
       return parsed && Math.abs(Date.parse(parsed.iso) - Date.parse(original)) <= 48 * 3600000 ? parsed.iso : null;
     };
-    const progress = flightProgress(status, f.lastUpdatedUtc, revised(dep.revisedTime, origin.timeZone, departure.iso), revised(arr.revisedTime, destination.timeZone, arrival.iso), now);
+    const progress = flightProgress(status, f.lastUpdatedUtc, revised(dep.revisedTime, origin.timeZone, departure.iso), revised(arr.revisedTime, destination.timeZone, arrival.iso), now, dep.gate);
     const id = `${query.flightNumber}:${origin.iata}:${destination.iata}:${departure.iso}`;
     const match: FlightMatch = { id, flightNumber: query.flightNumber, airline: shortText(record(f.airline).name), origin, destination,
       departureAt: departure.iso, arrivalAt: arrival.iso, departureDate: departure.date, departureTime: departure.time,

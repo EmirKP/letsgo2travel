@@ -7,7 +7,9 @@ import './journey-stamps.css';
 
 // Ink engravings drawn on a 48 × 40 grid. The first city per country is
 // also its passport emblem. Existing stamps may have any of four local names.
-const engravings: [country:string, names:string, path:string][] = [
+// A city listed under more than one country in the local map catalogue
+// can have a city-only seal without assigning a country emblem.
+const engravings: [country:string|null, names:string, path:string][] = [
   // Eiffel Tower, Sultanahmet, Colosseum
   ['FRA','paris|parisi','M24 2v4m-1 0h2l1 11 3 8 8 10h-6q-7-10-14 0h-6l8-10 3-8zM18 25h12M20 17h8M3 35h42'],
   ['TUR','istanbul|stamboll|stambolli','M3 34h42M6 34V15l2-8 2 8v19m28 0V15l2-8 2 8v19M13 34V22q0-8 11-10 11 2 11 10v12M13 22h22M24 12V7M20 34v-5q4-6 8 0v5M5 20h6m26 0h6'],
@@ -87,7 +89,7 @@ const engravings: [country:string, names:string, path:string][] = [
   ['JPN','osaka','M4 35l5-8h30l5 8zM11 27v-7h26v7M8 20l9-6h14l9 6M15 15V9l9-5 9 5v6M12 9h24M14 14h20M20 23v3m8-3v3M24 4V2'],
   ['GEO','tbilisi|tiflis','M2 34h44M9 34V23l7-5v-6l8-6 8 6v6l7 5v11M16 12h16M24 2v4M13 24l11-7 11 7M19 34v-7q5-6 10 0v7M5 28h4m30 0h4'],
   ['AZE','baku|baki|bakı','M2 34h44M8 34Q4 18 17 11q-2 11 3 16M18 34Q16 15 30 4c-3 16 4 16 2 30M35 18q10 7 6 16M25 18v10'],
-  ['USA','new york|new york city|nyc','M3 35h42M19 35V22h3V10h2V3m0 7h2v12h4v13M5 34V19h8v16m21-1V15h8v20M9 23v3m29-5v3M17 16l-5-5m19 1 4-5'],
+  ['USA','new york|new york city|nyc|nju-jorku|nju jork|nju jorku','M3 35h42M19 35V22h3V10h2V3m0 7h2v12h4v13M5 34V19h8v16m21-1V15h8v20M9 23v3m29-5v3M17 16l-5-5m19 1 4-5'],
   ['EGY','cairo|kahire|kairo','M2 33l16-25 16 25zM18 8l6 25M28 23l6-10 12 20H34M7 10a3 3 0 1 0 .01 6A3 3 0 0 0 7 10M11 36h22'],
   ['AUS','sydney|sidney','M2 31h44M6 35h36M13 31 4 15q18 0 21 16M19 18q0-8 6-13 9 9 7 21m-7 5q7-16 19-14l-7 14M18 31l-6-11m19 11 6-8'],
   ['THA','bangkok|bangkokut|bangkoku','M3 35h42M15 35l4-12 2-11 3-10 3 10 2 11 4 12M19 23h10M21 17h6M20 30h8M5 35l4-18 4 18m22 0 4-18 4 18M4 29h9m22 0h9'],
@@ -95,14 +97,89 @@ const engravings: [country:string, names:string, path:string][] = [
   ['MAC','macau|macao|makao','M4 35h40M6 31V19l6-2v-6h6l6-7 6 7h6v6l6 2v12zM8 21h32M13 16h22M24 11v1M12 25v3m24-3v3M20 31v-5q4-6 8 0v5'],
   ['SAU','mekke|mecca|meke|makkah','M11 30V14l13-4 13 4v16l-13 5zM24 10v25M11 19l13-4 13 4M4 30V11l2-6 2 6m32 0 2-6 2 6v19M30 29v-7l4 1v6'],
   ['MYS','kuala lumpur','M4 35h40M8 35V18h2v-6h3V8l2-6 2 6v4h3v6h2v17m4 0V18h2v-6h3V8l2-6 2 6v4h3v6h2v17M8 22h32M8 27h32M14 17v18m20-18v18'],
+  // Home destinations. Santorini's chapel, cliffside homes and caldera.
+  ['GRC','santorini|thira|fira|oia','M3 33h42M4 29V17h10v12m-10-12a5 5 0 0 1 10 0M9 12V5m-2 3h4M14 29V15h18v14m-18-14a9 9 0 0 1 18 0M23 6V2m-2 2h4M20 29v-6a3 3 0 0 1 6 0v6m6-9h7v5h5v4M5 37h13m6 0h13'],
+  // Offline guide highlights. Taj Mahal, Giza sphinx, tilted Pisa tower, Rio, CN Tower.
+  ['IND','agra|agra city','M2 35h44M5 34l1-21 2-5 2 5 1 21M37 34l1-21 2-5 2 5 1 21M13 35V21h22v14m-18-14Q12 13 24 6q12 7 7 15M24 6V2M20 35v-6l4-4 4 4v6M6 19h4m28 0h4'],
+  ['EGY','giza|gize|gizeh|al jizah|el giza','M2 34h44M7 34l7-14-5-8 6-5h14l6 5-5 8 6 14M11 14h22M15 14l1 10 6 4 6-4 1-10M20 28v6h4v-6M18 18h1m6 0h1M21 23h2M34 23l5-9 7 15'],
+  ['ITA','pisa|piza','M3 36h42M12 36 18 9l17 4-5 23M19 9l1-6 13 3-1 6M17 14l17 4M16 19l17 4M15 24l17 4M14 29l17 4M20 10l-4 19m9-18-4 19m9-18-4 19M21 36v-3'],
+  ['BRA','rio de janeiro|rio|rio de janeiro city|rio de zhaneiro','M2 35l13-7h18l13 7M19 28l2-13-15-3V9h36v3l-15 3 2 13M21 9V6a3 3 0 0 1 6 0v3M24 17v8M6 27q2-12 8-6M33 23q8-13 11 4'],
+  ['CAN','toronto|toronto city','M2 35h44M18 35l4-15h4l4 15M16 16l3-3h10l3 3-3 4H19zM16 16h16M24 13V2M22 10h4M4 35v-8h5v-6h5v14m20 0V23h7v12M24 24v10'],
+  // Temple of Heaven, Washington Monument, Selimiye, Djenné and Hassan II mosques.
+  ['CHN','beijing|pekin|peking|pekini|pequim|北京','M24 2v5M14 11l10-5 10 5H14M17 11v3l-6 4h26l-6-4v-3M15 18v3l-8 4h34l-8-4v-3M13 25v7h22v-7M22 32v-7m4 0v7M6 32h36M3 36h42M17 14h14M15 21h18'],
+  ['USA','washington|washington dc|washington d.c.|washington d.c|vasington|uashington','M3 30h42M20 30l1-21 3-6 3 6 1 21M21 9h6M24 9v21M6 25q3-9 7 0m22 0q4-7 7 0M8 34h11m10 0h11M21 36h6'],
+  ['TUR','edirne|adrianople|edirna|adrianopol','M2 35h44M4 35V12l2-8 2 8v23m32 0V12l2-8 2 8v23M10 35V15l2-7 2 7v20m20 0V15l2-7 2 7v20M14 23h20q0-11-10-11T14 23M24 12V7M21 35v-5q3-7 6 0v5M3 16h6m30 0h6'],
+  ['MLI','djenne|jenne|dyenne','M2 34h44M5 34l2-21h6l2 21m4 0 2-25h6l2 25m4 0 2-21h6l2 21M10 13V8m14 1V3m14 10V8M4 18h12m2-3h12m2 3h12M4 23h12m2-2h12m2 2h12M15 34V24h4m10 0h4v10M23 34v-6h2v6'],
+  ['MAR','casablanca|kazablanka|kasablanka|dar el beida','M3 34h42M6 34V10h10v24M9 10V5h4v5M11 5V2M6 14h10M9 18l4 5-4 5m4-10-4 5 4 5M16 22l13-9 13 9v12M16 22h26M23 34v-5q6-10 12 0v5M4 37h32'],
+  // Shwedagon, Anıtkabir, Oriental Pearl Tower, Space Needle and Marina Bay Sands.
+  ['MMR','yangon|rangoon|rangun','M2 35h44M5 31h38M8 27h32M12 27q8-4 9-12h6q1 8 9 12M20 15l4-13 4 13M18 20h12M4 27l2-13 3 13m30 0 3-13 2 13M21 10h6'],
+  ['TUR','ankara|angora','M2 35h44M5 31h38M7 27V11h34v16zM7 16h34M12 16v11m5 0V16m5 0v11m5 0V16m5 0v11m5 0V16M3 27h42M24 11V3l9 2-9 2'],
+  ['CHN','shanghai|sanghay|sangai|shangai|shangaj|上海','M2 35h44M16 2v7M16 9a4 4 0 1 0 .01 8A4 4 0 0 0 16 9M16 17v3m0 0a5 5 0 1 0 .01 10A5 5 0 0 0 16 20M13 29l-6 6m12-6 6 6M16 30v5M29 35V10l11 5v20M32 16h5l-2 5z'],
+  ['USA','seattle|siatil','M2 35h44M13 35q11-12 3-17h16q-8 5 3 17M24 18v17M8 12h32l-8 6H16zM8 12l11-4h10l11 4M24 8V2M13 15h22M17 29h14'],
+  ['SGP','singapore|singapur|singapour|singapori|singapura|新加坡','M3 11q4-6 13-5h29l-5 6H5zM8 12 5 31h8l2-19m6 0-2 19h8l1-19m6 0-1 19h9l-1-19M4 35q5-3 10 0t10 0t10 0t10 0M20 6V3m5 3V3'],
+  // Kukulcán, Monas, Obelisco, İzmir Clock Tower and Tikal Temple I.
+  ['MEX','chichen itza|chichenitza|piste','M2 35h44M5 35v-5h4v-5h4v-5h4v-5h14v5h4v5h4v5h4v5M18 15V7h12v8M16 7h16M22 15v-4h4v4M21 15l-4 20m10-20 4 20M20 20h8m-9 5h10m-11 5h12'],
+  ['IDN','jakarta|cakarta|xhakarta|djakarta','M3 35h42M6 30h36M9 30l5-6h20l5 6M19 24l2-14h6l2 14M20 10h8M23 10q-7-4 2-8-1 4 3 4 1 3-2 4M24 14v7M12 32v2m24-2v2'],
+  ['ARG','buenos aires|buenos ajres|buenos ayres','M2 35h44M20 35l1-27 3-5 3 5 1 27M24 8v27M3 30V19l8-4h5v14M32 29V16h9v4h4v10M7 22v3m5-4v3m25-3v3m4 0v2M4 32l11-3 4 1m10 0 4-1 11 3'],
+  ['TUR','izmir|smyrna|smirna','M2 35h44M10 35V25h28v10M17 25V10h14v15M14 10l5-4h10l5 4zM24 6V2M24 13a3 3 0 1 0 .01 6A3 3 0 0 0 24 13M17 22h14M21 35v-5q3-5 6 0v5M9 25q2-7 8-4m14 0q6-3 8 4M14 28v4m20-4v4'],
+  ['GTM','tikal|tikal national park','M4 35h40M9 34v-6h4v-6h3v-6h16v6h3v6h4v6M18 16V8h2V3h8v5h2v8M17 8h14M24 12v4M22 16l-4 19m8-19 4 19M14 24h6m8 0h6M9 30h10m10 0h10'],
+  // Stonehenge, St Peter's, Willis Tower, Taipei 101, São Paulo Museum of Art.
+  ['GBR','stonehenge|amesbury|salisbury','M2 34h44M5 34V18h6v16m26 0V18h6v16M3 18l1-5h9v5zM35 18v-5h9l1 5zM15 34l1-21h5l-1 21m8 0-1-21h5l1 21M13 13l1-6h19l2 6zM23 34v-9l2-2 1 11'],
+  ['VAT','vatican city|vatican|vaticano|vatikan|vaticanul|vatikani|citta del vaticano|vatican city state','M3 35h42M7 35V22h34v13M13 22v-4h22v4M15 18q0-10 9-10t9 10M24 8V2m-2 2h4M20 18q0-7 4-10 4 3 4 10M7 26h34M12 26v9m5-9v9m14-9v9m5-9v9M21 35v-6h6v6'],
+  ['USA','chicago|cikago|cikagoja|shikago','M3 35h42M7 35V23h7V13h7V8h12v12h6v15M21 8v27m-7-12v12m19-15v15M23 8V2m7 6V2M27 12v23M5 28h9m19-3h6M17 16v4'],
+  ['TWN','taipei|taypey|taipei city|taibei|台北','M4 35h40M16 35l3-7h10l3 7M19 28l-3-5h16l-3 5M19 23l-3-5h16l-3 5M19 18l-3-5h16l-3 5M19 13l-3-5h16l-3 5M22 8V5h4v3M24 5V2M24 29v5'],
+  ['BRA','sao paulo|san paulu','M2 34h44M8 34V8h32v26M3 12h42v13H3zM8 12v13m32-13v13M3 21h42M14 14v5m7-5v5m6-5v5m7-5v5M13 34l5-5h12l5 5M5 8h38'],
+  // Old Bridge, Palace of Winds, Pyramid of the Sun, Gateway Arch, Sky Tower.
+  ['BIH','mostar|mostari','M2 31h7q15-30 30 0h7M2 22h9q13-12 26 0h9M4 22V12l4-5 4 5v9m24 0v-9l4-6 4 6v10M3 12h10m22 0h10M8 16v2m32-2v2M8 35q4-2 8 0t8 0t8 0t8 0'],
+  ['IND','jaipur|caypur|xhaipur','M3 35h42M5 35V19l4-4 4 4V13l5-5 5 5V8l3-5 4 5v5l4-4 4 4v6l3-4 3 4v16M5 21h39M5 28h39M9 24v1m6-1v1m6-1v1m6-1v1m6-1v1m6-1v1M17 15v2m9-6v6m8-2v2M21 35q3-9 6 0'],
+  ['MEX','teotihuacan|san juan teotihuacan|san juan teotihuacan de arista','M2 35h44M3 35l6-8h30l6 8M8 27l5-7h22l5 7M12 20l5-6h14l5 6M17 14l3-4h8l3 4M22 14l-8 21m12-21 8 21M37 5a4 4 0 1 0 .01 8A4 4 0 0 0 37 5'],
+  ['USA','st louis|st. louis|saint louis|st louis mo','M2 34h44M5 34Q12 5 24 5t19 29h-5Q33 8 24 8T10 34zM14 34v-6h6q4-9 8 0h6v6M24 23v-4M20 31h8'],
+  ['NZL','auckland|okland|auckland city','M2 35h44M20 35l2-15h4l2 15M15 15h18l-4 5H19zM19 15v-4h10v4m-5-4V2M4 35V23h6v5h4v7m19 0V25l5-5 5 5v10M22 8h4'],
+  // Brasília, Thessaloniki, spiral Malwiya, Golden Gate, Hassan Tower.
+  ['BRA','brasilia|brazilia','M2 34h44M4 31Q21 22 15 7M44 31Q27 22 33 7M11 31Q23 20 20 7M37 31Q25 20 28 7M17 31Q23 21 24 7Q25 21 31 31M12 14h24M24 7V2m-3 2h6'],
+  ['GRC','thessaloniki|selanik|salonika|selaniku|salonic|saloniki|θεσσαλονικη','M3 34h42M10 33V13h5v4h6v-4h6v4h6v-4h5v20M16 13V7h16v6M14 7h20M24 7V2l8 2-8 2M10 20h28M17 24v3m14-3v3M21 34v-6q3-5 6 0v6M6 37h30'],
+  ['IRQ','samarra|samarra city|samerra','M2 35h44M5 35v-5h38v5M11 30l3-6 4-10 3-4V6q3-4 6 0v4l3 4 4 10 3 6M16 20l14-6M13 26l19-7M18 30l16-6M20 13l7-3M21 6h6'],
+  ['USA','san francisco|san fransisko|san francisko','M2 28h44M10 34V6h5v28m18 0V6h5v28M10 12h5m18 0h5M10 19h5m18 0h5M2 22l8-15m5 0q9 30 18 0m5 0 8 15M19 18v10m5-6v6m5-10v10M4 36h40'],
+  ['MAR','rabat|rabati','M2 35h44M16 35V5h16v30M14 5h20M16 10h16M20 14l8 8-8 8m8-16-8 8 8 8M5 35V21h5v14m28 0V21h5v14M3 21h9m24 0h9'],
+  // Dense offline landmark groups. St Basil's, Dome of the Rock, India Gate, Angkor Wat, Luxor.
+  ['RUS','moscow|moskova|moskva|moske|mosca|moscova|москва','M2 35h44M7 35V22h8v13m18 0V22h8v13M19 35V16h10v19M19 16q-7-4 5-11 12 7 5 11zM7 22q-6-4 4-10 10 6 4 10zm26 0q-6-4 4-10 10 6 4 10zM24 5V2M22 35v-7h4v7M11 27v3m26-3v3'],
+  [null,'jerusalem|kudus|ierusalim|jeruzalem|jeruzalemi|yerushalayim|al quds|al-quds|ירושלים|القدس','M2 35h44M5 35V22l8-4h22l8 4v13M13 18a11 11 0 0 1 22 0M24 7V2M5 22h38M13 22v13m22-13v13M20 35v-7l4-3 4 3v7M9 26v5m30-5v5'],
+  ['IND','delhi|new delhi|yeni delhi|deli|delhi i ri|deli i ri|noul delhi','M3 35h42M8 35V14h32v21M5 14h38M11 14V8h26v6M9 8h30M17 8V5h14v3M17 35V25a7 7 0 0 1 14 0v10M12 18v9m24-9v9M7 31h10m14 0h10'],
+  ['KHM','siem reap|angkor|angkor wat','M2 35h44M4 31h40M6 31V22h36v9M8 22l3-12 4 12m18 0 4-12 3 12M16 22l4-9 1-5 3-5 3 5 1 5 4 9M19 16h10M20 11h8M21 31v-5l3-3 3 3v5M11 25v3m26-3v3'],
+  ['EGY','luxor|luksor|el uksur|al uqsur','M3 35h42M5 35l3-19h12l-1 19m10 0-1-19h12l3 19M7 16h13m8 0h13M20 24h8M22 35V10l2-7 2 7v25M11 21h5l-3 6zM32 21h5l-3 6z'],
+  // N Seoul Tower, Griffith Observatory, Table Mountain, St Isaac's, Duomo.
+  ['KOR','seoul|seul|seuli|서울','M2 35q10-6 18-5h10l16 5M23 30V17h4v13M20 17l-2-5h14l-2 5zM25 12V2M22 8h6M3 27l17-10M11 23v3m-4 0h8v5H7zM35 29l5-9 5 12'],
+  ['USA','los angeles|los anxhelos|los anxhelosi|hollywood','M2 35h44M4 35v-9h11v9m18 0v-9h11v9M5 26a4.5 4.5 0 0 1 9 0m20 0a4.5 4.5 0 0 1 9 0M15 35V19a9 9 0 0 1 18 0v16M14 19h20M18 23h12M20 27v8m8-8v8M24 10V5'],
+  ['ZAF','cape town|cape town city|kapstadt|kaapstad|kejp taun','M2 28l7-7 6-12h18l3 9 4-3 6 13zM15 9l3 9-2 4m17-13-4 6 3 8M3 32q5-3 10 0t10 0t10 0t10 0M9 36h16m4 0h9M4 5h14m9 0h12'],
+  ['RUS','saint petersburg|st petersburg|st. petersburg|sankt peterburg|sankt-peterburg|saint-petersbourg|sankt petersburg|san petersburgo|san pietroburgo|санкт-петербург','M2 35h44M4 23l20-7 20 7zM14 19V14a10 9 0 0 1 20 0v5M14 14h20M24 5V2M8 23v12m6-12v12m7-12v12m6-12v12m7-12v12m6-12v12M5 27V15l3-4 3 4v5m26 0v-5l3-4 3 4v12'],
+  ['ITA','milan|milano|milani|milanoja','M2 35h44M5 35V13l4 6 3-10 3 8 5-5 4-9 4 9 5 5 3-8 3 10 4-6v22M5 23h38M13 19v16m22-16v16M20 35v-6l4-4 4 4v6M9 27v3m30-3v3M24 15v5'],
+  // Treasury at Petra, Library of Celsus, Green Dome, Hiroshima and travertine pools.
+  ['JOR','petra|wadi musa|wadi musa petra','M3 35h42M7 31h34M7 18h34M9 18V9l8-4v13m14 0V5l8 4v9M20 18V9a4 4 0 0 1 8 0v9M24 5V2M8 22h32M10 22v9m6-9v9m16-9v9m6-9v9M21 31v-6h6v6'],
+  ['TUR','ephesus|efes|selcuk|efesus','M3 35h42M6 31h36M5 18h38M8 31V10h32v21M5 10l9-5 9 5m2 0 9-5 9 5M14 10v21m6-21v21m8-21v21m6-21v21M6 22h36M10 14h2m24 0h2'],
+  ['SAU','medina|medine|medinah|madinah|al madinah|al madinah al munawwarah|المدينة المنورة','M2 35h44M4 35V11l3-8 3 8v24m28 0V11l3-8 3 8v24M3 14h8m26 0h8M10 26h28M13 26a11 11 0 0 1 22 0M24 15V9M20 5q-5 7 4 6M15 35v-5m6 5v-5m6 5v-5m6 5v-5'],
+  ['JPN','hiroshima|hirosima|広島','M2 35h44M5 35V24h5v-5h5v16m18 0V19h6v5h4v11M15 35V15h18v20M15 15a9 10 0 0 1 18 0M20 15q4-19 8 0M17 10h14M15 20h18M20 24v3m8-3v3M22 35v-4h4v4'],
+  ['TUR','pamukkale|hierapolis|denizli','M2 34h35q10-2 7-7H22q-8 0-7-5h15q11 0 11-6H25q-8 0-8-5h17q9 0 9-6H22L4 18v16M15 22v7H4M17 11v7H4M9 25h3m10 6h13m-9-12h8'],
+  // Gateway of India, Koutoubia, Bet Giyorgis, Bellas Artes, National Mosque, Gran Torre.
+  ['IND','mumbai|bombay|mumbay|mumbaji','M2 34h44M5 34V14h7V9h24v5h7v20M5 19h38M7 13V8l2-3 2 3v5m26 0V8l2-3 2 3v5M16 34v-7q8-15 16 0v7M9 34v-7q2-5 4 0v7m22 0v-7q2-5 4 0v7M17 13h14M5 37h38'],
+  ['MAR','marrakech|marrakesh|marakes|marakesh','M2 35h44M8 35V13h15v22M7 13h17M12 13V7h7v6M15 7V2M8 18h15M12 27v-4q3-5 7 0v4M27 34q0-8 6-10-7-2-8 2m8-2q-4-7-8-4m8 4q2-7 9-5m-9 5q7-3 11 4'],
+  ['ETH','lalibela|lalibala','M5 14l9-4 6 3V7l6-3 8 4-5 4 10 3-7 4-7-2-7 5zM5 14v12l13 9 14-5 7-5V15M18 22v13m14-16v11M10 22v3m4 0v3m9-4v4m5-6v4M18 16l8-5m-4 0 6 3'],
+  ['MEX','mexico city|meksiko|meksika sehri|meksiko sehri|ciudad de mexico|cdmx','M2 35h44M5 35V21h8v-4h22v4h8v14M14 17a10 11 0 0 1 20 0M19 17q0-8 5-11 5 3 5 11M24 6V2M5 24h38M16 24v11m16-11v11M21 35v-6q3-5 6 0v6M10 28v3m28-3v3'],
+  ['NGA','abuja|abuca|abuxha','M2 35h44M5 35V9l2-5 2 5v26m30 0V9l2-5 2 5v26M4 13h6m28 0h6M9 24h30M12 24q-1-9 12-14 13 5 12 14M24 10V6M17 24q1-8 7-14 6 6 7 14M15 35v-5l9-4 9 4v5'],
+  ['CHL','santiago|santiago de chile|santiago del cile','M2 35h44M4 28l6-12 4 6 7-10 6 8 4-7 6 8M10 16l2 5M17 35V24h8v11M29 35l2-29 6-3 4 4 1 28zM37 3v32M30 19h11M4 35V25h7v10'],
+  // Parliament House, Flinders Street, Canada Place, Rizal Monument, Vesuvius.
+  ['AUS','canberra|kanberra|kanbera','M2 35h44M3 29l11-9h20l11 9M7 33V23M41 33V23M14 20l10-10 10 10M21 20l3-10 3 10M24 10V3l9 3-9 2M12 34v-9h24v9M17 25v9m7-9v9m7-9v9'],
+  ['AUS','melbourne|melburn|melburni','M2 35h44M4 35V23h8V18a8 9 0 0 1 16 0v5h6V11h8v24M20 9V4M34 11l4-8 4 8M12 19h16M4 26h38M16 35v-4q4-7 8 0v4M38 15a2 2 0 1 0 .01 4A2 2 0 0 0 38 15M8 29v3m21-3v3'],
+  ['CAN','vancouver|vankuver|vankuveri','M3 28h42l-5 4H6zM4 28Q12 25 14 9l5 19M17 23q8-4 10-18l5 23M31 24q8-3 10-15l3 19M27 5v23M14 9v19M41 9v19M4 36h20m5 0h13'],
+  ['PHL','manila|manilla|maynila','M2 35h44M5 31h38M9 31l2-6h26l2 6M16 25l5-17 3-5 3 5 5 17M21 8h6M21 25v-6h6v6M24 15v1M5 25V11l7 3-7 3m38 8V11l-7 3 7 3'],
+  ['ITA','pompeii|pompei|pompeji|pompeia','M2 35h44M3 23l15-13 6 4 5-3 16 12M8 35V19h5v16m22 0V19h5v16M5 19h11m16 0h11M18 35v-9h4v9m4 0V23h4v12M20 8q-5-4 3-5m3 6q7-2 4-6'],
 ];
 
 const byCity = new Map<string,string>();
 const byCountry = new Map<string,string>();
-const normalizeCity = (key:string) => key.split(',')[0].normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').trim();
+const normalizeCity = (key:string) => key.split(',')[0].normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').trim().replace(/\s+/g,' ');
 for(const [code, aliases, path] of engravings){
   for(const alias of aliases.split('|')) byCity.set(normalizeCity(alias),path);
-  if(!byCountry.has(code)) byCountry.set(code,path);
+  if(code && !byCountry.has(code)) byCountry.set(code,path);
 }
 
 export function CountryEngraving({code}:{code:string}){

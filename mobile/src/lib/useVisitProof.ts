@@ -4,11 +4,11 @@ import { alpha2FromAlpha3 } from "../data/countryIso";
 import { isCalendarDate } from "./dates";
 import { resolveVisit, type VisitSeal } from "./visitSeal";
 
-type ProofSeal = VisitSeal & { visible: boolean };
+type ProofSeal = VisitSeal & { visible: boolean; socialVisible?: boolean };
 type Snapshot = { owner: string; seals: ProofSeal[]; enabled: boolean; loading: boolean; error: boolean };
 const empty: Snapshot = { owner:"", seals:[], enabled:false, loading:false, error:false };
 const endpoint = "/api/visit-proofs";
-type Action = { action: "verify" } | { action: "remove"; code: string } | { action: "badge"; code: string; visible: boolean };
+type Action = { action: "verify" } | { action: "remove"; code: string } | { action: "badge" | "socialBadge"; code: string; visible: boolean };
 
 export function readProofRows(value: unknown): ProofSeal[] {
   if (!Array.isArray(value) || value.length > 250) throw Error("invalid");
@@ -16,9 +16,10 @@ export function readProofRows(value: unknown): ProofSeal[] {
   return value.map(row => {
     if (!row || typeof row.code !== "string" || !/^[A-Z]{3}$/.test(row.code) || !alpha2FromAlpha3(row.code)
       || seen.has(row.code) || typeof row.date !== "string" || !isCalendarDate(row.date)
-      || typeof row.visible !== "boolean") throw Error("invalid");
+      || typeof row.visible !== "boolean" || (row.socialVisible !== undefined && typeof row.socialVisible !== "boolean")) throw Error("invalid");
     seen.add(row.code);
-    return { code: row.code, date: row.date, visible: row.visible };
+    return { code: row.code, date: row.date, visible: row.visible,
+      ...(typeof row.socialVisible === "boolean" ? { socialVisible: row.socialVisible } : {}) };
   });
 }
 

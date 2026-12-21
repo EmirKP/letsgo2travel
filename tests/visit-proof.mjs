@@ -49,6 +49,9 @@ test('Only a fresh inland cell matching the network and ISO country reaches the 
   for (const network of ['TR',null,'']) assert.equal(await mod.visitCommand(visit,network,now),null);
   assert.equal(await mod.visitCommand({action:'remove',code:'BEL',user_id:guest},'BE'),null);
   assert.equal(await mod.visitCommand({action:'badge',code:'BEL',visible:1},null),null);
+  assert.equal(await mod.visitCommand({action:'socialBadge',code:'BEL',visible:'true'},null),null);
+  assert.equal(await mod.visitCommand({action:'socialBadge',code:'BEL',visible:true,user_id:guest},null),null);
+  assert.deepEqual(await mod.visitCommand({action:'socialBadge',code:'BEL',visible:true},null),{p_action:'socialBadge',p_code:'BEL',p_visible:true});
   assert.deepEqual(await mod.visitCommand({action:'remove',code:'BEL'},'DE'),{p_action:'remove',p_code:'BEL'});
 });
 
@@ -102,6 +105,13 @@ test('Account challenges, opt-in badges, revocation, RLS and deduplicated league
     assert.deepEqual(await score(),[10]);
     assert.deepEqual((await rpc(guest,'list')).data,[]);
     assert.equal((await rpc(owner,'badge','BEL',null,true)).data[0].visible,true);
+    await db.exec(read('supabase/migrations/20261221113000_community_visit_visibility.sql'));
+    assert.equal((await rpc(owner,'list')).data[0].socialVisible,false);
+    await assert.rejects(rpc(guest,'socialBadge','BEL',null,true),/invalid/);
+    await assert.rejects(rpc(owner,'socialBadge','DEU',null,true),/invalid/);
+    assert.equal((await rpc(owner,'socialBadge','BEL',null,true)).data[0].socialVisible,true);
+    assert.equal((await rpc(owner,'badge','BEL',null,false)).data[0].socialVisible,true);
+    assert.equal((await rpc(owner,'socialBadge','BEL',null,false)).data[0].socialVisible,false);
     assert.deepEqual((await rpc(guest,'remove','BEL')).data,[]);
     await db.exec("update visit_challenges set issued_at=now()-interval '5 seconds'");
     assert.equal((await rpc(owner,'verify','BEL',await challenge(owner))).created,false);

@@ -10,6 +10,7 @@ export type FlightProgress = {
   sourceUpdatedAt: string | null;
   freshUntil: string | null;
   freshness: "fresh" | "stale" | "unknown";
+  departureGate?: string;
   departure: FlightTiming;
   arrival: FlightTiming;
 };
@@ -21,7 +22,7 @@ export function flightSourceTime(value: unknown, now = new Date()): string | nul
   return new Date(stamp).toISOString();
 }
 
-export function flightProgress(statusValue: unknown, updated: unknown, departureRevised: string | null, arrivalRevised: string | null, now = new Date()): FlightProgress {
+export function flightProgress(statusValue: unknown, updated: unknown, departureRevised: string | null, arrivalRevised: string | null, now = new Date(), gate?: unknown): FlightProgress {
   const status: FlightStatus = FLIGHT_STATUSES.includes(statusValue as FlightStatus) ? statusValue as FlightStatus : "Unknown";
   const airborne = ["EnRoute", "Departed", "Approaching"].includes(status);
   const terminal = ["Canceled", "Diverted", "CanceledUncertain"].includes(status);
@@ -34,7 +35,10 @@ export function flightProgress(statusValue: unknown, updated: unknown, departure
     const kind = status === "Unknown" || terminal || completed && Date.parse(at) > now.getTime() + 30_000 ? "unknown" : completed ? "actual" : "estimated";
     return { revisedAt: at, revisedKind: kind };
   };
-  return { status, phase, sourceUpdatedAt, freshUntil, freshness: !freshUntil ? "unknown" : Date.parse(freshUntil) > now.getTime() ? "fresh" : "stale",
+  const departureGate = typeof gate === "string" && gate.length <= 10 ? gate.trim().toUpperCase() : "";
+  const fresh = freshUntil && Date.parse(freshUntil) > now.getTime();
+  return { status, phase, sourceUpdatedAt, freshUntil, freshness: !freshUntil ? "unknown" : fresh ? "fresh" : "stale",
+    ...(fresh && phase === "upcoming" && /^[A-Z]{0,2}[0-9]{1,4}[A-Z]?$/.test(departureGate) ? { departureGate } : {}),
     departure: timing(departureRevised, airborne || status === "Arrived"), arrival: timing(arrivalRevised, status === "Arrived") };
 }
 

@@ -15,11 +15,11 @@ function fixture() {
       compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
     });
     const exports = {};
-    new Function('require','exports','localStorage',outputText)(id=>{
+    new Function('require','exports','localStorage','window',outputText)(id=>{
       if (Object.hasOwn(imports,id)) return imports[id];
       if (id.endsWith('.webp')) return id;
       throw Error('Unexpected import ' + id);
-    }, exports, storage);
+    }, exports, storage, new EventTarget());
     return exports;
   }
   const iso=JSON.parse(readFileSync('mobile/src/data/iso3166.json','utf8'));
@@ -33,8 +33,39 @@ function fixture() {
   const goals=load('mobile/src/lib/explorerMilestones.ts',{
     '../data/countries':countries,'./explorerCollection':card,'./guestPassportKeys':keys,
   });
-  return { entries, card, keys, goals, iso };
+  const visits=load('mobile/src/lib/pastVisits.ts',{
+    '../data/countryIso':load('mobile/src/data/countryIso.ts',{'./countries':countries}),
+    './dates':load('mobile/src/lib/dates.ts'),'./guestPassportKeys':keys,
+  });
+  return { entries, card, keys, goals, iso, visits };
 }
+
+test('Manual visits remember dates locally and never become earned stamps or verified visits',()=>{
+  const {entries,card,keys,visits}=fixture();
+  const row={code:'TUR',city:'İzmir',date:'2024-02-29'};
+  assert.equal(visits.updatePastVisit('a',{...row,latitude:20}),'saved');
+  assert.equal(visits.updatePastVisit('a',{...row,city:' izmir '}),'duplicate');
+  for (const value of [{city:' '},{date:'2025-02-29'},{date:'2999-01-01'},{code:'ZZZ'}])
+    assert.equal(visits.updatePastVisit('a',{...row,...value}),'invalid');
+  assert.deepEqual(visits.readPastVisits('a'),[row]);
+  assert.deepEqual(visits.readPastVisits('b'),[]);
+  assert.deepEqual(visits.readPastVisits(null),[]);
+  const collection=card.explorerCollection([],[],[],[],[],visits.readPastVisits('a'));
+  assert.equal(collection.stamps,0);
+  assert.equal(collection.cities[0].manual,true);
+  assert.deepEqual(collection.countries,[{code:'TUR',source:'manual',date:''}]);
+  const again=card.explorerCollection([],[],[],[],[{city:'Izmir',date:'2025-04-08',key:'izmir'}],[row]);
+  assert.equal(again.cities.length,1);
+  assert.equal(again.cities[0].manual,false);
+  assert.equal(again.stamps,1);
+  assert.equal(visits.updatePastVisit('a',row,true),'saved');
+  assert.deepEqual(visits.readPastVisits('a'),[]);
+  entries.set(keys.pastVisitsKey('b'),'damaged');
+  assert.equal(visits.updatePastVisit('b',row),'failed');
+  assert.equal(entries.get(keys.pastVisitsKey('b')),'damaged');
+  assert.equal(keys.clearDevicePassport('a'),true);
+  assert.equal(entries.has(keys.pastVisitsKey('a')),false);
+});
 
 test('Story export defaults to totals, never profile text, location, city entries, or visit dates',()=>{
   const {card}=fixture();

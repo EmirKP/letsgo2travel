@@ -4,6 +4,7 @@ import { alpha2FromAlpha3 } from '../data/countryIso';
 import type { TravelVerification } from '../types';
 import type { CityStamp } from './journeyStamps';
 import type { VisitSeal } from './visitSeal';
+import type { PastVisit } from './pastVisits';
 
 const southAmerica = new Set('AR BO BR BV CL CO EC FK GF GS GY PE PY SR UY VE'.split(' '));
 
@@ -35,12 +36,28 @@ export type CardEntry = {
   date: string;
 };
 
+export function collectedCities(cityStamps:readonly CityStamp[], visits:readonly PastVisit[]) {
+  const key=(value:string)=>value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').trim().replace(/\s+/g,' ');
+  const earned=[...new Map(cityStamps.map(row=>[row.key,row])).values()];
+  const names=new Set(earned.flatMap(row=>[key(row.key),key(row.city)]));
+  const manual=new Map<string,PastVisit>();
+  for(const row of visits) {
+    const id=row.code+':'+key(row.city);
+    if(!names.has(key(row.city)) && (manual.get(id)?.date||'')<row.date)manual.set(id,row);
+  }
+  return [
+    ...earned.map(row=>({...row,manual:false as const,date:calendarDay(row.date)})),
+    ...[...manual].map(([key,row])=>({...row,key:'manual:'+key,manual:true as const})),
+  ].sort((a,b)=>b.date.localeCompare(a.date));
+}
+
 export function explorerCollection(
   manual: readonly string[],
   documents: readonly TravelVerification[],
   server: readonly VisitSeal[],
   local: readonly VisitSeal[],
   cityStamps: readonly CityStamp[],
+  visits: readonly PastVisit[] = [],
 ) {
   const byCode = new Map<string, CardEntry>();
   function add(raw: string | undefined, source: CardEntry['source'], day = '') {
@@ -52,6 +69,7 @@ export function explorerCollection(
     byCode.set(code, { code, source, date });
   }
   manual.forEach(code => add(code, 'manual'));
+  visits.forEach(row => add(row.code, 'manual'));
   local.forEach(seal => add(seal.code, 'local', seal.date));
   documents.forEach(row => {
     if (row.status === 'approved' && row.verification_method === 'document') add(row.country_code, 'document');
@@ -60,10 +78,8 @@ export function explorerCollection(
   const countries = [...byCode.values()].sort((a, b) => b.date.localeCompare(a.date));
   const codes = countries.map(row => row.code);
   const continents = [...new Set(codes.map(continent).filter(c => c !== null))];
-  const cities = [...new Map(cityStamps.map(row => [row.key, row])).values()]
-    .map(({ city, date }) => ({ city, date: calendarDay(date) }))
-    .sort((a, b) => b.date.localeCompare(a.date));
-  const stamps = countries.filter(row => row.source !== 'manual').length + cities.length;
+  const cities = collectedCities(cityStamps, visits);
+  const stamps = countries.filter(row => row.source !== 'manual').length + cities.filter(row=>!row.manual).length;
   return { countries, codes, continents, cities, stamps };
 }
 

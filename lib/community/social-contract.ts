@@ -3,6 +3,7 @@ export type SocialVisibility = "public" | "followers";
 export type SocialPlace = { name: string; countryCode?: string; lat?: number; lng?: number };
 export type SocialAuthor = { key: string; userId: string; username: string; avatarUrl: string | null; isOfficial: boolean };
 export type SocialPost = {
+  visitBadge?: string;
   id: string; author: SocialAuthor; caption: string; visibility: SocialVisibility;
   place: SocialPlace | null; photoUrl: string; createdAt: string;
   status: "pending" | "published" | "hidden";
@@ -10,6 +11,7 @@ export type SocialPost = {
   editorial?: boolean;
 };
 export type SocialComment = {
+  visitBadge?: string;
   id: string; author: SocialAuthor; body: string; parentId: string | null;
   createdAt: string; status: "pending" | "published" | "hidden"; isOwn: boolean;
   isDeleted?: boolean; editedAt?: string | null;

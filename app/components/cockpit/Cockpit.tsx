@@ -49,6 +49,7 @@ import type {
 } from "./types";
 
 interface CockpitProps {
+  sharedRoutes?: React.ReactNode;
   trips: Trip[];
   activeTripId?: string | null;
   airaloUrl: string;
@@ -180,6 +181,7 @@ export default function Cockpit({
   onDeleteTrip,
   onSaveTrip,
   onReloadTrip,
+  sharedRoutes,
 }: CockpitProps) {
   const [selectedTripId, setSelectedTripId] = useState(
     activeTripId ?? trips[0]?.id ?? null,
@@ -332,6 +334,7 @@ export default function Cockpit({
       </section>
 
       <section className={styles.content}>
+        {sharedRoutes}
         {trips.length > 0 && (
           <div className={styles.tripTabs} aria-label="Seyahat seçimi">
             {trips.map((trip) => (

@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { flightLookupSettings } from "@/lib/flight-lookup-access";
+import { flightBackgroundAvailable, flightLookupSettings } from "@/lib/flight-lookup-access";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { runFlightRefreshCron } from "@/lib/flight-refresh-cron";
 import { sendApnsLiveActivity } from "@/lib/push/apns";
@@ -15,8 +15,7 @@ export async function GET(request: Request) {
   const expected = secret ? Buffer.from(`Bearer ${secret}`) : null, supplied = Buffer.from(header);
   if (!expected || expected.length !== supplied.length || !timingSafeEqual(expected, supplied) || new URL(request.url).search) return reply({ code: "unauthorized" }, 401);
   const settings = flightLookupSettings();
-  if (process.env.FLIGHT_LOOKUP_BACKGROUND_ENABLED !== "true" || !settings || settings.mode !== "commercial" || !settings.nativeDisplayAllowed
-    || !process.env.APNS_KEY_ID || !process.env.APNS_TEAM_ID || !process.env.APNS_PRIVATE_KEY) return reply({ code: "unavailable" }, 503);
+  if (!settings || !flightBackgroundAvailable(settings)) return reply({ code: "unavailable" }, 503);
   const db = getSupabaseAdmin();
   if (!db) return reply({ code: "unavailable" }, 503);
   try { return reply({ success: true, ...await runFlightRefreshCron(db, settings, sendApnsLiveActivity) }); }

@@ -29,6 +29,16 @@ Fresh changed provider data can update a card. Significant fresh status/time cha
 
 Background execution, APNs delivery on a real device, scheduler frequency and provider behavior have **not** been verified live. Prepared code is not evidence of working background tracking. Existing legacy scheduled-reminder cron is separate.
 
+### Optional per-flight change alerts
+
+Review and apply `20261221110000_flight_change_alerts.sql` after the queue migration with background execution disabled. It retires the previous batch grant and keeps every existing trip opted out. The new worker calls the new batch RPC exclusively. If the migration is missing the worker fails closed.
+
+The signed-in iOS trip detail screen reads `POST /api/cockpit/flight-trips/alerts` with the v3 header and `{tripId}`. Only a deliberate tap sends `enabled: true`. Setting it to false invalidates pending leases even during a server pause. The setting applies to the trip owner's existing active Live Activities for this trip. A Live Activity token alone is insufficient. An existing activity may still receive a silent end on expiry.
+
+The earliest eligibility window is two hours before scheduled departure. The worker compares consecutive fresh-source observations and sends at most one generic alert per delivery generation when a known gate changes, a relevant time shifts at least a minute, or the status changes. The in-app gate expires with the source. Missing gate information, provider quotas, a foreground refresh, interrupted requests or a closed card may prevent an alert. This feature does not provide guaranteed monitoring.
+
+Run `node scripts/prepare-flight-alert-schedule.mjs` to print a proposed configuration retaining the existing schedules. Leave the deployed schedule unchanged until provider rights, APNs delivery, quota, cost and existing plan support for a 15-minute cadence have been confirmed. Verify the API and revocation on a test flight before rollout. Do not upgrade the hosting plan automatically. To pause, disable `FLIGHT_LOOKUP_BACKGROUND_ENABLED` and remove only this optional schedule.
+
 ## Activation checklist and budget
 
 1. Confirm and pay for the selected commercial plan before enabling public lookup. The official [pricing page](https://aerodatabox.com/pricing/) currently lists RapidAPI entry pricing from **USD 8/month**, API.Market Pro **USD 7.50/month / 5,000 units**, and Direct Starter **USD 19/month / 40,000 units**, before tax. The present integration supports RapidAPI and Direct, not API.Market. Confirm the exact RapidAPI checkout quota, tier cost and overage setting; a plan label alone is insufficient. A consumer flight-display app is an end-use example, not B2B dataset sublicensing.

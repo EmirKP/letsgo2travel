@@ -190,29 +190,52 @@ export function generatePriceDropEmailHtml(params: {
 }
 
 /** Generates the HTML for the initial alert confirmation email. */
+const batchCopy = {
+  tr: { title: "Fiyat alarmlarınız kuruldu", intro: "Aşağıdaki tarihler için bilet fiyatlarını takip ediyoruz.", cancel: "Bu tarihin alarmını kapat", help: "Fiyat, hedefinize veya düşüş eşiğine yaklaştığında size e-posta göndereceğiz. Her alarmı ayrı ayrı kapatabilirsiniz." },
+  en: { title: "Your price alerts are active", intro: "We’re tracking fares for the dates below.", cancel: "Turn off this date’s alert", help: "We’ll email you when the fare approaches your target or drop threshold. You can turn off each alert separately." },
+  sq: { title: "Njoftimet e çmimeve janë aktive", intro: "Po ndjekim çmimet e biletave për datat e mëposhtme.", cancel: "Çaktivizo njoftimin për këtë datë", help: "Do të të dërgojmë një email kur çmimi t’i afrohet objektivit ose pragut të uljes. Mund ta çaktivizosh çdo njoftim veçmas." },
+  ro: { title: "Alertele de preț sunt active", intro: "Urmărim prețurile biletelor pentru datele de mai jos.", cancel: "Dezactivează alerta pentru această dată", help: "Îți vom trimite un e-mail când prețul se apropie de ținta ta sau de pragul de reducere. Poți dezactiva fiecare alertă separat." },
+};
+
+export function alertBatchCopy(language: string | null) {
+  const locale = language?.toLowerCase().split(/[-,;]/)[0];
+  return batchCopy[locale === "en" || locale === "sq" || locale === "ro" ? locale : "tr"];
+}
+
 export function generateAlertCreatedEmailHtml(params: {
   originLabel: string;
   destinationLabel: string;
   departureDate: string;
   unsubscribeLink: string | null;
+  additionalDates?: { departureDate: string; unsubscribeLink: string | null }[];
+  language?: string | null;
 }): string {
   const originLabel = escapeHtml(params.originLabel);
   const destinationLabel = escapeHtml(params.destinationLabel);
   const unsubscribeLink = safeMailUrl(params.unsubscribeLink);
+  const dates = [params, ...(params.additionalDates ?? [])];
+  const batch = dates.length > 1;
+  const copy = alertBatchCopy(params.language ?? null);
+  const dateLinks = batch ? dates.map(entry => {
+    const link = safeMailUrl(entry.unsubscribeLink);
+    const date = escapeHtml(entry.departureDate.split("-").reverse().join("."));
+    return `<li>${date}${link ? ` · <a href="${link}">${copy.cancel}</a>` : ""}</li>`;
+  }).join("") : "";
 
   return `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; background-color: #f8fafc; padding: 40px 20px; border-radius: 16px;">
       <div style="background-color: #ffffff; border-radius: 24px; padding: 40px; box-shadow: 0 10px 40px rgba(0,0,0,0.05); text-align: center;">
         <div style="display:inline-block;background:#06183A;color:#FFB400;padding:8px 14px;border-radius:999px;font-weight:800;font-size:12px;letter-spacing:.04em;margin-bottom:18px;">LETSGO2TRAVEL</div>
-        <h1 style="color: #06183A; font-size: 26px; margin-top: 0; margin-bottom: 24px;">Fiyat Alarmınız Kuruldu 🔔</h1>
+        <h1 style="color: #06183A; font-size: 26px; margin-top: 0; margin-bottom: 24px;">${batch ? copy.title : "Fiyat Alarmınız Kuruldu 🔔"}</h1>
         <p style="color: #475569; font-size: 16px; line-height: 1.6; margin-bottom: 24px;">
-          <strong>${originLabel} → ${destinationLabel}</strong> (${formattedDate(params.departureDate)}) rotası için uçak bileti fiyatlarını takip etmeye başladık.
+          <strong>${originLabel} → ${destinationLabel}</strong> ${batch ? `<br>${copy.intro}` : `(${formattedDate(params.departureDate)}) rotası için uçak bileti fiyatlarını takip etmeye başladık.`}
         </p>
+        ${batch ? `<ul style="text-align:left;line-height:2">${dateLinks}</ul>` : ""}
         <div style="background:#F7F9FC;border:1px solid #e2e8f0;border-radius:18px;padding:20px;margin:24px 0;text-align:left;color:#334155;line-height:1.6;">
-          <strong style="color:#06183A;">Nasıl çalışır?</strong><br>
-          Fiyat belirlediğiniz hedefe veya düşüş eşiğine yaklaşırsa size e-posta göndeririz. Alarmı istediğiniz zaman kapatabilirsiniz.
+          ${batch ? copy.help : `<strong style="color:#06183A;">Nasıl çalışır?</strong><br>
+          Fiyat belirlediğiniz hedefe veya düşüş eşiğine yaklaşırsa size e-posta göndeririz. Alarmı istediğiniz zaman kapatabilirsiniz.`}
         </div>
-        ${unsubscribeLink ? `
+        ${!batch && unsubscribeLink ? `
         <a href="${unsubscribeLink}" style="display:inline-block;color:#E63946;text-decoration:underline;font-size:14px;font-weight:700;">Alarmı kapat</a>
         ` : ""}
       </div>

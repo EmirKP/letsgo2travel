@@ -28,6 +28,9 @@ type CityStripPosition = { code: string | undefined; offset: number; left: numbe
 // Only public catalog position lives here, never saved-city/account records.
 // Memory survives a detail/back navigation without writing browser storage.
 const cityStripPositions = new Map<string, CityStripPosition>();
+type CityView = 'all' | 'europe' | 'world';
+// Keep a traveller's selected tab when returning from a city, only for this session.
+let lastCityView: { owner: string | null; view: CityView } | undefined;
 // The strip uses fixed grid tracks at a given width. Keep its measured edges
 // local to the mounted element so a swipe doesn't scan the DOM on every tick.
 type CityStripLayout = { width: number; cards: { code: string | undefined; left: number; right: number }[] };
@@ -173,11 +176,12 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
   const { locale, copy, dateLocale } = useI18n();
   const cityLabel = useCallback((tr: string, en: string, sq: string, ro: string) =>
     locale === 'ro' ? ro : copy(tr, en, sq), [locale, copy]);
-  const [cityView, setCityView] = useState<'all' | 'europe' | 'world'>('all');
+  const [cityView, setCityView] = useState<CityView>(() =>
+    lastCityView?.owner === (ownerId || null) ? lastCityView.view : 'world');
   const popularOnly = cityView === 'europe';
   const cities = useMemo(() => cityDestinations(locale, true), [locale]);
   const stripCities = useMemo(() => popularOnly ? popularCities(cities) : cities, [cities, popularOnly]);
-  const globalCities = useMemo(() => cityView === 'world' ? worldArrivals(locale) : [], [cityView, locale]);
+  const globalCities = useMemo(() => cityView === 'world' ? worldArrivals(locale, cities) : [], [cityView, locale, cities]);
   const cityScope = JSON.stringify([ownerId || null, locale, cityView]);
   const cityStrip = useRef<HTMLElement | null>(null);
   const [carouselPaused, setCarouselPaused] = useState(() => cityStripPositions.has(cityScope));
@@ -412,6 +416,7 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
   const pauseCarousel = () => setCarouselPaused(true);
   const chooseCityView = (next: typeof cityView) => {
     if (next === cityView) return;
+    lastCityView = { owner: ownerId || null, view: next };
     setCityView(next);
     setMapError(false);
     setCarouselPaused(true);
@@ -462,11 +467,11 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
           <button type="button" className="rh-city-view-all" onPointerDown={onPrepareCatalogue} onFocus={onPrepareCatalogue} aria-label={countryCatalogLabels[locale].action} onClick={() => { rememberCityStrip(cityStrip.current, cityScope); if (onOpenAllCities) onOpenAllCities(); else onNavigate("explore"); }}>{countryCatalogLabels[locale].label}<Arrow/></button>
         </div>
         <div className="rh-city-sort" role="group" aria-labelledby="rh-city-title">
-          <button type="button" aria-pressed={cityView === 'all'} onClick={() => chooseCityView("all")}>
-            {locale === "ro" ? "Toate" : copy("Tümü", "All", "Të gjitha")}
-          </button>
           <button type="button" aria-pressed={cityView === 'world'} onClick={() => chooseCityView("world")}>
             {cityLabel("İlk 10", "Top 10", "Top 10", "Top 10")}
+          </button>
+          <button type="button" aria-pressed={cityView === 'all'} onClick={() => chooseCityView("all")}>
+            {locale === "ro" ? "Toate" : copy("Tümü", "All", "Të gjitha")}
           </button>
           <button type="button" aria-pressed={popularOnly} onClick={() => chooseCityView("europe")}>
             {locale === "ro" ? "Europa" : copy("Avrupa", "Europe", "Evropë")}

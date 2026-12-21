@@ -27,6 +27,14 @@ function leg() {
   };
 }
 
+test('Departure gates only come from a recent provider observation, never raw or stale text',()=>{
+  for(const [gate,age,expected] of [[' b12 ',1,'B12'],['23A',1,'23A'],['N/A',1,undefined],['GATE_NOT_VERIFIED',1,undefined],['B31',16,undefined]]) {
+    const item=leg(); item.lastUpdatedUtc=new Date(now.getTime()-age*60000).toISOString();item.departure.gate=gate;
+    assert.equal(flight.inspectFlightMatches([item],query,now,{includeInProgress:true}).flights[0].progress.departureGate,expected);
+    assert.equal(flight.normalizeFlightMatches([item],query,now)[0].progress,undefined);
+  }
+});
+
 test('Provider channels keep legacy Direct defaults and reject incomplete or invalid server configuration', () => {
   const apiKey = 'NONFUNCTIONAL_PROVIDER_FIXTURE';
   assert.deepEqual(provider.getFlightProviderConfig({ AERODATABOX_API_KEY: ` ${apiKey} ` }), { channel: 'direct', apiKey });

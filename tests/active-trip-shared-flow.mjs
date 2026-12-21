@@ -67,12 +67,17 @@ test('Shared route only reads while open and visible, sends explicit edits once 
     }
     return {data:plain(route)};
   };
-  const {SharedItinerary}=load('mobile/src/components/SharedItinerary.tsx',{
+  const {ItineraryEditor}=load('mobile/src/components/ItineraryEditor.tsx',{
     react:h.react,'../lib/api':{requestJson},'../lib/id':{createId:()=> 'stop-id'},'../lib/dates':dates,'./DateTimeField':{DateTimeField:'DateTimeField'},
   },{document,window,navigator,AbortController,encodeURIComponent});
+  const {SharedItinerary}=load('mobile/src/components/SharedItinerary.tsx',{
+    react:{useCallback:fn=>fn},'../lib/api':{requestJson},'./DateTimeField':{DateTimeField:'DateTimeField'},'./ItineraryEditor':{ItineraryEditor},
+  });
   const click=async name=>{button(h.render(),name).props.onClick();h.render();await tick();};
   const submit=()=>find(h.render(),'form').props.onSubmit({preventDefault(){}});
-  h.start(SharedItinerary,{trip:sourceTrip(),accessToken:'fake',label:(_tr,en)=>en,dateText:day=>day});
+  const editor=SharedItinerary({trip:sourceTrip(),accessToken:'fake',label:(_tr,en)=>en,dateText:day=>day});
+  assert.equal(editor.type,ItineraryEditor);
+  h.start(editor.type,editor.props);
   assert.equal(calls.length,0);await click('Shared route +');assert.deepEqual(calls,['GET']);
   assert.equal(intervals.size,1);const poll=[...intervals][0];document.visibilityState='hidden';await poll();assert.equal(calls.length,1);
   document.visibilityState='visible';await click('Create empty shared route');assert.equal(route.revision,1);

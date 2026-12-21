@@ -5,11 +5,13 @@ import { communityProfileKey, serializeAnswer, serializeQuestionDetail } from "@
 import {
   countryCodeFromForumSlug,
   forumReplyLimit,
+  forumTopicIsPaywalled,
 } from "@/lib/community/forum-sync";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { communityPhotoTopics } from "@/lib/community/photos";
 import { communityAuthorAvatars, communityOfficialAuthors } from "@/lib/community/profiles";
+import { visibleVisitBadges } from "@/lib/community/visit-badges";
 
 export const dynamic = "force-dynamic";
 
@@ -103,9 +105,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
     const photoTopics = await communityPhotoTopics(supabase, [question]);
     const authorIds = [question.author_id, ...(answers || []).map(answer => answer.user_id)];
-    const [avatars, officialAuthors] = await Promise.all([
+    const country = countryCodeFromForumSlug(question.country_slug);
+    const [avatars, officialAuthors, hasBadge] = await Promise.all([
       communityAuthorAvatars(supabase, authorIds, viewer.userId),
       communityOfficialAuthors(supabase, authorIds, viewer.userId),
+      visibleVisitBadges(supabase, "forum", authorIds.map(authorId => ({ authorId, countryCode: country }))),
     ]);
     const parentProfileKey = communityProfileKey({ ...question, authorId: question.author_id }, question.author_name, "question");
     const serialized = serializeQuestionDetail(
@@ -137,26 +141,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         isOfficial: officialAuthors.has(answer.user_id),
       }, answer.author_name)),
     );
-    // Only opted-in badges for visible authors and this topic's country. Never send a visit date.
-    const country = countryCodeFromForumSlug(question.country_slug);
-    const badges = new Set<string>();
-    if (country && country !== "ZZ" && authorIds.some(Boolean)) {
-      try {
-        const { explorerCountryAliases } = await import("@/lib/leaderboard/countries");
-        const code = explorerCountryAliases[country];
-        if (code) {
-          const proof = await supabase.from("verified_visits").select("user_id")
-            .eq("country_code", code).eq("show_badge", true).in("user_id", [...new Set(authorIds.filter(Boolean))]);
-          if (!proof.error) proof.data?.forEach(row => badges.add(row.user_id));
-        }
-      } catch { /* An optional badge must not block access to a discussion. */ }
-    }
     const totalAnswerCount = Math.max(Number(count) || 0, serialized.answers.length);
     const data = {
       ...serialized,
-      ...(badges.has(question.author_id) ? { visitBadge: country } : {}),
-      answers: serialized.answers.map((answer, index) =>
-        badges.has(answers?.[index]?.user_id) ? {...answer,visitBadge:country} : answer),
+      openDiscussion: !isPaywalled && (question.country_slug == null || (question.is_paywalled === false &&
+        !forumTopicIsPaywalled(question.country_slug, question.category, question.is_paywalled))),
+      ...(hasBadge(serialized.authorId, country) ? { visitBadge: country } : {}),
+      answers: serialized.answers.map(answer =>
+        hasBadge(answer.authorId, country) ? {...answer,visitBadge:country} : answer),
       totalAnswerCount,
       shownAnswerCount: serialized.answers.length,
       hiddenAnswerCount: isPaywalled && !hasFullAccess

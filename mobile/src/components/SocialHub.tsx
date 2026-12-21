@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
+import { alpha3FromAlpha2 } from "../data/countryIso";
 import { formatAppDate } from "../lib/localeFormatting";
 import { createId } from "../lib/id";
 import { ApiError } from "../lib/api";
@@ -130,9 +131,22 @@ function SocialBrowser({ userId, accessToken, onOpenAccount, onOpenProfile, onAd
   </div>;
 }
 
+function VisitBadge({ badge, country }: { badge?: string; country?: string }) {
+  const { copy, locale, countryName } = useI18n();
+  if (!country || !/^[A-Z]{2}$/.test(country) || badge !== country) return null;
+  const alpha3 = alpha3FromAlpha2(country);
+  if (!alpha3) return null;
+  return <span className="social-visit-badge">
+    <span aria-hidden="true">✓ </span>{countryName(alpha3, country)} · {locale === "ro"
+      ? "Vizită verificată" : copy("Ziyaret doğrulandı", "Visit verified", "Vizitë e verifikuar")}
+  </span>;
+}
+
 function SocialAuthorButton({ post, onOpenProfile }: { post: SocialPost; onOpenProfile: (key: string) => void }) {
   const { copy, dateLocale } = useI18n();
-  return <header className="social-author-row"><button type="button" aria-haspopup="dialog" onClick={() => onOpenProfile(post.author.key)}><CommunityAvatar username={post.author.username} avatarUrl={post.author.avatarUrl} size="medium"/><span><strong>@{post.author.username}<OfficialBadge isOfficial={post.author.isOfficial} /></strong><small>{post.editorial && <>{copy("LetsGo2Travel seçkisi", "LetsGo2Travel editorial", "Përzgjedhje nga LetsGo2Travel")} · </>}{post.visibility === "followers" ? <span className="social-followers-note"><Icon name="lock" size={12}/>{copy("Takipçiler", "Followers", "Ndjekësit")} · </span> : null}<time dateTime={post.createdAt}>{formatAppDate(new Date(post.createdAt), dateLocale, { day: "numeric", month: "short" })}</time></small></span></button></header>;
+  return <header className="social-author-row"><button type="button" aria-haspopup="dialog" onClick={() => onOpenProfile(post.author.key)}><CommunityAvatar username={post.author.username} avatarUrl={post.author.avatarUrl} size="medium"/><span><strong>@{post.author.username}<OfficialBadge isOfficial={post.author.isOfficial} /></strong><small>{post.editorial && <>{copy("LetsGo2Travel seçkisi", "LetsGo2Travel editorial", "Përzgjedhje nga LetsGo2Travel")} · </>}{post.visibility === "followers" ? <span className="social-followers-note"><Icon name="lock" size={12}/>{copy("Takipçiler", "Followers", "Ndjekësit")} · </span> : null}<time dateTime={post.createdAt}>{formatAppDate(new Date(post.createdAt), dateLocale, { day: "numeric", month: "short" })}</time></small></span></button>
+    {post.status === "published" && post.visitBadge && <VisitBadge badge={post.visitBadge} country={post.place?.countryCode}/>}
+  </header>;
 }
 
 function SocialEmpty({ icon, title, text, children }: { icon: "camera" | "compass" | "users"; title: string; text: string; children?: React.ReactNode }) {
@@ -237,8 +251,10 @@ function SocialPostSheet({ postId, photoAspect, focusCommentId, accessToken, use
   };
   // The reply draft is independent of the visible comment history.
   const comments = detail?.comments.items;
+  const country = detail?.post.status === "published" ? detail.post.place?.countryCode : undefined;
   const commentRows = useMemo(() => comments?.map(comment => <article className={`social-comment${comment.parentId ? " is-reply" : ""}${comment.id === focusCommentId ? " is-notification-target" : ""}`} key={comment.id} tabIndex={comment.id === focusCommentId ? -1 : undefined} ref={comment.id === focusCommentId ? focusedComment : undefined}>
     <button type="button" className="social-comment-author" aria-haspopup="dialog" onClick={() => { onClose(); onOpenProfile(comment.author.key); }}><CommunityAvatar username={comment.author.username} avatarUrl={comment.author.avatarUrl} size="small"/><strong>@{comment.author.username}<OfficialBadge isOfficial={comment.author.isOfficial} /></strong></button>
+    {!comment.isDeleted && comment.status === "published" && comment.visitBadge && <VisitBadge badge={comment.visitBadge} country={country}/>}
     {comment.isDeleted ? <p className="social-muted">{copy("Bu yorum silindi.", "This comment was deleted.", "Ky koment u fshi.")}</p> : <ForumTranslation text={comment.body} accessToken={accessToken || ""}>{display => <p>{display}</p>}</ForumTranslation>}
     {!comment.isDeleted && comment.status !== "published" && <small className="social-muted">{copy("İncelemede", "In review", "Në shqyrtim")}</small>}
     <footer><time dateTime={comment.createdAt}>{formatAppDate(new Date(comment.createdAt), dateLocale, { day: "numeric", month: "short" })}</time>{comment.editedAt && !comment.isDeleted && <span>{copy("Düzenlendi", "Edited", "Redaktuar")}</span>}
@@ -248,7 +264,7 @@ function SocialPostSheet({ postId, photoAspect, focusCommentId, accessToken, use
     {editing?.id === comment.id && <form className="social-comment-form" onSubmit={event => {event.preventDefault();changeComment("comment-edit",comment);}}><label>{copy("Yorumu düzenle", "Edit comment", "Redakto komentin")}<textarea value={editBody} onChange={event => setEditBody(event.target.value)} maxLength={2000} disabled={busy}/></label><div className="social-comment-edit-actions"><button type="button" className="secondary-button" disabled={busy} onClick={() => setEditing(null)}>{copy("Vazgeç", "Cancel", "Anulo")}</button><button type="submit" className="primary-button" disabled={busy || !editBody.trim()}>{copy("Kaydet", "Save changes", "Ruaj ndryshimet")}</button></div></form>}
     {deleteComment?.id === comment.id && <div className="social-confirm"><p>{copy("Yorumun silinsin mi? Yanıtlar kalır, yorum metnin kaldırılır.", "Delete your comment? Replies stay, but your comment text is removed.", "Ta fshish komentin? Përgjigjet mbeten, por teksti yt hiqet.")}</p><div><button type="button" className="secondary-button" disabled={busy} onClick={() => setDeleteComment(null)}>{copy("Vazgeç", "Cancel", "Anulo")}</button><button type="button" className="secondary-button" disabled={busy} onClick={() => changeComment("comment-delete",comment)}>{copy("Yorumu sil", "Delete comment", "Fshi komentin")}</button></div></div>}
   </article>), [
-    comments, focusCommentId, onClose, onOpenProfile, accessToken, copy, dateLocale, busy,
+    comments, country, focusCommentId, onClose, onOpenProfile, accessToken, copy, dateLocale, busy,
     authenticated, editing, editBody, deleteComment, changeComment,
   ]);
 

@@ -127,6 +127,6 @@ export async function POST(request: Request) {
     if (action === "comment" || action === "comment-edit") parsed.status = moderateUserText(String(parsed.body)).action === "visible" ? "published" : "pending";
     const { data, error } = await db.rpc("write_travel_social", { p_viewer: user.id, p_action: action, p_input: parsed });
     if (error) return socialError(error);
-    return reply(await hydrateSocialData(db, socialRecord(data)));
+    return reply(await hydrateSocialData(db, socialRecord(data), action === "comment" ? String(parsed.postId) : undefined));
   } catch { return socialError(); }
 }

@@ -7,7 +7,7 @@ import ts from 'typescript';
 const require=createRequire(import.meta.url);
 require('ts-node').register({transpileOnly:true,moduleTypes:{'**':'cjs'},compilerOptions:{module:'CommonJS',moduleResolution:'node',esModuleInterop:true}});
 const {runFlightRefreshCron}=require('../lib/flight-refresh-cron.ts');
-const {flightLookupSettings}=require('../lib/flight-lookup-access.ts');
+const {flightLookupSettings,flightBackgroundAvailable}=require('../lib/flight-lookup-access.ts');
 const clock=Date.parse('2026-09-28T10:00Z'), trip='10000000-0000-4000-8000-000000000001', owner='20000000-0000-4000-8000-000000000001',lease='30000000-0000-4000-8000-000000000001';
 const env={FLIGHT_LOOKUP_ENABLED:'true',FLIGHT_LOOKUP_MODE:'commercial',FLIGHT_LOOKUP_NATIVE_DISPLAY_ALLOWED:'true',FLIGHT_LOOKUP_BACKGROUND_ENABLED:'true',FLIGHT_LOOKUP_MONTHLY_LIMIT:'100',AERODATABOX_API_KEY:'NONFUNCTIONAL_KEY',FLIGHT_LOOKUP_RECEIPT_SECRET:'NONFUNCTIONAL_SECRET_32_CHARACTERS_MINIMUM',CRON_SECRET:'NONFUNCTIONAL_CRON',APNS_KEY_ID:'fixture',APNS_TEAM_ID:'fixture',APNS_PRIVATE_KEY:'NONFUNCTIONAL'};
 function fixture() {
@@ -20,7 +20,7 @@ function fixture() {
   const db={rpc:(name,args)=>({abortSignal:async()=>{
     calls.rpc.push({name,args});
     let data;
-    if(name==='claim_flight_native_refresh_batch') data=state.jobs;
+    if(name==='claim_flight_change_refresh_batch') data=state.jobs;
     else if(name==='read_flight_native_refresh') data=state.read++===0?state.before:state.after;
     else if(name==='claim_flight_native_delivery') data=state.claim;
     else if(name==='settle_flight_native_delivery'||name==='release_flight_native_refresh') data=true;
@@ -81,11 +81,33 @@ test('No alert is emitted for unchanged status/time, and permanent APNs failure 
 const routeCode=ts.transpileModule(readFileSync(new URL('../app/api/cron/refresh-flight-data/route.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 function route(overrides={}) {
   const values={...env,...overrides},calls={db:0,worker:0};const output={exports:{}};
-  const imports={ 'node:crypto':require('node:crypto'),'@/lib/flight-lookup-access':{flightLookupSettings:()=>flightLookupSettings(values)},
+  const imports={ 'node:crypto':require('node:crypto'),'@/lib/flight-lookup-access':{flightLookupSettings:()=>flightLookupSettings(values),flightBackgroundAvailable:s=>flightBackgroundAvailable(s,values)},
     '@/lib/supabaseAdmin':{getSupabaseAdmin:()=>{calls.db++;return {};}},'@/lib/flight-refresh-cron':{runFlightRefreshCron:async()=>{calls.worker++;return {sent:0};}},'@/lib/push/apns':{sendApnsLiveActivity:()=>{throw new Error('No live push');}}};
   vm.runInNewContext(`(function(require,module,exports){${routeCode}\n})`,{Response,URL,Buffer,process:{env:values}})(n=>imports[n],output,output.exports);
   return {api:output.exports,calls};
 }
+
+test('Gate and time changes are combined without sensitive values, stale or duplicate observations stay silent',async()=>{
+  for (const kind of ['gate','time','both','repeat','old','invalid','future','removed']) {
+    const h=fixture(),a=h.state.before.flight.progress,b=h.state.after.flight.progress;
+    a.phase=b.phase='upcoming';a.status=b.status='Boarding';
+    a.departureGate='A12';b.departureGate=kind==='time'?'A12':'B33';
+    if(kind==='removed') delete b.departureGate;
+    if(kind==='time'||kind==='both') b.departure={revisedAt:new Date(clock+600000).toISOString(),revisedKind:'estimated'};
+    if(kind==='repeat') b.sourceUpdatedAt=a.sourceUpdatedAt;
+    if(kind==='old') b.sourceUpdatedAt=new Date(clock-120000).toISOString();
+    if(kind==='invalid') b.sourceUpdatedAt='invalid';
+    if(kind==='future') b.sourceUpdatedAt=new Date(clock+60000).toISOString();
+    await h.run();
+    const alert=h.calls.send[0]?.[1].alert;
+    if(['old','invalid','future'].includes(kind)) assert.equal(h.calls.send.length,0);
+    if(['gate','time','both'].includes(kind)) {
+      assert.equal(alert.body.includes('kapısı'),kind!=='time');
+      assert.equal(alert.body.includes('saati'),kind!=='gate');
+      assert.doesNotMatch(JSON.stringify(alert),/A12|B33|2026/);
+    } else assert.equal(alert,undefined);
+  }
+});
 test('Cron authenticates header only and requires explicit background, commercial, native and APNs configuration',async()=>{
   for(const [url,authorization] of [['https://app.example/api/cron/refresh-flight-data',''],['https://app.example/api/cron/refresh-flight-data?secret=NONFUNCTIONAL_CRON','Bearer NONFUNCTIONAL_CRON'],['https://app.example/api/cron/refresh-flight-data','Bearer wrong']]) {
     const h=route();assert.equal((await h.api.GET(new Request(url,{headers:{authorization}}))).status,401);assert.equal(h.calls.db,0);assert.equal(h.calls.worker,0);

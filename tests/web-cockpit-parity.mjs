@@ -149,7 +149,7 @@ test('Editor retains draft on CAS conflict, adopts untouched remote fields, and 
 test('Web cockpit clears private trips at account switch and rejects a late previous-account list', async () => {
   const host = hooks(), f = clientFixture(), initial = deferred(); let callback;
   f.client.auth = { getSession: () => initial.promise, onAuthStateChange: fn => { callback = fn; return { data: { subscription: { unsubscribe() {} } } }; } };
-  const Component = load('app/seyahat-kokpiti/CockpitPageClient.tsx', { ...shared, react: host.react, '@/lib/zoned-time': zones, 'next/link': { default: 'Link' }, '@/app/components/cockpit/Cockpit': { default: 'Cockpit' }, '@/lib/cockpit/destinationInfo': { createDefaultChecklist: () => [] }, '@/lib/supabase-client': { supabase: f.client } }).default;
+  const Component = load('app/seyahat-kokpiti/CockpitPageClient.tsx', { ...shared, react: host.react, '@/lib/zoned-time': zones, 'next/link': { default: 'Link' }, '@/app/components/cockpit/Cockpit': { default: 'Cockpit' }, './SharedRoutes': { default: 'SharedRoutes' }, '@/lib/cockpit/destinationInfo': { createDefaultChecklist: () => [] }, '@/lib/supabase-client': { supabase: f.client } }).default;
   try {
     host.start(Component); initial.resolve({ data: { session: { user: { id: owner } } } }); await tick();
     callback('SIGNED_IN', { user: { id: 'owner-b' } }); f.pending[0].resolve({ data: [row()] }); await tick();

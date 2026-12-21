@@ -1,0 +1,15 @@
+.panel { color:var(--web-ink,#12294b); margin-block:12px; font:inherit; overflow-wrap:anywhere }
+.panel button,.panel input { font:inherit; color:inherit; border:1px solid currentColor; border-radius:12px; min-height:44px; padding:9px 14px; background:transparent; max-width:100%; box-sizing:border-box }
+.panel button { cursor:pointer; font-weight:600 }
+.panel button:focus-visible,.panel input:focus-visible {outline:3px solid #187bfa; outline-offset:2px}
+.panel button:disabled {opacity:.55;cursor:default}
+.panel > button:first-child,.panel section>button:first-child {display:flex;justify-content:space-between;width:100%;align-items:center;gap:10px;text-align:start;background:var(--web-soft,#f0f6ff);border-color:var(--web-line,#9fb7d6)}
+.panel section {margin-block:10px;padding:clamp(8px,2vw,16px);border:1px solid var(--web-line,#9fb7d6);border-radius:18px}
+.panel :global(.shared-route-meta),.panel :global(.shared-route-stop),.panel form {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-block:10px}
+.panel small,.panel :global(.shared-route-stop) span {flex:1 1 140px}
+.panel form label {display:grid;gap:5px;max-width:100%;min-width:0;flex:1 1 220px}
+.panel form {align-items:end}
+.panel :global(.primary-wide) {background:#ffdb3a;color:#0c2444;border-color:transparent}
+.panel :global(.danger-wide) {color:var(--web-ink,#12294b);border-color:#e5666b}
+.panel :global(.button-loader) {display:block;margin:12px;height:4px;border-radius:4px;background:#2678e8}
+.panel [role="alert"] {padding:12px;background:#fff3ce;color:#5a3c00;border-radius:12px}

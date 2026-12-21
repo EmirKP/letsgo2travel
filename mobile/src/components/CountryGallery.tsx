@@ -2,27 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { CityPhotoCredits } from './CityPhotoCredits';
 import { Icon } from './Icon';
-import { cityDestination, cityDirectory, cityImageSizes, supplementalCities, type CityDestination } from '../data/cityDestinations';
-import type { AppLocale } from '../lib/locale';
+import { cityDirectory, cityImageSizes } from '../data/cityDestinations';
+import { countryPhotos, gallerySlides, type GalleryCity as Slide } from '../data/countryGalleryPhotos';
 import './country-gallery.css';
-
-type Slide = Pick<CityDestination, 'code' | 'name' | 'photo' | 'photoCredit'>;
-
-// Use the exact city catalogue photos and their existing attributions. Load the
-// extra landmark catalogue only for countries with fewer than three city cards.
-async function landmarks(cities: Slide[], locale: AppLocale): Promise<Slide[]> {
-  if (cities.length >= 3) return [];
-  const city = cities[0];
-  const stops = cityDestination(city.code, locale)?.highlights;
-  if (stops?.length) return stops.map(stop => ({ ...stop, code: stop.id }));
-  const [{ cityEssentials }, { cityEssentialPhoto }] = await Promise.all([
-    import('../data/cityEssentials'), import('../data/cityEssentialPhotos'),
-  ]);
-  return (cityEssentials(city.code, locale)?.places || []).flatMap(place => {
-    const image = cityEssentialPhoto(city.code, place.id);
-    return image ? [{ ...image, code: place.id, name: place.name }] : [];
-  });
-}
 
 export function CountryGuideGallery({ code, country }: { code: string; country: string }) {
   const { locale } = useI18n();
@@ -31,7 +13,7 @@ export function CountryGuideGallery({ code, country }: { code: string; country: 
 }
 
 export function CountryGallery({ cities, country, countryCode, showCredits = false }: {
-  cities: Slide[]; country: string; countryCode?: string; showCredits?: boolean;
+  cities: Slide[]; country: string; countryCode: string; showCredits?: boolean;
 }) {
   const { locale, copy } = useI18n();
   const label = (tr: string, en: string, sq: string, ro: string) => locale === 'ro' ? ro : copy(tr, en, sq);
@@ -43,31 +25,17 @@ export function CountryGallery({ cities, country, countryCode, showCredits = fal
   const [paused, setPaused] = useState(false);
   const [visible, setVisible] = useState(false);
   const [reduce, setReduce] = useState(true);
-  const group = useMemo(() => {
-    const additional = supplementalCities(locale).filter(city => city.countryCode === countryCode);
-    const all = [...cities, ...additional];
-    // Put each country's distinct cities before any additional sights.
-    const order = countryCode === 'IT' ? ['FCO','VCE','FLR'] : countryCode === 'GB' ? ['LHR','EDI','CWL','BFS']
-      : countryCode === 'ES' ? ['MAD','BCN','SVQ'] : undefined;
-    return order ? all.sort((a,b) => (order.indexOf(a.code) + 1 || 99) - (order.indexOf(b.code) + 1 || 99)) : all;
-  }, [cities, countryCode, locale]);
-  const photos = useMemo(() => {
-    const seen = new Set(failed);
-    return [...group, ...extras].filter(item => {
-      if (!item.photo || seen.has(item.photo)) return false;
-      seen.add(item.photo);
-      return true;
-    }).slice(0, 5);
-  }, [group, extras, failed]);
+  const group = useMemo(() => countryPhotos(cities, countryCode, locale), [cities, countryCode, locale]);
+  const photos = useMemo(() => gallerySlides([...group, ...extras], failed), [group, extras, failed]);
   const current = index % (photos.length || 1);
 
   useEffect(() => {
     let active = true;
-    if (cities.length && group.length < 3) void landmarks(cities, locale).then(rows => {
-      if (active) setExtras(rows);
+    if (cities.length && group.length < 5) void import('../data/countryGalleryDetails').then(({countrySights}) => {
+      if (active) setExtras(countrySights(cities, countryCode, locale));
     }).catch(() => { /* The bundled primary image remains usable. */ });
     return () => { active = false; };
-  }, [cities, group.length, locale]);
+  }, [cities, countryCode, group.length, locale]);
 
   useEffect(() => {
     const view = frame.current;

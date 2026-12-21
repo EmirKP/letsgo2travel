@@ -5,6 +5,7 @@ import { wallTimeToUtc, zonedParts, validTimeZone } from "@/lib/zoned-time";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import SharedRoutes from "./SharedRoutes";
 import Cockpit from "@/app/components/cockpit/Cockpit";
 import type {
   ChecklistItem,
@@ -263,6 +264,7 @@ export default function CockpitPageClient() {
   return (
     <Cockpit
       key={ownerId}
+      sharedRoutes={ownerId && <SharedRoutes ownerId={ownerId} />}
       trips={trips}
       activeTripId={activeTripId}
       airaloUrl={airaloUrl}

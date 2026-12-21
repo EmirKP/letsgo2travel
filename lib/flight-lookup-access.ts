@@ -22,6 +22,12 @@ export function flightLookupAllowed(settings: NonNullable<ReturnType<typeof flig
   return settings.mode === "commercial" || settings.trialUsers.includes(userId.toLowerCase());
 }
 
+export function flightBackgroundAvailable(settings: ReturnType<typeof flightLookupSettings>, env: NodeJS.ProcessEnv = process.env) {
+  return Boolean(settings?.mode === "commercial" && settings.nativeDisplayAllowed
+    && env.FLIGHT_LOOKUP_BACKGROUND_ENABLED === "true" && env.CRON_SECRET
+    && env.APNS_KEY_ID && env.APNS_TEAM_ID && env.APNS_PRIVATE_KEY);
+}
+
 export function supportsFlightLookupV2(request: Request) {
   return ["2", "3"].includes(request.headers.get("X-Flight-Lookup-Version") || "");
 }

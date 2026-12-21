@@ -596,6 +596,8 @@ test('Home personal shortcuts open exact tools and its unified search preserves 
  assert.deepEqual(calls.splice(0), ['translate', 'money', 'cockpit']);
  find(tree, 'input', props => props.id === 'home-destination-search').props.onChange({ target: { value: '  currency  ' } }); tree = h.render();
  find(tree, 'form').props.onSubmit({ preventDefault() {} }); assert.deepEqual(calls.splice(0), ['global:currency']);
+ const filters = find(tree, 'div', props => props.className === 'rh-city-sort');
+ find(filters, 'button', props => text(props.children) === 'All').props.onClick(); tree = h.render();
  find(tree, 'button', props => props['aria-label'] === 'Paris').props.onClick(); assert.deepEqual(calls, ['city:Paris']); h.dispose();
 });
 

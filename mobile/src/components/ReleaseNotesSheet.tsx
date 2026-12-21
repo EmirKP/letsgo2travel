@@ -53,7 +53,10 @@ function PassportLesson() {
               "Find your passport in Profile. Try it here first.",
               "Pasaportën e gjen te Profili. Provoje këtu.",
               "Găsești pașaportul în Profil. Încearcă-l aici."):
-            step===2?t("Bir şehir seç.","Choose a city.","Zgjidh një qytet.","Alege un oraș."):
+            step===2?t("Bir şehir seç. Gerçek ziyaretinde “Ziyaretimi doğrula”ya dokunursan yaklaşık konumun bir kez kontrol edilir. Hesabına yalnızca ülke ve tarih kaydedilir.",
+              "Choose a city. On a real trip, tap “Verify my visit” to check your approximate location once. Only the country and date are saved to your account.",
+              "Zgjidh një qytet. Gjatë udhëtimit, prek “Verifiko vizitën time” për një kontroll të vetëm të vendndodhjes së përafërt. Në llogari ruhen vetëm shteti dhe data.",
+              "Alege un oraș. În călătorie, apasă „Verifică vizita mea” pentru o singură verificare a locației aproximative. În cont se salvează doar țara și data."):
               places.find(([code])=>code===city)?.[1]+" · "+t("Örnek damgan hazır!","Sample stamp ready!","Vula provë është gati!","Ștampila de probă e gata!")}
           </p>
           {step===2&&<div className="rn-places">
@@ -90,11 +93,11 @@ export function ReleaseNotesSheet({ open, onClose }: { open: boolean; onClose: (
         "See your cities and continents. Choose which details to include when sharing your card.",
         "Shih qytetet dhe kontinentet e tua. Zgjidh çfarë të tregosh kur ndan kartën.",
         "Vezi orașele și continentele. Alege ce informații să apară când distribui cardul.")],
-    ["map", t("Webden telefonuna","From web to phone","Nga uebi në telefon","De pe web pe telefon"),
-      t("Sitedeki rotanın QR kodunu okut. Telefonunda aynı hesapla oturum açarak programına ulaş.",
-        "Scan your route’s QR code on the website. Use the same account on your phone to open your itinerary.",
-        "Skano kodin QR të itinerarit në ueb. Hyr me të njëjtën llogari në telefon për të parë planin.",
-        "Scanează codul QR al traseului de pe site. Deschide itinerarul pe telefon folosind același cont.")],
+    ["map", t("Geçmiş gezilerin","Past trips","Udhëtimet e kaluara","Călătorii anterioare"),
+      t("Geçmiş gezilerine şehir ve tarih ekle. Elle eklediğin ziyaretler bu cihazda kalır ve lig puanı kazandırmaz.",
+        "Add a city and date to past trips. Manual visits stay on this device and earn no league points.",
+        "Shto qytetin dhe datën për udhëtimet e kaluara. Vizitat manuale qëndrojnë në këtë pajisje dhe nuk japin pikë në ligë.",
+        "Adaugă orașul și data călătoriilor trecute. Vizitele introduse manual rămân pe acest dispozitiv și nu aduc puncte în ligă.")],
   ] as const;
   return <Sheet open={open} title={t(`Sürüm ${config.appVersion}`, `Version ${config.appVersion}`, `Versioni ${config.appVersion}`, `Versiunea ${config.appVersion}`)} onClose={onClose} size="large" className="trip-news">
     <section className="release-content" aria-labelledby={headingId} tabIndex={0}>

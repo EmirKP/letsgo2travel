@@ -77,9 +77,17 @@ import coverWAW from "../assets/city-essentials/waw-warsaw-royal-castle.webp";
 import coverLIS from "../assets/city-essentials/lis-belem-tower.webp";
 import coverOTP from "../assets/city-essentials/otp-romanian-athenaeum.webp";
 import coverBTS from "../assets/city-essentials/bts-bratislava-castle.webp";
+import coverSJJ from "../assets/city-essentials/sjj-bascarsija.webp";
+import coverTIA from "../assets/city-essentials/tia-skanderbeg-square.webp";
+import coverBEG from "../assets/city-essentials/beg-saint-sava.webp";
 
 // Card covers use landmarks. Keep the panorama metadata intact for destination details.
 const covers: Partial<Record<string, BudgetCityPhoto>> = {
+  CDG: { src: louvre, credit: commonsCredit("Pavillon_Sully_jet_d'eau.jpg", "Jebulon") },
+  FCO: { src: romeHero, credit: commonsCredit("Colosseum_of_Rome,_Italy.jpg", "Wilfredor") },
+  SJJ: { src: coverSJJ, credit: commonsCredit("Sarajevo_Bascarsija_from_Trebevic.JPG", "Julian Nyča", "CC BY-SA 3.0", "licenses/by-sa/3.0") },
+  TIA: { src: coverTIA, credit: commonsCredit("Skanderbeg_square_from_the_Municipality_building_rooftop.jpeg", "Leeturtle", "CC BY-SA 3.0", "licenses/by-sa/3.0") },
+  BEG: { src: coverBEG, credit: commonsCredit("Hram_svetog_save_beograd_0005_(edited).jpg", "Npps90", "CC BY-SA 4.0", "licenses/by-sa/4.0") },
   BRU: { src: coverBRU, credit: {"title":"The Atomium during civil twilight (DSCF1135)","author":"Trougnouf (Benoit Brummer)","source":"https://commons.wikimedia.org/wiki/File:The_Atomium_during_civil_twilight_(DSCF1135).jpg","license":"CC BY 4.0","licenseUrl":"https://creativecommons.org/licenses/by/4.0"} },
   GVA: { src: coverGVA, credit: {"title":"Jet d'eau de Genève (swiss)","author":"Wikibusters","source":"https://commons.wikimedia.org/wiki/File:Jet_d%27eau_de_Gen%C3%A8ve_(swiss).jpg","license":"CC BY-SA 4.0","licenseUrl":"https://creativecommons.org/licenses/by-sa/4.0"} },
   PRG: { src: coverPRG, credit: {"title":"North view of Charles Bridge from Mánesův most, Prague 20160808 1","author":"DXR","source":"https://commons.wikimedia.org/wiki/File:North_view_of_Charles_Bridge_from_M%C3%A1nes%C5%AFv_most,_Prague_20160808_1.jpg","license":"CC BY-SA 4.0","licenseUrl":"https://creativecommons.org/licenses/by-sa/4.0"} },
@@ -111,6 +119,7 @@ export type CityDestination = {
   alpha3: string;
   photo: string;
   heroPhoto?: string;
+  heroPhotoCredit?: BudgetCityPhoto["credit"];
   photoCredit?: BudgetCityPhoto["credit"];
   budgetBenchmarkId?: string;
   center: { latitude: number; longitude: number };
@@ -263,10 +272,12 @@ export function cityDirectory(locale: AppLocale, withCovers = false) {
 
 /** Each caller receives independent map/highlight data and the existing route. */
 function presentCity(destination: Destination, locale: AppLocale, withCovers = false): CityDestination {
+  const creditedHero = !destination.photoCredit ? covers[destination.code] : undefined;
   return {
     ...directoryEntry(destination, locale, withCovers),
     alpha3: destination.alpha3,
-    ...(destination.heroPhoto ? { heroPhoto: destination.heroPhoto } : {}),
+    ...(creditedHero?.credit ? { heroPhoto: creditedHero.src, heroPhotoCredit: { ...creditedHero.credit } }
+      : destination.heroPhoto ? { heroPhoto: destination.heroPhoto } : {}),
     ...(destination.budgetBenchmarkId ? { budgetBenchmarkId: destination.budgetBenchmarkId } : {}),
     center: { ...destination.center },
     route: routeByDestinationCode(destination.code, locale)
@@ -293,9 +304,9 @@ export function cityDestination(code: string, locale: AppLocale): CityDestinatio
 // Leave smaller originals alone. Width descriptors let the WebView choose
 // based on actual screen density instead of decoding every full-size image.
 const compactPhotos: Partial<Record<string, [string, number, number]>> = {
-  SJJ: [previewSJJ, 307, 680],
+  SJJ: [previewSJJ, 576, 720],
   OTP: [previewOTP, 467, 840],
-  BEG: [previewBEG, 512, 840],
+  BEG: [previewBEG, 460, 718],
   VNO: [previewVNO, 576, 960],
   TGD: [previewTGD, 542, 960],
   ATH: [previewATH, 683, 960],
@@ -319,6 +330,7 @@ const compactPhotos: Partial<Record<string, [string, number, number]>> = {
   KIX: [previewKIX, 576, 960],
 };
 export function cityImageSizes(city: { code: string; photo: string }, layout: 'portrait' | 'gallery') {
+  if (covers[city.code] && covers[city.code]?.src !== city.photo) return {};
   const alternative = compactPhotos[city.code];
   if (!alternative) return {};
   const [compact, width, original] = alternative;
@@ -396,8 +408,8 @@ const arrivals2025 = [
   ['DXB',19.5], ['QCA',18.7], ['AYT',18.6], ['CDG',18.3], ['KUL',17.3],
 ] as const;
 
-export function worldArrivals(locale: AppLocale) {
-  const guide = [...cityDirectory(locale, true), ...supplementalCities(locale)];
+export function worldArrivals(locale: AppLocale, directory = cityDirectory(locale, true)) {
+  const guide = [...directory, ...supplementalCities(locale)];
   return arrivals2025.flatMap(([code, millions], i) => {
     const city = guide.find(row => row.code === code);
     return city ? [{ ...city, rank: i + 1, millions }] : [];

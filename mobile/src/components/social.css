@@ -21,6 +21,7 @@
 .social-post-list, .social-feed { display: grid; gap: 22px; min-width: 0; }
 .social-card { border: 1px solid var(--social-line); border-radius: 22px; overflow: hidden; background: var(--social-card); }
 .social-author-row { padding: 13px 15px; }
+.social-visit-badge { display: block; width: fit-content; max-width: 100%; margin-block: 6px 2px; padding: 4px 9px; border-radius: 10px; background: color-mix(in srgb, #1977ff 12%, transparent); color: var(--social-ink); font-size: .75rem; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
 .social-author-row > button { display: flex; gap: 10px; align-items: center; background: transparent; color: var(--social-ink); border: 0; padding: 0; min-height: 44px; text-align: left; max-width: 100%; }
 .social-author-row > button > span:last-child { display: grid; gap: 4px; min-width: 0; }
 .social-author-row strong { font-size: .875rem; overflow-wrap: anywhere; }

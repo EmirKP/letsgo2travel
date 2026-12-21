@@ -58,6 +58,7 @@ import "../components/feature-entry-artwork.css";
 
 const AirportGuideScreen = lazy(() => import("./AirportGuideScreen").then(module => ({ default: module.AirportGuideScreen })));
 const JourneyToolsHub = lazy(() => import("../components/JourneyToolsHub").then(module => ({ default: module.JourneyToolsHub })));
+const FlightChangeAlerts = lazy(() => import("../components/FlightChangeAlerts"));
 
 type CockpitScreenProps = {
   user: AuthUser | null;
@@ -1127,6 +1128,8 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
             {selectedDisplay?.arrivalAt && <div><span>{copy("Planlanan varış", "Scheduled arrival")}</span><strong>{formatAppDate(new Date(selectedDisplay.arrivalAt), dateLocale, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: airportTimeZone(selectedDisplay.destinationIata || "", selectedDisplay.providerFlight?.destination.timeZone) || "UTC", timeZoneName: "short" })}</strong></div>}
           </div>
           {selectedTrip.providerFlight && selectedDisplay?.arrivalAt && <CockpitFlightDetails flight={selectedTrip.providerFlight} now={clock}/>}
+          {!selectedClosed && selectedTrip.flightLookupManaged && selectedTrip.providerFlight?.nativeDisplayAllowed && accessToken &&
+            <Suspense fallback={null}><FlightChangeAlerts key={`${userId}-${selectedTrip.id}`} tripId={selectedTrip.id} accessToken={accessToken}/></Suspense>}
           {(selectedDisplay?.originIata || selectedDisplay?.destinationIata) && <section className="cockpit-airport-info" aria-label={copy("Bu uçuşun havalimanları", "Airports for this flight", "Aeroportet e këtij fluturimi")}><h3>{copy("Uçuşun için havalimanı bilgileri", "Airport information for your flight", "Informacion aeroporti për fluturimin")}</h3><div>{[...new Set([selectedDisplay?.originIata, selectedDisplay?.destinationIata].filter((code): code is string => Boolean(code)))].map(code => <button type="button" key={code} onClick={() => setAirportGuideCode(code)}><Icon name="plane" size={18}/><strong>{code}</strong><span>{copy("Yolcu rehberi ve aktarma", "Passenger guide and transfers", "Udhëzuesi i pasagjerit dhe tranziti")}</span><Icon name="chevron" size={16}/></button>)}</div></section>}
           {autoTrip && <p className="form-hint">{copy("Bu ekran açık ve internete bağlıyken uçuş bilgisi aralıklarla güncellenir.", "Flight details update periodically while this screen is open and online.")}</p>}
           {selectedTrip.flightLookupManaged && !selectedClosed && <button type="button" className="secondary-wide" disabled={Boolean(busy) || loading || (refreshAfter[selectedTrip.id] || 0) > clock} onClick={() => void refreshFlight(selectedTrip)}><Icon name="refresh" size={17}/>{busy === `refresh-${selectedTrip.id}` ? copy("Yenileniyor…", "Refreshing…") : (refreshAfter[selectedTrip.id] || 0) > clock ? copy("Son bilgi alındı · biraz sonra yenilenebilir", "Latest details retrieved · refresh again shortly") : copy("Uçuş bilgisini yenile", "Refresh flight details")}</button>}

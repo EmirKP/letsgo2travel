@@ -119,7 +119,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
   const historyCache = useRef<PriceHistory | null>(null);
   const ownerSession = useRef(0);
   const datePlan = alertWindow(alerts, form.origin?.iata || "", form.destination?.iata || "", form.departureDate, days);
-  const approval = JSON.stringify([form.origin?.iata, form.destination?.iata, form.targetPrice, form.notifyEmail, form.notifyPush, days, datePlan.pending]);
+  const approval = JSON.stringify([user?.id, form.origin?.iata, form.destination?.iata, form.targetPrice, form.notifyEmail, form.notifyPush, days, datePlan.pending]);
   const limitExceeded = datePlan.pending.length > datePlan.available;
   const outOfRange = datePlan.dates.some(date => date > localIsoDate(730));
   const blocked = days > 1 && Boolean(loadError || outOfRange || limitExceeded || !datePlan.pending.length);
@@ -178,6 +178,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
       setLoadedFor(user.id);
       setAlerts(visible);
       storeHistory(observePrices(historyCache.current ?? readPriceHistory(user.id), visible));
+      return visible;
     } catch (requestError) {
       if (generation === loadGeneration.current) setLoadError(errorText(requestError, copy("Fiyat alarmların yüklenemedi.", "Your price alerts could not be loaded."), locale));
     } finally {
@@ -276,43 +277,54 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
     if (!beginMutation("create")) return;
     const session = ownerSession.current;
     const dates = days > 1 ? datePlan.pending : [form.departureDate];
-    const saved: AlertMutationResponse[] = [];
     setConfirmed("");
     try {
-      // Each date uses the existing single-alert endpoint. Stop at the first error.
-      for (const departureDate of dates) {
-        const result = await createAlert({
-          originCode: form.origin!.iata,
-          originLabel: form.origin!.city || form.origin!.name,
-          destinationCode: form.destination!.iata,
-          destinationLabel: form.destination!.city || form.destination!.name,
-          departureDate,
-          targetPrice: form.targetPrice ? Number(form.targetPrice) : null,
-          notifyEmail: form.notifyEmail,
-          notifyPush: form.notifyPush,
-        }, accessToken);
-        if (session !== ownerSession.current) return;
-        if (!result.success) throw Error("Unconfirmed price alert");
-        saved.push(result);
+      const result = await createAlert({
+        originCode: form.origin!.iata,
+        originLabel: form.origin!.city || form.origin!.name,
+        destinationCode: form.destination!.iata,
+        destinationLabel: form.destination!.city || form.destination!.name,
+        ...(dates.length > 1 ? { departureDates: dates } : { departureDate: dates[0] }),
+        targetPrice: form.targetPrice ? Number(form.targetPrice) : null,
+        notifyEmail: form.notifyEmail,
+        notifyPush: form.notifyPush,
+      }, accessToken);
+      if (session !== ownerSession.current) return;
+      if (!result.success || (dates.length > 1 && (!Array.isArray(result.createdDates)
+        || result.createdDates.length !== dates.length || dates.some((date, index) => result.createdDates?.[index] !== date)))) {
+        throw Error("Unconfirmed price alert dates");
       }
       setForm(EMPTY_FORM);
       setDays(1);
       setFormOpen(false);
-      if (days === 1) onNotice(responseNotice(saved[0], copy("Fiyat alarmın kuruldu.", "Your price alert is active."), locale, true));
-      else onNotice(responseNotice({
-        success: true, message: "", warnings: saved.flatMap(item => [item.warning || "", ...(item.warnings || [])]),
-      }, label("Kurulan alarm sayısı", "Alerts created", "Njoftime të krijuara", "Alerte create") + ": " + saved.length, locale));
+      if (days === 1) onNotice(responseNotice(result, copy("Fiyat alarmın kuruldu.", "Your price alert is active."), locale, true));
+      else onNotice(responseNotice(result, label("Kurulan alarm sayısı", "Alerts created", "Njoftime të krijuara", "Alerte create") + ": " + dates.length, locale));
       await load();
     } catch (requestError) {
       if (session !== ownerSession.current) return;
       const failure = requestError instanceof ApiError && requestError.status === 429
         ? label("Saatlik deneme sınırına ulaşıldı. Bir saat sonra tekrar dene.", "Hourly limit reached. Try again in one hour.", "U arrit kufiri për orë. Provo pas një ore.", "Ai atins limita orară. Încearcă peste o oră.")
-        : errorText(requestError, copy("Alarm kaydedilemedi. Bilgileri kontrol edip tekrar dene.", "The alert could not be saved. Check the details and try again."), locale);
+        : errorText(requestError, label("Alarm kaydı doğrulanamadı. Listeyi kontrol et.", "Couldn't confirm the alert. Check the list.", "Njoftimi nuk u konfirmua. Kontrollo listën.", "Alerta nu a putut fi confirmată. Verifică lista."), locale);
       if (days === 1) setActionError(failure);
       else {
-        setActionError(label("Onaylanan", "Confirmed", "Konfirmuar", "Confirmate") + " " + saved.length + "/" + dates.length + " · " + formatDate(dates[saved.length], dateLocale) + " · " + failure);
-        // Reconcile lost replies too. A retry skips dates confirmed by the refreshed list.
-        await load();
+        // A lost response may hide a committed batch. Only report the dates
+        // the list confirms, then ask for consent again for any remainder.
+        const latest = await load();
+        if (session !== ownerSession.current) return;
+        if (!latest) setActionError(failure);
+        else {
+          const refreshed = alertWindow(latest, form.origin!.iata, form.destination!.iata, form.departureDate, days);
+          const missing = dates.filter(date => refreshed.pending.includes(date));
+          if (refreshed.pending.length === 0) {
+            setFormOpen(false);
+            setForm(EMPTY_FORM);
+            setDays(1);
+            onNotice(label("Seçilen tarihler alarm listende.", "All selected dates are on your alert list.", "Të gjitha datat e zgjedhura janë në listë.", "Toate datele selectate sunt pe lista de alerte."));
+          } else {
+            const first = missing[0] ?? refreshed.pending[0];
+            setActionError(label("Onaylanan", "Confirmed", "Konfirmuar", "Confirmate") + " " + (dates.length - missing.length) + "/" + dates.length + " · " + formatDate(first, dateLocale) + " · " + failure);
+          }
+        }
       }
     } finally {
       endMutation();
@@ -485,7 +497,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
           {n === 1 ? label("Tek gün", "One day", "Një ditë", "O zi") : n + " " + label("gün", "days", "ditë", "zile")}
         </button>)}</div>
         {days > 1 && <div aria-live="polite" className="alert-window-preview">
-          <small>{label("Seçtiğin günden itibaren her tarih için ayrı alarm kurulur. Saatte en fazla 3 deneme.", "One alert per date starting on your departure date. Up to 3 attempts per hour.", "Një njoftim për çdo datë nga dita e nisjes. Deri në 3 përpjekje në orë.", "O alertă pe zi, de la data plecării. Cel mult 3 încercări pe oră.")}</small>
+          <small>{label("Her tarih için ayrı alarm kurulur. Seçtiğin aralık tek deneme sayılır. Saatte en fazla 3 deneme yapabilirsin.", "Each date gets its own alert. The whole range counts as one of three attempts per hour.", "Çdo datë ka njoftim më vete. I gjithë intervali llogaritet si një nga tri përpjekjet në orë.", "Fiecare dată are propria alertă. Întregul interval contează ca una dintre cele trei încercări pe oră.")}</small>
           {datePlan.dates.map(date => <span key={date}>{formatDate(date, dateLocale)}
             {!datePlan.pending.includes(date) && <small>{label("Zaten kayıtlı", "Already tracked", "E regjistruar", "Deja urmărită")}</small>}
           </span>)}

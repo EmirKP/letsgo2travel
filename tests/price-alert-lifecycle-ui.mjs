@@ -57,6 +57,35 @@ const dates = load("mobile/src/lib/dates.ts",{});
 const tracking = load("mobile/src/lib/alertWindow.ts",{"./dates":dates});
 const day = n => dates.localIsoDate(14 + n);
 
+test('Native HTTP sends a bearer token and exactly one date field so old servers cannot create part of a range', async () => {
+  const requests = [];
+  const {createAlert} = load('mobile/src/lib/api.ts',{
+    './locale':{translateCopy:(_,tr,en)=>en},'./i18n':{localeFromStorage:()=> 'en'},
+    './config':{config:{apiBaseUrl:'https://example.test'}},
+    './capacitor':{isNativePlatform:()=>true,plugin:()=>({request:async request=>{
+      requests.push(request);
+      return {status:200,data:{success:true,createdDates:request.data.departureDates}};
+    }})},
+  },{window:{setTimeout,clearTimeout}});
+  const input = {originCode:'IST',destinationCode:'LHR',notifyEmail:true,notifyPush:false,targetPrice:2100};
+  const departureDates = Array.from({length:7},(_,i)=>day(i));
+  const result = await createAlert({...input,departureDates},'fixture');
+  assert.deepEqual(result.createdDates,departureDates);
+  await createAlert({...input,departureDate:day(1)},'fixture');
+  assert.equal(requests.length,2);
+  for (const request of requests) {
+    assert.equal(request.url,'https://example.test/api/flight-alerts');
+    assert.equal(request.method,'POST');
+    assert.equal(request.headers.Authorization,'Bearer fixture');
+    assert.equal(request.data.tripType,'one_way');
+    assert.equal(request.data.targetPrice,2100);
+    assert.equal(request.data.timeZone,Intl.DateTimeFormat().resolvedOptions().timeZone);
+  }
+  assert.equal(Object.hasOwn(requests[0].data,'departureDate'),false);
+  assert.equal(Object.hasOwn(requests[1].data,'departureDates'),false);
+  assert.equal(requests[1].data.departureDate,day(1));
+});
+
 test('Fare map accepts only recorded checks for current trips and excludes errors, cleared history, expired and unsupported input', () => {
   const now = Date.parse('2027-01-25T12:00:00Z');
   const scan = fixture({last_checked_at:'2027-01-24T14:10:00Z', last_checked_price:276.25, currency:'EUR', departure_date:'2027-01-28'});
@@ -142,16 +171,15 @@ test("Consent and quotas guard multiple alerts. On partial failure, retry skips 
     assert.match(text(h.tree),/Already tracked/);
     submit(h); assert.equal(h.requests.length,1);
     authorize(h);submit(h);
-    assert.equal(h.requests.at(-1).args[0].departureDate,day(0));
-    h.requests.at(-1).resolve({success:true});await h.settle();
-    assert.equal(h.requests.at(-1).args[0].departureDate,day(2));
+    assert.deepEqual([...h.requests.at(-1).args[0].departureDates],[day(0),day(2)]);
+    assert.equal(h.requests.at(-1).args[0].departureDate,undefined);
     h.requests.at(-1).reject(Error("offline"));await h.settle();
     assert.equal(h.requests.at(-1).kind,"list");
     h.requests.at(-1).resolve([existing,fixture({id:"a2",departure_date:day(0)})]);await h.settle();
     assert.match(text(h.tree),/Confirmed 1\/2/);
     submit(h);assert.equal(h.requests.at(-1).kind,"list");
     authorize(h);submit(h);
-    assert.deepEqual(h.requests.filter(r=>r.kind==="create").map(r=>r.args[0].departureDate),[day(0),day(2),day(2)]);
+    assert.deepEqual(h.requests.filter(r=>r.kind==="create").flatMap(r=>r.args[0].departureDates??[r.args[0].departureDate]),[day(0),day(2),day(2)]);
     h.requests.at(-1).resolve({success:true});await h.settle();
     assert.equal(h.requests.at(-1).kind,"list");
     assert.match(h.notices.at(-1),/Alerts created: 1/);
@@ -165,12 +193,48 @@ test("Consent and quotas guard multiple alerts. On partial failure, retry skips 
   } finally {limited.dispose();}
 });
 
-test("Leaving the screen after the first request stops later departures",async()=>{
+test("Five and seven day selections require confirmation and submit all new dates in one request",async()=>{
+  for(const n of [5,7]){
+    const h=await ready();
+    try{
+      flexibleForm(h);authorize(h);
+      button(h.tree,n+' days').props.onClick();h.render();
+      submit(h);assert.equal(h.requests.length,1);
+      authorize(h);submit(h);submit(h);
+      const expected=Array.from({length:n},(_,i)=>day(i));
+      assert.equal(h.requests.filter(r=>r.kind==="create").length,1);
+      assert.deepEqual([...h.requests.at(-1).args[0].departureDates],expected);
+      assert.equal(h.requests.at(-1).args[0].departureDate,undefined);
+      h.requests.at(-1).resolve({success:true,createdDates:expected});await h.settle();
+      assert.equal(h.requests.at(-1).kind,"list");
+      assert.equal(h.notices.at(-1),"Alerts created: "+n);
+    }finally{h.dispose()}
+  }
+});
+
+test("An ambiguous batch result requires reconciliation and never claims an unconfirmed success",async()=>{
+  for(const response of [{success:true},{success:true,createdDates:[day(0)]},{success:true,createdDates:[day(0),day(1),day(4)]}]){
+    const h=await ready();
+    try{
+      flexibleForm(h);authorize(h);submit(h);
+      h.requests.at(-1).resolve(response);await h.settle();
+      assert.equal(h.requests.at(-1).kind,"list");
+      assert.equal(h.notices.length,0);
+      h.requests.at(-1).resolve([0,1,2].map(i=>fixture({id:'saved'+i,departure_date:day(i)})));await h.settle();
+      assert.match(h.notices.at(-1),/All selected dates/);
+      assert.equal(h.requests.filter(r=>r.kind==="create").length,1);
+    }finally{h.dispose()}
+  }
+});
+
+test("Leaving the screen during creation prevents late account reads, notices or additional requests",async()=>{
   const h=await ready();
   flexibleForm(h);authorize(h);submit(h);
   h.dispose();
-  h.requests.at(-1).resolve({success:true});await tick();
+  h.requests.at(-1).resolve({success:true,createdDates:[day(0),day(1),day(2)]});await tick();
   assert.equal(h.requests.filter(r=>r.kind==="create").length,1);
+  assert.equal(h.requests.length,2);
+  assert.equal(h.notices.length,0);
 });
 
 test('Only verified, unique observations are charted. Stale failed scans, future dates, mixed currencies and unrelated alerts cannot add values',()=>{

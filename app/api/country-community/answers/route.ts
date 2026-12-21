@@ -5,10 +5,9 @@ import { getCountryPermission } from "@/lib/community/permissions";
 import {
   countryCodeFromForumSlug,
   forumStatusFromModeration,
-  GENERAL_FORUM_COUNTRY_CODE,
+  forumTopicIsPaywalled,
 } from "@/lib/community/forum-sync";
 import { requireAuthenticatedUser } from "@/lib/authenticated-user";
-import { isOpenStarterDiscussion } from "@/lib/community/starter-topic";
 
 export async function POST(request: Request) {
   try {
@@ -33,7 +32,7 @@ export async function POST(request: Request) {
 
     const { data: question, error: questionError } = await supabase
       .from("forum_topics")
-      .select("id,author_id,country_slug,status,seed_key,category,is_paywalled")
+      .select("id,author_id,country_slug,status,category,is_paywalled")
       .eq("id", questionId)
       .maybeSingle();
     const questionCountryCode = question ? countryCodeFromForumSlug(question.country_slug) : "";
@@ -45,9 +44,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Bu kullanıcıyla etkileşim kapalı." }, { status: 403 });
     }
 
-    // Ülke deneyimi isteyen konularda Belgeli Gezgin kuralı korunur. Genel web
-    // konularına ise webde olduğu gibi giriş yapan herkes cevap verebilir.
-    if (questionCountryCode !== GENERAL_FORUM_COUNTRY_CODE && !isOpenStarterDiscussion(question)) {
+    // An open country discussion requires a signed-in participant, not a
+    // public badge. Preserve protected/visa permissions and fail closed if
+    // the country topic lacks an explicit access flag.
+    if (question.country_slug != null && (question.is_paywalled !== false ||
+      forumTopicIsPaywalled(question.country_slug, question.category, question.is_paywalled))) {
       const perms = await getCountryPermission(supabase, user.id, questionCountryCode);
       if (!perms.canAnswer) {
         return NextResponse.json({ error: "Bu ülke için cevap yazma yetkiniz yok (Doğrulama gerekli)." }, { status: 403 });

@@ -14,7 +14,7 @@ import { openMapAppearanceStyle, applyOpenMapAppearance } from '../lib/openMapAp
 
 setWorkerUrl(workerUrl);
 addProtocol('l2t-map',(request,abort)=>resolveMapResource(request.url,abort.signal,request.type));
-type Props = Omit<TravelMapCanvasProps, 'onUnavailable'>;
+type Props = Omit<TravelMapCanvasProps, 'onUnavailable'> & Partial<Pick<TravelMapCanvasProps, 'onUnavailable'>>;
 type MapPin={marker:Marker;button:HTMLButtonElement;place:Place;selected:boolean};
 const markerLimit=350;
 const cameraDuration=()=>window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches?0:400;

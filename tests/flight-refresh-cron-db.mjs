@@ -29,6 +29,26 @@ async function fixture() {
   } catch (error) { await db.close(); throw error; }
 }
 
+test('Flight changes default off, prohibit cross-account opt-in and fence a revoked lease before delivery',async()=>{
+  const h=await fixture();try {
+    await h.db.exec(sql('20261221110000_flight_change_alerts.sql'));
+    const claim=()=>h.db.query('select * from public.claim_flight_change_refresh_batch(10)').then(r=>r.rows);
+    const set=(actor,value)=>h.db.query('select public.flight_change_alert_preference($1,$2,$3) as result',[actor,h.trip.id,value]).then(r=>r.rows[0].result);
+    for(const actor of ['anon','authenticated']) {
+      await h.db.exec(`set role ${actor}`);await assert.rejects(()=>set(owner,true),/permission denied/);
+      await assert.rejects(claim,/permission denied/);await h.db.exec('reset role');
+    }
+    await h.db.exec('set role service_role');
+    await assert.rejects(h.claim,/permission denied/);
+    assert.equal(await set(owner,null),false);assert.equal(await set(other,true),null);assert.deepEqual(await claim(),[]);
+    assert.equal(await set(owner,true),true);
+    const [job]=await claim(),before=await h.envelope(job);
+    assert.equal(await set(owner,false),false);assert.equal(await h.envelope(job),null);
+    assert.equal((await h.delivery(job,before.generation)).token,null);
+    assert.equal(await set(owner,true),true);assert.equal((await h.delivery(job,before.generation)).token,null);
+  }finally{await h.db.close();}
+});
+
 test('Background queue is private; leases bound parallel batches and only current owner sessions receive tokens',async()=>{
   const h=await fixture();try {
     for(const actor of ['anon','authenticated']) {

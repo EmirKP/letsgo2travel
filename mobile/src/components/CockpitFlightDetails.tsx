@@ -3,7 +3,7 @@ import type { FlightMatch } from "../../../lib/flight-lookup";
 import { useI18n } from "../lib/i18n";
 
 export function CockpitFlightDetails({ flight, now, compact = false }: { flight: FlightMatch; now: number; compact?: boolean }) {
-  const { copy, dateLocale } = useI18n();
+  const { copy, dateLocale, locale } = useI18n();
   const progress = flight.progress;
   const fresh = Boolean(progress?.freshUntil && Date.parse(progress.freshUntil) > now);
   const phase = progress?.phase;
@@ -20,6 +20,8 @@ export function CockpitFlightDetails({ flight, now, compact = false }: { flight:
       const revised = timing?.revisedAt && timing.revisedKind !== "unknown" ? timing.revisedAt : null;
       return <span key={movement}><small>{movement === "departure" ? copy("Kalkış", "Departure") : copy("Varış", "Arrival")}</small><strong>{airport.iata}</strong><span>{airport.city}</span>
         <b>{format(revised || scheduled, airport.timeZone, true)}</b>
+        {movement === "departure" && fresh && phase === "upcoming" && progress?.departureGate &&
+          <strong>{{ tr: "Kapı", en: "Gate", sq: "Porta", ro: "Poarta" }[locale]} {progress.departureGate}</strong>}
         <small>{revised ? timing?.revisedKind === "actual" ? copy("Gerçekleşen · kaynak bildirimi", "Actual · reported by source") : copy("Tahmini · değişebilir", "Estimated · may change") : copy("Planlanan", "Scheduled")}</small>
         {revised && revised !== scheduled && <small>{copy("Plan", "Scheduled")}: {format(scheduled, airport.timeZone, true)}</small>}
       </span>;

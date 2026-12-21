@@ -45,6 +45,7 @@ import { ExplorerLandscape, PassportEntry } from '../components/PassportEntry';
 import { ExplorerHighlights } from '../components/ExplorerHighlights';
 import { cardHandle, cardTotals, explorerCollection } from '../lib/explorerCollection';
 import { useVisitProof } from '../lib/useVisitProof';
+import { readPastVisits } from '../lib/pastVisits';
 import { readVisitSeals } from '../lib/visitSeal';
 import { readJourneyStamps, subscribeStamps } from '../lib/journeyStamps';
 import { TravelMemoriesEntry } from '../components/TravelMemoriesEntry';
@@ -287,6 +288,9 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
   const name = !user && rawName === "Misafir Kaşif" ? copy("Misafir Kaşif", "Guest Explorer") : rawName;
   const documentedCount = countApprovedCountries(verifications);
   const approvedCount = countApprovedCountries(verifications, verification.seals.map(seal => seal.code));
+  const pendingCount = verifications.filter(item => item.status === "pending").length;
+  const countryCountText = t(`${approvedCount} doğrulanmış ülke`, `${approvedCount} approved ${approvedCount === 1 ? "country" : "countries"}`,
+    `${approvedCount} shtete të verifikuara`, `${approvedCount} țări verificate`);
   const level = explorerLevel(approvedCount);
   const localizedLevel = level === "Dünya Gezgini" ? copy(level, "World Traveller") : level === "Balkan Kaşifi" ? copy(level, "Balkan Explorer") : level === "Rota Meraklısı" ? copy(level, "Route Enthusiast") : copy(level, "New Explorer");
   const progress = Math.min(100, Math.max(0, Math.round((approvedCount / 25) * 100)));
@@ -296,9 +300,11 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
   const visitedCodes = useMemo(() => new Set(visited.map(item => item.alpha3)), [visited]);
   const passportCodes = useMemo(() => [...visitedCodes], [visitedCodes]);
   // Project online visits onto the map without ever rewriting manual marks.
-  const mapCodes = useMemo(() => [...new Set([...passportCodes, ...verification.seals.map(seal => seal.code)])], [passportCodes, verification.seals]);
+  const pastVisits = useMemo(() => readPastVisits(ownerId), [ownerId, tick]);
+  const mapCodes = useMemo(() => [...new Set([...passportCodes, ...verification.seals.map(seal => seal.code),
+    ...(pastVisits || []).map(visit => visit.code)])], [passportCodes, verification.seals, pastVisits]);
   const collection = useMemo(() => explorerCollection(passportCodes, verifications, verification.seals,
-    localStamps(ownerId), readJourneyStamps(ownerId)), [ownerId, passportCodes, verifications, verification.seals]);
+    localStamps(ownerId), readJourneyStamps(ownerId), pastVisits || []), [ownerId, passportCodes, verifications, verification.seals, pastVisits]);
   const totals = cardTotals(collection, routes.length, favorites.length, verificationStatusText ? null : approvedCount);
   const visitedPreview = useMemo(() => visited.slice(0, 3).map(item => countryName(item.alpha3, item.name)).join(" · "), [countryName, visited]);
 
@@ -462,6 +468,7 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
       <ExplorerLandscape codes={collection.codes}/>
     </section>
     <PassportEntry ownerId={ownerId} codes={passportCodes} collectedCodes={collection.codes} approved={verifications} verification={verification} edit={()=>setVisitedOpen(true)}
+      pastVisits={pastVisits} card={{collection,totals,handle:cardHandle(profile?.username),level:verificationStatusText ? "" : localizedLevel}}
       add={profileBusy || (user && (profileLoading || profileError || !profile)) ? undefined : code=>{
         const country=COUNTRY_LIST.find(row=>row.alpha3===code);
         if(country&&!getVisitedCountries(ownerId).some(row=>row.alpha3===code))void toggleCountry(country);
@@ -508,7 +515,7 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
       <div className="section-heading"><div><h2 id="profile-community-heading">{copy("Toplulukta sen", "You in the community")}</h2></div></div>
       <div className="profile-action-list">
         <button onClick={onOpenLeague || (() => onNavigate("community"))}><span className="profile-feature-artwork"><TravelToolArtwork kind="league" size={56} /></span><div><strong>{copy("Kaşifler Ligi", "Explorer League")}</strong><small>{copy("Gezgin sıralaması ve topluluk", "Traveller ranking and community")}</small></div><Icon name="chevron" size={16} /></button>
-        <button aria-haspopup="dialog" onClick={() => user ? setVerificationOpen(true) : onOpenAccount()}><span className="profile-feature-artwork"><TravelToolArtwork kind="passport" size={56} /></span><div><strong>{copy("Belgeli Gezgin", "Verified Traveller")}</strong><small>{user ? verificationStatusText || copy(`${approvedCount} onaylı · ${verifications.filter((item) => item.status === "pending").length} bekleyen`, `${approvedCount} approved · ${verifications.filter((item) => item.status === "pending").length} pending`, `${approvedCount} të miratuara · ${verifications.filter((item) => item.status === "pending").length} në pritje`) : copy("Giriş yaparak doğrulama durumunu gör", "Sign in to view verification status")}</small></div><Icon name="chevron" size={16} /></button>
+        <button aria-haspopup="dialog" onClick={() => user ? setVerificationOpen(true) : onOpenAccount()}><span className="profile-feature-artwork"><TravelToolArtwork kind="passport" size={56} /></span><div><strong>{copy("Belgeli Gezgin", "Verified Traveller")}</strong><small>{user ? verificationStatusText || t(`${countryCountText} · ${pendingCount} bekleyen`, `${countryCountText} · ${pendingCount} pending`, `${countryCountText} · ${pendingCount} në pritje`, `${countryCountText} · ${pendingCount} în așteptare`) : copy("Giriş yaparak doğrulama durumunu gör", "Sign in to view verification status")}</small></div><Icon name="chevron" size={16} /></button>
       </div>
     </section>
 
@@ -568,7 +575,28 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
     />}
 
     <Sheet open={verificationOpen} title={copy("Belgeli Gezgin", "Verified Traveller")} onClose={() => setVerificationOpen(false)} size="large">
-      <div className="verification-summary"><span className="profile-feature-artwork"><TravelToolArtwork kind="passport" size={56} /></span><div><small>{copy("SEYAHAT DOĞRULAMALARI", "TRAVEL VERIFICATIONS")}</small><strong>{verificationStatusText || copy(`${approvedCount} onaylı kayıt`, `${approvedCount} approved`, `${approvedCount} të miratuara`)}</strong><p>{copy("Başvurular aynı hesapla web ve mobilde birlikte çalışır; belge gönderimi artık uygulama içinde tamamlanır.", "Applications stay in sync on web and mobile, and documents can be submitted in the app.")}</p></div></div>
+      <div className="verification-summary">
+        <span className="profile-feature-artwork"><TravelToolArtwork kind="passport" size={56} /></span>
+        <div><small>{t("SEYAHAT DOĞRULAMALARI", "TRAVEL VERIFICATIONS", "VERIFIKIMET E UDHËTIMIT", "VERIFICĂRI DE CĂLĂTORIE")}</small>
+          <strong>{verificationStatusText || countryCountText}</strong>
+          <p>{t("Her ülke bir kez sayılır. Konumla doğrulamak için dijital pasaportunu aç.",
+            "Each country counts once. Open your digital passport to verify with location.",
+            "Çdo shtet numërohet një herë. Hap pasaportën digjitale për verifikim me vendndodhje.",
+            "Fiecare țară se numără o singură dată. Deschide pașaportul digital pentru verificare prin locație.")}</p>
+        </div>
+      </div>
+      {verification.error && <button type="button" className="secondary-wide" disabled={verification.busy} onClick={() => void verification.run()}>
+        {t("Konum damgalarını yeniden yükle", "Reload location stamps", "Ringarko vulat e vendndodhjes", "Reîncarcă ștampilele de locație")}
+      </button>}
+      {verification.seals.length > 0 && <div className="verification-list">
+        {verification.seals.map(seal => <article key={seal.code}>
+          <span className="verification-status status-approved"><Icon name="compass" size={17} /></span>
+          <div>
+            <strong>{countryName(seal.code, COUNTRY_LIST.find(c => c.alpha3===seal.code)?.name || seal.code)}</strong>
+            <small>{t("Konumla doğrulandı", "Verified by location", "Verifikuar me vendndodhje", "Verificat prin locație")} · <time dateTime={seal.date}>{seal.date}</time></small>
+          </div>
+        </article>)}
+      </div>}
 
       {user && accessToken && <VerificationForm
         accessToken={accessToken}
@@ -589,7 +617,14 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
             {item.status === "rejected" && item.admin_note && <p className="verification-reject-note">{copy("Ret nedeni", "Reason")}: {item.admin_note}</p>}
           </div>
         </article>)}
-        {!verificationLoading && !verificationError && !verifications.length && <div className="empty-state compact"><span><Icon name="shield" size={26} /></span><strong>{copy("Henüz doğrulama yok", "No verifications yet")}</strong><p>{copy("İlk başvurunu yukarıdaki formla uygulama içinden gönderebilirsin.", "Submit your first application with the form above.")}</p></div>}
+        {!verificationStatusText && !verification.seals.length && !verifications.length && <div className="empty-state compact">
+          <span><Icon name="shield" size={26} /></span>
+          <strong>{t("Henüz doğrulama yok", "No verifications yet", "Ende pa verifikime", "Nicio verificare încă")}</strong>
+          <p>{t("Dijital pasaportunda konumla doğrulama yapabilir veya buradan belge gönderebilirsin.",
+            "Verify with location in your digital passport or submit a document here.",
+            "Verifiko me vendndodhje në pasaportën digjitale ose dërgo një dokument këtu.",
+            "Verifică prin locație în pașaportul digital sau trimite un document aici.")}</p>
+        </div>}
       </div>
     </Sheet>
   </div>;

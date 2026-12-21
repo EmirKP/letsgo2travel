@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isValidTimeZone, isoDateAfterDays, sanitizeTimeZone, todayIsoInTimeZone } from "@/lib/date-utils";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { priceAlertPreferenceReader } from "@/lib/price-alert-preferences";
-import { sendMailAndLog, generateAlertCreatedEmailHtml } from "@/lib/mail";
+import { alertBatchCopy, sendMailAndLog, generateAlertCreatedEmailHtml } from "@/lib/mail";
 import {
   createAlertToken,
   hashAlertToken,
@@ -33,7 +33,7 @@ async function getUserFromRequest(request: Request, supabase: any) {
 function validTravelDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(date.getTime());
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 function cleanLabel(value: unknown, fallback: string) {
@@ -94,7 +94,20 @@ export async function POST(request: Request) {
       : cleanEmail(String(email));
     const normalizedOrigin = String(originCode || "").trim().toUpperCase();
     const normalizedDestination = String(destinationCode || "").trim().toUpperCase();
-    const normalizedDepartureDate = String(departureDate || "").trim();
+    // One explicit, authenticated selection counts as one attempt. Legacy
+    // clients and guests still submit a single date. Gaps can occur when
+    // some days in the selected week are already active or paused.
+    const batch = body.departureDates !== undefined;
+    if (batch && !requestUser.user) {
+      return NextResponse.json({ error: "Birden fazla tarih için giriş yapman gerekiyor." }, { status: 401 });
+    }
+    const dates: string[] = batch ? body.departureDates : [String(departureDate || "").trim()];
+    if (!Array.isArray(dates) || dates.length > 7 || dates.length < (batch ? 2 : 1)
+      || (batch && (departureDate !== undefined || tripType !== "one_way" || returnDate != null))
+      || dates.some((date, i) => typeof date !== "string" || !validTravelDate(date) || (i > 0 && date <= dates[i - 1]))
+      || Date.parse(dates[dates.length - 1]) - Date.parse(dates[0]) > 6 * 86400000) {
+      return NextResponse.json({ error: "Geçerli gidiş tarihleri seç." }, { status: 400 });
+    }
     const normalizedTripType = tripType === "round_trip" ? "round_trip" : "one_way";
     const normalizedReturnDate = normalizedTripType === "round_trip" && returnDate ? String(returnDate).trim() : "";
     const normalizedAdults = Number(adults ?? 1);
@@ -123,8 +136,8 @@ export async function POST(request: Request) {
     if (!/^[A-Z]{3}$/.test(normalizedOrigin) || !/^[A-Z]{3}$/.test(normalizedDestination) || normalizedOrigin === normalizedDestination) {
       return NextResponse.json({ error: "Kalkış ve varış havalimanı kodları geçersiz." }, { status: 400 });
     }
-    if (!validTravelDate(normalizedDepartureDate) || (normalizedReturnDate && !validTravelDate(normalizedReturnDate))
-      || (normalizedTripType === "round_trip" && (!normalizedReturnDate || normalizedReturnDate < normalizedDepartureDate))) {
+    if ((normalizedReturnDate && !validTravelDate(normalizedReturnDate))
+      || (normalizedTripType === "round_trip" && (!normalizedReturnDate || normalizedReturnDate < dates[0]))) {
       return NextResponse.json({ error: "Seyahat tarihleri geçersiz." }, { status: 400 });
     }
     // Saat dilimi guvenli karsilastirma: "bugun" KULLANICININ istemciden
@@ -137,7 +150,7 @@ export async function POST(request: Request) {
     const clientTimeZone = sanitizeTimeZone(body.timeZone);
     const today = todayIsoInTimeZone(clientTimeZone);
     const maxDeparture = isoDateAfterDays(730, clientTimeZone);
-    if (normalizedDepartureDate < today || normalizedDepartureDate > maxDeparture) {
+    if (dates[0] < today || dates[dates.length - 1] > maxDeparture) {
       return NextResponse.json({ error: "Kalkış tarihi bugünden itibaren iki yıl içinde olmalıdır." }, { status: 400 });
     }
     if (!Number.isInteger(normalizedAdults) || normalizedAdults < 1 || normalizedAdults > 9
@@ -151,46 +164,39 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Kabin veya fiyat eşiği geçersiz." }, { status: 400 });
     }
 
-    const { count: activeAlertCount, error: countError } = await supabase
-      .from("flight_price_alerts")
-      .select("id", { count: "exact", head: true })
-      .eq("email", normalizedEmail)
-      .in("status", ["active", "paused"]);
-    if (countError) return NextResponse.json({ error: "Fiyat alarmları kontrol edilemedi." }, { status: 500 });
-    if ((activeAlertCount || 0) >= 10) {
-      return NextResponse.json({ error: "Bu e-posta adresi için en fazla 10 aktif alarm oluşturabilirsiniz." }, { status: 409 });
-    }
-
-    const { data: duplicateAlert, error: duplicateError } = await supabase
-      .from("flight_price_alerts")
-      .select("id")
-      .eq("email", normalizedEmail)
-      .eq("origin_code", normalizedOrigin)
-      .eq("destination_code", normalizedDestination)
-      .eq("departure_date", normalizedDepartureDate)
-      .in("status", ["active", "paused"])
-      .limit(1);
-    if (duplicateError) return NextResponse.json({ error: "Fiyat alarmları kontrol edilemedi." }, { status: 500 });
-    if (duplicateAlert?.length) {
-      return NextResponse.json({ error: "Bu rota ve tarih için zaten aktif bir alarmınız var." }, { status: 409 });
-    }
+    const checkAvailability = async (createdIds: string[] = []) => {
+      const { data, error } = await supabase.from("flight_price_alerts")
+        .select("id,origin_code,destination_code,departure_date")
+        .eq("email", normalizedEmail).in("status", ["active", "paused"]).limit(11);
+      if (error || !data) return NextResponse.json({ error: "Fiyat alarmları kontrol edilemedi." }, { status: 503 });
+      const existing = data.filter(row => !createdIds.includes(row.id));
+      if (existing.length + dates.length > 10) {
+        return NextResponse.json({ error: "Bu e-posta adresi için en fazla 10 aktif alarm oluşturabilirsiniz." }, { status: 409 });
+      }
+      if (existing.some(row => row.origin_code === normalizedOrigin && row.destination_code === normalizedDestination
+        && dates.includes(row.departure_date))) {
+        return NextResponse.json({ error: "Bu rota ve tarih için zaten aktif bir alarmınız var." }, { status: 409 });
+      }
+      return null;
+    };
+    const conflict = await checkAvailability();
+    if (conflict) return conflict;
 
     const userId = requestUser.user?.id || null;
     const preferences = await priceAlertPreferenceReader(supabase)(userId);
     const effectiveEmail = wantsEmail && preferences.email;
     const effectivePush = wantsPush && preferences.push;
-    const plainToken = createAlertToken();
-    const manageTokenHash = hashAlertToken(plainToken);
+    const tokens = dates.map(() => createAlertToken());
     const manageTokenExpiresAt = tokenExpiresInOneYear();
 
-    const { data, error } = await supabase.from("flight_price_alerts").insert({
+    const rows = dates.map((date, i) => ({
       user_id: userId,
       email: normalizedEmail,
       origin_code: normalizedOrigin,
       origin_label: normalizedOriginLabel,
       destination_code: normalizedDestination,
       destination_label: normalizedDestinationLabel,
-      departure_date: normalizedDepartureDate,
+      departure_date: date,
       return_date: normalizedReturnDate || null,
       trip_type: normalizedTripType,
       adults: normalizedAdults,
@@ -203,31 +209,55 @@ export async function POST(request: Request) {
       last_checked_price: null,
       lowest_price_seen: null,
       last_checked_at: null,
-      manage_token_hash: manageTokenHash,
+      manage_token_hash: hashAlertToken(tokens[i]),
       manage_token_expires_at: manageTokenExpiresAt,
       notify_email: wantsEmail,
       notify_push: wantsPush,
       status: "active",
       last_mail_status: null,
       error_count: 0,
-    }).select().single();
+    }));
+    // A single INSERT, not one request per date. Map each confirmation
+    // token by date; the database need not return rows in input order.
+    const { data, error } = await supabase.from("flight_price_alerts")
+      .insert(batch ? rows : rows[0]).select("id,departure_date");
 
-    if (error) {
-      console.error("Supabase insert error:", error);
+    if (error || !data?.length) {
+      if (error?.code === "23505") return NextResponse.json({ error: "Bu tarih zaten kayıtlı." }, { status: 409 });
       return NextResponse.json({ error: "Alarm kaydedilemedi." }, { status: 500 });
     }
+    data.sort((a, b) => a.departure_date.localeCompare(b.departure_date));
+    const ids = data.map(row => row.id);
+    const rollback = async () => {
+      const result = await supabase.from("flight_price_alerts").delete().eq("email", normalizedEmail).in("id", ids);
+      return result.error ? NextResponse.json({ error: "Kayıt durumu belirsiz. Alarm listesini yenile." }, { status: 503 }) : null;
+    };
+    if (data.length !== dates.length || data.some((row, index) => row.departure_date !== dates[index])) {
+      return (await rollback()) ?? NextResponse.json({ error: "Kayıt tarihleri doğrulanamadı." }, { status: 503 });
+    }
+    // A concurrent request may have used the same dates or remaining slots
+    // after the first read. Recheck before sending a confirmation.
+    const concurrentConflict = await checkAvailability(ids);
+    if (concurrentConflict) return (await rollback()) ?? concurrentConflict;
 
     // Onay e-postasi YALNIZ e-posta kanali secildiyse gonderilir.
     // Push-only kullaniciya alarm olusturma e-postasi GONDERILMEZ.
     let confirmationMailOk: boolean | null = null;
     if (effectiveEmail) {
-      const unsubscribeLink = makeUnsubscribeLink(data.id, plainToken);
-      const subject = priceAlertSubject({ originLabel: normalizedOriginLabel, destinationLabel: normalizedDestinationLabel, type: "created" });
+      const confirmations = dates.map((date, index) => ({
+        departureDate: date,
+        unsubscribeLink: makeUnsubscribeLink(ids[index], tokens[index]),
+      }));
+      const language = request.headers.get("accept-language");
+      const subject = batch
+        ? `${alertBatchCopy(language).title} · ${normalizedOrigin} → ${normalizedDestination}`
+        : priceAlertSubject({ originLabel: normalizedOriginLabel, destinationLabel: normalizedDestinationLabel, type: "created" });
       const emailHtml = generateAlertCreatedEmailHtml({
+        language,
         originLabel: normalizedOriginLabel,
         destinationLabel: normalizedDestinationLabel,
-        departureDate: normalizedDepartureDate,
-        unsubscribeLink,
+        ...confirmations[0],
+        additionalDates: confirmations.slice(1),
       });
 
       const mailRes = await sendMailAndLog({
@@ -237,14 +267,16 @@ export async function POST(request: Request) {
         html: emailHtml,
         category: "price_alert_created",
         referenceType: "flight_price_alert",
-        referenceId: data.id,
+        referenceId: ids[0],
+        idempotencyKey: `alert-created/${ids[0]}`,
       });
       confirmationMailOk = Boolean(mailRes.success) && mailRes.providerId !== "mock";
 
       if (!confirmationMailOk && !effectivePush) {
         // Yalniz e-posta secilmis ve onay e-postasi gonderilememis:
         // alarm guvenli sekilde geri alinir.
-        await supabase.from("flight_price_alerts").delete().eq("id", data.id);
+        const uncertain = await rollback();
+        if (uncertain) return uncertain;
         return NextResponse.json({ error: "Onay e-postası gönderilemedi; alarm oluşturulmadı. Lütfen daha sonra tekrar deneyin." }, { status: 503 });
       }
 
@@ -253,7 +285,7 @@ export async function POST(request: Request) {
         last_mail_status: confirmationMailOk ? "created_sent" : "created_failed",
         last_error_message: confirmationMailOk ? null : "Onay e-postası gönderilemedi.",
         last_error_at: confirmationMailOk ? null : new Date().toISOString(),
-      }).eq("id", data.id);
+      }).in("id", ids);
     }
 
     // Kullaniciya donen mesaj GERCEKTEN etkin kanallari soyler.
@@ -272,7 +304,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       success: true,
-      id: data.id,
+      id: ids[0],
+      ...(batch ? { createdDates: dates } : {}),
       channels: { email: effectiveEmail, push: effectivePush },
       emailConfirmation: confirmationMailOk,
       message,

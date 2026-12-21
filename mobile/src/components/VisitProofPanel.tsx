@@ -50,6 +50,12 @@ export function VisitProofPanel({proof,onAward}:{proof: VisitProof; onAward:(sea
         <label><input type="checkbox" checked={row.visible} disabled={proof.busy}
           onChange={()=>void act({action:"badge",code:row.code,visible:!row.visible})}/>
           {t("Bu ülkenin forumunda rozetimi göster","Show my badge in this country’s forum","Shfaq distinktivin në forumin e vendit","Arată insigna în forumul țării")}</label>
+        {typeof row.socialVisible==="boolean"&&<label><input type="checkbox" checked={row.socialVisible} disabled={proof.busy}
+          onChange={()=>void act({action:"socialBadge",code:row.code,visible:!row.socialVisible})}/>
+          {t("Bu ülkenin etiketlendiği gönderilerde ve yorumlarımda rozetimi göster",
+            "Show my badge on my posts and comments tagged with this country",
+            "Shfaq distinktivin tim në postimet dhe komentet e mia për këtë vend",
+            "Arată insigna mea la postările și comentariile mele despre această țară")}</label>}
         {remove===row.code ? <div>
           <p>{t("Bu konum damgası ve rozeti hesabından silinecek. Lig puanın değişebilir.","This removes your location stamp and badge. Your score may change.","Vula dhe distinktivi do të fshihen. Pikët mund të ndryshojnë.","Se vor șterge ștampila și insigna. Punctajul se poate schimba.")}</p>
           <button type="button" disabled={proof.busy} onClick={()=>setRemove("")}>{cancel}</button>

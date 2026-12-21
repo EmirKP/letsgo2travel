@@ -246,15 +246,15 @@ export type CreateAlertInput = {
   originLabel: string;
   destinationCode: string;
   destinationLabel: string;
-  departureDate: string;
   targetPrice?: number | null;
   notifyEmail: boolean;
   notifyPush: boolean;
-};
+} & ({ departureDate: string; departureDates?: never } | { departureDates: string[]; departureDate?: never });
 
 export type AlertMutationResponse = {
   success: boolean;
   id?: string;
+  createdDates?: string[];
   message: string;
   warning?: string;
   warnings?: string[];
@@ -280,7 +280,9 @@ export async function createAlert(input: CreateAlertInput, accessToken: string) 
       originLabel: input.originLabel,
       destinationCode: input.destinationCode,
       destinationLabel: input.destinationLabel,
-      departureDate: input.departureDate,
+      // Never send a fallback single date for a range. Old servers must
+      // reject this request instead of silently saving the first day only.
+      ...(input.departureDates ? { departureDates: input.departureDates } : { departureDate: input.departureDate }),
       targetPrice: input.targetPrice || null,
       tripType: "one_way",
       adults: 1,

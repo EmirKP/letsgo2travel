@@ -38,7 +38,7 @@ export function ExplorerHighlights(props: ExplorerHighlightsProps) {
       ...row, name: countryName(row.code, names.get(row.code) || row.code),
     })),
     ...collection.cities.slice(0, 8).map(row => ({
-      code: '', date: row.date, name: row.city, source: 'city' as const,
+      code: '', date: row.date, name: row.city, source: row.manual ? 'manual' as const : 'city' as const,
     })),
   ].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8), [collection, countryName]);
 

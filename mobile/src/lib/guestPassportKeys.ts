@@ -2,11 +2,12 @@
 export const visitKey=(owner?:string|null)=>'l2t:visit-seals:v1:'+(owner?'u:'+encodeURIComponent(owner):'guest');
 export const wondersKey=(owner?:string|null)=>'l2t:wonders:v1:'+(owner?'u:'+encodeURIComponent(owner):'guest');
 export const milestonesKey=(owner?:string|null)=>'l2t:milestones:v1:'+(owner?'u:'+encodeURIComponent(owner):'guest');
+export const pastVisitsKey=(owner?:string|null)=>'l2t:past-visits:v1:'+(owner?'u:'+encodeURIComponent(owner):'guest');
 
 export function clearDevicePassport(owner:string):boolean {
   if(!owner)return false;
   let cleared=true;
-  for(const key of [visitKey(owner),wondersKey(owner),milestonesKey(owner)]) {
+  for(const key of [visitKey(owner),wondersKey(owner),milestonesKey(owner),pastVisitsKey(owner)]) {
     try{localStorage.removeItem(key)}catch{cleared=false}
   }
   return cleared;

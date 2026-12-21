@@ -13,7 +13,7 @@ export async function visitCommand(input:unknown, networkCountry:string|null, no
   if (action==="start" && exact(body,["action"])) return {p_action:action};
   if (typeof code!=="string" || !countries.has(code)) return null;
   if (action==="remove" && exact(body,["action","code"])) return {p_action:action,p_code:code};
-  if (action==="badge" && typeof visible==="boolean" && exact(body,["action","code","visible"]))
+  if ((action==="badge" || action==="socialBadge") && typeof visible==="boolean" && exact(body,["action","code","visible"]))
     return {p_action:action,p_code:code,p_visible:visible};
   if (action!=="verify" || !exact(body,["action","code","challenge","latCell","lonCell","accuracy","measured","offset"])
     || typeof challenge!=="string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(challenge)

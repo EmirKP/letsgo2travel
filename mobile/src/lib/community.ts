@@ -14,6 +14,7 @@ export type CommunityQuestion = {
   photoUrl?: string | null;
   isStarter?: boolean;
   isOfficial?: boolean;
+  visitBadge?: string;
   profileKey?: string | null;
   avatarUrl?: string | null;
 };
@@ -52,6 +53,7 @@ export function normalizeCommunityQuestion(value: unknown): CommunityQuestion | 
     answerCount: communityCount(item.answerCount ?? item.answer_count),
     isStarter: item.isStarter === true,
     isOfficial: item.isOfficial === true,
+    ...(countryCode !== "ZZ" && item.visitBadge === countryCode ? { visitBadge: countryCode } : {}),
     profileKey: communityText(item.profileKey, 120) || null,
     avatarUrl: typeof item.avatarUrl === "string" ? item.avatarUrl : null,
     // Only the authenticated media endpoint may supply a post photo.

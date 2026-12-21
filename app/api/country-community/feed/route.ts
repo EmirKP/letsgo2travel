@@ -6,6 +6,7 @@ import { countryCodeFromForumSlug, forumCountrySlugsForCodes } from "@/lib/commu
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { communityPhotoTopics } from "@/lib/community/photos";
 import { communityAuthorAvatars, communityOfficialAuthors } from "@/lib/community/profiles";
+import { visibleVisitBadges } from "@/lib/community/visit-badges";
 
 export const dynamic = "force-dynamic";
 
@@ -84,9 +85,12 @@ export async function GET(request: Request) {
 
     const photoTopics = await communityPhotoTopics(supabase, questions || []);
     const authorIds = questions.map(item => item.author_id);
-    const [avatars, officialAuthors] = await Promise.all([
+    const [avatars, officialAuthors, hasBadge] = await Promise.all([
       communityAuthorAvatars(supabase, authorIds, viewer.userId),
       communityOfficialAuthors(supabase, authorIds, viewer.userId),
+      visibleVisitBadges(supabase, "forum", questions.map(item => ({
+        authorId: item.author_id, countryCode: countryCodeFromForumSlug(item.country_slug),
+      }))),
     ]);
     const data = (questions || []).map((item) => serializeQuestionSummary(
       {
@@ -106,7 +110,8 @@ export async function GET(request: Request) {
       },
       item.author_name,
       answerCounts.get(item.id) || 0,
-    ));
+    )).map(question => hasBadge(question.authorId, question.countryCode)
+      ? { ...question, visitBadge: question.countryCode } : question);
 
     return NextResponse.json({ data, nextOffset: hasMore ? offset + 40 : null }, { headers: COMMUNITY_PRIVATE_HEADERS });
   } catch {

@@ -177,6 +177,18 @@ function loadHome(host, { locale = 'en', listCockpitTrips = () => { throw Error(
   }).HomeScreen;
 }
 const guestHomeProps = { user: null, ownerId: null, accessToken: '', onNavigate() {}, onOpenCommunity() {}, onSurprise() {}, onBuildRoute() {}, onNotice() {} };
+function showAllCities(host, view) {
+  const group = find(view, 'div', props => props.className === 'rh-city-sort');
+  const [world, all, europe] = nodes(group).filter(node => node.type === 'button');
+  assert.equal(world.props['aria-pressed'], true);
+  assert.equal(europe.props['aria-pressed'], false);
+  assert.match(text(view), /Euromonitor 2025/);
+  const chips = find(view, 'nav', props => props.className === 'rh-city-chips');
+  assert.deepEqual(nodes(chips).filter(n => n.type === 'article').map(n => n.props['data-home-city-code']),
+    ['BKK','HKG','LHR','MFM','IST','DXB','QCA','AYT','CDG','KUL']);
+  all.props.onClick();
+  return host.render();
+}
 const personalBanner = view => find(view, 'section', props => props['aria-labelledby'] === 'rh-personal-title');
 
 test('Home prioritises an active trip, ignores past upcoming/cancelled trips and leaves the list untouched', () => {
@@ -296,6 +308,7 @@ test('Home restores the submitted search and forwards trimmed typed queries and 
     assert.ok(find(view,'label',props=>props.htmlFor===field.props.id),'Search input has a visible or screen-reader label');
     field.props.onChange({target:{value:'  Roma  '}});view=host.render();
     let prevented=0;find(view,'form',props=>props.role==='search').props.onSubmit({preventDefault(){prevented++;}});
+    view = showAllCities(host, view);
     find(view,'button',props=>props['aria-label']==='Rome').props.onClick();find(view,'button',props=>props['aria-label']==='Bali').props.onClick();
     assert.equal(prevented,1);assert.deepEqual(queries,['Roma','Rome','Bali']);
   } finally {host.dispose();}
@@ -309,14 +322,14 @@ test('Fifty photographed destination shortcuts retain clear localized names and 
   ]) {
     const host = hooks(), searches = [], views = [];
     try {
-      const view = host.start(loadHome(host, { locale }), { ...guestHomeProps, onSearchDestination: query => searches.push(query), onNavigate: target => views.push(target) });
+      const view = showAllCities(host, host.start(loadHome(host, { locale }), { ...guestHomeProps, onSearchDestination: query => searches.push(query), onNavigate: target => views.push(target) }));
       const choices = find(view, 'nav', props => props['aria-label'] === discoveries);
       assert.ok(choices, 'Photo destinations have their own labelled discovery group');
       const cards = nodes(choices).filter(node => node.type === 'button' && node.props.className?.split(' ').includes('rh-city-card'));
       assert.equal(cards.length,50,'All fifty city choices are reachable directly from Home');
       assert.deepEqual(cards.slice(0,4).map(card => card.props['aria-label']), names);
       assert.deepEqual(cards.map(card=>card.props['aria-label']),Array.from(cityData.cityDestinations(locale),city=>city.name));
-      for (const [index, filename] of ['paris-eiffel-v3.webp', 'bali-beach-v5.webp', 'tokyo-temple-v5.webp', 'rome.webp'].entries()) {
+      for (const [index, filename] of ['louvre.webp', 'bali-beach-v5.webp', 'tokyo-temple-v5.webp', 'rome-hero.webp'].entries()) {
         const image = find(cards[index], 'img');
         assert.ok(image.props.src.endsWith(filename), 'Each discovery photo matches its destination');
         assert.equal(image.props.alt, '', 'The visible destination text names the action without duplicate decorative photo text');
@@ -343,11 +356,11 @@ test('Fifty photographed destination shortcuts retain clear localized names and 
 test('Home opens all fifty canonical city details, saves independently and omits itinerary day badges', () => {
   const host = hooks(), opened = [], saved = [], searches = [], all = [];
   try {
-    const view = host.start(loadHome(host), { ...guestHomeProps,
+    const view = showAllCities(host, host.start(loadHome(host), { ...guestHomeProps,
       onOpenCity: code => opened.push(code), onToggleCitySaved: code => saved.push(code),
       savedCityCodes: ['CDG'], onOpenAllCities: () => all.push('cities'),
       onSearchDestination: query => searches.push(query),
-    });
+    }));
     const nav = find(view, 'nav', props => props.className === 'rh-city-chips');
     const articles = nodes(nav).filter(node => node.type === 'article');
     assert.equal(articles.length, 50);
@@ -490,7 +503,7 @@ test('Home omits the removed Popular Routes block while fifty discoveries still 
   for (const locale of ['tr', 'en', 'sq']) {
     const host = hooks(), searches = [], writes = [];
     try {
-      const view = host.start(loadHome(host, { locale }), { ...guestHomeProps, savedRouteIds: ['NAV'], onSearchDestination: query => searches.push(query), onBuildRoute: route => writes.push(['seed', route]), onToggleSaved: route => writes.push(['save', route]) });
+      const view = showAllCities(host, host.start(loadHome(host, { locale }), { ...guestHomeProps, savedRouteIds: ['NAV'], onSearchDestination: query => searches.push(query), onBuildRoute: route => writes.push(['seed', route]), onToggleSaved: route => writes.push(['save', route]) }));
       assert.equal(find(view, 'section', props => props.className?.split(' ').includes('rh-popular')), undefined);
       assert.equal(find(view, 'div', props => props.className === 'rh-destination-grid'), undefined);
       assert.equal(nodes(view).some(node => node.type === 'h2' && /Popular Routes|Popüler Rotalar|Itinerare të njohura/.test(text(node))), false);
