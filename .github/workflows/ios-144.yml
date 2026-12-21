@@ -1,0 +1,46 @@
+name: iOS 1.4.4 temporary checks
+on:
+  push:
+    tags: ['ios-check-144-140']
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    if: github.repository == 'EmirKP/letsgo2travel' && github.actor == 'EmirKP'
+    runs-on: macos-26
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install and audit locked dependencies
+        run: |
+          xcodebuild -version
+          npm ci --no-audit
+          npm --prefix mobile ci --no-audit
+          npm audit --audit-level=high
+          npm --prefix mobile audit --audit-level=high
+      - name: Run release requirements
+        run: npm run test:release
+      - name: Prepare native app and widget
+        run: node scripts/github-ios-prepare.mjs
+      - name: Check first launch and relaunch on iPhone simulator
+        run: python3 scripts/ios-scene-smoke.py
+      - name: Compile for iPhone without signing or distributing
+        run: |
+          xcodebuild -quiet -project ios/App/App.xcodeproj -scheme App \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/device" CODE_SIGNING_ALLOWED=NO build
+          app="$RUNNER_TEMP/device/Build/Products/Release-iphoneos/App.app"
+          test -d "$app"
+          test -d "$app/PlugIns/FlightActivityWidget.appex"
+          for part in "$app" "$app/PlugIns/FlightActivityWidget.appex"; do
+            test "$(plutil -extract CFBundleVersion raw -o - "$part/Info.plist")" = 140
+            test "$(plutil -extract CFBundleShortVersionString raw -o - "$part/Info.plist")" = 1.4.4
+          done
