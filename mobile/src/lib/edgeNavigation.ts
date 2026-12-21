@@ -44,6 +44,9 @@ export function beginBackDrag(target: Element, touch: StartTouch, time: number, 
   if (!pane || !shell || !rail || !ownsDrag(target, pane) || (window.visualViewport?.scale ?? 1) > 1) return;
   const width = window.innerWidth;
   const scrollTop = window.scrollY;
+  // A WebView can deliver a native pan/zoom after its final touchmove,
+  // including gestures that only produced start and end events.
+  const viewportMoved = () => (window.visualViewport?.scale ?? 1) > 1 || Math.abs(window.scrollY - scrollTop) > 3;
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let reduced = motion.matches;
   const origin = { x:touch.clientX, y:touch.clientY, id:touch.identifier };
@@ -114,7 +117,7 @@ export function beginBackDrag(target: Element, touch: StartTouch, time: number, 
   function move(event: TouchEvent) {
     const point = event.touches[0];
     if (event.touches.length !== 1 || point.identifier !== origin.id || !event.cancelable
-      || Math.abs(window.scrollY - scrollTop) > 3 || blocked()) return dispose();
+      || blocked() || viewportMoved()) return dispose();
     const interrupting = !claimed && !reduced && pane!.dataset.sliding !== undefined;
     if (!claimed) {
       const axis = dragAxis(point.clientX - origin.x, point.clientY - origin.y);
@@ -141,7 +144,7 @@ export function beginBackDrag(target: Element, touch: StartTouch, time: number, 
   function end(event: TouchEvent) {
     if (done) return false;
     const point = event.changedTouches[0];
-    if (!point || event.touches.length || point.identifier !== origin.id || blocked() || !isSlideSafe(pane!)) {
+    if (!point || event.touches.length || point.identifier !== origin.id || blocked() || viewportMoved() || !isSlideSafe(pane!)) {
       dispose();
       return false;
     }

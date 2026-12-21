@@ -1,6 +1,6 @@
 import { lazy, useEffect, useRef, useState } from "react";
 import { TodayTripProgram } from "./TodayTripProgram";
-import { RouteTranslation } from "./RouteTranslation";
+import { RouteTranslation, RouteTranslationGroup } from "./RouteTranslation";
 import { savedRouteDisplay } from "../lib/savedRouteDisplay";
 import { Icon } from "./Icon";
 import { useI18n } from "../lib/i18n";
@@ -85,8 +85,8 @@ export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTri
     if (scan && !map) {
       // A written itinerary has no coordinates. Show the original days directly
       // and allow a failed read to be retried without scanning again.
-      if (details?.route || request.open === "itinerary") setItineraryOpen(true);
-      if (ready || request.open === "legacy") onJourneyGuideHandled?.();
+      if (!ready || details?.route || request.open === "itinerary") setItineraryOpen(true);
+      if (ready) onJourneyGuideHandled?.();
       return;
     }
     if (!ready) return;
@@ -174,6 +174,7 @@ export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTri
   const budgetCurrency = budget && budgetRate !== null ? budget.displayCurrency : "GBP";
   const budgetMoney = (amount: number) => money(amount * (budgetRate ?? 1), budgetCurrency);
   const routeCard = displayRoute && <article className="cockpit-attached-route">
+    <RouteTranslationGroup>
     {!itineraryOpen && <span className="cockpit-section-label"><Icon name="route" size={18}/>{copy("SEYAHAT PROGRAMIN", "YOUR ITINERARY", "PROGRAMI YT")}</span>}
     <h2>{savedMap?.city === displayRoute.name ? displayRoute.name : <RouteTranslation text={displayRoute.name} accessToken={accessToken}/>}</h2>
     <p><RouteTranslation text={displayRoute.why} sourceLocale={savedMap?.planning && !savedMap.planning.edited ? savedMap.planning.locale : savedMap ? locale : undefined} accessToken={accessToken}/></p>
@@ -189,6 +190,7 @@ export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTri
       const text = separator >= 0 ? day.slice(separator + 2) : day;
       return <li key={index}><strong>{label}</strong><span>{savedMap ? text : <RouteTranslation text={text} accessToken={accessToken}/>}</span></li>;
     })}</ol>
+    </RouteTranslationGroup>
   </article>;
   const itinerary = <>
     {error && <div className="cockpit-journey-error" role="alert"><p>{error}</p><button className="secondary-button" disabled={loading || saving} onClick={async () => { setReadResult(null); try { await onRefreshTrips?.(); } finally { setReload(value => value + 1); } }}>{copy("Yenile", "Reload", "Rifresko")}</button></div>}

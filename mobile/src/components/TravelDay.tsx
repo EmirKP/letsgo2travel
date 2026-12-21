@@ -78,6 +78,8 @@ export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh,onFi
   const first=typeof raw==='string'&&!raw.includes('@')?raw.trim().split(/\s+/)[0]:'';
   const code=city?.countryCode||trip?.destinationCode;
   const photo=city?.heroPhoto||city?.photo;
+  const destination=view.name||t('Gezim','My trip','Udhëtimi im','Călătoria mea');
+  const nameSize=destination.length>24?'wide':destination.length>12?'long':undefined;
   const date=(iso:string)=>formatAppDate(new Date(iso+'T12:00:00'),dateLocale,{day:'numeric',month:'short'});
   const dayLabel=t(day+'. gün','Day '+day,'Dita '+day,'Ziua '+day);
   const remaining=view.end?Math.round((Date.parse(view.end)-Date.parse(local.date))/86400000):null;
@@ -114,7 +116,7 @@ export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh,onFi
     weather&&weather.temperature<=5?t('Soğuk bir gün. Kısa yürüyüşleri tercih et.','Cold day. Try shorter walks.','Ditë e ftohtë. Zgjidh ecje të shkurtra.','E frig. Alege plimbări scurte.'):undefined;
   const forecast=weather&&(weather.weatherCode===0||weather.weatherCode===1)?'sun':'cloud';
   return <div className="td-day">
-    <header className={'td-hero'+(photo?'':' td-abstract')}>
+    <header className={'td-hero'+(photo?'':' td-abstract')} data-name-size={nameSize}>
       {photo?<img className="td-photo" fetchPriority="high" src={photo} alt=""/>:
         <svg className="td-trail" viewBox="0 0 260 160" fill="none" aria-hidden="true">
           <path d="M5 153C110 174 232 124 178 84S104 128 182 86L249 26" stroke="white" strokeDasharray="5 7" strokeWidth="2.5" strokeLinecap="round"/>
@@ -128,29 +130,33 @@ export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh,onFi
       </div>
       <div className="td-words">
         <p>{greeting}{first&&first.length<=22?', '+first:''}</p>
-        <h1 id="rh-title">{view.name||t('Gezim','My trip','Udhëtimi im','Călătoria mea')}{code&&<span aria-hidden="true"><CountryFlag code={code}/></span>}</h1>
+        <h1 id="rh-title"><span className="td-name">{destination}</span>{code&&<span className="td-flag" aria-hidden="true"><CountryFlag code={code}/></span>}</h1>
         {preparing?<div className="td-days">
           <strong>{countdownLabel}</strong>
           {!soon&&view.end&&<span> · {date(trip?.startDate||plan?.startDate||view.end)}</span>}
         </div>:<div className="td-days"><strong>{dayLabel}</strong><span>/ {t(total+' gün',total+' '+(total===1?'day':'days'),total+' ditë',total+' '+(total===1?'zi':'zile'))}</span>
           {total>1&&total<=14&&<div aria-hidden="true">{Array.from({length:total},(_,i)=><i className={i<day?'td-filled':''} key={i}/>)}</div>}
+          {total>14&&<div aria-hidden="true" className="td-day-meter"><i className="td-filled" style={{width:Math.min(100,Math.max(0,day/total*100))+'%'}}/></div>}
         </div>}
       </div>
     </header>
     {preparing?<TravelPrep cached={cached} example={example?.nextLabel} key={JSON.stringify([scope,owner])} view={view} open={open} owner={owner}/>:<div className="td-pass">
       <div className="td-main">
-        <div className="td-row">
+        <div className="td-row td-stop">
           <div className="td-place">
             <span className="td-kicker">{kicker}</span>
             <h2>{headline}</h2>
-            {next&&<p>{next.fixedTime&&<><time>{next.fixedTime}</time> · </>}{walk&&<>{walk} {t('dk yürüyüş','min walk','min ecje','min pe jos')} · </>}
-              {next.durationMinutes} {t('dk ziyaret','min visit','min vizitë','min vizită')}</p>}
             {view.unreadable&&<p role="status">{t('İlerleme okunamadı.','Progress unavailable.','Ecuria nuk u lexua.','Progres indisponibil.')}</p>}
           </div>
           {stops.length>0&&!view.unreadable?<div className="td-progress" role="img" aria-label={complete+' / '+stops.length+' '+t('durak tamamlandı','stops completed','ndalesa të përfunduara','opriri încheiate')}>
             <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><circle cx="32" cy="32" r="28" pathLength="100" strokeDasharray="100" strokeDashoffset={100-100*complete/stops.length}/></svg>
             {done?<Icon name="check" size={22}/>:<span>{complete}<small>/{stops.length}</small></span>}
           </div>:<span className="td-calendar"><Icon name="calendar" size={24}/></span>}
+          {next&&<p className="td-timings">
+            {next.fixedTime&&<time><Icon name="clock" size={15}/>{next.fixedTime}</time>}
+            {typeof walk==='number'&&walk>0&&<span>{walk} {t('dk yürüyüş','min walk','min ecje','min pe jos')}</span>}
+            <span>{next.durationMinutes} {t('dk ziyaret','min visit','min vizitë','min vizită')}</span>
+          </p>}
         </div>
         <button type="button" className="td-go" onClick={view.finalStart?onFinish:open}><Icon name={done?'trophy':plan?'route':'calendar'} size={22}/>{example&&!done?example.nextLabel:action}<Icon name="chevron" size={18}/></button>
         {view.finalStart&&<button className="td-review" type="button" onClick={open}>{review}</button>}

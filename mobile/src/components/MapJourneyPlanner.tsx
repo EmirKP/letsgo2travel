@@ -201,7 +201,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   const previousTab = useRef<PanelPosition|null>(null);
   const restorePanel = useRef<PanelPosition|null>(null);
   const drag = useRef<{
-    panel:HTMLElement; pointer:number; y:number; height:number; limit:number; live:number; painted:number; frame:number; max:number; interrupted:boolean;
+    panel:HTMLElement; pointer:number; y:number; lastY:number; peak:number; limit:number; live:number; painted:number; frame:number; max:number; interrupted:boolean;
     releaseTouch?:()=>void;
   }|null>(null);
   const suppressRowTap = useRef(false);
@@ -276,23 +276,29 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     const target=(e.target as Element).closest('button')??e.currentTarget;
     target.setPointerCapture(e.pointerId);
     const releaseTouch=e.pointerType==='touch'?guardPanelSwipe(e.currentTarget,e.clientY):undefined;
-    drag.current={panel,pointer:e.pointerId,y:e.clientY,height,live:height,painted:height,limit:workspace.current?.clientHeight||600,frame:0,max:0,interrupted:!!interrupted,releaseTouch};
+    drag.current={panel,pointer:e.pointerId,y:e.clientY,lastY:e.clientY,peak:height,live:height,painted:height,limit:workspace.current?.clientHeight||600,frame:0,max:0,interrupted:!!interrupted,releaseTouch};
   }
   function resizePanel(e:PanelPointerEvent<HTMLDivElement>){
     const d=drag.current;
     if(!d || d.pointer!==e.pointerId)return;
-    if(!d.max && Math.abs(d.y-e.clientY)<4)return;
-    d.live=Math.max(88,d.height+d.y-e.clientY);
-    if(d.frame)return;
+    if(!d.max && !d.frame && Math.abs(d.y-e.clientY)<4)return;
+    // Discard travel past either edge. Reversing direction must move the
+    // sheet immediately, even when several samples arrive before paint.
+    d.live=Math.min(d.max||Infinity,Math.max(88,d.live+d.lastY-e.clientY));
+    d.lastY=e.clientY;
+    if(!d.max)d.peak=Math.max(d.peak,d.live);
+    if(d.frame || (d.max && d.live===d.painted))return;
     d.frame=requestAnimationFrame(()=>{
       d.frame=0;
       if(drag.current!==d)return;
       if(!d.max){
         d.panel.classList.add('is-dragging');
         d.max=d.panel.getBoundingClientRect().height;
+        // The first samples may have reversed before the CSS limit was known.
+        d.live=Math.max(88,d.live-Math.max(0,d.peak-d.max));
         suppressRowTap.current=true;
-      }
-      d.painted=Math.min(d.max,d.live);
+      }else if(d.live===d.painted)return;
+      d.painted=d.live;
       d.panel.style.setProperty('--mj-drag-y',(d.max-d.painted)+'px');
     });
   }
@@ -306,13 +312,13 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     if(e.type==='pointerup'){
       if(!d.max && Math.abs(e.clientY-d.y)<4){
         if(e.currentTarget.classList.contains('mj-drag')){
-          changePanelHeight(panelHeight?0:62,d.height);
+          changePanelHeight(panelHeight?0:62,d.painted);
           return;
         }
       }
       else {
         suppressRowTap.current=true;
-        const px=Math.min(d.max||d.limit*.86,d.height+d.y-e.clientY);
+        const px=Math.min(d.max||d.limit*.86,d.live+d.lastY-e.clientY);
         const next=px<112 ? 0 : 100*px/d.limit;
         if(next!==panelHeight){
           releasedAtLimit.current=!!d.max && d.max-px<.5;

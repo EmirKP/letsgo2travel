@@ -19,12 +19,19 @@ const approvedCountries=(rows:TravelVerification[])=>new Set(rows
   .filter(code=>names.has(code)));
 function Emblem(){
   return <svg viewBox="0 0 152 118" fill="none" stroke="currentColor" aria-hidden="true">
-    <circle cx="76" cy="59" r="53" strokeDasharray="1 3" strokeWidth="3"/>
-    <circle cx="76" cy="59" r="46" strokeWidth="1.8"/>
-    <ellipse cx="76" cy="59" rx="25" ry="46"/>
-    <path d="M30 59h92M76 13v92M37 35Q76 52 115 35M37 83Q76 66 115 83"/>
-    <path d="M9 88Q52 101 124 30" strokeWidth="2" strokeDasharray="4 4"/>
-    <path d="M127 14q5-3 4 3l-6 11 6 19-5 4-8-14-11 11-1 7-3 1-5-8-8-5 2-3 8 1 11-12-16-8 4-5 20 5z" fill="currentColor" stroke="#0e336b" strokeWidth="1.5"/>
+    <circle cx="76" cy="59" r="55" strokeWidth=".5" opacity=".7"/>
+    <circle cx="76" cy="59" r="52" strokeDasharray=".7 3.385" strokeWidth="2.5"/>
+    <circle cx="76" cy="59" r="46" strokeWidth="1.6"/>
+    <g strokeWidth=".9" opacity=".92">
+      <ellipse cx="76" cy="59" rx="26" ry="46"/>
+      <path d="M30 59h92M76 13v92M37 35Q76 52 115 35M37 83Q76 66 115 83"/>
+      <path d="M46 24Q76 35 106 24M46 94Q76 83 106 94" opacity=".65"/>
+    </g>
+    <path className="dp-orbit" d="M14 88Q52 101 116 33" strokeWidth="2" strokeLinecap="round" strokeDasharray="2 5"/>
+    <g fill="currentColor" stroke="#0e336b">
+      <circle cx="13" cy="88" r="4"/>
+      <path d="M127 14q5-3 4 3l-6 11 6 19-5 4-8-14-11 11-1 7-3 1-5-8-8-5 2-3 8 1 11-12-16-8 4-5 20 5z" strokeWidth="1.5"/>
+    </g>
   </svg>;
 }
 type Props={title:string;ownerId?:string|null;codes:string[];approved:TravelVerification[];edit:()=>void;close:()=>void;add?:(code:string)=>void};
@@ -40,6 +47,7 @@ export default function PassportBook({title,ownerId,codes,approved,edit,close,ad
   const entries=[...new Set([...(seals||[]).map(s=>s.code),...confirmed,...codes])];
   const pages=Math.max(1,Math.ceil(entries.length/4)+Math.ceil(cities.length/4));
   const [requested,go]=useState(0);
+  const book=useRef<HTMLDivElement>(null);
   const page=Math.min(requested,pages);
   const cityPage=page-1-Math.ceil(entries.length/4);
   const [back,reverse]=useState(false);
@@ -51,7 +59,9 @@ export default function PassportBook({title,ownerId,codes,approved,edit,close,ad
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[]);
   const touch=useRef<{x:number;y:number}|null>(null);
   const turn=(to:number)=>{
-    reverse(to<page);go(Math.min(pages,Math.max(0,to)));askRemove(false);setAward(null);say('');
+    const target=Math.min(pages,Math.max(0,to));
+    if(target!==page&&book.current?.contains(document.activeElement))book.current.focus({preventScroll:true});
+    reverse(target<page);go(target);askRemove(false);setAward(null);say('');
   };
   const drag=(event:TouchEvent<HTMLDivElement>)=>{
     const start=touch.current;
@@ -97,17 +107,26 @@ export default function PassportBook({title,ownerId,codes,approved,edit,close,ad
   const cityTitle=t('Şehirler','Cities','Qytetet','Orașe');
   const countryTitle=t('Ülkeler','Countries','Shtetet','Țări');
   const local=t('Konum damgası','Location stamp','Vulë vendndodhjeje','Ștampilă de locație');
-  const pageTitle=cityPage>=0&&cities.length?cityTitle:countryTitle;
+  const coverTitle=t('Kapak','Cover','Kopertina','Copertă');
+  const section=(index:number)=>index>Math.ceil(entries.length/4)&&cities.length?cityTitle:countryTitle;
+  const pageTitle=section(page);
+  const pageLabel=(index:number)=>index?section(index)+' · '+index+' / '+pages:coverTitle;
   return <Sheet open title={title} size="large" className="dp-sheet" onClose={close}>
     <div className="dp-reader">
-      <div className="dp-book" tabIndex={0} role="group" aria-label={title}
-        onKeyDown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();turn(page+(e.key==='ArrowLeft'?-1:1))}}}
+      <div ref={book} className="dp-book" tabIndex={0} role="group" aria-label={title}
+        onKeyDown={e=>{
+          if(e.metaKey||e.ctrlKey||e.altKey)return;
+          if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();turn(page+(e.key==='ArrowLeft'?-1:1))}
+          else if(e.key==='Home'||e.key==='End'){e.preventDefault();turn(e.key==='Home'?0:pages)}
+        }}
         onTouchStart={e=>{touch.current=e.touches.length===1?{x:e.touches[0].clientX,y:e.touches[0].clientY}:null}}
         onTouchMove={drag} onTouchCancel={e=>{touch.current=null;e.currentTarget.style.removeProperty('--leaf-turn')}} onTouchEnd={swipe}>
         {page===0?<button className="dp-cover" type="button" onClick={()=>turn(1)}>
           <span>LETSGO<b>2</b>TRAVEL</span><Emblem/>
-          <strong>{t('Gezgin pasaportu','Traveller passport','Pasaporta e udhëtarit','Pașaport de călător')}</strong>
-          <small>{entries.length} {t('ülke',entries.length===1?'country':'countries',entries.length===1?'shtet':'shtete',entries.length===1?'țară':'țări')} · {cities.length} {t('şehir',cities.length===1?'city':'cities',cities.length===1?'qytet':'qytete',cities.length===1?'oraș':'orașe')}</small>
+          <span className="dp-cover-title">
+            <strong>{t('Gezgin pasaportu','Traveller passport','Pasaporta e udhëtarit','Pașaport de călător')}</strong>
+            <small>{entries.length} {t('ülke',entries.length===1?'country':'countries',entries.length===1?'shtet':'shtete',entries.length===1?'țară':'țări')} · {cities.length} {t('şehir',cities.length===1?'city':'cities',cities.length===1?'qytet':'qytete',cities.length===1?'oraș':'orașe')}</small>
+          </span>
           <i>{t('Pasaportu aç','Open passport','Hap pasaportën','Deschide pașaportul')} <Icon name="chevron" size={15}/></i>
         </button>:<div key={page} className={'dp-paper'+(back?' dp-back':'')}>
           <div className="dp-folio"><strong>{pageTitle}</strong><span>LG2T &nbsp; / &nbsp; {String(page).padStart(2,'0')}</span></div>
@@ -126,7 +145,16 @@ export default function PassportBook({title,ownerId,codes,approved,edit,close,ad
       </div>
       <nav className="dp-nav" aria-label={title}>
         <button type="button" disabled={page===0} aria-label={t('Geri','Previous','Prapa','Înapoi')} onClick={()=>turn(page-1)}><Icon name="back"/></button>
-        <span aria-live="polite">{page? pageTitle+' · '+page+' / '+pages:t('Kapak','Cover','Kopertina','Copertă')}</span>
+        <div className="dp-page-picker">
+          <span aria-live="polite" aria-atomic="true">{pageLabel(page)}</span>
+          {pages>1&&<>
+            <Icon name="chevron" size={16}/>
+            <select aria-label={t('Sayfaya git','Go to page','Shko te faqja','Mergi la pagina')} value={page}
+              onChange={e=>turn(Number(e.currentTarget.value))}>
+              {Array.from({length:pages+1},(_,index)=><option key={index} value={index}>{pageLabel(index)}</option>)}
+            </select>
+          </>}
+        </div>
         <button type="button" disabled={page===pages} aria-label={t('İleri','Next','Para','Înainte')} onClick={()=>turn(page+1)}><Icon name="chevron"/></button>
       </nav>
       <div role="status">{notice||(!seals&&storageError)}</div>

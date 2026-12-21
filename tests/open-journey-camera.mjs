@@ -18,7 +18,7 @@ const stops = [
 const routes = [{ day:1, coordinates:[[48.858,2.319],[48.852,2.336],[48.859,2.342]] }];
 
 // Exercise the component effects with real route bounds, and no network, tiles or GPU.
-async function fixture(mode, reduce = false) {
+async function fixture(mode, reduce = false, beforeLoad) {
   const slots = [], camera = [], paths = [], ready = [], events = new Map();
   let index = 0, effects = [];
   const host = { clientWidth:393, clientHeight:852,
@@ -90,8 +90,8 @@ async function fixture(mode, reduce = false) {
   }
   render();
   await new Promise(done => setImmediate(done));
-  emit('style.load'); emit('load'); render();
-  assert.deepEqual(ready, [true]);
+  emit('style.load'); beforeLoad?.(emit); emit('load'); render();
+  assert.deepEqual(ready, beforeLoad ? [false] : [true]);
   assert.ok(camera[0].bounds);
   return { render, emit, camera, paths, ready, start, settle, pending,
     dispose:() => slots.forEach(slot => slot?.cleanup?.()) };
@@ -183,6 +183,37 @@ test('Touching the preview interrupts the introductory camera without blocking t
   h.render({ tour:{ ...tour, progress:.35 }, routes });
   assert.equal(h.paths.at(-1), 1);
   assert.equal(h.camera.length, 2);
+});
+
+test('Zooming past an initial failed tile drops only that tile when MapLibre retires it',async()=>{
+  const tile={tileID:{key:'old-zoom'},state:'errored'};
+  const h=await fixture('ready',false,emit=>emit('error',{tile,sourceId:'streets'}));
+  assert.deepEqual(h.ready,[false]);
+  h.emit('sourcedataabort',{sourceId:'unrelated',tile});
+  h.emit('sourcedataabort',{sourceId:'streets',coord:{key:'other'}});
+  assert.deepEqual(h.ready,[false]);
+  h.start();
+  h.emit('sourcedataabort',{sourceId:'streets',tile});
+  assert.deepEqual(h.ready,[false,true]);
+  h.emit('sourcedataabort',{sourceId:'streets',tile});
+  h.settle();
+  assert.equal(h.camera.length,1,'retiring a tile must not reset zoom');
+  assert.deepEqual(h.ready,[false,true]);
+  h.dispose();
+});
+
+test('A superseded tile cannot mask a second failed tile or a WebGL outage',async()=>{
+  const h=await fixture('active',false,emit=>{
+    for(const key of ['a','b'])emit('error',{sourceId:'streets',tile:{tileID:{key}}});
+    emit('sourcedataabort',{sourceId:'streets',coord:{key:'a'}});
+  });
+  assert.deepEqual(h.ready,[false]);
+  h.emit('webglcontextlost');
+  h.emit('sourcedata',{sourceId:'streets',tile:{tileID:{key:'b'},state:'loaded'}});
+  assert.deepEqual(h.ready,[false]);
+  h.emit('webglcontextrestored');
+  assert.deepEqual(h.ready,[false,true]);
+  h.dispose();
 });
 
 test('A cancelled or missed tile on a loaded map keeps the session, and a WebGL loss still signals failure', async () => {

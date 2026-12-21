@@ -508,6 +508,19 @@ test('Reduced motion settles the tour panel height before restoring recap scroll
   assert.ok(immediate,'Even a .01ms height transition can clamp the restored scroll to zero');
 });
 
+test('Reduced motion prevents the global transition from delaying the editor panel transform',()=>{
+  const css=postcss.parse(readFileSync('mobile/src/components/map-journey-planner.css','utf8'));
+  let immediate=false;
+  css.walkAtRules('media',media=>{
+    if(!/prefers-reduced-motion:\s*reduce\b/.test(media.params))return;
+    media.walkRules(rule=>{
+      if(!rule.selectors.includes('.mj-panel'))return;
+      rule.walkDecls(/^transition(-property)?$/,decl=>{if(decl.value==='none' && decl.important)immediate=true;});
+    });
+  });
+  assert.ok(immediate,'A .01ms global transition still paints the previous pointer sample');
+});
+
 test('Android tour fetches only the selected walking day, reuses it and starts without generating a second plan',async()=>{
   const app=fixture({android:true,route:async stops=>route(stops),generate:async request=>({...generated(request),attribution:'© OpenStreetMap contributors'})});
   try {
@@ -1507,6 +1520,41 @@ test('Dragging the editor tabs tracks only the primary finger, respects CSS limi
     assert.equal(prevented,1);
     controls.onPointerDown(start);controls.onPointerUp({...start,type:'pointerup'});
     controls.onClickCapture({detail:1});
+  } finally {app.dispose();}
+});
+
+test('The itinerary panel follows a reversal immediately after either height limit without extra paints',()=>{
+  const frames=new Map(), styles=new Map(), classes=new Set();
+  let id=0, paints=0, reads=0;
+  const app=fixture({initialJourney:journey(),panelEnvironment:{
+    requestAnimationFrame:fn=>{frames.set(++id,fn);return id;},cancelAnimationFrame:key=>frames.delete(key),
+  }});
+  try {
+    const panel={
+      classList:{add:key=>classes.add(key),remove:key=>classes.delete(key),contains:key=>classes.has(key)},
+      style:{setProperty:(key,value)=>{paints++;styles.set(key,value);},removeProperty:key=>styles.delete(key)},
+      getBoundingClientRect(){reads++;return {height:classes.has('is-dragging')?580:100};},
+    };
+    const controls=find(app.tree,'div',props=>props.className==='mj-panel-tabs').props;
+    const row={parentElement:panel,classList:{contains:()=>false},setPointerCapture(){}};
+    const start={button:0,pointerId:2,isPrimary:true,clientY:700,currentTarget:row,target:{closest:()=>null}};
+    const move=y=>controls.onPointerMove({...start,clientY:y});
+    const paint=()=>{const batch=[...frames.values()];frames.clear();batch.forEach(fn=>fn());return parseFloat(styles.get('--mj-drag-y'));};
+    controls.onPointerDown(start);
+    move(140);move(150);assert.equal(paint(),10,'a reversal before the first layout should not be swallowed');
+    move(120);assert.equal(paint(),0);
+    move(132);assert.equal(paint(),12,'reverse from the top after overshooting');
+    move(110);assert.equal(paint(),0);
+    const edgePaints=paints;
+    move(100);move(80);move(60);paint();
+    assert.equal(paints,edgePaints,'an unchanged edge must not repaint or signal a bridge mutation');
+    move(596);assert.equal(paint(),492);
+    move(640);move(628);assert.equal(paint(),480,'reverse 12px at the bottom within a single sample frame');
+    assert.equal(reads,2,'no extra layout reads during reversals');
+    move(560);
+    controls.onPointerUp({...start,clientY:548,type:'pointerup'});app.render();
+    assert.equal(find(app.tree,'section',p=>p['aria-label']==='Daily itinerary panel').props.style.height,'22.5%');
+    assert.equal(frames.size,0);assert.equal(styles.size,0);
   } finally {app.dispose();}
 });
 

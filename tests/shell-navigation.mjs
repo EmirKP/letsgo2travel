@@ -270,6 +270,18 @@ test('Turning on reduced motion during a drag removes visuals while keeping gest
   }
 });
 
+test('Scrolling or zooming between the last sample and release cannot turn a page gesture into Back', () => {
+  for (const sample of [false,true]) for (const zoom of [false,true]) {
+    const h = harness();
+    if (sample) { h.move(172,250,100); h.runFrame(); }
+    if (zoom) h.window.visualViewport.scale = 1.4;
+    else h.window.scrollY = 60;
+    assert.equal(h.release(183,140),false);
+    assert.equal(h.events.size+h.queue.size,0);
+    assert.equal(h.pane.style.transform,undefined);
+  }
+});
+
 test('Do not intercept a map, a control, a carousel, a zoomed page or a vertical scroll', () => {
   for (const cfg of [{protectedView:true}, {control:true}, {scroller:true}, {zoom:2}]) {
     const h = harness(cfg);

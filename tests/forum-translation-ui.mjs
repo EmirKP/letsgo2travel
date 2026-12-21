@@ -87,3 +87,60 @@ test('known route source locale renders immediately and changing app locale tran
   h.locale('sq');h.observers.at(-1).callback([{isIntersecting:true}]);h.render();assert.equal(h.subscriptions[1].input.locale,'sq');assert.equal(h.subscriptions[1].input.text,'Merhaba gezgin');
  }finally{h.dispose();}
 });
+
+test('a standalone inline route still shows its own failure and clears the notice on recovery',()=>{
+ const h=harness();
+ try{
+  h.render({inline:true,children:undefined,title:undefined});
+  h.resolve(1,{status:'failed',retryAt:60000,retryOnReconnect:true});
+  assert.equal(h.tree.type,'span');
+  assert.match(text(h.tree),/Merhaba gezginTranslation unavailable/);
+  h.online();
+  h.resolve(2,{status:'ready',text:'Hello traveller'});
+  assert.equal(text(h.tree),'Hello traveller');
+ }finally{h.dispose();}
+});
+
+test('an itinerary reports one failure across visible rows until the last retry succeeds or the row leaves',()=>{
+ const host=hookHost(), result={exports:{}};
+ const imports={
+  react:{...host.react,createContext:()=>({Provider:'Provider'}),useCallback:fn=>fn,useContext:()=>report},
+  'react/jsx-runtime':{jsx,jsxs:jsx},
+  './ForumTranslation':{ForumTranslation:'ForumTranslation'},
+  '../lib/i18n':{useI18n:()=>({locale:'en',copy:(_tr,en)=>en})},
+  '../../../lib/travel-assistant/journey-plan-labels':{localizeQuotedJourneyInterests:value=>value},
+ };
+ const code=ts.transpileModule(readFileSync('mobile/src/components/RouteTranslation.tsx','utf8'),{
+  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
+ }).outputText;
+ vm.runInNewContext(code,{exports:result.exports,require:name=>imports[name]});
+ const render=()=>host.render(()=>result.exports.RouteTranslationGroup({children:null}));
+ const report=render().props.value;
+ const status=()=>nodes(render()).filter(n=>n.props?.role==='status'&&text(n));
+ const rows=Array.from({length:5},()=>harness());
+ try{
+  assert.equal(status().length,0);
+  rows.forEach((row,i)=>{
+   const original='Original: day '+i;
+   const field=result.exports.RouteTranslation({text:original,accessToken:'token'});
+   row.render({title:undefined,children:undefined,...field.props});
+   row.resolve(1,{status:'failed',retryAt:60000,retryOnReconnect:true});
+   assert.equal(text(row.tree),original);
+   assert.equal(status().length,1);
+  });
+  assert.match(text(status()),/original language/);
+  rows[0].render({sourceLocale:'en'});
+  for(const row of rows.slice(1)){
+   row.online();
+   assert.equal(status().length,1);
+   row.resolve(2,{status:'ready',text:'Recovered'});
+   assert.equal(text(row.tree),'Recovered');
+  }
+  assert.equal(status().length,0);
+  rows[0].render({sourceLocale:undefined});
+  rows[0].resolve(2,{status:'failed'});
+  assert.equal(status().length,1);
+  rows[0].dispose();
+  assert.equal(status().length,0);
+ }finally{rows.slice(1).forEach(row=>row.dispose()); host.dispose();}
+});

@@ -1493,12 +1493,14 @@ export default function App() {
     if (activeView === "home" && !pendingPull.current && window.scrollY <= 0) pullStart.current = touch.clientY;
   };
   const movePull = (event: React.TouchEvent) => {
-    if (window.scrollY > 0 || edgeSwipeStart.current?.drag?.claimed()) {
+    // Map and panel touches bubble here too. Avoid reading layout on every
+    // sample unless the gesture actually started at the top of Home.
+    if (pullStart.current === null) return;
+    if (event.touches.length !== 1 || hasOpenSheet() || edgeSwipeStart.current?.drag?.claimed() || window.scrollY > 0) {
       pullStart.current = null;
       setPullDistance(0);
       return;
     }
-    if (pullStart.current === null) return;
     const distance = pullRefreshDistance(pullStart.current, event.touches[0]?.clientY ?? pullStart.current);
     setPullDistance(distance);
   };
@@ -1512,7 +1514,7 @@ export default function App() {
       return;
     }
     pullStart.current = null;
-    if (pullDistance.current >= PULL_REFRESH_THRESHOLD && !pendingPull.current && activeView === 'home') {
+    if (pullDistance.current >= PULL_REFRESH_THRESHOLD && !pendingPull.current && activeView === 'home' && !hasOpenSheet()) {
       const token = refreshTick + 1;
       pendingPull.current = { token, owner: ownerId, startedAt: Date.now() };
       setRefreshing(true);

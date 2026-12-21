@@ -171,7 +171,9 @@ body.keyboard-open .mj-panel:not(.is-collapsed):has(.mj-stop-editor) > .mj-drag 
   .mj-panel-scroll[data-place-return] { animation:mj-place-back 165ms cubic-bezier(.2,.76,.24,1) }
 }
 @media (prefers-reduced-motion:reduce) {
-  .mj-panel .mj-panel-tabs::before,.mj-panel .mj-panel-scroll { transition:none!important; animation:none!important }
+  /* Even a 0.01ms global transition defers the measured and painted edge
+     by one frame. Keep the sheet itself in sync with the finger and MapKit. */
+  .mj-panel,.mj-panel .mj-panel-tabs::before,.mj-panel .mj-panel-scroll { transition:none!important; animation:none!important }
 }
 @keyframes mj-place-in { from {opacity:.72;transform:translateX(10px)} to {opacity:1;transform:none} }
 @keyframes mj-place-back { from {opacity:.72;transform:translateX(-8px)} to {opacity:1;transform:none} }

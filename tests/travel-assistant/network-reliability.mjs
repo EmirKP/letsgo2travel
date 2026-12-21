@@ -74,6 +74,25 @@ function transport({ native, locale, online, rawError = new TypeError('Private s
   return { api, calls, timers, recover(data = { saved: true }) { nextError = null; nextResponse = { status: 200, data }; } };
 }
 
+test('Fresh trip reads request revalidation on native and bypass the browser cache only when requested', async () => {
+  for (const native of [false,true]) {
+    const h = transport({native, locale:'tr', online:true});
+    h.recover([]);
+    const headers = { Authorization:'Bearer TEST_ONLY' };
+    await h.api.requestJson('/trips',{headers,cache:'no-store'});
+    const [request] = h.calls;
+    assert.equal(request.headers.Authorization,headers.Authorization);
+    if (native) assert.equal(request.headers['Cache-Control'],'no-cache, no-store');
+    else {
+      assert.equal(request.cache,'no-store');
+      assert.equal(request.headers['Cache-Control'],undefined);
+    }
+    await h.api.requestJson('/other',{headers});
+    assert.equal(h.calls[1].cache,undefined);
+    assert.equal(h.calls[1].headers['Cache-Control'],undefined);
+  }
+});
+
 test('Browser and native raw connection failures become localized offline/network ApiErrors in all three languages', async () => {
   const translations = {
     tr: { offline: 'İnternet bağlantısı yok. Bağlantını kontrol edip tekrar dene.', network: 'Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.' },

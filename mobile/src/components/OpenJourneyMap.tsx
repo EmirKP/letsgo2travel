@@ -179,6 +179,13 @@ export function OpenJourneyMap(props: JourneyMapProps) {
         const key = event.tile?.tileID?.key ?? event.coord?.key;
         if (live && event.tile?.state === 'loaded' && failed.delete(event.sourceId + ':' + key)) recovered();
       });
+      // A pinch can retire a failed tile before the initial load settles.
+      // Its old key will never emit another loaded event at the new zoom.
+      gl.on('sourcedataabort', event => {
+        if (!live || !failed.size) return;
+        const key = event.tile?.tileID?.key ?? event.coord?.key;
+        if (key !== undefined && failed.delete(event.sourceId + ':' + key)) recovered();
+      });
       gl.on('moveend', () => {
         if (!live) return;
         const c = gl.getCenter().wrap(), b = gl.getBounds();

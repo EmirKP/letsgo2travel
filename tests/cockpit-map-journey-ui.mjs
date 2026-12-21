@@ -157,6 +157,30 @@ test('A transient itinerary read failure can be retried in the QR sheet without 
   } finally { h.host.close(); }
 });
 
+test('An unmarked website QR remains retryable when the network fails between trip and itinerary reads', async () => {
+  const detail = snapshot();
+  delete detail.route.route.mapJourney;
+  detail.route.route.dailyPlan = ['Central park', 'Museum', 'Market'];
+  const h = fixture(detail);
+  let handled = 0;
+  try {
+    const request = {tripId:'trip-a',open:'legacy',requestId:9};
+    h.host.render({scanId:9,journeyGuideRequest:request,onJourneyGuideHandled:()=>{handled++;}});
+    h.reads[1](Promise.reject(new Error('Network interrupted'))); await tick();
+    const failed = find(h.host.render(),'Sheet');
+    assert.equal(handled,0);
+    assert.match(text(failed),/could not be loaded/);
+    await button(failed,'Reload').props.onClick();
+    assert.match(text(h.host.render()),/Loading itinerary/);
+    h.reads[2](detail); await tick();
+    const ready = h.host.render();
+    assert.deepEqual(nodes(find(ready,'Sheet')).filter(node=>node.type==='li')
+      .map(node=>find(node,'RouteTranslation').props.text),detail.route.route.dailyPlan);
+    assert.equal(handled,1);
+    assert.equal(h.saves.length,0);
+  } finally { h.host.close(); }
+});
+
 test('An older web QR opens the attached route even when a past trip still has flight details', async () => {
   const h = fixture();
   try {

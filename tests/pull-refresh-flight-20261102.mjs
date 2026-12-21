@@ -69,6 +69,28 @@ test('Reversing into page scroll or starting an excluded gesture disarms an old 
  const scrolling=fixture();scrolling.scope.window.scrollY=12;scrolling.movePull({touches:[{clientY:160}]});scrolling.endPull({changedTouches:[]});assert.equal(scrolling.scope.refreshTick,7);assert.equal(scrolling.scope.pullStart.current,null);
  const excluded=fixture();const target=new excluded.scope.Element();target.closest=()=>true;excluded.startPull({touches:[{clientX:100,clientY:20}],target});excluded.endPull({changedTouches:[]});assert.equal(excluded.scope.refreshTick,7);assert.equal(excluded.scope.pullDistance.current,0);
 });
+test('Ordinary map, page and panel movements skip all pull-to-refresh layout reads',()=>{
+ let reads=0;
+ for(const view of ['home','trips','cockpit','companion']){
+   const f=fixture({activeView:view,pullStart:{current:null},pullDistance:0});
+   Object.defineProperty(f.scope.window,'scrollY',{get(){reads++;return 100;}});
+   for(let sample=0;sample<120;sample++) f.movePull({touches:[{clientY:sample}]});
+   assert.equal(f.scope.pullDistance.current,0);
+ }
+ assert.equal(reads,0);
+});
+test('A second finger or sheet opening mid-pull cannot refresh the screen underneath',()=>{
+ for(const sheet of [false,true]){
+   const f=fixture({hasOpenSheet:()=>sheet});
+   f.movePull({touches:sheet?[{clientY:170}]:[{clientY:170},{clientY:220}]});
+   f.endPull({changedTouches:[]});
+   assert.equal(f.scope.refreshTick,7);
+   assert.equal(f.scope.pullDistance.current,0);
+ }
+ const h=fixture({hasOpenSheet:()=>true});
+ h.endPull({changedTouches:[]});
+ assert.equal(h.scope.refreshTick,7);
+});
 test('Old tokens, different owners and other screens cannot finish a pending flight',()=>{
  for(const change of [f=>f.finishPull(7),f=>{f.scope.profileOwnerRef.current='owner-b';f.finishPull(8);},f=>{f.scope.activeViewRef.current='profile';f.finishPull(8);}]){const f=fixture();f.endPull({changedTouches:[]});change(f);assert.equal(f.timers.size,0);assert.equal(f.scope.refreshing,true);}
  const f=fixture();f.endPull({changedTouches:[]});f.finishPull(8);const old=[...f.timers.values()][0];f.scope.pendingPull.current={token:9,owner:'owner-a',startedAt:1000};old.fn();assert.equal(f.scope.refreshing,true,'Queued callback cannot finish a replacement request');

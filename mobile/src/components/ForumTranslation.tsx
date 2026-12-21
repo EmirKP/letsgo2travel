@@ -7,6 +7,8 @@ import "./forum-translation.css";
 type ForumTranslationProps = {
   text: string; title?: string; accessToken: string;
   sourceLocale?: AppLocale; inline?: boolean;
+  /** A grouped display can own the notice until this text recovers or unmounts. */
+  onUnavailable?: () => () => void;
   children?: (displayText: string, displayTitle?: string) => ReactNode;
 };
 
@@ -16,7 +18,7 @@ export function ForumTranslation(props: ForumTranslationProps) {
   return <TranslationText key={`${locale}\u0000${props.title || ""}\u0000${props.text}\u0000${props.accessToken}`} {...props} />;
 }
 
-function TranslationText({ text, title, accessToken, children, inline }: ForumTranslationProps) {
+function TranslationText({ text, title, accessToken, children, inline, onUnavailable }: ForumTranslationProps) {
   const { copy, locale } = useI18n();
   const element = useRef<HTMLDivElement & HTMLSpanElement | null>(null);
   const [visible, setVisible] = useState(false);
@@ -56,6 +58,10 @@ function TranslationText({ text, title, accessToken, children, inline }: ForumTr
     window.addEventListener("online", online);
     return () => { window.clearTimeout(timer); window.removeEventListener("online", online); };
   }, [visible, result, attempt, retrying]);
+  const failed = result?.status === "failed";
+  useEffect(() => {
+    if (failed) return onUnavailable?.();
+  }, [failed, onUnavailable]);
   const ready = result?.status === "ready";
   const Container = inline ? "span" : "div";
   const Text = inline ? "span" : "p";
@@ -64,6 +70,6 @@ function TranslationText({ text, title, accessToken, children, inline }: ForumTr
   return <Container ref={element} className="forum-translation" lang={ready ? locale : undefined} aria-busy={!result || retrying}>
     {result ? children ? children(display, displayTitle) : <Text className="forum-translation-text">{display}</Text>
       : <Text className="forum-translation-loading">{copy("İçerik yükleniyor…", "Loading content…", "Përmbajtja po ngarkohet…")}</Text>}
-    {result?.status === "failed" && <span className="forum-translation-fallback">{copy("Çeviri yüklenemedi; özgün metin gösteriliyor.", "Translation unavailable; showing the original text.", "Përkthimi nuk u ngarkua; po shfaqet teksti origjinal.")}</span>}
+    {failed && !onUnavailable && <span className="forum-translation-fallback">{copy("Çeviri yüklenemedi; özgün metin gösteriliyor.", "Translation unavailable; showing the original text.", "Përkthimi nuk u ngarkua; po shfaqet teksti origjinal.")}</span>}
   </Container>;
 }

@@ -197,6 +197,17 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     // its containing sheet so the native hit-test holes follow every lesson.
     const sheet = canvas.current?.closest('.sheet[role="dialog"]');
     const overlays = typeof MutationObserver !== 'undefined' ? new MutationObserver((changes = []) => {
+      // The first pointer frame changes both class and transform. The cached
+      // edge does not exist yet, but this batch is already a display sample.
+      const first = changes[0]?.target as Element | undefined;
+      if (!current.current.tour && changes.some(change => change.attributeName === 'class')
+        && first?.classList?.contains('is-dragging') && changes.every(change => change.target === first &&
+          (change.attributeName === 'class' || change.attributeName === 'style'))
+        && first === canvas.current?.closest('.mj-workspace')?.querySelector('.mj-panel')) {
+        dragLayout = undefined;
+        refresh();
+        return;
+      }
       // The panel itself is observed for size. Animating a photo or changing a
       // button inside it cannot move the native hit-test edge. Keep child-list
       // and panel changes, including opening a place, drag and guide changes.

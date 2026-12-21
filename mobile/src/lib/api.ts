@@ -92,6 +92,7 @@ export class ApiError extends Error {
 
 type RequestOptions = {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  cache?: "no-store";
   body?: unknown;
   headers?: Record<string, string>;
   timeoutMs?: number;
@@ -153,10 +154,13 @@ export async function requestJson<T>(path: string, options: RequestOptions = {})
   if (isNativePlatform()) {
     const http = plugin("CapacitorHttp");
     if (!http?.request) throw new ApiError(apiCopy("Yerel HTTP köprüsü bulunamadı.", "The native HTTP bridge is unavailable.", "Lidhja me shërbimin e rrjetit të pajisjes nuk është e disponueshme."));
+    const nativeHeaders = options.cache === "no-store"
+      ? { ...headers, "Cache-Control": "no-cache, no-store" }
+      : headers;
     const nativeOptions = {
       url,
       method,
-      headers: options.body !== undefined ? { "Content-Type": "application/json", ...headers } : headers,
+      headers: options.body !== undefined ? { "Content-Type": "application/json", ...nativeHeaders } : nativeHeaders,
       data: options.body,
       connectTimeout: timeoutMs,
       readTimeout: timeoutMs,
@@ -208,6 +212,7 @@ export async function requestJson<T>(path: string, options: RequestOptions = {})
   try {
     const response = await fetch(url, {
       method,
+      cache: options.cache,
       headers: options.body !== undefined ? { "Content-Type": "application/json", ...headers } : headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: controller.signal,

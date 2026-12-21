@@ -177,6 +177,7 @@ function cockpitHarness(initialTrips = [], missingAirportZone = "", initialConte
   const document = { visibilityState: 'visible', addEventListener: on, removeEventListener: off, getElementById: () => null };
   const navigator = { onLine: true };
   const testModule = load('mobile/src/screens/CockpitScreen.tsx', {
+    '../lib/accountResume': { onAccountResume(fn) { host.resumeAccount = fn; return () => { delete host.resumeAccount; }; } },
     '../lib/offlineTrips':{cacheTripList:()=>true,forgetOfflineTrip:(owner,id)=>forgotten.push([owner,id])},
     '../lib/activeTripContext':{...contextModel,readActiveTripContext:owner=>contexts.get(owner)||null,writeActiveTripContext:(owner,value)=>{const normalized=contextModel.normalizeActiveTripContext(value);contextWrites.push({owner,value:normalized});if(normalized)contexts.set(owner,normalized);return !!normalized;},clearActiveTripContext:(owner,id)=>{contextClears.push({owner,id});if(!id||contexts.get(owner)?.tripId===id)contexts.delete(owner);}},
     react: host.react, 'react/jsx-runtime': jsxRuntime, '../../../lib/event-time': require('../lib/event-time.ts'),
@@ -255,6 +256,8 @@ test('A rescan refreshes a mounted cockpit before selecting a newly attached tri
     const props = {journeyGuideRequest:scan,focusTripId:second.id,onJourneyGuideHandled:()=>{handled++;}};
     const section = extra => find(h.host.render(extra),'CockpitJourneySection').props;
     assert.equal(section(props).journeyGuideRequest,null);
+    assert.equal(h.loadArgs[0][4],undefined);
+    assert.equal(h.loadArgs[1][4],second.id);
     assert.equal(handled,0);
     reads[1].resolve([base,second]); await tick();
     const selected = section();
@@ -265,11 +268,95 @@ test('A rescan refreshes a mounted cockpit before selecting a newly attached tri
     assert.equal(reads.length,2);
     const missing = {...scan,tripId:'not-in-this-account',requestId:4};
     section({...props,journeyGuideRequest:missing,focusTripId:missing.tripId});
+    assert.equal(h.loadArgs[2][4],missing.tripId);
     reads[2].resolve([base,second]); await tick();
     assert.equal(section().selectedTrip,null);
     assert.equal(handled,1);
     assert.match(h.notices.at(-1), /unavailable in this account/);
+    assert.match(h.notices.at(-1), /same account on the website and in the app/);
     assert.equal(h.creates.length + h.updates.length + h.deletes.length,0);
+  } finally { h.host.dispose(); }
+});
+
+test('A failed legacy QR read keeps the exact target for retry and clears it on acknowledgement', async () => {
+  const reads = [], trip = managedTrip(), h = cockpitHarness([], '', [], () => {
+    const wait = deferred(); reads.push(wait); return wait.promise;
+  });
+  try {
+    reads[0].resolve([]); await tick(); h.host.render();
+    const scan = {tripId:trip.id, open:'legacy', requestId:1};
+    let handled = 0;
+    h.host.render({journeyGuideRequest:scan,focusTripId:trip.id,onJourneyGuideHandled:()=>{handled++;}});
+    reads[1].reject(Error('Offline')); await tick();
+    assert.match(text(h.host.render()), /Your trips could not be loaded/);
+    assert.equal(handled,0);
+    assert.equal(h.notices.length,0);
+    button(h.host.render(), 'Try again').props.onClick(); h.host.render();
+    assert.equal(h.loadArgs[2][4],trip.id);
+    reads[2].resolve([trip]); await tick();
+    const section = find(h.host.render(),'CockpitJourneySection').props;
+    assert.equal(section.selectedTrip.id,trip.id);
+    assert.equal(section.journeyGuideRequest,scan);
+    h.host.render({journeyGuideRequest:null,focusTripId:''});
+    assert.equal(reads.length,3);
+    find(h.host.render(), 'button', props => props['aria-label'] === 'Refresh list').props.onClick();
+    assert.equal(h.loadArgs[3][4],undefined);
+    reads[3].resolve([trip]); await tick();
+    assert.equal(h.creates.length+h.updates.length+h.deletes.length,0);
+  } finally { h.host.dispose(); }
+});
+
+test('Returning to a scanned trip revalidates that selection against an incomplete list without reopening its sheet', async () => {
+  const trip = managedTrip();
+  let exists = true;
+  const h = cockpitHarness([], '', [], (_owner, _token, _all, _fresh, id) => exists && id === trip.id ? [trip] : []);
+  try {
+    await tick(); h.host.render();
+    h.host.render({ journeyGuideRequest: { tripId: trip.id, open: 'legacy', requestId: 1 }, focusTripId: trip.id });
+    await tick(); h.host.render();
+    h.host.render({ journeyGuideRequest: null, focusTripId: '' });
+    h.host.resumeAccount();
+    await tick();
+    assert.equal(h.loadArgs.at(-1)[4], trip.id);
+    const section = find(h.host.render(), 'CockpitJourneySection').props;
+    assert.equal(section.selectedTrip.id, trip.id);
+    assert.ok(!section.journeyGuideRequest);
+    exists = false;
+    h.host.resumeAccount();
+    await tick();
+    const empty = h.host.render();
+    assert.ok(!find(empty, 'CockpitJourneySection').props.selectedTrip);
+    assert.match(text(empty), /No trips added yet/);
+    h.host.render({user: { id: 'test-user-b' }, accessToken: 'UNIT_TEST_SESSION_B'});
+    await tick(); h.host.render();
+    h.host.resumeAccount();
+    assert.equal(h.loadArgs.at(-1)[4], undefined);
+    assert.equal(h.creates.length + h.updates.length + h.deletes.length, 0);
+  } finally { h.host.dispose(); }
+});
+
+test('Token renewal revalidates the selected trip without carrying it to another account', async () => {
+  const trip = managedTrip();
+  const h = cockpitHarness([], '', [], (owner, _token, _all, _fresh, id) => owner === trip.userId && id === trip.id ? [trip] : []);
+  try {
+    await tick(); h.host.render();
+    h.host.render({ journeyGuideRequest: { tripId: trip.id, open: 'itinerary', requestId: 2 }, focusTripId: trip.id });
+    await tick(); h.host.render();
+    h.host.render({ journeyGuideRequest: null, focusTripId: '' });
+    assert.equal(h.loadArgs.length, 2);
+    h.host.render({ accessToken: 'UNIT_TEST_SESSION_A_ROTATED' });
+    await tick();
+    const section = find(h.host.render(), 'CockpitJourneySection').props;
+    assert.equal(h.loadArgs.length, 3);
+    assert.deepEqual(h.loadArgs.at(-1), [trip.userId, 'UNIT_TEST_SESSION_A_ROTATED', true, true, trip.id]);
+    assert.equal(section.selectedTrip.id, trip.id);
+    assert.ok(!section.journeyGuideRequest);
+    h.host.render({ user: { id: 'test-user-b' }, accessToken: 'UNIT_TEST_SESSION_B' });
+    await tick();
+    const other = h.host.render();
+    assert.deepEqual(h.loadArgs.at(-1), ['test-user-b', 'UNIT_TEST_SESSION_B', true, true, undefined]);
+    assert.ok(!find(other, 'CockpitJourneySection').props.selectedTrip);
+    assert.equal(h.creates.length + h.updates.length + h.deletes.length, 0);
   } finally { h.host.dispose(); }
 });
 

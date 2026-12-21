@@ -37,7 +37,7 @@
     pointer-events:none;
     z-index:-1;
     transform:translate3d(calc(var(--tab-index) * 100%),0,0);
-    transition:transform 270ms cubic-bezier(.22,.76,.24,1);
+    transition:transform 235ms cubic-bezier(.22,.76,.24,1);
   }
   /* Use the whole five-column track on WebKit so rounding a fractional
      button width doesn't accumulate over several tabs. */
@@ -53,7 +53,7 @@
     height:30px;
     border-radius:12px;
     background:var(--reference-blue-soft);
-    transition:transform 270ms cubic-bezier(.22,.76,.24,1),opacity 165ms ease;
+    transition:transform 235ms cubic-bezier(.22,.76,.24,1),opacity 165ms ease;
   }
   .app-shell.editorial-app.shared-shell .bottom-nav button.active > span {background:transparent}
   /* Home uses an underline. Keep the marker in the icon row so it
@@ -77,26 +77,26 @@
   /* Only eligible inner content slides once. A map, fixed action bar or camera
      mounted by a lazy child also cancels a slide before the next paint. */
   .navigation-pane[data-sliding] {
-    --entry-x:clamp(36px,12vw,64px);
-    --entry-time:270ms;
+    --entry-x:clamp(24px,8vw,42px);
+    --entry-time:235ms;
   }
-  .navigation-pane[data-sliding][data-direction="back"] {--entry-x:clamp(-64px,-12vw,-36px)}
+  .navigation-pane[data-sliding][data-direction="back"] {--entry-x:clamp(-42px,-8vw,-24px)}
   /* A drill-down travels farther than a neighbouring tab. The return is
      shorter so the restored scroll position comes into focus quickly. */
   .navigation-pane[data-sliding][data-page="detail"][data-direction="forward"] {
-    --entry-x:clamp(68px,23vw,110px);
-    --entry-time:310ms;
+    --entry-x:clamp(54px,17vw,88px);
+    --entry-time:275ms;
   }
   .navigation-pane[data-sliding][data-page="detail"][data-direction="back"] {
     --entry-x:clamp(-46px,-9vw,-28px);
-    --entry-time:245ms;
+    --entry-time:220ms;
   }
   .app-shell .navigation-pane[data-sliding]:not(:has(.um-shell,.journey-map-shell,.ta-map,.ta-photo-preview,.passport-map.fullscreen,.budget-action-bar,.maplibregl-map,.leaflet-container,canvas,video,iframe,.cockpit-trip-form,.cockpit-edit-form,.trip-create-form)) > .screen {
     animation:screen-arrive var(--entry-time) cubic-bezier(.21,.75,.24,1);
   }
   @keyframes screen-arrive {
-    from {opacity:.52;transform:translate3d(var(--entry-x),0,0)}
-    62% {opacity:1}
+    from {opacity:.78;transform:translate3d(var(--entry-x),0,0)}
+    54% {opacity:1}
     to {opacity:1;transform:none}
   }
 }

@@ -15,6 +15,7 @@ export type SupabaseDataErrorCode =
   | "not_found"
   | "conflict"
   | "invalid_data"
+  | "invalid_trip"
   | "profile_unavailable"
   | "network"
   | "service_unavailable";
@@ -26,6 +27,7 @@ const ERROR_MESSAGES: Record<SupabaseDataErrorCode, string> = {
   not_found: "İstenen kayıt bulunamadı veya artık kullanılamıyor.",
   conflict: "Kayıt başka bir yerde değişti. Yenileyip tekrar dene.",
   invalid_data: "Gönderilen bilgiler geçerli değil.",
+  invalid_trip: "Seyahat bulundu ancak bazı bilgiler eksik. Seyahat tarihlerini ve ülkeyi siteden kontrol et.",
   profile_unavailable: "Hesabına giriş yapıldı ancak profilin hazırlanamadı. Tekrar dene; sorun sürerse destek ile iletişime geç.",
   network: "Sunucuya bağlanılamadı. Bağlantını kontrol edip tekrar dene.",
   service_unavailable: "Veri servisi şu anda kullanılamıyor. Biraz sonra tekrar dene.",
@@ -38,6 +40,7 @@ const ERROR_MESSAGES_EN: Record<SupabaseDataErrorCode, string> = {
   not_found: "The requested item was not found or is no longer available.",
   conflict: "This item changed elsewhere. Refresh and try again.",
   invalid_data: "The submitted information is not valid.",
+  invalid_trip: "This trip is missing details. Check the dates and country on the website.",
   profile_unavailable: "You are signed in, but your profile could not be prepared. Retry, or contact support if this continues.",
   network: "Could not connect to the server. Check your connection and try again.",
   service_unavailable: "The data service is currently unavailable. Try again shortly.",
@@ -50,6 +53,7 @@ const ERROR_MESSAGES_SQ: Record<SupabaseDataErrorCode, string> = {
   "not_found": "Regjistrimi i kërkuar nuk u gjet ose nuk është më i disponueshëm.",
   "conflict": "Ky regjistrim ka ndryshuar diku tjetër. Rifresko dhe provo sërish.",
   "invalid_data": "Të dhënat e dërguara nuk janë të vlefshme.",
+  "invalid_trip": "Mungojnë disa të dhëna të udhëtimit. Kontrollo datat dhe shtetin në faqen e internetit.",
   "profile_unavailable": "Ke hyrë, por profili nuk u përgatit. Provo sërish ose kontakto mbështetjen nëse problemi vazhdon.",
   "network": "Nuk u lidhëm me serverin. Kontrollo lidhjen dhe provo sërish.",
   "service_unavailable": "Shërbimi i të dhënave nuk është i disponueshëm për momentin. Provo pas pak."
@@ -766,29 +770,27 @@ export async function deleteUserRouteByClientKey(userId: string, clientKey: stri
   });
 }
 
-export async function listCockpitTrips(userId: string, accessToken: string, includeCancelled = false, includeFlightDetails = false) {
+export async function listCockpitTrips(userId: string, accessToken: string, includeCancelled = false, includeFlightDetails = false, requestedTripId?: string) {
   assertUserId(userId);
+  if (requestedTripId !== undefined) assertTripId(requestedTripId);
   return safely(async () => {
+    const fetchRows = (query: Record<string, string>) => withTripColumns(async () => {
+      const params = new URLSearchParams({ select: tripSelect(), user_id: `eq.${userId}`, ...query });
+      if (!includeCancelled) params.set("status", "neq.cancelled");
+      const result = await requestJson<TripRow[]>(dataUrl("trips", params), {
+        headers: dataHeaders(accessToken), cache: "no-store",
+      });
+      if (!Array.isArray(result) || result.some(row => row?.user_id !== userId || !row.id)) {
+        throw new SupabaseDataError("service_unavailable", 502);
+      }
+      return result;
+    });
     // Read every page in a deterministic order. A history of 100 completed
     // trips must never hide a newly saved journey on the next load.
     const rows: TripRow[] = [];
     const seen = new Set<string>();
     for (let offset = 0; ; offset += 100) {
-      const fetchRows = async () => {
-      const params = new URLSearchParams({
-        select: tripSelect(),
-        user_id: `eq.${userId}`,
-        order: "start_date.asc,id.asc",
-        limit: "100",
-        offset: String(offset),
-      });
-      if (!includeCancelled) params.set("status", "neq.cancelled");
-      return requestJson<TripRow[]>(dataUrl("trips", params), {
-        headers: dataHeaders(accessToken),
-      });
-      };
-      const page = await withTripColumns(fetchRows);
-      if (!Array.isArray(page)) throw new SupabaseDataError("service_unavailable", 500);
+      const page = await fetchRows({ order: "start_date.asc,id.asc", limit: "100", offset: String(offset) });
       const fresh = page.filter(row => typeof row.id === "string" && !seen.has(row.id));
       for (const row of fresh) seen.add(row.id as string);
       rows.push(...fresh);
@@ -801,6 +803,20 @@ export async function listCockpitTrips(userId: string, accessToken: string, incl
       const normalized = normalizeTrip(row);
       return normalized ? [normalized] : [];
     });
+    // A stale list is not proof that the scanned trip is inaccessible.
+    // Recheck the exact id with the same session, owner and status filters.
+    if (requestedTripId && !trips.some(trip => trip.id === requestedTripId)) {
+      const matches = await fetchRows({ id: `eq.${requestedTripId}`, limit: "1" });
+      if (matches.length > 1 || (matches.length && matches[0].id !== requestedTripId)) {
+        throw new SupabaseDataError("service_unavailable", 502);
+      }
+      if (matches.length) {
+        const match = normalizeTrip(matches[0]);
+        if (!match) throw new SupabaseDataError("invalid_trip", 422);
+        trips.push(match);
+        trips.sort((a, b) => a.startDate.localeCompare(b.startDate) || a.id.localeCompare(b.id));
+      }
+    }
     const ids = trips.filter(trip => trip.flightLookupManaged && Date.parse(trip.flightLookupExpiresAt || "") > Date.now()).map(trip => trip.id);
     if (!includeFlightDetails || !ids.length) return trips;
     const details = new Map<string, { trip_id: string; data: unknown; fetched_at: string; expires_at: string }>();

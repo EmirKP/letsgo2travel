@@ -280,6 +280,9 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
   // once per scan and retain the version when the request is acknowledged.
   const listScanId = scan?.requestId ?? loadedScanId;
   const scanPending = listScanId !== loadedScanId;
+  // Clearing an acknowledged scan must not reload the list or repeat its lookup.
+  const scanRef = useRef(scan);
+  useLayoutEffect(() => { scanRef.current = scan; }, [scan]);
   const [selectedTripId, setSelectedTripId] = useState(() => user?.id ? readActiveTripContext(user.id)?.tripId || "" : "");
   const [airportGuideCode, setAirportGuideCode] = useState("");
   const [transferRequest, setTransferRequest] = useState<{ code: string; id: number } | null>(null);
@@ -442,6 +445,12 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
     setDrafts(current => ({ ...current, [tripId]: { ...(current[tripId] || emptyDraft), ...patch } }));
   };
   const selectedId = selectedTrip?.id;
+  // Selection changes must not fetch a new list. On token renewal and resume
+  // revalidate a missing selection without replaying the original QR action.
+  const resumeTrip = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    resumeTrip.current = loadedOwner === userId && selectedTrip?.userId === userId ? selectedId : undefined;
+  }, [loadedOwner, userId, selectedTrip?.userId, selectedId]);
   useLayoutEffect(() => {
     if (savedTripId && savedTripId !== selectedId) setSavedTripId("");
     const strip = selector.current;
@@ -469,7 +478,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
   }, [selectedTripId, selectedTrip, userId]);
   const selectedChecklistItems = useMemo(() => selectedTrip?.checklistItems.filter((item) => item.kind !== "event") || [], [selectedTrip]);
 
-  const load = useCallback(async ({ preserveActionError = false }: { preserveActionError?: boolean } = {}) => {
+  const load = useCallback(async ({ preserveActionError = false, resumeTripId }: { preserveActionError?: boolean; resumeTripId?: string } = {}) => {
     const generation = ++loadGeneration.current;
     const session = captureSession();
     if (!session) {
@@ -486,7 +495,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
     try {
       // İptal edilen kayıtlar da yüklenir; kullanıcı durumunu yeniden
       // "Yaklaşan" yapabilmeli ve geçmiş kararları kaybolmamalıdır.
-      const next = await listCockpitTrips(session.userId, session.accessToken, true, true);
+      const next = await listCockpitTrips(session.userId, session.accessToken, true, true, scanRef.current?.tripId ?? resumeTripId);
       if (generation !== loadGeneration.current || !isCurrentSession(session)) return;
       cacheTripList(session.userId,next);
       setTrips(next);
@@ -505,14 +514,16 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
   }, [accessToken, copy, locale, userId, listScanId]);
 
   useEffect(() => {
-    void load();
+    void load({ resumeTripId: resumeTrip.current });
     return () => { loadGeneration.current += 1; };
   }, [load]);
 
   useEffect(() => onAccountResume(() => {
     // Keep an open editor's snapshot intact; its save uses the existing
     // conflict check instead of silently replacing the user's draft.
-    if (userId && accessToken && !busy && !loading && !editingTrip && !deleteTarget) void load();
+    if (userId && accessToken && !busy && !loading && !editingTrip && !deleteTarget) {
+      void load({ resumeTripId: resumeTrip.current });
+    }
   }), [userId, accessToken, busy, loading, editingTrip, deleteTarget, load]);
 
   useEffect(() => {
@@ -527,9 +538,11 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
   }, [focusTripId, loading, onFocusHandled, trips, scanPending, loadedOwner, userId, listError]);
   useEffect(()=>{
     if(!journeyGuideRequest?.tripId||scanPending||loadedOwner!==userId||loading||listError||trips.some(trip=>trip.id===journeyGuideRequest.tripId && trip.userId===userId))return;
-    onNotice(copy('Bu geziye bağlı seyahat bu hesapta bulunamadı. Kaydı veya hesabını kontrol et.','The trip for this itinerary is unavailable in this account. Check the trip or your account.','Udhëtimi i këtij itinerari nuk gjendet në këtë llogari. Kontrollo udhëtimin ose llogarinë.'));
+    onNotice(scan
+      ? copy('Bu seyahat bu hesapta bulunamadı. Sitede ve uygulamada aynı hesapla giriş yaptığını kontrol et.','This trip is unavailable in this account. Check that you use the same account on the website and in the app.','Ky udhëtim nuk u gjet në këtë llogari. Kontrollo nëse përdor të njëjtën llogari në faqen e internetit dhe në aplikacion.')
+      : copy('Bu geziye bağlı seyahat bu hesapta bulunamadı. Kaydı veya hesabını kontrol et.','The trip for this itinerary is unavailable in this account. Check the trip or your account.','Udhëtimi i këtij itinerari nuk gjendet në këtë llogari. Kontrollo udhëtimin ose llogarinë.'));
     onJourneyGuideHandled?.();
-  },[journeyGuideRequest,scanPending,loadedOwner,userId,loading,listError,trips,onJourneyGuideHandled,onNotice,copy]);
+  },[journeyGuideRequest,scan,scanPending,loadedOwner,userId,loading,listError,trips,onJourneyGuideHandled,onNotice,copy]);
 
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {
@@ -1080,7 +1093,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       </button>}
     </form>}
 
-    {listError && <div className="info-box error cockpit-native-error" role="alert"><Icon name="alert" size={20} /><p>{listError}</p><button disabled={loading || Boolean(busy)} onClick={() => void load({ preserveActionError: true })}>{copy("Tekrar dene", "Try again")}</button></div>}
+    {listError && <div className="info-box error cockpit-native-error" role="alert"><Icon name="alert" size={20} /><p>{listError}</p><button disabled={loading || Boolean(busy)} onClick={() => void load({ preserveActionError: true, resumeTripId: resumeTrip.current })}>{copy("Tekrar dene", "Try again")}</button></div>}
     {error && <div ref={actionError} className="info-box error cockpit-native-error" role="alert"><Icon name="alert" size={20} /><p>{error}</p>{!formOpen && <button disabled={loading} onClick={() => void load()}>{copy("Tekrar dene", "Try again")}</button>}</div>}
 
     {selectedTrip && <div ref={selector} className="chip-scroll cockpit-trip-selector" role="group" aria-label={copy("Seyahat seçimi", "Choose trip")}>

@@ -32,7 +32,7 @@ function parse(row: Row, owner: string, tripId: string): CockpitJourneyDetails {
   return { tripId, ownerId: owner, route: route && decoded ? { ...route, route: { ...route.route, mapJourney: decoded } } : route, budget: row.budget_snapshot as BudgetCockpitIntent | null, updatedAt: row.updated_at };
 }
 export async function readCockpitJourney(owner: string, tripId: string, token: string, signal?: AbortSignal) {
-  const rows = await requestJson<Row[]>(url(owner, tripId), { headers: headers(token), signal });
+  const rows = await requestJson<Row[]>(url(owner, tripId), { headers: headers(token), signal, cache: "no-store" });
   if (!Array.isArray(rows) || rows.length > 1) throw new ApiError("Invalid journey response", 502);
   return rows.length ? parse(rows[0], owner, tripId) : null;
 }

@@ -44,7 +44,12 @@ function harness() {
         return structuredClone(state.details);
       }
       if (endpoint === '/rest/v1/trips' && (!options.method || options.method === 'GET')) {
-        const offset = Number(new URL(url).searchParams.get('offset') || 0);
+        const params = new URL(url).searchParams;
+        if (params.has('id')) {
+          if (state.lookupError) throw state.lookupError;
+          return structuredClone(state.lookupRows);
+        }
+        const offset = Number(params.get('offset') || 0);
         return structuredClone(state.baseRows.slice(offset, offset + 100));
       }
       throw new Error(`Unexpected data request: ${options.method || 'GET'} ${endpoint}`);
@@ -86,6 +91,60 @@ function tripRow(extra = {}) {
     flight_lookup_managed: true, flight_lookup_expires_at: expiresAt, ...extra,
   };
 }
+
+test('A web QR can recover a past trip missing from the list using only the signed-in account', async () => {
+  const h = harness();
+  h.state.baseRows = [];
+  h.state.lookupRows = [tripRow({id:manualId, flight_lookup_managed:false, destination_country:'Moldova',
+    destination_city:'Kişinev', destination_code:'MD', start_date:'2025-11-04', end_date:'2025-11-06', status:'completed'})];
+  const trips = await h.api.listCockpitTrips(owner, accessToken, true, true, manualId);
+  assert.deepEqual(plain(trips.map(t => [t.id, t.userId, t.destinationCity])), [[manualId,owner,'Kişinev']]);
+  assert.equal(h.calls.length, 2);
+  for (const {url,options} of h.calls) {
+    assert.equal(new URL(url).searchParams.get('user_id'), 'eq.'+owner);
+    assert.equal(options.headers.Authorization, 'Bearer '+accessToken);
+    assert.equal(options.method || 'GET', 'GET');
+    assert.equal(options.cache, 'no-store');
+  }
+  const params = new URL(h.calls[1].url).searchParams;
+  assert.equal(params.get('id'), 'eq.'+manualId);
+  assert.equal(params.get('limit'), '1');
+  assert.equal(params.has('status'), false);
+  assert.equal(params.has('start_date'), false);
+});
+
+test('A QR never recovers a foreign trip or a different id, and errors do not become an empty list', async () => {
+  const h = harness();
+  h.state.baseRows = [];
+  const read = () => h.api.listCockpitTrips(owner, accessToken, true, true, managedId);
+  h.state.lookupRows = [];
+  assert.deepEqual(plain(await read()), []);
+  for (const rows of [[tripRow({user_id:otherId})], [tripRow({id:otherId})], null, [null], [tripRow(),tripRow()]]) {
+    h.state.lookupRows = rows;
+    await assert.rejects(read, {code:'service_unavailable'});
+  }
+  h.state.lookupRows = [tripRow({start_date:''})];
+  await assert.rejects(read, {code:'invalid_trip'});
+  for (const [status,code] of [[401,'not_authenticated'],[403,'forbidden'],[503,'service_unavailable'],[0,'network']]) {
+    h.state.lookupError = new ApiError('test',status);
+    await assert.rejects(read, {code});
+  }
+  const count = h.calls.length;
+  await assert.rejects(h.api.listCockpitTrips(owner,accessToken,true,true,'not-an-id'),{code:'invalid_data'});
+  assert.equal(h.calls.length, count);
+});
+
+test('A QR hit avoids extra requests. A miss keeps list order and flight handling', async () => {
+  const h = harness();
+  const rows = await h.api.listCockpitTrips(owner, accessToken, true, false, managedId);
+  assert.equal(rows.length,1);
+  assert.equal(h.calls.length,1);
+  h.state.baseRows = [tripRow({id:manualId, start_date:'2026-10-20', flight_lookup_managed:false, destination_country:'Moldova', destination_code:'MD'})];
+  h.state.lookupRows = [tripRow()];
+  const resolved = await h.api.listCockpitTrips(owner, accessToken, true, true, managedId);
+  assert.deepEqual(plain(resolved.map(t=>t.id)),[managedId,manualId]);
+  assert.ok(resolved[0].providerFlight);
+});
 
 test('Cockpit pagination keeps a new trip beyond 100 old records and batches licensed details', async () => {
   const h = harness();

@@ -186,6 +186,22 @@ test('Editor drag syncs only bounded layout data, retains geometry and does not 
   app.unmount();await h.flush();
 });
 
+test('The very first moving edge reaches native MapKit without waiting for a second display frame', async () => {
+  const h=fixture({editorLayout:true}),app=h.mount();
+  await h.flush();
+  const session=h.state.sessionId;
+  h.panel.style={getPropertyValue:name=>name==='--mj-drag-y'?'148px':''};
+  h.panel.getBoundingClientRect=()=>({...h.panel.box,top:348,height:600});
+  h.panel.classes.add('is-dragging');
+  h.mutations[0].callback([{target:h.panel,attributeName:'class'},{target:h.panel,attributeName:'style'}]);
+  await tick();
+  assert.equal(h.state.frame.height,348);
+  assert.equal(h.state.dragging,true);
+  assert.equal(h.calls.at(-1).method,'updateLayout');
+  assert.equal(h.state.sessionId,session);
+  app.unmount();await h.flush();
+});
+
 test('A translating mobile editor sends the edge in the same frame, remeasuring only after invalidation', async () => {
   const h=fixture({editorLayout:true}),app=h.mount();
   await h.flush();

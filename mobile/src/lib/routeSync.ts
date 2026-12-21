@@ -1,7 +1,7 @@
 import type { SavedRoutePlan } from "../types";
 import { onAccountResume } from "./accountResume";
 import { getSavedRoutePlans } from "./storage";
-import { acknowledgeRoute, queueRouteSave, readRouteOutbox, writeRouteOutbox } from "./routeOutbox";
+import { acknowledgeRoute, queueRouteSave, readableSavedRoute, readRouteOutbox, writeRouteOutbox } from "./routeOutbox";
 import { deleteUserRouteByClientKey, deleteUserTrip, listUserTrips, upsertUserTrip, type UserTripData } from "./supabaseData";
 
 // All route writers, including guest imports, share one chain per account.
@@ -17,13 +17,43 @@ function serial<T>(owner: string, run: () => Promise<T>): Promise<T> {
 function remoteRoute(item: UserTripData): SavedRoutePlan | null {
   const plan = item.tripData?.plan as SavedRoutePlan["plan"] | undefined;
   if (!item.clientKey || !Array.isArray(plan?.routes) || !plan.routes.length) return null;
-  return { id: item.clientKey, createdAt: String(item.tripData.saved_at || item.createdAt), input: item.tripData.input as SavedRoutePlan["input"], plan };
+  const savedAt = item.tripData.saved_at;
+  const route = { id: item.clientKey, createdAt: typeof savedAt === "string" && savedAt ? savedAt : item.createdAt || "", input: item.tripData.input as SavedRoutePlan["input"], plan };
+  // A malformed server row must not make the whole local queue unreadable.
+  return readableSavedRoute(route) ? route : null;
+}
+
+function routeTime(route: SavedRoutePlan): number | null {
+  // Editing a map preserves its creation date. Never substitute that date for
+  // an unknown edit time. Legacy text-only plans still use their original date.
+  const map = route.plan.routes[0]?.mapJourney;
+  const stamp = map ? map.updatedAt : route.createdAt;
+  if (typeof stamp !== "string") return null;
+  const time = Date.parse(stamp);
+  if (!Number.isFinite(time)) return null;
+  if (map) {
+    const iso = new Date(time).toISOString();
+    if (stamp !== iso && stamp !== iso.replace(".000Z", "Z")) return null;
+  }
+  return time;
+}
+
+function routeVersion(route: SavedRoutePlan) {
+  return { time: routeTime(route), hasMap: Boolean(route.plan.routes[0]?.mapJourney) };
+}
+
+async function readAccountRoutes(owner: string, token: string) {
+  const rows = await listUserTrips(owner, token, "route_plan");
+  // A mixed response is not evidence of any additions or removals for this account.
+  if (rows.some(row => row.userId !== owner)) throw new Error("Unexpected route owner");
+  return rows;
 }
 
 async function flush(owner: string, token: string, active: () => boolean) {
   // Older versions did not keep a retry queue. Adopt their local copies once.
+  const tracked = readRouteOutbox(owner);
   for (const route of getSavedRoutePlans(owner)) {
-    if (!readRouteOutbox(owner)[route.id]) queueRouteSave(owner, route);
+    if (!tracked[route.id] && !readRouteOutbox(owner)[route.id]) queueRouteSave(owner, route);
   }
   let failure: unknown;
   // Re-read before every operation. A delete made during an upload wins.
@@ -72,25 +102,42 @@ export function syncSavedRoutes(owner: string, token: string, active: () => bool
     await flush(owner, token, active);
     if (!active()) return;
     const snapshot = readRouteOutbox(owner);
-    const rows = await listUserTrips(owner, token, "route_plan");
+    let rows = await readAccountRoutes(owner, token);
     if (!active()) return;
-    const box = readRouteOutbox(owner);
     const remoteIds = new Set(rows.map(row => row.clientKey));
+    // Recheck an unexpected omission once before hiding a previously visible
+    // route. Normal syncs and newly acknowledged writes need no extra request.
+    if (Object.entries(snapshot).some(([id, op]) => op.kind === "save" && !op.pending && !op.newlyUploaded && !remoteIds.has(id))) {
+      rows = await readAccountRoutes(owner, token);
+      if (!active()) return;
+      // A route must be missing from both reads before we hide it.
+      for (const row of rows) remoteIds.add(row.clientKey);
+    }
+    const box = readRouteOutbox(owner);
     for (const [id, operation] of Object.entries(snapshot)) {
       if (box[id]?.revision !== operation.revision || operation.pending) continue;
       if (operation.kind === "save" && !remoteIds.has(id)) {
-        // A saved route removed on another device must disappear here too.
-        box[id] = { kind: "delete", pending: false, revision: operation.revision };
+        // The first list after an acknowledged upsert can predate the write.
+        // Later absences hide local copies, but never authorize a server DELETE.
+        box[id] = operation.newlyUploaded
+          ? { kind: "save", route: operation.route, revision: operation.revision, pending: false }
+          : { kind: "delete", observedOnly: true, pending: false, revision: operation.revision, lastSeen: routeVersion(operation.route) };
       }
     }
     for (const row of rows) {
       const route = remoteRoute(row);
       if (!route) continue;
       const operation = box[route.id];
-      if (operation?.kind === "delete") {
-        // A delayed server write/old snapshot cannot resurrect a tombstone.
+      if (operation?.kind === "delete" && !operation.observedOnly) {
+        // Only explicit user deletes are replayed against a late upload.
         box[route.id] = { ...operation, remoteId: row.id, pending: true };
       } else if (!operation?.pending && operation?.revision === snapshot[route.id]?.revision) {
+        // Missing snapshots may be followed by an older page after reconnect.
+        const previous = operation?.kind === "save" ? routeVersion(operation.route) : operation?.lastSeen;
+        if (previous?.time != null) {
+          const incoming = routeVersion(route);
+          if (incoming.time === null || incoming.time < previous.time || (previous.hasMap && !incoming.hasMap)) continue;
+        }
         box[route.id] = { kind: "save", route, revision: operation?.revision || `remote:${row.id}`, pending: false };
       }
     }

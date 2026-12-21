@@ -95,7 +95,7 @@ const route = (id = "r1") => ({ id, createdAt: "2026-09-10T12:00:00Z", input: { 
 function routeFixture(sharedBrowser = browser(), overrides = {}) {
   const remote = new Map(), calls = [];
   const api = {
-    upsertUserTrip: async (owner, input, token) => { calls.push(["save", owner, plain(input), token]); const row = { id: `db-${input.clientKey}`, clientKey: input.clientKey, tripData: input.tripData }; remote.set(input.clientKey, row); return row; },
+    upsertUserTrip: async (owner, input, token) => { calls.push(["save", owner, plain(input), token]); const row = { id: `db-${input.clientKey}`, userId:owner, clientKey: input.clientKey, tripData: input.tripData }; remote.set(input.clientKey, row); return row; },
     deleteUserRouteByClientKey: async (owner, id, token) => { calls.push(["delete-key", owner, id, token]); remote.delete(id); },
     deleteUserTrip: async (owner, id, token) => { calls.push(["delete-id", owner, id, token]); for (const [key, row] of remote) if (row.id === id) remote.delete(key); },
     listUserTrips: async () => [...remote.values()],
@@ -115,6 +115,179 @@ await test("route: offline save survives restart and uses the original plan snap
   assert.equal(restart.calls[0][2].tripData.plan.routes[0].visaNote, "Source retained");
   assert.equal(restart.box.readRouteOutbox("A").r1.pending, false);
   await restart.sync.syncSavedRoutes("A", "token"); assert.equal(restart.calls.length, 1);
+});
+await test("route: an upload missing from a stale list survives reconnect, restart and token renewal", async () => {
+  const io = browser(), f = routeFixture(io), saved = route("saved-offline");
+  const list = f.api.listUserTrips;
+  f.api.listUserTrips = async () => [];
+  f.store.saveRoutePlan(saved, "A");
+  await f.sync.syncSavedRoutes("A", "first-token");
+  const during = plain(f.store.getSavedRoutePlans("A"));
+  const restarted = routeFixture(io, { ...f.api, listUserTrips:list });
+  await restarted.sync.syncSavedRoutes("A", "renewed-token");
+  assert.deepEqual(f.calls.map(call => call[0]), ["save"], "a stale list must never schedule a server delete");
+  assert.deepEqual(during, [saved]);
+  assert.equal(f.remote.has(saved.id), true);
+  assert.deepEqual(plain(restarted.store.getSavedRoutePlans("A")), [saved]);
+  assert.deepEqual(plain(restarted.store.getSavedRoutePlans("B")), []);
+});
+await test("route: an inferred removal never authorizes deleting a route that reappears on the server", async () => {
+  const f = routeFixture(), saved = route("remote-return");
+  f.store.saveRoutePlan(saved, "A");
+  await f.sync.syncSavedRoutes("A", "token");
+  const list = f.api.listUserTrips;
+  f.api.listUserTrips = async () => [];
+  await f.sync.syncSavedRoutes("A", "token");
+  f.api.listUserTrips = list;
+  await f.sync.syncSavedRoutes("A", "token");
+  assert.deepEqual(f.calls.map(call => call[0]), ["save"]);
+  assert.deepEqual(plain(f.store.getSavedRoutePlans("A")), [saved]);
+});
+await test("route: upgrade does not replay previously inferred deletes with server-generated revisions", async () => {
+  const f = routeFixture(), saved = route("imported-plan");
+  const row = {id:42,userId:"A",clientKey:saved.id,tripData:{plan:saved.plan,input:saved.input,saved_at:saved.createdAt}};
+  f.remote.set(saved.id, row);
+  f.localStorage.setItem("l2t.mobile.route-outbox.v1.A", JSON.stringify({
+    [saved.id]:{kind:"delete",revision:"remote:42",remoteId:42,pending:true},
+  }));
+  await f.sync.syncSavedRoutes("A", "token");
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(plain(f.store.getSavedRoutePlans("A")), [saved]);
+  f.store.deleteRoutePlan(saved.id, "A");
+  await f.sync.syncSavedRoutes("A", "token");
+  assert.equal(f.remote.size, 0);
+  assert.deepEqual(f.calls.map(call => call[0]), ["delete-key"]);
+});
+await test("route: a late pre-edit list cannot overwrite a newer saved map with the same creation date", async () => {
+  const f = routeFixture(), edited = route("updated-map"), old = route(edited.id);
+  edited.plan.routes[0].mapJourney = { updatedAt:"2026-12-21T11:00:00Z" };
+  old.plan.routes[0].mapJourney = { updatedAt:"2026-12-21T10:00:00Z" };
+  f.store.saveRoutePlan(edited, "A");
+  await f.sync.syncRoutePlan("A", "token", edited);
+  const list = f.api.listUserTrips;
+  f.api.listUserTrips = async () => [{ id:"db-updated-map",userId:"A",clientKey:old.id,tripData:{ input:old.input,plan:old.plan,saved_at:old.createdAt } }];
+  await f.sync.syncSavedRoutes("A", "token");
+  assert.deepEqual(plain(f.store.getSavedRoutePlans("A")), [edited]);
+  f.api.listUserTrips = list;
+  await f.sync.syncSavedRoutes("A", "token");
+  assert.deepEqual(plain(f.store.getSavedRoutePlans("A")), [edited]);
+  assert.equal(f.calls.length, 1);
+});
+await test("route: malformed identifiers are rejected without coercion and sparse legacy records stay readable", async () => {
+  const f = routeFixture();
+  const legacy = { id:"r", createdAt:"2026-01-01", plan:{routes:[{name:"Old trip"}]} };
+  f.box.queueRouteSave("A", legacy);
+  const before = f.localStorage.getItem("l2t.mobile.route-outbox.v1.A");
+  for (const id of [undefined,null,123,false,["r"],"","spaces here"]) {
+    assert.equal(f.box.readableSavedRoute({...legacy,id}), false);
+    assert.throws(() => f.box.queueRouteSave("A", {...legacy,id}));
+    assert.throws(() => f.box.queueRouteDelete("A", id));
+    assert.equal(f.localStorage.getItem("l2t.mobile.route-outbox.v1.A"), before);
+  }
+  assert.deepEqual(plain(f.store.getSavedRoutePlans("A")), [legacy]);
+});
+await test("route: invalid map dates and unknown edit times cannot replace a usable local map", async () => {
+  const f = routeFixture(), saved = route("saved-map");
+  saved.plan.routes[0].mapJourney = {updatedAt:"2026-12-21T12:00:00.000Z"};
+  f.store.saveRoutePlan(saved, "A");
+  await f.sync.syncSavedRoutes("A", "token");
+  const row = f.remote.get(saved.id);
+  for (const updatedAt of ["not a timestamp", undefined, null, 123, ["2030-01-01"], "2027-02-31T12:00:00.000Z"]) {
+    const malformed = plain(row);
+    malformed.tripData.saved_at = "2028-01-01T12:00:00.000Z";
+    malformed.tripData.plan.routes[0].mapJourney.updatedAt = updatedAt;
+    f.api.listUserTrips = async () => [malformed];
+    await f.sync.syncSavedRoutes("A", "token");
+    assert.deepEqual(plain(f.store.getSavedRoutePlans("A")), [saved]);
+  }
+  const newer = plain(row);
+  newer.tripData.plan.routes[0].mapJourney.updatedAt = "2026-12-21T13:00:00.000Z";
+  f.api.listUserTrips = async () => [newer];
+  await f.sync.syncSavedRoutes("A", "token");
+  assert.deepEqual(plain(f.store.getSavedRoutePlans("A")[0].plan), newer.tripData.plan);
+});
+await test("route: unchanged accounts avoid rewriting and notifying, and queue reads stay bounded with many routes", async () => {
+  const f = routeFixture(), key = "l2t.mobile.route-outbox.v1.A";
+  for (let i=0; i<40; i++) {
+    const saved = route("cloud-route-" + i);
+    f.remote.set(saved.id, {id:i+1,userId:"A",clientKey:saved.id,tripData:{plan:saved.plan,input:saved.input,saved_at:saved.createdAt}});
+  }
+  await f.sync.syncSavedRoutes("A", "token");
+  let reads = 0, writes = 0, events = 0;
+  const {getItem,setItem} = f.localStorage;
+  f.localStorage.getItem = id => { if (id === key) reads++; return getItem(id); };
+  f.localStorage.setItem = (id,value) => { if (id === key) writes++; return setItem(id,value); };
+  f.window.addEventListener("l2t:route-change", () => events++);
+  f.window.addEventListener("l2t:storage-change", () => events++);
+  await f.sync.syncSavedRoutes("A", "renewed-token");
+  assert.deepEqual({writes,events}, {writes:0,events:0});
+  assert.ok(reads < 15, "a single list must not be parsed once for every saved account route");
+  f.remote.get("cloud-route-0").tripData.plan.routes[0].name = "Changed elsewhere";
+  await f.sync.syncSavedRoutes("A", "renewed-token");
+  assert.deepEqual({writes,events}, {writes:1,events:2});
+  assert.equal(f.box.readRouteOutbox("A")["cloud-route-0"].route.plan.routes[0].name, "Changed elsewhere");
+});
+await test("route: two missing lists cannot let a stale map replace the latest edit or re-upload a deleted trip", async () => {
+  for (const source of ["local", "imported"]) {
+    const f = routeFixture(), saved = route("map-after-gap");
+    saved.plan.routes[0].mapJourney = {updatedAt:"2026-12-21T13:00:00.000Z"};
+    if (source === "local") f.store.saveRoutePlan(saved, "A");
+    else f.remote.set(saved.id, {id:42,userId:"A",clientKey:saved.id,tripData:{plan:saved.plan,input:saved.input,saved_at:saved.createdAt}});
+    await f.sync.syncSavedRoutes("A", "token");
+    const latest = plain(f.remote.get(saved.id));
+    f.calls.length = 0;
+    f.remote.clear();
+    await f.sync.syncSavedRoutes("A", "token");
+    assert.deepEqual(plain(f.store.getSavedRoutePlans("A")), []);
+    assert.equal(f.remote.size, 0);
+    const restart = routeFixture(f, f.api);
+    for (const mapJourney of [{updatedAt:"2026-12-21T10:00:00.000Z"}, {updatedAt:"invalid"}, null]) {
+      const older = plain(latest);
+      older.tripData.plan.routes[0].mapJourney = mapJourney;
+      older.tripData.saved_at = "2026-12-22T13:00:00.000Z";
+      f.remote.set(saved.id, older);
+      await restart.sync.syncSavedRoutes("A", "new-token");
+      assert.equal(restart.store.getSavedRoutePlans("A").length, 0, source + " stale map");
+    }
+    f.remote.set(saved.id, latest);
+    await restart.sync.syncSavedRoutes("A", "new-token");
+    assert.deepEqual(plain(restart.store.getSavedRoutePlans("A")), [saved]);
+    assert.deepEqual(f.calls, [], "only the owner’s explicit actions can write to the cloud");
+  }
+});
+await test("route: inconsistent list pages cannot take turns hiding different saved plans", async () => {
+  const f = routeFixture();
+  for (const id of ["first-route", "second-route"]) f.store.saveRoutePlan(route(id), "A");
+  await f.sync.syncSavedRoutes("A", "token");
+  const rows = [...f.remote.values()]; let reads = 0;
+  f.api.listUserTrips = async () => [rows[reads++]];
+  await f.sync.syncSavedRoutes("A", "token");
+  assert.equal(reads, 2);
+  assert.deepEqual(plain(f.store.getSavedRoutePlans("A").map(item => item.id).sort()), ["first-route", "second-route"]);
+});
+await test("route: stopping an old account while a list confirmation is pending preserves both accounts", async () => {
+  const f = routeFixture(), held = deferred(), saved = route("first-account");
+  f.store.saveRoutePlan(saved, "A"); await f.sync.syncSavedRoutes("A", "token");
+  let reads = 0;
+  f.api.listUserTrips = async () => ++reads === 1 ? [] : held.promise;
+  const stop = f.sync.startRouteSync("A", "token");
+  await settle(); assert.equal(reads, 2); stop();
+  f.store.saveRoutePlan(route("second-account"), "B");
+  held.resolve([]); await settle();
+  assert.deepEqual(plain(f.store.getSavedRoutePlans("A")), [saved]);
+  assert.deepEqual(plain(f.store.getSavedRoutePlans("B")), [route("second-account")]);
+  assert.equal(f.timers.size, 0);
+});
+await test("route: an unexpected account response and an unreadable remote plan cannot replace a good local record", async () => {
+  const f = routeFixture(), saved = route("personal-plan");
+  f.store.saveRoutePlan(saved, "A"); await f.sync.syncSavedRoutes("A", "token");
+  const row = f.remote.get(saved.id);
+  f.api.listUserTrips = async () => [{...row,userId:"B",clientKey:"other-account"}];
+  await assert.rejects(f.sync.syncSavedRoutes("A", "token"));
+  assert.deepEqual(plain(f.store.getSavedRoutePlans("A")), [saved]);
+  f.api.listUserTrips = async () => [{...row,tripData:{...row.tripData,plan:{routes:[null]}}}];
+  await f.sync.syncSavedRoutes("A", "token");
+  assert.deepEqual(plain(f.store.getSavedRoutePlans("A")), [saved]);
 });
 await test("route: delete needs no successful cloud list and remains durable across failures", async () => {
   const f = routeFixture(browser(), { listUserTrips: async () => { throw new Error("list offline"); } });
@@ -136,7 +309,7 @@ await test("route: a delayed upload cannot undo a delete or a repeated guest imp
 await test("route: a late server write after a timeout is removed on the next reconciliation", async () => {
   const f = routeFixture(); f.store.saveRoutePlan(route(), "A"); f.store.deleteRoutePlan("r1", "A");
   await f.sync.syncSavedRoutes("A", "token");
-  f.remote.set("r1", { id: "late-db", clientKey: "r1", tripData: { input: route().input, plan: route().plan } });
+  f.remote.set("r1", { id: "late-db", userId:"A", clientKey: "r1", tripData: { input: route().input, plan: route().plan } });
   await f.sync.syncSavedRoutes("A", "token");
   assert.equal(f.remote.size, 0); assert.equal(f.store.getSavedRoutePlans("A").length, 0);
 });
