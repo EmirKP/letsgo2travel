@@ -6,6 +6,16 @@ import dubaiSkyline from '../assets/city-guide/dubai-skyline.webp';
 import dubaiReflection from '../assets/city-guide/dubai-reflection.webp';
 import macauSkyline from '../assets/city-guide/macau-skyline.webp';
 import macauGrandLisboa from '../assets/city-guide/macau-grand-lisboa.webp';
+import baliUbud from '../assets/city-guide/bali-ubud.webp';
+import baliRice from '../assets/city-guide/bali-rice.webp';
+import bangkokPalace from '../assets/city-guide/bangkok-palace.webp';
+import bangkokArun from '../assets/city-guide/bangkok-arun-dusk.webp';
+import hkFerry from '../assets/city-guide/hong-kong-ferry.webp';
+import hkVictoria from '../assets/city-guide/hong-kong-victoria.webp';
+import kualaDistrict from '../assets/city-guide/kuala-business-district.webp';
+import kualaDusk from '../assets/city-guide/kuala-dusk.webp';
+import meccaClock from '../assets/city-guide/mecca-clock.webp';
+import meccaCourtyard from '../assets/city-guide/mecca-courtyard.webp';
 
 export type GalleryCity=Pick<CityDestination,'code'|'name'|'country'|'countryCode'|'photo'|'photoCredit'>;
 type Credit=NonNullable<GalleryCity['photoCredit']>;
@@ -26,6 +36,16 @@ const substitutes:Partial<Record<string,Image>>={
   DPS:cc0(bali,'uluwatu.webp'),
 };
 const more:Partial<Record<string,Image[]>>={
+  DPS:[commons(baliUbud,'Rice_terraced_fields_in_Ubud.JPG','Rudolph.A,.furtado'),
+    commons(baliRice,'A_beautiful_rice_field_view._Bali_island._(44459745554).jpg','Artem Beliaikin')],
+  BKK:[commons(bangkokPalace,'Grand_Palace_Bangkok_(Unsplash).jpg','Hanny Naibaho'),
+    commons(bangkokArun,'Wat_Arun_from_Chao_Phraya_River_at_sunset.jpg','SingyeDzong')],
+  HKG:[commons(hkFerry,'Star_Ferry_Hong_Kong._(39837102942).jpg','Bernard Spragg. NZ'),
+    commons(hkVictoria,'Hong-Kong_skyline.JPG','Robster1983')],
+  KUL:[commons(kualaDistrict,'PetronastowersKLCBD.jpg','Mfrk'),
+    commons(kualaDusk,'Kuala_Lumpur_Skyline_at_dusk_1.jpg','Walkerssk')],
+  QCA:[commons(meccaClock,'Clock_Tower_in_Mecca.jpg','Al Badr Massa'),
+    commons(meccaCourtyard,'Holy_Kaaba.jpg','MohmmadRjab')],
   DXB:[commons(dubaiSkyline,'Dubai-Skyline-2019.jpg','CommunistSquared'),
     commons(dubaiReflection,'Dubai_Skyline_reflection.jpg','Tvisha2','CC BY-SA 4.0','licenses/by-sa/4.0')],
   MFM:[commons(macauGrandLisboa,'Macau_Grand_Lisboa_(3454582131).jpg','Sylvain Kalache','CC BY 2.0','licenses/by/2.0'),

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 
 const checks = [
+  ["--test", "tests/goal-pair.mjs", "tests/travel-share-inbox.mjs", "tests/prep-calendar-sync.mjs", "tests/ios-share-target.mjs"],
   ["--test", "tests/social-place-import.mjs", "tests/travel-memories-motion.mjs", "tests/product-pilot.mjs"],
   ["--test", "tests/journey-stamp-catalogue.mjs", "tests/community-visit-visibility.mjs"],
   ["--test", "tests/digital-passport.mjs", "tests/traveller-surfaces.mjs", "tests/budget-comparison.mjs", "tests/shared-itinerary.mjs", "tests/visit-proof.mjs", "tests/explorer-card.mjs", "tests/passport-ceremony.mjs"],

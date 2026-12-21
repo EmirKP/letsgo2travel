@@ -17,15 +17,21 @@
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		B7A10A012F41000100A11E01 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B7A10A002F41000100A11E01 /* PrivacyInfo.xcprivacy */; };
 		FA00000000000000000000B1 /* FlightActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA00000000000000000000A2 /* FlightActivityAttributes.swift */; };
+		FB00000000000000000000B1 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB00000000000000000000A2 /* ShareInbox.swift */; };
 		FA00000000000000000000B2 /* FlightActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA00000000000000000000A3 /* FlightActivityWidget.swift */; };
+		FB00000000000000000000B2 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB00000000000000000000A3 /* ShareViewController.swift */; };
 		FA00000000000000000000BF /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = FA00000000000000000000AF /* Localizable.xcstrings */; };
 		FA00000000000000000000B3 /* FlightActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA00000000000000000000A2 /* FlightActivityAttributes.swift */; };
 		FA00000000000000000000B4 /* FlightLiveActivityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA00000000000000000000A5 /* FlightLiveActivityPlugin.swift */; };
 		FA00000000000000000000B5 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA00000000000000000000A6 /* MainViewController.swift */; };
 		FA00000000000000000000B7 /* LiveActivityTokenObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA00000000000000000000A7 /* LiveActivityTokenObserver.swift */; };
 		FA00000000000000000000B6 /* FlightActivityWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = FA00000000000000000000A1 /* FlightActivityWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		FB00000000000000000000B6 /* TravelShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = FB00000000000000000000A1 /* TravelShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		FA00000000000000000000B8 /* OfflineTranslationPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA00000000000000000000A8 /* OfflineTranslationPlugin.swift */; };
 		FA00000000000000000000B9 /* TicketImportPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA00000000000000000000A9 /* TicketImportPlugin.swift */; };
+		FB00000000000000000000B5 /* TravelSharePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB00000000000000000000A5 /* TravelSharePlugin.swift */; };
+		FB00000000000000000000B8 /* PrepCalendarPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB00000000000000000000A6 /* PrepCalendarPlugin.swift */; };
+		FB00000000000000000000B7 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB00000000000000000000A2 /* ShareInbox.swift */; };
 		FA00000000000000000000BA /* WebAuthenticationPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA00000000000000000000AA /* WebAuthenticationPlugin.swift */; };
 		FA00000000000000000000BB /* AppleJourneyMapPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA00000000000000000000AB /* AppleJourneyMapPlugin.swift */; };
 		FA00000000000000000000BE /* AppleTravelMapPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA00000000000000000000AE /* AppleTravelMapPlugin.swift */; };
@@ -41,6 +47,13 @@
 			remoteGlobalIDString = FA00000000000000000000D1;
 			remoteInfo = FlightActivityWidget;
 		};
+		FB00000000000000000000D2 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = FB00000000000000000000D1;
+			remoteInfo = TravelShare;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -51,6 +64,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				FA00000000000000000000B6 /* FlightActivityWidget.appex in Embed Foundation Extensions */,
+				FB00000000000000000000B6 /* TravelShare.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -71,15 +85,21 @@
 		B7A10A002F41000100A11E01 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		B7A10A022F41000100A11E01 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		FA00000000000000000000A1 /* FlightActivityWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FlightActivityWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		FB00000000000000000000A1 /* TravelShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TravelShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		FA00000000000000000000A2 /* FlightActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightActivityAttributes.swift; sourceTree = "<group>"; };
+		FB00000000000000000000A2 /* ShareInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareInbox.swift; sourceTree = "<group>"; };
 		FA00000000000000000000A3 /* FlightActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightActivityWidget.swift; sourceTree = "<group>"; };
+		FB00000000000000000000A3 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		FA00000000000000000000AF /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		FA00000000000000000000A4 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		FB00000000000000000000A4 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		FA00000000000000000000A5 /* FlightLiveActivityPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightLiveActivityPlugin.swift; sourceTree = "<group>"; };
 		FA00000000000000000000A6 /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		FA00000000000000000000A7 /* LiveActivityTokenObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityTokenObserver.swift; sourceTree = "<group>"; };
 		FA00000000000000000000A8 /* OfflineTranslationPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineTranslationPlugin.swift; sourceTree = "<group>"; };
 		FA00000000000000000000A9 /* TicketImportPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TicketImportPlugin.swift; sourceTree = "<group>"; };
+		FB00000000000000000000A5 /* TravelSharePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelSharePlugin.swift; sourceTree = "<group>"; };
+		FB00000000000000000000A6 /* PrepCalendarPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrepCalendarPlugin.swift; sourceTree = "<group>"; };
 		FA00000000000000000000AA /* WebAuthenticationPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebAuthenticationPlugin.swift; sourceTree = "<group>"; };
 		FA00000000000000000000AB /* AppleJourneyMapPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleJourneyMapPlugin.swift; sourceTree = "<group>"; };
 		FA00000000000000000000AE /* AppleTravelMapPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleTravelMapPlugin.swift; sourceTree = "<group>"; };
@@ -103,6 +123,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		FB00000000000000000000C2 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -112,6 +139,7 @@
 				958DCC722DB07C7200EA8C5F /* debug.xcconfig */,
 				504EC3061FED79650016851F /* App */,
 				FA00000000000000000000F1 /* FlightActivityWidget */,
+				FB00000000000000000000F1 /* TravelShare */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -121,6 +149,7 @@
 			children = (
 				504EC3041FED79650016851F /* App.app */,
 				FA00000000000000000000A1 /* FlightActivityWidget.appex */,
+				FB00000000000000000000A1 /* TravelShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -135,6 +164,8 @@
 				FA00000000000000000000A7 /* LiveActivityTokenObserver.swift */,
 				FA00000000000000000000A8 /* OfflineTranslationPlugin.swift */,
 		FA00000000000000000000A9 /* TicketImportPlugin.swift */,
+		FB00000000000000000000A5 /* TravelSharePlugin.swift */,
+		FB00000000000000000000A6 /* PrepCalendarPlugin.swift */,
 		FA00000000000000000000AA /* WebAuthenticationPlugin.swift */,
 				FA00000000000000000000AB /* AppleJourneyMapPlugin.swift */,
 				FA00000000000000000000AE /* AppleTravelMapPlugin.swift */,
@@ -163,6 +194,16 @@
 			path = FlightActivityWidget;
 			sourceTree = "<group>";
 		};
+		FB00000000000000000000F1 /* TravelShare */ = {
+			isa = PBXGroup;
+			children = (
+				FB00000000000000000000A2 /* ShareInbox.swift */,
+				FB00000000000000000000A3 /* ShareViewController.swift */,
+				FB00000000000000000000A4 /* Info.plist */,
+			);
+			path = TravelShare;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -179,6 +220,7 @@
 			);
 			dependencies = (
 				FA00000000000000000000D3 /* PBXTargetDependency */,
+				FB00000000000000000000D3 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -205,6 +247,23 @@
 			productReference = FA00000000000000000000A1 /* FlightActivityWidget.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		FB00000000000000000000D1 /* TravelShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FB00000000000000000000E3 /* Build configuration list for PBXNativeTarget "TravelShare" */;
+			buildPhases = (
+				FB00000000000000000000C1 /* Sources */,
+				FB00000000000000000000C2 /* Frameworks */,
+				FB00000000000000000000C3 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TravelShare;
+			productName = TravelShare;
+			productReference = FB00000000000000000000A1 /* TravelShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -215,6 +274,9 @@
 				LastUpgradeCheck = 920;
 				TargetAttributes = {
 					FA00000000000000000000D1 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+					FB00000000000000000000D1 = {
 						CreatedOnToolsVersion = 15.0;
 					};
 					504EC3031FED79650016851F = {
@@ -250,6 +312,7 @@
 			targets = (
 				504EC3031FED79650016851F /* App */,
 				FA00000000000000000000D1 /* FlightActivityWidget */,
+				FB00000000000000000000D1 /* TravelShare */,
 			);
 		};
 /* End PBXProject section */
@@ -277,6 +340,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		FB00000000000000000000C3 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -291,6 +361,9 @@
 				FA00000000000000000000B7 /* LiveActivityTokenObserver.swift in Sources */,
 				FA00000000000000000000B8 /* OfflineTranslationPlugin.swift in Sources */,
 		FA00000000000000000000B9 /* TicketImportPlugin.swift in Sources */,
+		FB00000000000000000000B5 /* TravelSharePlugin.swift in Sources */,
+		FB00000000000000000000B8 /* PrepCalendarPlugin.swift in Sources */,
+		FB00000000000000000000B7 /* ShareInbox.swift in Sources */,
 		FA00000000000000000000BA /* WebAuthenticationPlugin.swift in Sources */,
 				FA00000000000000000000BB /* AppleJourneyMapPlugin.swift in Sources */,
 				FA00000000000000000000BE /* AppleTravelMapPlugin.swift in Sources */,
@@ -308,6 +381,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		FB00000000000000000000C1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FB00000000000000000000B2 /* ShareViewController.swift in Sources */,
+				FB00000000000000000000B1 /* ShareInbox.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -315,6 +397,11 @@
 			isa = PBXTargetDependency;
 			target = FA00000000000000000000D1 /* FlightActivityWidget */;
 			targetProxy = FA00000000000000000000D2 /* PBXContainerItemProxy */;
+		};
+		FB00000000000000000000D3 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = FB00000000000000000000D1 /* TravelShare */;
+			targetProxy = FB00000000000000000000D2 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -517,6 +604,32 @@
 			};
 			name = Debug;
 		};
+		FB00000000000000000000E1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = TravelShare/TravelShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 27;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = TravelShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.4.4;
+				PRODUCT_BUNDLE_IDENTIFIER = tr.com.letsgo2travel.app.TravelShare;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 		FA00000000000000000000E2 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -533,6 +646,31 @@
 				);
 				MARKETING_VERSION = 1.4.4;
 				PRODUCT_BUNDLE_IDENTIFIER = tr.com.letsgo2travel.app.FlightActivityWidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		FB00000000000000000000E2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = TravelShare/TravelShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 27;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = TravelShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.4.4;
+				PRODUCT_BUNDLE_IDENTIFIER = tr.com.letsgo2travel.app.TravelShare;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
@@ -566,6 +704,15 @@
 			buildConfigurations = (
 				FA00000000000000000000E1 /* Debug */,
 				FA00000000000000000000E2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FB00000000000000000000E3 /* Build configuration list for PBXNativeTarget "TravelShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FB00000000000000000000E1 /* Debug */,
+				FB00000000000000000000E2 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

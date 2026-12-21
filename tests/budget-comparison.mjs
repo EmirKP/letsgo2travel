@@ -4,7 +4,29 @@ import { allocateNights, budgetComparisonInputs, cityBudgetInputs, closestCities
 import { DEFAULT_PERSONAL_BUDGET, personalTripBudget } from '../lib/country-intelligence/personal-budget.ts';
 import { CITY_BENCHMARKS } from '../lib/country-intelligence/city-benchmarks.ts';
 import { climateMonth, countryTripCosts } from '../mobile/src/lib/countryBudgetComparison.ts';
+import { dailyCityCosts } from '../mobile/src/lib/dailyCityCosts.ts';
 import climate from '../mobile/src/data/budgetClimate.json' with { type: 'json' };
+
+test('Dated daily reports compare matching units without filling a missing trip budget',()=>{
+  const turkey=dailyCityCosts('TR');
+  assert.deepEqual(turkey.cities.map(row=>[row.city.en,row.local,row.usd,row.updated]),[
+    ['Izmir',3960,78,'2026-11-29'],['Ankara',4535,89,'2026-12-04'],
+    ['Antalya',5354,105,'2026-11-29'],['Istanbul',7394,145,'2026-12-06'],
+  ]);
+  assert.deepEqual([turkey.min,turkey.max],[78,145]);
+  assert.equal(dailyCityCosts('ZZ'),null);
+  assert.equal(countryTripCosts('TR',7,DEFAULT_PERSONAL_BUDGET,1,0).prices,null);
+  for(const code of ['TR','IT','FR','GR','RO']){
+    const report=dailyCityCosts(code);
+    assert.ok(climate[code]);
+    if(code!=='TR')assert.equal(report.min,report.max);
+    for(const row of report.cities){
+      assert.equal(new URL(row.source).origin,'https://www.budgetyourtrip.com');
+      assert.equal(new Date(row.updated).toISOString().slice(0,10),row.updated);
+      assert.ok(row.local>0 && row.usd>0);
+    }
+  }
+});
 
 test('Country comparisons use 12 matched climate months and preserve unreported countries as gaps',()=>{
   for(const row of Object.values(climate)) {

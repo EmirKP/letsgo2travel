@@ -48,3 +48,6 @@
 .tp-events li { display: grid; gap: 3px; padding: 10px 0; font-size: .93rem; overflow-wrap: anywhere; }
 .tp-events li + li { border-top: 1px solid var(--theme-border, #7391af4f); }
 .tp-events time { font-size: .82rem; color: var(--theme-link); font-weight: 700; }
+.tp-sync { overflow-wrap: anywhere; }
+.tp-sync .tp-events li { gap: 8px; }
+.tp-sync button { min-height: 44px; min-width: 0; white-space: normal; overflow-wrap: anywhere; }

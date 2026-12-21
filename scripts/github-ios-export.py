@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives import hashes
 
 def configure(work, project, entitlements):
     bundle = "tr.com.letsgo2travel.app"
-    expected = {"app": bundle, "widget": bundle + ".FlightActivityWidget"}
+    expected = {"app": bundle, "widget": bundle + ".FlightActivityWidget", "share": bundle + ".TravelShare"}
     profiles = {}
     profile_ids = {}
     teams, certs = set(), set()
@@ -25,7 +25,10 @@ def configure(work, project, entitlements):
             raise ValueError("Wrong release profile")
         teams.add(team)
         certs.add(certificate)
-        if profile["Name"] != "L2T GH internal 144 140 " + name.capitalize():
+        if name in ("app", "share") and team + ".*" not in profile["Entitlements"].get("keychain-access-groups", []):
+            raise ValueError("Missing shared inbox access")
+        expected_name = "L2T GH internal 144 142 Share" if name == "share" else "L2T GH internal 144 140 " + name.capitalize()
+        if profile["Name"] != expected_name:
             raise ValueError("Unexpected profile name")
         if str(uuid.UUID(profile["UUID"])) != profile["UUID"].lower():
             raise ValueError("Malformed profile identifier")
@@ -37,7 +40,7 @@ def configure(work, project, entitlements):
     identity = x509.load_der_x509_certificate(leaf).fingerprint(hashes.SHA1()).hex().upper()
     identities = subprocess.check_output(["security", "find-identity", "-v", "-p", "codesigning"], text=True)
     if identity not in identities.upper():
-        raise ValueError("Neither profile has a valid matching identity in the CI keychain")
+        raise ValueError("Profiles lack a matching identity in the CI keychain")
 
     changed = set()
 
@@ -63,7 +66,7 @@ def configure(work, project, entitlements):
     text = re.sub(r"/\* Release \*/ = \{\s*isa = XCBuildConfiguration;.*?name = Release;\s*\};",
                   sign, project.read_text(encoding="utf-8"), flags=re.DOTALL)
     if changed != set(profiles):
-        raise ValueError("Did not match both Release targets")
+        raise ValueError("Did not match all three Release targets")
     # Keep development entitlements untouched for simulator and development builds.
     release_entitlements = plistlib.loads(entitlements.read_bytes())
     release_entitlements["aps-environment"] = "production"

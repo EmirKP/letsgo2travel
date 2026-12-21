@@ -7,9 +7,9 @@ const manifestPath = 'release-manifest.json';
 const projectPath = 'ios/App/App.xcodeproj/project.pbxproj';
 const project = readFileSync(projectPath, 'utf8');
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-const build = 141;
+const build = 142;
 const versions = [...project.matchAll(/\bCURRENT_PROJECT_VERSION = (\d+);/g)];
-if (manifest.appVersion !== '1.4.4' || manifest.nativeBuildNumber !== 27 || versions.length !== 4 ||
+if (manifest.appVersion !== '1.4.4' || manifest.nativeBuildNumber !== 27 || versions.length !== 6 ||
     versions.some(([, n]) => Number(n) !== manifest.nativeBuildNumber)) {
   throw new Error('Unexpected iOS project or release version');
 }

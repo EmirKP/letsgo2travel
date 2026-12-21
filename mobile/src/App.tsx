@@ -33,6 +33,7 @@ import { beginBackDrag, type BackDrag } from "./lib/edgeNavigation";
 import { PULL_REFRESH_THRESHOLD, pullRefreshDistance, pullRefreshFinishDelay } from "./lib/pullRefresh";
 import { NotificationCenter } from "./components/NotificationCenter";
 import { SocialRoutePicker } from "./components/SocialRoutePicker";
+import { TravelShareEntry } from "./components/TravelShareEntry";
 import type { SocialPlace } from "./lib/social";
 import { Onboarding } from "./components/Onboarding";
 import { AppGuide } from "./components/AppGuide";
@@ -1594,6 +1595,10 @@ export default function App() {
     </header>
 
     {!online && <div className="offline-banner" role="status"><Icon name="offline" size={16} /> {copy("Çevrimdışısın. Kayıtlı planların ve yerel keşif araçların çalışmaya devam eder.", "You're offline. Saved plans and offline travel tools remain available.")}</div>}
+    {isNativePlatform() && !auth.loading && !auth.recoveryPending && <TravelShareEntry key={authUiKey} ownerId={ownerId}
+      visible={!interactionBlocked && (activeView === "home" || activeView === "trips")}
+      onCreate={() => openNavigationView("route")} onNotice={showNotice}
+      onOpenSaved={id => { setSavedRouteId(id); openSavedRoutes(); }}/>}
     <PullRefreshIndicator ref={pullIndicator} refreshing={activeView === 'home' && refreshing}/>
     <div className="back-drag-rail" aria-hidden="true"><span><Icon name="chevron" size={21}/></span></div>
     <main ref={mainRef} className="app-content" tabIndex={-1} inert={interactionBlocked} aria-hidden={interactionBlocked || undefined}>

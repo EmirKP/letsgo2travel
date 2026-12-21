@@ -183,6 +183,28 @@ test('Real currency photos and plug examples are scoped to the current fact and 
  } finally { h.unmount(); }
 });
 
+test('Optional coin and socket photos follow the selected country and display their credit',()=>{
+  const h=harness({country:'JP',now:Date.parse('2026-12-21T12:00:00Z')});
+  try {
+    for (const [country,code,credit] of [['JP','JPY','Tokyoship'],['RO','RON','Awmcphee'],['CZ','CZK','Zubozrout'],['HU','HUF','Magyar']]) {
+      h.render({country});
+      h.click(h.fact('Currency'));
+      assert.equal(byClass(h.tree(),'country-fact-example'),undefined);
+      h.click(h.label('View coins · '+code));
+      assert.equal(find(h.tree(),'img').props.alt,'Currency · '+code);
+      assert.ok(text(byClass(h.tree(),'country-fact-example')).includes(credit));
+    }
+    for (const [country,type] of [['IT','L'],['US','A'],['AU','I'],['CH','J']]) {
+      h.render({country});
+      h.click(h.fact('Plugs & power'));
+      assert.ok(h.label('View real photo · '+type),country+' '+type+' '+text(h.tree()).slice(-360));
+      h.click(h.label('View real photo · '+type));
+      assert.equal(find(h.tree(),'img').props.alt,'Plugs & power · '+type);
+      assert.match(text(byClass(h.tree(),'country-fact-example')),/CC BY-SA/);
+    }
+  } finally { h.unmount(); }
+});
+
 test('Adapter guidance uses verified local sockets only and never assumes voltage or earthing compatibility',()=>{
  const {adapterFit,plugTypes}=load("mobile/src/lib/travelAdapter.ts");
  assert.equal(plugTypes.length,15);

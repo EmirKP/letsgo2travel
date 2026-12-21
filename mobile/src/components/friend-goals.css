@@ -1,0 +1,25 @@
+.friend-goals .goal-actions {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.friend-goals .goal-actions :is(button, select, input) {
+  font: inherit;
+  padding: 10px 12px;
+  min-height: 44px;
+  border-radius: 13px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.friend-goals .goal-actions button:not(:disabled) {
+  font-weight: 700;
+  background: var(--yellow, #ffdc30);
+  border-color: transparent;
+  color: #102541;
+}
+.friend-goals .goal-actions button:disabled { opacity: .6; }

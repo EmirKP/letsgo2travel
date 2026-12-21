@@ -1067,6 +1067,25 @@ test('Email import isolates a single message body and ignores attachments, HTML,
   await assert.rejects(reservation.readReservationText({size:1048577,name:'trip.eml',arrayBuffer:()=>assert.fail()}),/Unsupported/);
 });
 
+test('Opted-in HTML extraction ignores document metadata, URLs and invisible content and keeps table rows separate', async()=>{
+  const html = '<html><head><title>PC888</title><style>PNR: PRIVATE</style></head><body>'+
+    '<script>Flight: BAD123</script><!-- TK666 --><div style="display: none">Uçuş: PC444</div>'+
+    '<img src="https://example.test/SAW/DEL" alt="PC4321"><a href="https://example.test/PC22">https://example.test/PC222</a>'+
+    '<table><tr><td>Uçuş:</td><td>TK123</td></tr><tr><td>IST&nbsp;&rarr;&nbsp;OTP</td></tr>'+
+    '<tr><td>Kalkış</td><td>15 Mayıs 2027 09:00</td></tr><tr><td>Varış</td><td>15 Mayıs 2027 11:30</td></tr>'+
+    '<tr><td>PNR</td><td>DEMO42</td></tr></table></body></html>';
+  const eml = 'Content-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n'+Buffer.from(html).toString('base64');
+  for (const file of [new File([eml],'trip.eml'), new File([html],'trip.html')]) {
+    const text = await reservation.readReservationText(file,true);
+    assert.doesNotMatch(text,/BAD|PRIVATE|PC|TK666|SAW|http|[<>]/);
+    const {fields}=tickets.parseTicketText(text);
+    assert.deepEqual({...fields},{flightNumber:'TK123',originIata:'IST',destinationIata:'OTP',departureDate:'2027-05-15',
+      departureTime:'09:00',arrivalDate:'2027-05-15',arrivalTime:'11:30',flightPnr:'DEMO42'});
+  }
+  await assert.rejects(reservation.readReservationText(new File(['<script>Flight: TK888</script>'],'empty.html'),true));
+  await assert.rejects(reservation.readReservationText(new File(['<p>Flight: TK100</p>'],'wrong.pdf'),true));
+});
+
 function ticketHarness(platform = 'web') {
   const host = hookHost(), reads = [], confirms = [];
   const bridge = { pickAndRead: options => { const wait = deferred(); reads.push({ options, ...wait }); return wait.promise; } };
@@ -1080,6 +1099,24 @@ function ticketHarness(platform = 'web') {
   button(host.render(), 'Fill from my ticket').props.onClick(); host.render();
   return { host, reads, confirms };
 }
+test('iOS PDF text with labels split over lines and HTML-only email both stop at editable review',async()=>{
+  const h=ticketHarness('ios');
+  try {
+    button(h.host.render(),'Choose PDF or file').props.onClick();
+    h.reads[0].resolve({text:'Flight: TK1985\nFrom\nIST\nTo\nLHR\nDeparture\n2027-04-28 13:15\nPNR\nTEST42'});
+    await tick();
+    for (const code of ['IST','LHR','TK1985','TEST42']) assert.ok(find(h.host.render(),'input',p=>p.value===code));
+    assert.ok(find(h.host.render(),'DateTimeField',p=>p.value==='2027-04-28'));
+    button(h.host.render(),'Read another ticket').props.onClick();
+    const email = new File(['Content-Type: text/html\n\n<p>Flight: PC123</p><p>SAW &rarr; OTP</p>'],'ticket.eml');
+    find(h.host.render(),'input',p=>p.type==='file').props.onChange({currentTarget:{files:[email]}});
+    await tick();
+    assert.ok(find(h.host.render(),'input',p=>p.value==='PC123'));
+    assert.equal(find(h.host.render(),'input',p=>p.value==='TEST42'),undefined);
+    assert.equal(h.confirms.length,0);
+  } finally {h.host.dispose();}
+});
+
 test('Reading a chosen file clears the file field, shows review only and discards late results after close',async()=>{
   const h=ticketHarness();
   try {

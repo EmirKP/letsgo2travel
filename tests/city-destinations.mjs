@@ -62,10 +62,10 @@ test('Country galleries stay in-country, preserve the first photo and expose eac
         assert.doesNotMatch(p.photo,/vatican-museums/);
         if(p.code.endsWith('-cover'))assert.equal(catalog.cityImageSizes(p,'gallery').srcSet,undefined);
       }
-      if(['AE','MO'].includes(countryCode))assert.ok(photos.length>=3);
+      if(['AE','MO','ID','TH','HK','MY','SA'].includes(countryCode))assert.ok(photos.length>=3,countryCode);
       total+=photos.length;
     }
-    assert.ok(total>=148);
+    assert.ok(total>=158);
     assert.deepEqual(plain(countryPhotos(cities,'ZZ',locale)),[]);
     assert.deepEqual(plain(gallerySlides([{code:'FCO',photo:'missing.webp'}])),[]);
   }

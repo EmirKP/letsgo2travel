@@ -35,6 +35,14 @@ def smoke(udid, derived):
                     "-derivedDataPath", derived, "ONLY_ACTIVE_ARCH=YES", "build"], check=True, timeout=1500)
     app = Path(derived) / "Build/Products/Release-iphonesimulator/App.app"
     bundle = check_scene(app)
+    share = app / "PlugIns/TravelShare.appex"
+    with (share / "Info.plist").open("rb") as f:
+        extension = plistlib.load(f)
+    if (extension["CFBundleIdentifier"] != bundle + ".TravelShare" or
+            extension["NSExtension"]["NSExtensionPointIdentifier"] != "com.apple.share-services" or
+            not (share / extension["CFBundleExecutable"]).is_file()):
+        raise RuntimeError("Missing or invalid iOS sharing extension")
+    print("Share extension verified in simulator app", flush=True)
     sim("bootstatus", udid, timeout=180)
     sim("install", udid, str(app), timeout=120)
     for attempt in ("first", "relaunch"):

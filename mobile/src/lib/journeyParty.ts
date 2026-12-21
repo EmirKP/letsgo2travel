@@ -22,27 +22,41 @@ export function partyExpiry(code:string,now=Date.now()){
 }
 export const partyName=(name:string)=>name.replace(/[\p{Cc}\p{Cf}]/gu,'').trim().slice(0,22);
 
-// The invitation is a bearer secret. Only its digest is used as a topic.
-// No database row, trip ID, account profile or GPS history is exchanged.
-export async function partyCipher(code:string){
-  if(!partyExpiry(code))throw Error('invitation expired');
+// Both invitation features use separate topics, codes and payload validators.
+export async function invitationChannel<T>(code:string,scope:'walk'|'goals'){
   const raw=decode(code.slice(-22)), utf8=new TextEncoder();
   const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt']);
   const additionalData=utf8.encode(code);
-  const topic='walk-'+encode(new Uint8Array(await crypto.subtle.digest('SHA-256',additionalData)));
+  const topic=scope+'-'+encode(new Uint8Array(await crypto.subtle.digest('SHA-256',additionalData)));
   return {
     topic,
-    async seal(p:Ping) {
+    async seal(p:T) {
       const iv=crypto.getRandomValues(new Uint8Array(12));
       const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData},key,utf8.encode(JSON.stringify(p)));
       return encode(iv)+'.'+encode(new Uint8Array(data));
     },
-    async read(value:unknown):Promise<Ping|undefined>{
+    async read(value:unknown):Promise<unknown>{
       if(typeof value!=='string'||value.length>720||!/^[\w-]{16}\.[\w-]+$/.test(value))return;
       try{
         const [iv,data]=value.split('.');
         const decrypted=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(iv),additionalData},key,decode(data));
-        const p=JSON.parse(new TextDecoder().decode(decrypted)),now=Date.now();
+        return JSON.parse(new TextDecoder().decode(decrypted));
+      }catch{return;}
+    }
+  };
+}
+
+// The invitation is a bearer secret. Only its digest is used as a topic.
+// No database row, trip ID, account profile or GPS history is exchanged.
+export async function partyCipher(code:string){
+  if(!partyExpiry(code))throw Error('invitation expired');
+  const channel=await invitationChannel<Ping>(code,'walk');
+  return {
+    topic:channel.topic,
+    seal:channel.seal,
+    async read(value:unknown):Promise<Ping|undefined>{
+      try{
+        const p=await channel.read(value) as Ping | undefined,now=Date.now();
         if(!partyExpiry(code,now)||!p||typeof p.id!=='string'||!/^[\w-]{16}$/.test(p.id)||typeof p.name!=='string'
           ||!p.name||partyName(p.name)!==p.name||!Number.isSafeInteger(p.at)||now-p.at>22000||p.at>now+5000
           ||typeof p.latitude!=='number'||typeof p.longitude!=='number'||Math.abs(p.latitude)>85.05||Math.abs(p.longitude)>180)return;

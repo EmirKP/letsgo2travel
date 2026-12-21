@@ -15,6 +15,14 @@ import "./country-quick-facts.css";
 import euro from "../assets/country-guide/currency-eur.webp";
 import lira from "../assets/country-guide/currency-try.webp";
 import dollar from "../assets/country-guide/currency-usd.webp";
+import yen from "../assets/country-guide/currency-jpy.webp";
+import koruna from "../assets/country-guide/currency-czk.webp";
+import forint from "../assets/country-guide/currency-huf.webp";
+import leu from "../assets/country-guide/currency-ron.webp";
+import typeA from "../assets/country-guide/socket-a.webp";
+import typeI from "../assets/country-guide/socket-i.webp";
+import typeJ from "../assets/country-guide/socket-j.webp";
+import typeL from "../assets/country-guide/socket-l.webp";
 import typeB from "../assets/country-guide/socket-b.webp";
 import typeC from "../assets/country-guide/socket-c.webp";
 import typeE from "../assets/country-guide/socket-e.webp";
@@ -32,7 +40,17 @@ const notes: Partial<Record<string, Example>> = {
   TRY: { image: lira, author: "Wikimedia Commons", source: commons + "T%C3%BCrk_liras%C4%B1_(Specimen).jpg" },
   USD: { image: dollar, author: "Revised by Reworked", source: commons + "American_Cash.JPG" },
 };
+const coins: Partial<Record<string, Example>> = {
+  JPY: {image:yen, author:"Tokyoship / Misogi · PD", source:commons+"JPY_coins.png"},
+  RON: {image:leu, author:"Awmcphee · CC0", source:commons+"Romania_L0.10_2013.jpg"},
+  CZK: {image:koruna, author:"Zubozrout", source:commons+"Coins_of_the_Czech_koruna.JPG", licence:"3.0"},
+  HUF: {image:forint, author:"Magyar Nemzeti Bank / Дмитрий Никонов", source:commons+"200_forint_2009_obverse.jpg", licence:"3.0"},
+};
 const adapters: Partial<Record<string, Example>> = {
+  A: {image:typeA, author:"Martin Lechler", source:commons+"A_plug.jpg", licence:"3.0"},
+  I: {image:typeI, author:"Fredquint", source:commons+"Australian_Dual_Socket_Outlet.jpg", licence:"4.0"},
+  J: {image:typeJ, author:"ZH8000 / Filzstift", source:commons+"J_plug_-_1.jpg", licence:"4.0"},
+  L: {image:typeL, author:"Marco Gilardetti", source:commons+"Ita_plug_16A_10A.jpg", licence:"3.0"},
   B: { image: typeB, author: "JAK83", source: commons + "NEMA_5-15_Outlet_120V-15A.jpg" },
   C: { image: typeC, author: "Thisusernameisnolongeravailabletousehaha", source: commons + "Type_C_Europlug.jpg" },
   E: { image: typeE, author: "Etienne Rastoul", source: commons + "E_plug_and_socket.png", licence: "3.0" },
@@ -76,7 +94,7 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
   const noteCopy = (note: {tr:string;en:string;sq?:string} | undefined) => note ? copy(note.tr, note.en, note.sq) : "";
   const info = countryPracticalInfo(country);
   const [selected, setSelected] = useState<FactId | null>(null);
-  const [seeAdapter, setSeeAdapter] = useState(false);
+  const [photo, showPhoto] = useState('');
   const [myPlug, setMyPlug] = useState("");
   const [selectedTimeZone, setSelectedTimeZone] = useState("");
   const now = useCurrentTime();
@@ -206,11 +224,12 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
     },
   ];
   const detail = facts.find(fact => fact.id === selected);
-  // Keep the full diagram for every supported type, plus one real-world example.
-  const exampleCode = detail?.id === 'currency' && currencyCodes.length === 1 ? currencyCodes[0] :
-    detail?.id === 'plugs' ? ['F','E','G','B','C'].find(type => power?.types.includes(type)) : undefined;
-  const examples = detail?.id === 'currency' ? notes : adapters;
-  const example = exampleCode && Object.hasOwn(examples, exampleCode) ? examples[exampleCode] : undefined;
+  const moneyCode = detail?.id === 'currency' && currencyCodes.length === 1 ? currencyCodes[0] : undefined;
+  const photoOptions = detail?.id === 'plugs' ? ['I','J','L','F','E','G','B','A','C'].filter(code=>power?.types.includes(code))
+    : moneyCode && coins[moneyCode] ? [moneyCode] : [];
+  const exampleCode = photoOptions.includes(photo) ? photo : moneyCode;
+  const example = moneyCode ? notes[moneyCode] ?? (photo === moneyCode ? coins[moneyCode] : undefined)
+    : exampleCode ? adapters[exampleCode] : undefined;
   const fit = detail?.id === "plugs" && power ? adapterFit(myPlug, power.types) : null;
   const local = (tr:string, en:string, sq:string, ro:string) => locale === "ro" ? ro : copy(tr, en, sq);
 
@@ -219,7 +238,7 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
     if (selected) cards.current[selected]?.focus();
   }
   function toggleDetail(fact: FactId) {
-    setSeeAdapter(false);
+    showPhoto('');
     if (selected === fact) { closeDetail(); return; }
     sourceRequest.current++; setSourceState(null); setSelected(fact);
   }
@@ -274,11 +293,13 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
             </>}
           </div>
         </>}
-        {example && detail.id === 'plugs' && <button className="country-fact-action" type="button" aria-expanded={seeAdapter} onClick={() => setSeeAdapter(value => !value)}>
-          {seeAdapter ? (locale === 'ro' ? 'Ascunde fotografia' : copy('Fotoğrafı gizle', 'Hide photo', 'Fshih foton'))
-            : (locale === 'ro' ? 'Vezi fotografia' : copy('Gerçek fotoğrafı gör', 'View real photo', 'Shiko foton reale'))} · {exampleCode}
-        </button>}
-        {example && (detail.id === 'currency' || seeAdapter) && <figure className="country-fact-example">
+        {photoOptions.map(code=><button key={code} className="country-fact-action" type="button" aria-expanded={photo===code}
+          onClick={()=>showPhoto(value=>value===code?'':code)}>
+          {photo===code ? local('Fotoğrafı gizle','Hide photo','Fshih foton','Ascunde fotografia')
+            : moneyCode ? local('Madeni parayı gör','View coins','Shiko monedhat','Vezi monedele')
+            : local('Gerçek fotoğrafı gör','View real photo','Shiko foton reale','Vezi fotografia')} · {code}
+        </button>)}
+        {example && <figure className="country-fact-example">
           <img src={example.image} decoding="async" alt={`${detail.label} · ${exampleCode}`}/>
           <figcaption>
             <button type="button" disabled={sourceState?.busy} onClick={() => void openSource(example.source)}>

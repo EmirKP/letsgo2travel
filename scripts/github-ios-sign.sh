@@ -6,6 +6,7 @@ set -euo pipefail
    "${RUNNER_ENVIRONMENT:-}" == "github-hosted" && "${RUNNER_OS:-}" == "macOS" ]] || exit 1
 : "${P12_BASE64:?Missing distribution certificate}" "${P12_PASSWORD:?Missing certificate password}"
 : "${APP_PROFILE_BASE64:?Missing app profile}" "${WIDGET_PROFILE_BASE64:?Missing widget profile}"
+: "${SHARE_PROFILE_BASE64:?Missing share profile}"
 umask 077
 work="$(mktemp -d "$RUNNER_TEMP/sign.XXXXXXXX")"
 keychain="$work/signing.keychain-db"
@@ -14,8 +15,10 @@ mobile_profiles="$HOME/Library/MobileDevice/Provisioning Profiles"
 mkdir -p "$profiles" "$mobile_profiles"
 cleanup() {
   if [[ -e "$keychain" ]]; then security delete-keychain "$keychain" >/dev/null 2>&1 || true; fi
-  rm -f "$work/sign.p12" "$work/app" "$work/widget" "$work/keychain.log" "$work/sign.log" "$work/build.log"
+  rm -f "$work/sign.p12" "$work/app" "$work/widget" "$work/share" "$work/keychain.log" "$work/sign.log" "$work/build.log"
   if [[ -n "${app_profile:-}" ]]; then rm -f "$app_profile"; fi
+  if [[ -n "${share_profile:-}" ]]; then rm -f "$share_profile"; fi
+  if [[ -n "${share_copy:-}" ]]; then rm -f "$share_copy"; fi
   if [[ -n "${widget_profile:-}" ]]; then rm -f "$widget_profile"; fi
   if [[ -n "${app_copy:-}" ]]; then rm -f "$app_copy"; fi
   if [[ -n "${widget_copy:-}" ]]; then rm -f "$widget_copy"; fi
@@ -49,14 +52,19 @@ print(profile["UUID"])
 printf '%s' "$P12_BASE64" | base64 -D > "$work/sign.p12"
 printf '%s' "$APP_PROFILE_BASE64" | base64 -D > "$work/app"
 printf '%s' "$WIDGET_PROFILE_BASE64" | base64 -D > "$work/widget"
-unset P12_BASE64 APP_PROFILE_BASE64 WIDGET_PROFILE_BASE64
-echo 'Checking App Store profiles for both bundle identifiers'
+printf '%s' "$SHARE_PROFILE_BASE64" | base64 -D > "$work/share"
+unset P12_BASE64 APP_PROFILE_BASE64 WIDGET_PROFILE_BASE64 SHARE_PROFILE_BASE64
+echo 'Checking App Store profiles for all three bundle identifiers'
 app_profile="$(install_profile "$work/app" tr.com.letsgo2travel.app)"
 widget_profile="$(install_profile "$work/widget" tr.com.letsgo2travel.app.FlightActivityWidget)"
+share_profile="$(install_profile "$work/share" tr.com.letsgo2travel.app.TravelShare)"
 # Some Xcode tools still consult the MobileDevice location. Keep Apple's original
 # profile identifiers in both locations and never replace a pre-existing profile.
 if [[ ! "$profiles" -ef "$mobile_profiles" ]]; then
   [[ ! -e "$mobile_profiles/${app_profile##*/}" && ! -e "$mobile_profiles/${widget_profile##*/}" ]] || exit 1
+  [[ ! -e "$mobile_profiles/${share_profile##*/}" ]] || exit 1
+  share_copy="$mobile_profiles/${share_profile##*/}"
+  install -m 600 "$share_profile" "$share_copy"
   app_copy="$mobile_profiles/${app_profile##*/}"
   widget_copy="$mobile_profiles/${widget_profile##*/}"
   install -m 600 "$app_profile" "$app_copy"
@@ -77,6 +85,7 @@ unset pass P12_PASSWORD
 echo 'Matching signing settings to the app and widget'
 security cms -D -i "$app_profile" >"$work/app.plist"
 security cms -D -i "$widget_profile" >"$work/widget.plist"
+security cms -D -i "$share_profile" >"$work/share.plist"
 python3 scripts/github-ios-export.py "$work"
 plutil -convert json -o - "$work/export.plist" | tr -d '[:space:]' | grep -q '"manageAppVersionAndBuildNumber":false'
 run_xcode() {
@@ -110,4 +119,16 @@ ipas=(ios/App/build/ios/ipa/*.ipa)
 ditto -xk "${ipas[0]}" "$work/verify"
 echo 'Verifying the exported code signature'
 codesign --verify --deep --strict "$work/verify/Payload/App.app"
-echo 'Signed the iOS app and flight widget.'
+for binary in "$work/verify/Payload/App.app" "$work/verify/Payload/App.app/PlugIns/TravelShare.appex"; do
+  codesign -d --entitlements :- "$binary" 2>/dev/null | python3 -c '
+import plistlib,sys
+ent = plistlib.loads(sys.stdin.buffer.read())
+groups = ent["keychain-access-groups"]
+expected = ent["com.apple.developer.team-identifier"] + ".tr.com.letsgo2travel.app.place-inbox"
+with open(sys.argv[1] + "/Info.plist", "rb") as info:
+    configured = plistlib.load(info).get("PlaceInboxGroup")
+if groups[0] != ent["application-identifier"] or expected not in groups or configured != expected:
+    raise SystemExit("Missing private or shared keychain access")
+' "$binary"
+done
+echo 'Signed the iOS app, flight widget and share extension.'

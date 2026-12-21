@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+const require=createRequire(import.meta.url);
+require('ts-node').register({transpileOnly:true,moduleTypes:{'**':'cjs'},compilerOptions:{module:'CommonJS',moduleResolution:'node'}});
+const {goalInvite,parseGoalInvite,goalPair}=require('../mobile/src/lib/goalPair.ts');
+
+test('only the invited local goal week is used and the code expires',()=>{
+  const now=new Date(2026,11,22,12);
+  const current=goalInvite(false,now),prior=goalInvite(true,now);
+  assert.equal(parseGoalInvite(current,now).monday,'2026-12-21');
+  assert.equal(parseGoalInvite(prior,now).monday,'2026-12-14');
+  assert.equal(parseGoalInvite(current.replace('20261221','20261220'),now),undefined);
+  assert.equal(parseGoalInvite(current,new Date(+now+600001)),undefined);
+  assert.equal(parseGoalInvite(current.replace('WG','LT'),now),undefined);
+});
+test('only a mutually approved pair can see a boolean and ending clears both views',()=>{
+  const host=goalPair(true),friend=goalPair(false);
+  const hello=friend.message();
+  assert.equal(host.receive(hello),true);
+  assert.equal(host.receive(hello),false);
+  host.approve();
+  assert.equal(host.message().done,undefined);
+  assert.equal(friend.receive(host.message()),true);
+  assert.equal(friend.view().state,'approve');
+  assert.equal(friend.message().done,undefined);
+  friend.approve();
+  const result=friend.message();
+  assert.deepEqual(Object.keys(result).sort(),['done','from','phase','seq','to']);
+  assert.equal(host.receive(result),true);
+  assert.equal(friend.receive(host.message()),true);
+  assert.deepEqual(host.view(),{state:'shown',peerDone:false});
+  assert.deepEqual(friend.view(),{state:'shown',peerDone:true});
+  host.close();
+  assert.equal(friend.receive(host.message()),true);
+  assert.deepEqual(friend.view(),{state:'closed'});
+  assert.deepEqual(host.view(),{state:'closed'});
+  assert.equal(host.receive(result),false);
+  assert.equal(host.message().done,undefined);
+});
+test('a third participant, wrong target or spoofed first result never shows a goal',()=>{
+  const host=goalPair(true),friend=goalPair(false),extra=goalPair(true);
+  const packet=friend.message();
+  assert.equal(host.receive({...packet,phase:'shown',done:true}),false);
+  assert.equal(host.receive({...packet,to:'wrong'}),false);
+  host.receive(friend.message());host.approve();
+  host.receive(extra.message());
+  assert.equal(host.view().state,'closed');
+  assert.equal(host.message().done,undefined);
+});

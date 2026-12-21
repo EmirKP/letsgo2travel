@@ -224,7 +224,8 @@ export function PassportScreen({ onOpenCountryNews, ownerId }: { onOpenCountryNe
       </button>
       {prepOpen && <Sheet title={prepTitle} size="large" open onClose={() => setPrepOpen(false)}>
         <Suspense fallback={<p role="status">{prepTitle}…</p>}>
-          <TravelPrep key={ownerId || 'guest'} travelDate={travelDate}/>
+          <TravelPrep key={JSON.stringify([ownerId, activeTrip?.tripId])} travelDate={travelDate}
+            trip={ownerId && activeTrip ? {owner:ownerId,trip:activeTrip.tripId,title:activeTrip.title} : undefined}/>
         </Suspense>
       </Sheet>}
 

@@ -16,7 +16,7 @@ export function PrivateAlbum({ owner }: { owner: string | null }) {
   const [problem,setProblem] = useState(false);
   const [busy,setBusy] = useState(true);
   const [progress,setProgress] = useState("");
-  const [failed,setFailed] = useState(0);
+  const [failed,setFailed] = useState<{ total:number; heic:number }>();
   const [photo,setPhoto] = useState<{ id:string; image:string }>();
   const [confirm,setConfirm] = useState(false);
   const limit = Math.max(PAGE,page?.items.length ?? 0);
@@ -41,18 +41,22 @@ export function PrivateAlbum({ owner }: { owner: string | null }) {
     const signal = active.current?.signal;
     if (!signal || signal.aborted || busy || !files.length) return;
     setBusy(true);
-    setFailed(0);
+    setFailed(undefined);
     let skipped = 0;
+    let heic = 0;
     // Decode one image at a time to keep peak phone memory bounded.
     for (const [index,file] of files.entries()) {
       if (signal.aborted) return;
       setProgress((index+1)+" / "+files.length);
       try { await addPrivatePhoto(owner,file,signal); }
-      catch { skipped++; }
+      catch (error) {
+        skipped++;
+        if (error instanceof Error && error.message === "heic") heic++;
+      }
     }
     if (signal.aborted) return;
     setProgress("");
-    setFailed(skipped);
+    if (skipped) setFailed({ total:skipped, heic });
     await load(signal,limit);
   }
 
@@ -71,7 +75,7 @@ export function PrivateAlbum({ owner }: { owner: string | null }) {
     try {
       if (photo) await deletePrivatePhoto(owner,photo.id);
       else if (!await clearPrivateAlbum(owner)) throw new Error("album-storage");
-      setFailed(0);
+      setFailed(undefined);
       setPhoto(undefined);
       setConfirm(false);
       await load(signal,limit);
@@ -112,7 +116,11 @@ export function PrivateAlbum({ owner }: { owner: string | null }) {
         "Albumi i vizitorit ruhet vetëm në këtë pajisje. Kushdo që e përdor pa hyrë në llogari mund t’i shohë fotot.",
         "Albumul de vizitator rămâne pe acest dispozitiv. Oricine îl folosește fără autentificare poate vedea fotografiile.")}</p>
     {progress && <p role="status">{t("Ekleniyor","Adding","Po shtohen","Se adaugă")} · {progress}</p>}
-    {failed>0 && <p role="alert">{t("Eklenemeyen fotoğraf","Photos not added","Foto të pashtuara","Fotografii neadăugate")} · {failed}. {t(
+    {failed && <p role="alert">{t("Eklenemeyen fotoğraf","Photos not added","Foto të pashtuara","Fotografii neadăugate")} · {failed.total}. {failed.heic > 0 && t(
+      "HEIC/HEIF fotoğraflar açılamadı. JPEG olarak dışa aktarıp yeniden seç.",
+      "HEIC/HEIF photos could not be opened. Export them as JPEG and select them again.",
+      "Fotot HEIC/HEIF nuk u hapën. Eksportoji si JPEG dhe zgjidhi përsëri.",
+      "Fotografiile HEIC/HEIF nu au putut fi deschise. Exportă-le ca JPEG și selectează-le din nou.")} {failed.total > failed.heic && t(
       "Boş alanı kontrol et veya 12 MB altında bir JPEG seç.",
       "Check storage or choose a JPEG under 12 MB.",
       "Kontrollo hapësirën ose zgjidh një JPEG nën 12 MB.",

@@ -10,7 +10,7 @@ import { Icon } from "./Icon";
 
 type Props = { onConfirm: (fields: TicketFields) => Promise<void> | void; disabled?: boolean };
 export function CockpitTicketImport({ onConfirm, disabled = false }: Props) {
-  const { copy } = useI18n();
+  const { copy, locale } = useI18n();
   const fileInput = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false), [review, setReview] = useState(false), [busy, setBusy] = useState(false);
   const [text, setText] = useState(""), [notice, setNotice] = useState("");
@@ -44,11 +44,12 @@ export function CockpitTicketImport({ onConfirm, disabled = false }: Props) {
     const id = ++generation.current;
     setBusy(true); setNotice("");
     try {
-      const value = await readReservationText(file);
+      const value = await readReservationText(file, true);
       if (id === generation.current) inspect(value);
     } catch {
       if (id === generation.current) setNotice(
-        copy("En fazla 1 MB boyutunda düz metin içeren bir e-posta seç veya rezervasyon metnini yapıştır.", "Choose an email with plain text up to 1 MB or paste the booking text.", "Zgjidh një email me tekst të thjeshtë deri në 1 MB ose ngjit tekstin e rezervimit."));
+        locale==="ro" ? "Alege un mesaj sau fișier HTML de cel mult 1 MB sau lipește textul rezervării." :
+        copy("En fazla 1 MB boyutunda e-posta veya HTML dosyası seç ya da rezervasyon metnini yapıştır.", "Choose an email or HTML file up to 1 MB or paste the booking text.", "Zgjidh një email ose skedar HTML deri në 1 MB ose ngjit tekstin e rezervimit."));
     } finally {
       if (id === generation.current) { pending.current = false; setBusy(false); }
     }
@@ -69,10 +70,10 @@ export function CockpitTicketImport({ onConfirm, disabled = false }: Props) {
         {!review ? <>
           <p>{copy("Biletin cihazında okunur. Dosya ve metin sunucuya gönderilmez; belge kalıcı olarak saklanmaz.", "Your ticket is read on your device. The file and text are not sent to a server; the document is not kept permanently.", "Bileta lexohet në pajisjen tënde. Skedari dhe teksti nuk dërgohen në server; dokumenti nuk ruhet përgjithmonë.")}</p>
           {reader && <div className="form-grid two stack-narrow"><button className="primary-wide" type="button" disabled={busy} onClick={() => void readTicket("photos")}>{copy("Fotoğraf seç", "Choose photo")}</button><button className="secondary-wide" type="button" disabled={busy} onClick={() => void readTicket("files")}>{copy("PDF veya dosya seç", "Choose PDF or file")}</button></div>}{busy && <p role="status">{copy("Okunuyor…", "Reading…")}</p>}
-          <input type="file" hidden ref={fileInput} accept=".eml,message/rfc822,.txt,text/plain" disabled={busy}
+          <input type="file" hidden ref={fileInput} accept=".eml,message/rfc822,.txt,text/plain,.htm,.html,text/html" disabled={busy}
             onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; void readEmail(file); }}/>
           <button type="button" className="secondary-wide" disabled={busy} onClick={() => fileInput.current?.click()}>
-            {copy("Rezervasyon e-postası seç", "Choose booking email", "Zgjidh emailin e rezervimit")} · .eml / .txt
+            {locale==="ro" ? "Alege e-mailul rezervării" : copy("Rezervasyon e-postası seç", "Choose booking email", "Zgjidh emailin e rezervimit")} · .eml / .txt / .html
           </button>
           <label>{copy("Bilet / e-posta metni", "Ticket / email text")}<textarea value={text} maxLength={24000} rows={8} disabled={busy} onChange={event => setText(event.target.value)} placeholder={copy("Biletinden kopyaladığın metni yapıştır", "Paste text copied from your ticket")}/></label>
           <button className="secondary-wide" type="button" disabled={busy || !text.trim()} onClick={() => inspect(text)}>{copy("Bilgileri incele", "Review details")}</button>

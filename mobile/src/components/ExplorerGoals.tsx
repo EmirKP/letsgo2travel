@@ -3,6 +3,7 @@ import { markWonder, readWonders, weeklyGoals, wonders } from '../lib/explorerGo
 import { useI18n } from '../lib/i18n';
 import { CountryFlag } from './CountryFlag';
 import { ExplorerMilestones } from './ExplorerMilestones';
+import { FriendGoals } from './FriendGoals';
 
 export function ExplorerGoals({ownerId,countries}:{ownerId?:string|null;countries:string[]}){
   const {locale,copy}=useI18n();
@@ -18,6 +19,7 @@ export function ExplorerGoals({ownerId,countries}:{ownerId?:string|null;countrie
       <p>{week.journal?'✓':'○'} {t('Seyahat günlüğüne bir anı ekle','Add a travel journal entry','Shto një kujtim në ditar','Scrie în jurnalul de călătorie')}</p>
       <p>{week.city?'✓':'○'} {t('Bir gezi gününü bitirip yeni şehir damgası kazan','Complete a day and earn a new city stamp','Përfundo një ditë dhe merr vulën e një qyteti të ri','Încheie o zi și obține o ștampilă de oraș nouă')}</p>
     </details>}
+    {week && <FriendGoals key={'friend-goals:' + (ownerId || 'guest')} ownerId={ownerId}/>}
     <details><summary>{t('Dünyanın 7 harikası','Seven wonders','Shtatë mrekullitë','Șapte minuni')} · {selection?.length??0}/7</summary>
       <p>{t('Gördüğün yapıları işaretle. Liste bu cihazda kalır.','Mark sites you visited. Saved on this device.','Shëno vendet e vizituara. Ruhen në pajisje.','Bifează locurile vizitate. Lista rămâne pe dispozitiv.')}</p>
       {wonders.map(row=><label key={row[0]}><CountryFlag code={row[0]}/>{row[index]}

@@ -16,6 +16,36 @@ const source = ts.transpileModule(readFileSync(path, 'utf8'), {
 const pick = (tree, type) => uiNodes(tree).find(n => n.type?.name === type || n.type === type || n.props?.className === type);
 const buttons = tree => uiNodes(tree).filter(n => n.type === 'button');
 
+test('Private album distinguishes HEIC decode failures from storage errors and clears the warning after a retry',async()=>{
+  const fileName='mobile/src/components/PrivateAlbum.tsx';
+  const compiled=ts.transpileModule(readFileSync(fileName,'utf8'),{
+    fileName,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
+  }).outputText;
+  const host=activityHooks(), jsx=(type,props)=>({type,props}), exports={};
+  const imports={
+    react:host.react,'react/jsx-runtime':{jsx,jsxs:jsx},
+    '../lib/privateAlbum':{
+      listPrivatePhotos:async()=>({items:[],more:false}),
+      addPrivatePhoto:async(_owner,file)=>{if(file.failure)throw new Error(file.failure);},
+    },
+    '../lib/i18n':{useI18n:()=>({locale:'en'})},'./Icon':{},'./Sheet':{},
+  };
+  vm.runInNewContext('(function(require,exports){'+compiled+'})',{AbortController,Error})(id=>imports[id],exports);
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  host.start(exports.PrivateAlbum,{owner:'guest'});await tick();
+  async function attempt(...files){
+    pick(host.render(),'input').props.onChange({currentTarget:{files}});
+    await tick();
+    return uiNodes(host.render()).filter(node=>node.props?.role==='alert').map(node=>node.props.children.flat().join('')).join(' ');
+  }
+  assert.match(await attempt({failure:'heic'}),/HEIC.*JPEG/);
+  const mixed=await attempt({failure:'heic'},{failure:'album-storage'},{});
+  assert.match(mixed,/HEIC/);assert.match(mixed,/storage/);
+  assert.doesNotMatch(await attempt({failure:'image'}),/HEIC/);
+  assert.equal(await attempt({}),'');
+  host.dispose();
+});
+
 test('The mobile explorer card describes verified country count without claiming travel to a particular region', () => {
   const profile = readFileSync('mobile/src/screens/ProfileScreen.tsx', 'utf8');
   const fn = profile.match(/function explorerLevel\(count: number\) \{[^}]+\}/)[0];

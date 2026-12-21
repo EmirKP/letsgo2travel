@@ -30,7 +30,7 @@ const pathFor = key => {
 const originals = new Set(engravings.map(([, , path]) => path));
 
 test('All city seals stay unique and resolve every stored spelling, including names with a country suffix', () => {
-  assert.ok(engravings.length >= 132);
+  assert.ok(engravings.length >= 152);
   assert.equal(originals.size, engravings.length);
   const emblems = new Set();
   for (const [code, aliases, path] of engravings) {
@@ -87,6 +87,18 @@ test('Each offline guide belongs to a destination with its own seal', () => {
   const paths = Object.keys(guideCities).map(pathFor);
   assert.equal(new Set(paths).size, paths.length);
   for (const path of paths) assert.ok(originals.has(path));
+});
+
+test('New passport seals have a corresponding landmark in the same country',()=>{
+  const cities={Trabzon:['TR','q1419157'],Şanlıurfa:['TR','q214944'],Riyadh:['SA','q656743'],
+    Reykjavík:['IS','q271466'],Doha:['QA','q1148353'],Muscat:['OM','q1548443'],Samarkand:['UZ','q1373583'],
+    Hanoi:['VN','q1151254'],Saigon:['VN','q428129'],'Hạ Long':['VN','q190128'],'Abu Dhabi':['AE','q695604'],
+    Sigiriya:['LK','q272153'],Kairouan:['TN','q1255269'],Mombasa:['KE','q379080'],Bogotá:['CO','q152073'],
+    Köln:['DE','q4176'],Turin:['IT','q201902'],Granada:['ES','q47476'],Québec:['CA','q745964'],'Machu Picchu':['PE','q676203']};
+  for (const [city,[cc,id]] of Object.entries(cities)) {
+    assert.ok(landmarks.some(row=>row.cc===cc && row.id===id),city);
+    assert.ok(originals.has(pathFor(city)),city);
+  }
 });
 
 test('Each additional map destination has a cluster of at least two high-priority places in the bundled map', () => {

@@ -5,6 +5,7 @@ import { ISO_3166 } from "../data/countries";
 import { budgetCityLabel } from "../data/budgetCityLabels";
 import climateData from "../data/budgetClimate.json";
 import { climateMonth, countryTripCosts } from "../lib/countryBudgetComparison";
+import { dailyCityCosts } from "../lib/dailyCityCosts";
 import { useI18n } from "../lib/i18n";
 import { openExternal } from "../lib/native";
 import { CountryFlag } from "./CountryFlag";
@@ -37,25 +38,33 @@ export default memo(function CountryBudgetComparison({preferences, rate, extras,
     const countries = ISO_3166.filter(row=>priced.has(row.alpha2) || climate[row.alpha2])
       .map(row=>({code:row.alpha2, name:countryName(row.alpha3,row.name)}))
       .sort((a,b)=>a.name.localeCompare(b.name,locale));
-    return [countries.filter(row=>priced.has(row.code)), countries.filter(row=>!priced.has(row.code))];
+    return [
+      countries.filter(row=>priced.has(row.code)),
+      countries.filter(row=>!priced.has(row.code) && dailyCityCosts(row.code)),
+      countries.filter(row=>!priced.has(row.code) && !dailyCityCosts(row.code)),
+    ];
   }, [locale, countryName]);
   const first = CITY_BENCHMARKS.find(row=>row.id === initialCity)?.code ?? "FR";
   const codes = selection ?? [first, first === "IT" ? "FR" : "IT"];
   const decimal = new Intl.NumberFormat(dateLocale, {maximumFractionDigits:1});
+  const reportDate = new Intl.DateTimeFormat(dateLocale, {year:"numeric",month:"short",day:"numeric",timeZone:"UTC"});
   const values = codes.map(code => {
     const { cities, prices } = countryTripCosts(code,month,preferences,rate,extras);
     const normal = climateMonth(climate[code],month);
+    const daily = dailyCityCosts(code);
     return {
-      code, normal, prices, cities,
+      code, normal, prices, cities, daily,
       name: groups.flat().find(row=>row.code===code)?.name,
       price: prices ? prices.min === prices.max ? money.format(prices.min)
         : money.format(prices.min)+" – "+money.format(prices.max)
         : cities.length ? t("Eksik gider","Incomplete costs","Kosto të paplota","Costuri incomplete")
+          : daily ? t("Kişisel tahmin yok","No custom estimate","Pa vlerësim personal","Fără estimare personalizată")
           : t("Fiyat verisi yok","No price data","Pa të dhëna çmimi","Fără date de preț"),
     };
   });
   const groupLabels = [
     t("Bütçe ve iklim","Budget and climate","Buxheti dhe klima","Buget și climă"),
+    t("Günlük harcama ve iklim","Daily spending and climate","Shpenzimet ditore dhe klima","Cheltuieli zilnice și climă"),
     t("Yalnızca iklim","Climate only","Vetëm klima","Doar climă"),
   ];
   const metrics = [
@@ -91,7 +100,27 @@ export default memo(function CountryBudgetComparison({preferences, rate, extras,
         <tr><th scope="rowgroup" colSpan={2}><Icon name={icon} size={16}/> {label}</th></tr>
         <tr>{cells.map((value,i)=><td key={i} className={icon==="wallet" && !values[i].prices?"bc-price-gap":undefined}>{value}</td>)}</tr>
       </tbody>)}
+      {values.some(row=>row.daily) && <tbody className="bc-daily" aria-live="polite">
+        <tr><th scope="rowgroup" colSpan={2}>{t("Şehirlerde kişi başı günlük ortalama","Daily city average per person","Mesatarja ditore për person në qytet","Media zilnică pe persoană în oraș")} · USD</th></tr>
+        <tr>{values.map(({code,daily})=><td key={code}>{daily
+          ? daily.min === daily.max ? decimal.format(daily.min) : decimal.format(daily.min)+" – "+decimal.format(daily.max)
+          : "—"}</td>)}</tr>
+      </tbody>}
     </table>
+    {values.some(row=>row.daily) && <details className="bc-split bc-reports" onToggle={e=>e.stopPropagation()}>
+      <summary>{t("Şehir fiyatları ve tarihleri","City prices and dates","Çmimet e qyteteve dhe datat","Prețuri pe orașe și date")}</summary>
+      <p>{t(
+        "Budget Your Trip’te gezginlerin bildirdiği günlük harcama ortalamaları. Aralık, örnek şehirler arasındaki farkı gösterir. Tutarlar gezi bütçene eklenmez.",
+        "Daily averages reported by travellers to Budget Your Trip. The range covers the sampled cities. These figures are separate from your trip budget.",
+        "Mesataret ditore të raportuara nga udhëtarët te Budget Your Trip. Intervali mbulon qytetet e përfshira. Shifrat nuk i shtohen buxhetit tënd.",
+        "Medii zilnice raportate de călători pe Budget Your Trip. Intervalul acoperă orașele incluse. Sumele nu se adaugă la bugetul călătoriei.",
+      )}</p>
+      {values.map(row=>row.daily?.cities.map(city=><button type="button" key={city.id} onClick={()=>void openExternal(city.source)}>
+        <span>{budgetCityLabel(city,locale)} · {decimal.format(city.local)} {city.currency} · {decimal.format(city.usd)} USD
+          <br/><time dateTime={city.updated}>{reportDate.format(new Date(city.updated))}</time></span>
+        <Icon name="external" size={14}/>
+      </button>))}
+    </details>}
     <p>{t(
       "Bütçe, seçtiğin süre ve tercihlerle aşağıdaki şehirlerdeki gezi maliyetini gösterir. İklim değerleri 1991–2020 ülke ortalamalarıdır.",
       "Costs reflect your trip length and settings in the cities listed below. Climate figures are national averages for 1991–2020.",

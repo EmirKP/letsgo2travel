@@ -66,3 +66,5 @@
   text-align:start;
 }
 .bc-countries .bc-split svg { flex:none; }
+.bc-countries .bc-reports button { display:flex; width:100%; margin:0; justify-content:space-between; overflow-wrap:anywhere; }
+.bc-reports time { color:var(--budget-muted); font-weight:500; }

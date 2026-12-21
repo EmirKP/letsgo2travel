@@ -856,10 +856,10 @@ test("mobil yayın bütünlüğü: tek manifest paket ve native sürümleri doğ
   assert.equal(release.nativeBuildNumber, 27);
   const xcode = readFileSync("ios/App/App.xcodeproj/project.pbxproj", "utf8");
   const nativeTargets = [...xcode.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map(match => Number(match[1]));
-  assert.equal(nativeTargets.length, 4, "iOS app ve widget Debug/Release hedefleri bulunmalı");
+  assert.equal(nativeTargets.length, 6, "iOS app, paylaşım ve widget Debug/Release hedefleri bulunmalı");
   assert.ok(nativeTargets.every(version => version === release.nativeBuildNumber), "iOS uygulama ve widget sürümleri manifestle eşleşmeli");
   const marketingVersions = [...xcode.matchAll(/MARKETING_VERSION = ([\d.]+);/g)].map(match => match[1]);
-  assert.equal(marketingVersions.length, 4, "iOS app ve widget Debug/Release pazarlama sürümleri bulunmalı");
+  assert.equal(marketingVersions.length, 6, "iOS app, paylaşım ve widget Debug/Release pazarlama sürümleri bulunmalı");
   assert.ok(marketingVersions.every(version => version === release.appVersion), "iOS pazarlama sürümleri manifestle eşleşmeli");
   assert.equal(/versionName\s+"([\d.]+)"/.exec(android)?.[1], release.appVersion);
   const mobilePackage = JSON.parse(readFileSync("mobile/package.json", "utf8")) as { version: string };

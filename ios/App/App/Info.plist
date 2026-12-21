@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>PlaceInboxGroup</key>
+	<string>$(AppIdentifierPrefix)tr.com.letsgo2travel.app.place-inbox</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Seçtiğin hazırlık görevlerini Takvim’e eklemek ve tarih değişikliklerini iki yönde eşitlemek için takvim erişimi gerekiyor.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Seçtiğin hazırlık görevlerini Takvim’e eklemek ve tarih değişikliklerini iki yönde eşitlemek için takvim erişimi gerekiyor.</string>
 	<key>CAPACITOR_DEBUG</key>
 	<string>$(CAPACITOR_DEBUG)</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

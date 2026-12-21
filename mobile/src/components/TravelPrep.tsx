@@ -3,12 +3,16 @@ import { useI18n } from '../lib/i18n';
 import { isCalendarDate, localIsoDate } from '../lib/dates';
 import { formatAppDate } from '../lib/localeFormatting';
 import { copySupportText } from '../lib/native';
-import { beforeDay, exportPrepCalendar, suggestedTasks, taskName, travelIntent, type PrepTask } from '../lib/travelPrep';
+import { beforeDay, exportPrepCalendar, suggestedTasks, taskName, travelIntent } from '../lib/travelPrep';
 import { DateTimeField } from './DateTimeField';
 import { Icon } from './Icon';
+import { isIOSNative } from '../lib/capacitor';
+import { loadLinks, type CalendarScope, type PrepKind } from '../lib/prepCalendarSync';
+import { PrepCalendarPanel } from './PrepCalendarPanel';
 import './travel-prep.css';
 
-export default function TravelPrep({travelDate}: {travelDate: string}) {
+type Trip = CalendarScope & {title:string};
+export default function TravelPrep({travelDate,trip}: {travelDate: string;trip?:Trip}) {
   const { locale, copy } = useI18n();
   const t = (tr: string, en: string, sq: string, ro: string) => locale === 'ro' ? ro : copy(tr, en, sq);
   const [letter, openLetter] = useState(false);
@@ -23,20 +27,25 @@ export default function TravelPrep({travelDate}: {travelDate: string}) {
         <Icon name="mail" size={17}/>{t('Niyet mektubu', 'Visa letter', 'Letër motivimi', 'Scrisoare de intenție')}
       </button>
     </div>
-    <p className="tp-hint">{t('Bilgiler bu ekranı kapatınca silinir.', 'Your entries are cleared when you close this sheet.', 'Të dhënat fshihen kur mbyll këtë ekran.', 'Datele se șterg la închiderea acestei ferestre.')}</p>
+    <p className="tp-hint">{t('Yalnızca eşitlediğin görevler saklanır. Diğer girişlerin kapanınca silinir.', 'Only synced tasks are kept. Other entries are cleared on close.', 'Ruhen vetëm detyrat e sinkronizuara. Të dhënat e tjera fshihen kur mbyll këtë ekran.', 'Se păstrează numai sarcinile sincronizate. Celelalte date se șterg la închidere.')}</p>
     <DateTimeField type="date" label={t('Gidiş tarihi', 'Departure date', 'Data e nisjes', 'Data plecării')}
       value={departure} min={today} onChange={setDeparture} required={letter}/>
-    <div hidden={letter}><PreparationCalendar today={today} departure={departure}/></div>
+    <div hidden={letter}><PreparationCalendar today={today} departure={departure} trip={trip}/></div>
     <div hidden={!letter}><IntentDraft today={today} departure={departure}/></div>
   </div>;
 }
 
 type DateProps = { departure: string; today: string };
 
-function PreparationCalendar({ departure, today }: DateProps) {
+function PreparationCalendar({ departure, today, trip }: DateProps & {trip?:Trip}) {
   const { locale, copy, dateLocale } = useI18n();
   const t = (tr: string, en: string, sq: string, ro: string) => locale === 'ro' ? ro : copy(tr, en, sq);
-  const [edits, edit] = useState<Partial<Record<PrepTask['kind'], string>>>({});
+  const [edits, edit] = useState<Partial<Record<PrepKind, string>>>(() => {
+    if (!trip || !isIOSNative()) return {};
+    try { return Object.fromEntries(loadLinks(trip).map(row => [row.kind, row.date])); }
+    catch { return {}; }
+  });
+  const setDay = (kind: PrepKind, date: string) => edit(old => ({...old, [kind]: date}));
   const [expiry, setExpiry] = useState('');
   const [lead, choose] = useState(90);
   const [sending, setSending] = useState(false);
@@ -45,7 +54,7 @@ function PreparationCalendar({ departure, today }: DateProps) {
 
   const visa = suggestedTasks(departure, today).map(({kind, date}) => ({kind, date:edits[kind] ?? date}));
   const tasks = visa.filter(task => task.date);
-  const renewal = beforeDay(expiry, lead);
+  const renewal = expiry ? beforeDay(expiry, lead) : edits.renew;
   const invalidRenewal = !!expiry && (!renewal || renewal < today);
   const invalidVisa = tasks.some(task => task.date > departure || task.date < today);
   if (renewal && !invalidRenewal) tasks.push({kind:'renew', date:renewal});
@@ -70,7 +79,7 @@ function PreparationCalendar({ departure, today }: DateProps) {
         'Modifică datele propuse sau șterge data ca să omiți sarcina. Verifică termenele oficiale la autoritatea emitentă.')}</p>
       {visa.map(({kind,date}) => <DateTimeField key={kind} type="date" value={date} min={today} max={departure}
         label={taskName(kind, locale)} onChange={value => edit(old => ({...old,[kind]:value}))}/>)}
-      <button type="button" className="secondary-wide" onClick={() => edit({})}>
+      <button type="button" className="secondary-wide" onClick={() => edit(old => ({renew:old.renew}))}>
         {t('Önerilen günlere dön', 'Restore suggested dates', 'Rikthe datat e sugjeruara', 'Restabilește datele propuse')}
       </button>
     </details> : <p>{t('Vize hazırlık takvimi için bir gidiş tarihi seç.', 'Choose a departure date for your visa checklist.',
@@ -97,6 +106,12 @@ function PreparationCalendar({ departure, today }: DateProps) {
         {taskName(task.kind,locale)}
       </li>)}
     </ol>}
+    {isIOSNative() && (trip
+      ? <PrepCalendarPanel scope={trip} tasks={tasks} invalid={invalidVisa || invalidRenewal} onDay={(kind,date) => {
+        if (kind === 'renew') setExpiry('');
+        setDay(kind,date);
+      }}/>
+      : <p>{t('Takvimle eşitlemek için hesabından bir seyahat seç.', 'Select a trip in your account to sync with Calendar.', 'Zgjidh një udhëtim në llogari për sinkronizim.', 'Selectează o călătorie din cont pentru sincronizare.')}</p>)}
     <button type="button" className="primary-wide" disabled={disabled} onClick={() => void exportTasks()}>
       <Icon name="calendar" size={18}/>{t('Takvim dosyasını al', 'Export calendar', 'Eksporto kalendarin', 'Exportă calendarul')} (.ics)
     </button>

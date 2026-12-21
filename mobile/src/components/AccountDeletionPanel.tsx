@@ -11,6 +11,7 @@ import { clearOwnerJourneySurveyDrafts } from "../lib/journeySurveyDraft";
 import { clearPlannerRecoveryDraft } from "../lib/plannerSignInDraft";
 import { clearDevicePassport } from "../lib/guestPassportKeys";
 import { clearPrivateAlbum } from "../lib/privateAlbum";
+import { clearTravelShares } from "../lib/travelShare";
 import { Icon } from "./Icon";
 import { SupportSheet } from "./SupportSheet";
 import "./account-deletion.css";
@@ -23,7 +24,8 @@ async function clearAccountDeviceData(ownerId: string): Promise<boolean> {
   const plannerDraftCleared = clearPlannerRecoveryDraft(ownerId);
   const passportCleared = clearDevicePassport(ownerId);
   const albumCleared = await clearPrivateAlbum(ownerId);
-  return cardsCleared && followsCleared && draftsCleared && plannerDraftCleared && passportCleared && albumCleared;
+  const sharesCleared = await clearTravelShares(ownerId);
+  return cardsCleared && followsCleared && draftsCleared && plannerDraftCleared && passportCleared && albumCleared && sharesCleared;
 }
 
 export function AccountDeletionPanel({ accessToken, email, ownerId, onBusyChange }: {

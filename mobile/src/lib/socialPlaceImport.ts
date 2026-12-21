@@ -45,9 +45,14 @@ export function readSharedPlace(input: string, known: readonly JourneyPlace[] = 
   const info = linkInfo(urls[0].replace(/[).,;!?]+$/, ''));
   if (!info || info.suggestion) return info;
   const caption = input.replace(urls[0], '').trim();
+  return { ...info, suggestion: suggestedPlaceName(caption, known) };
+}
+
+export function suggestedPlaceName(caption: string, known: readonly JourneyPlace[] = []): string {
+  let suggestion = '';
   const labels = [...caption.matchAll(/(?:📍\uFE0F?|(?:^|\s)(?:konum|mek[aâ]n|adres|location|place|address|vendi|vendndodhja|adresa|loca[țt]ie|locul)\s*[:：])\s*([^\r\n📍#|;]+)/giu)];
-  if (labels.length === 1) info.suggestion = placeSearchText(labels[0][1].replace(/\s+@.*/, ''));
-  if (labels.length || !caption) return info;
+  if (labels.length === 1) suggestion = placeSearchText(labels[0][1].replace(/\s+@.*/, ''));
+  if (labels.length || !caption) return suggestion;
 
   // Don't forward prose. Suggest a locally recognised name, or a short named venue.
   const words = ' ' + normalizeSearchText(caption).replace(/[^\p{L}\p{N}]+/gu, ' ') + ' ';
@@ -55,11 +60,11 @@ export function readSharedPlace(input: string, known: readonly JourneyPlace[] = 
     const name = normalizeSearchText(place.name).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     return name.length >= 4 && words.includes(' ' + name + ' ');
   }).map(place => place.name));
-  if (matches.size === 1) info.suggestion = placeSearchText([...matches][0]);
+  if (matches.size === 1) suggestion = placeSearchText([...matches][0]);
   else if (!matches.size && /\b(?:kulesi|meydani|cesmesi|muzesi|sarayi|camii|museum|tower|palace|cafe|park|restaurant|muzeu|kulla|sheshi|muzeul|turnul|piata)\b/.test(normalizeSearchText(caption))) {
-    info.suggestion = placeSearchText(caption);
+    suggestion = placeSearchText(caption);
   }
-  return info;
+  return suggestion;
 }
 
 export function mapPlaceForReview(result: MapAreaResult, fetchedAt: string): JourneyPlace | null {

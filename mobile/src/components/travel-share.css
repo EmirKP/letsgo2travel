@@ -1,0 +1,38 @@
+.sheet.share-places {
+  --mj-bg: var(--theme-surface, #fff);
+  --mj-soft: var(--theme-soft, #f2f6fc);
+  --mj-ink: var(--theme-ink, #132641);
+  --mj-line: var(--theme-border, #cedaed);
+  --mj-muted: var(--theme-muted, #53647c);
+  --mj-tint: var(--theme-soft, #eef5ff);
+  color: var(--mj-ink);
+}
+.share-places .share-form, .share-places .share-form label {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 12px;
+  overflow-wrap: anywhere; text-align: start;
+}
+.share-places .share-form label { gap: 6px; font-weight: 650; }
+.share-places .share-form p { color: var(--mj-muted); margin: 0; line-height: 1.47; font-size: 14px; }
+.share-places .share-form select {
+  width: 100%; max-width: 100%; min-width: 0; min-height: 48px;
+  border: 1px solid var(--mj-line); border-radius: 13px; color: var(--mj-ink);
+  background-color: var(--mj-bg); font-size: 16px; padding: 8px 12px;
+}
+.share-places .mj-social-import { margin: 0; padding-top: 12px; }
+.share-places .share-remove { border: 0; color: var(--mj-muted); background: none; font-weight: 600; }
+.share-places button { min-height: 44px; }
+.share-places .mj-primary {
+  display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px;
+  border: 0; border-radius: 12px; color: #fff; background: #075ddd; font-weight: 700;
+}
+.share-places .mj-primary:disabled { opacity: .6; }
+.share-places :focus-visible { outline: 3px solid #2b82ff; outline-offset: 2px; }
+/* MapKit is a native overlay. Keep its frame above the scrolling fields. */
+.sheet.share-review > .sheet-body {
+  padding: 0; overflow: hidden; display: flex; flex-direction: column;
+}
+.share-review .share-map { flex: none; height: min(30dvh, 260px); }
+.share-review .share-form {
+  padding: 16px max(16px, env(safe-area-inset-right)) calc(22px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  overflow-y: auto; overscroll-behavior: contain; min-height: 0;
+}

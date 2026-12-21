@@ -172,11 +172,36 @@ const engravings: [country:string|null, names:string, path:string][] = [
   ['CAN','vancouver|vankuver|vankuveri','M3 28h42l-5 4H6zM4 28Q12 25 14 9l5 19M17 23q8-4 10-18l5 23M31 24q8-3 10-15l3 19M27 5v23M14 9v19M41 9v19M4 36h20m5 0h13'],
   ['PHL','manila|manilla|maynila','M2 35h44M5 31h38M9 31l2-6h26l2 6M16 25l5-17 3-5 3 5 5 17M21 8h6M21 25v-6h6v6M24 15v1M5 25V11l7 3-7 3m38 8V11l-7 3 7 3'],
   ['ITA','pompeii|pompei|pompeji|pompeia','M2 35h44M3 23l15-13 6 4 5-3 16 12M8 35V19h5v16m22 0V19h5v16M5 19h11m16 0h11M18 35v-9h4v9m4 0V23h4v12M20 8q-5-4 3-5m3 6q7-2 4-6'],
+  // Sümela's cliff walls, Göbekli Tepe's T-pillars, Kingdom Centre.
+  ['TUR','trabzon|trebizond|sumela','M4 3l13 5-3 7 8 5-4 5 6 10H4M9 21l6-3h25l4 4v9H15l-6-5zM10 22h33M18 25v2m6-2v2m6-2v2m6-2v2M9 29l4 6m25-4-2 4M33 18v-6l4-3 4 3v6'],
+  ['TUR','sanliurfa|urfa|gobekli tepe','M3 34q21-9 42 0M8 32V16H4V9h16v7h-5v14M29 29V11h-6V4h20v7h-7v20M28 15l4 5 5-5M10 22l4 3M19 35h10M5 6h11'],
+  ['SAU','riyadh|riyad|riad|rijad','M2 35h44M13 35l3-31h16l3 31M16 9q8 23 16 0zM24 22v13M7 35V19l6-4M35 25l6-5v15M18 28h12'],
+  // Hallgrímskirkja, Museum of Islamic Art, Sultan Qaboos Grand Mosque.
+  ['ISL','reykjavik|rejkjavik','M3 35h42M5 35V24l5-4v15m4 0V15l5-6v26m10 0V9l5 6v20m4 0V20l5 4v11M19 9l5-6 5 6M24 9v7m-2 19v-7q2-4 4 0v7M24 19v3'],
+  ['QAT','doha|dohe|dauha','M3 32h42M7 32V21h34v11M12 21V12h24v9M18 12V5h12v7M18 5l6 4 6-4M24 9v3M12 12l12 5 12-5M24 17v4M18 32v-7h12v7M4 36h13m7 0h16'],
+  ['OMN','muscat|maskat|maskati','M2 34h44M5 34V12l3-9 3 9v22M4 17h8M14 34V21h29v13M17 21q0-9 11-13 11 4 11 13M28 8V4m0 4q-8 5-6 13m6-13q7 6 5 13M24 34v-6l4-4 4 4v6M18 26v3m20-3v3'],
+  // Registan, Turtle Tower, Saigon Notre-Dame, Ha Long Bay.
+  ['UZB','samarkand|samarqand|semerkant|samarkanda','M2 35h44M5 35V9h4v26M39 35V9h4v26M4 9l3-5 3 5m28 0 3-5 3 5M9 18h6m18 0h6M15 35V7h18v28M19 35V22q0-4 5-8 5 4 5 8v13M11 23v6m26-6v6'],
+  ['VNM','hanoi|ha noi|hanoja','M5 34h38M8 34V24h32v10M12 24V16h24v8M17 16v-6h14v6M14 10q5 0 10-7 5 7 10 7M10 16h28M5 24h38M16 19v2m8-2v2m8-2v2M13 32v-4m11 4v-4m11 4v-4M10 37h24'],
+  ['VNM','ho chi minh city|ho chi minh|saigon|sai gon|ho si min','M3 35h42M6 35V17l5-14 5 14v18M32 35V17l5-14 5 14v18M16 22l8-7 8 7M24 15v-4M5 18h12m14 0h12M11 22v4m26-4v4M21 35v-5q3-6 6 0v5M24 22v1'],
+  ['VNM','ha long|halong|ha long bay','M3 31h42M5 31l2-14 4-8 5 3 3 19M17 20l4-3 3 1 3 13M31 31l2-18 5-9 4 8 2 19M9 33q4 3 8 0t8 0t8 0M33 19l4-4M23 11q3-4 6-3'],
+  // Sheikh Zayed Mosque, Sigiriya, Kairouan, Fort Jesus, Monserrate.
+  ['ARE','abu dhabi|abudhabi|abu dabi','M2 35h44M5 35V13l2-9 2 9v22m30 0V13l2-9 2 9v22M4 18h6m28 0h6M10 25h28M15 25q-3-7 9-15 12 8 9 15M24 10V5M19 35v-4q5-7 10 0v4M12 35v-5m24 5v-5'],
+  ['LKA','sigiriya|sigirija','M3 35l9-6h22l11 6M9 30l-2-9 4-10 7-2h14l7 3 2 14-7 4M14 22l3-9m16 4 2 8M19 9V5h9v4M20 34l5-6h-6l5-7M21 17h6'],
+  ['TUN','kairouan|kayrevan|al qayrawan','M2 35h44M7 35l2-19h12l2 19M11 16V9h8v7M12 9q0-5 3-6 3 1 3 6M22 24h21v11M27 24q0-7 7-9 7 2 7 9M14 35v-6h3v6M12 20h6M27 35v-5q2-4 4 0v5m4 0v-5q2-4 4 0v5'],
+  ['KEN','mombasa|mombassa','M3 31l3-15 6-4 6 4h13l6-4 6 4 2 15H3M5 20h38M12 13v15m25-15v15M20 31v-5q4-5 8 0v5M24 16V4l8 3-8 3M6 35h13m7 0h17'],
+  ['COL','bogota|santa fe de bogota','M2 35l10-8 9-4h8l17 12M16 25V13l7-7 7 7v11M23 7V2m-2 2h4M20 23v-6q3-4 6 0v6M30 13h7v12M34 12V8M3 16l13-5M6 16v4h5v-5M15 35l9-7h6'],
+  // Cologne Cathedral, Mole Antonelliana, Alhambra, Château Frontenac, Machu Picchu.
+  ['DEU','cologne|koln|kolonya|kelni','M2 35h44M6 35V20l5-17 5 17v15m16 0V20l5-17 5 17v15M4 20h14m12 0h14M16 24l8-9 8 9M20 35v-4l4-5 4 5v4M11 24v4m26-4v4M24 15v-4'],
+  ['ITA','turin|torino|torin','M3 35h42M9 35V25h30v10M6 25h36M10 25q9-8 9-12h10q0 4 9 12M21 13V9h6v4M24 9V2M19 13l5-7 5 7M14 29v4m6-4v4m8-4v4m6-4v4'],
+  ['ESP','granada|granade','M2 35h44M4 29h40M6 29V14h4v3h4v-3h4v15M18 20h11V9h4v3h5V9h4v20M7 35l3-6m28 6-3-6M23 29v-5q2-4 4 0v5M12 21v3m22-8v3m4-3v3M3 12l13-8 10 5'],
+  ['CAN','quebec city|quebec|kebek','M3 34h42M5 34V22l4-6 4 6v12M13 23h6V14l5-10 5 10v20M29 20h8l3-7 3 7v14M17 14h14M9 25v4m15-11v4m0 4v3m11-5v4m5-4v4M15 34v-6'],
+  ['PER','machu picchu|macchu picchu|macu picchu','M3 27l9-12 5 4L26 4l7 13 6-6 6 12M14 27h28M7 30h20m5 0h10M3 34h42M12 26v-5l6-4 5 4v5M29 27l2-5h9v5M23 15l3-6'],
 ];
 
 const byCity = new Map<string,string>();
 const byCountry = new Map<string,string>();
-const normalizeCity = (key:string) => key.split(',')[0].normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').trim().replace(/\s+/g,' ');
+const normalizeCity = (key:string) => key.split(',')[0].normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').replaceAll('ı','i').trim().replace(/\s+/g,' ');
 for(const [code, aliases, path] of engravings){
   for(const alias of aliases.split('|')) byCity.set(normalizeCity(alias),path);
   if(code && !byCountry.has(code)) byCountry.set(code,path);

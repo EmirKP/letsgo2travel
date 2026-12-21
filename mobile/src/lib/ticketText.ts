@@ -9,7 +9,12 @@ const clean = (text: string) => text.normalize("NFKD").replace(/[\u0300-\u036f]/
 export function parseTicketText(value: unknown): { fields: TicketFields; ambiguous: Array<keyof TicketFields> } {
   const fields = { ...EMPTY_TICKET }, ambiguous: Array<keyof TicketFields> = [];
   if (typeof value !== "string") return { fields, ambiguous };
-  const text = clean(value.slice(0, 24000)).replace(/\r/g, "");
+  // PDFKit and HTML tables can put a field's value in the next cell/line.
+  // Join only a known label followed by a plausible value, never two labels.
+  const text = clean(value.slice(0, 24000)).replace(/\r/g, "")
+    .replace(/^[ \t]*(departure|arrival|kalkis|varis|plecare|sosire|nisja|mberritja)[ \t]*:?[ \t]*\n[ \t]*(?=\d)/gim, "$1: ")
+    .replace(/^[ \t]*(from|to|origin|destination|nereden|nereye|nga|destinacioni|destinatie)(?:[ \t]*:)?\s+([A-Z]{3})[ \t]*$/gim, "$1: $2")
+    .replace(/^[ \t]*(PNR|booking reference|rezervasyon kodu|cod de rezervare|kodi i rezervimit)(?:[ \t]*:)?\s+(?!flight|departure|arrival|destination|origin|from|kalkis|varis)([A-Z0-9-]{3,20})[ \t]*$/gim, "$1: $2");
   const choose = (key: keyof TicketFields, values: string[]) => {
     const unique = [...new Set(values.filter(Boolean))];
     if (unique.length === 1) fields[key] = unique[0];

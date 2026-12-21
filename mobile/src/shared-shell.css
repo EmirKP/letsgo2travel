@@ -34,6 +34,16 @@
   margin-top: 0;
 }
 .shared-shell .offline-banner > svg { flex: none; }
+.shared-shell .travel-share-entry {
+  display: flex; align-items: center; justify-content: center; gap: 9px;
+  margin: 0 auto; padding: 11px 16px; width: min(100%, 850px); min-height: 48px;
+  background: var(--theme-surface, #fff); color: var(--theme-ink, #153860);
+  border: 0; border-bottom: 1px solid var(--theme-border, #dce5ef);
+  font: inherit; font-weight: 700; text-align: start; overflow-wrap: anywhere;
+}
+.travel-share-entry svg { flex: none; }
+.travel-share-entry strong { border-radius: 20px; padding: 2px 9px; color: #10274a; background: #ffdb28; }
+.travel-share-entry:focus-visible { outline: 3px solid #0867f2; outline-offset: -3px; }
 .menu-language { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
 .menu-language > span { flex: 1; color: var(--theme-muted, #53647c); font-size: 14px; }
 .menu-language > button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--theme-border, #e0e9f5); border-radius: 14px; background: var(--theme-soft, #f3f7ff); color: var(--theme-ink, #153860); font-size: 14px; }

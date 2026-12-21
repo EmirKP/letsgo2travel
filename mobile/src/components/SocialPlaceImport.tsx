@@ -3,7 +3,8 @@ import type { Coordinates } from '../../../lib/travel-assistant/types';
 import type { AppLocale } from '../lib/locale';
 import type { JourneyPlace } from '../lib/mapJourney';
 import { normalizeSearchText } from '../lib/searchText';
-import { mapPlaceForReview, placeSearchText, readSharedPlace } from '../lib/socialPlaceImport';
+import { mapPlaceForReview, placeSearchText, readSharedPlace, suggestedPlaceName } from '../lib/socialPlaceImport';
+import type { IncomingPlace } from '../lib/travelShare';
 import { Icon } from './Icon';
 import './social-place-import.css';
 
@@ -72,17 +73,17 @@ export function SocialPlaceImport(props: Props) {
   </section>;
 }
 
-function ImportFields({ locale, center, openMap, localPlaces, onPick }: Props) {
+export function ImportFields({ locale, center, openMap, localPlaces, onPick, incoming }: Props & { incoming?: IncomingPlace }) {
   const t = labels[locale];
   const [known] = useState(() => localPlaces().filter(place => !openMap || !place.id.startsWith('apple/')));
   const [raw, setRaw] = useState('');
-  const [name, setName] = useState('');
+  const [name, setName] = useState(() => incoming ? incoming.suggestion || suggestedPlaceName(incoming.caption, known) : '');
   const [results, setResults] = useState<JourneyPlace[]>([]);
   const [phase, setPhase] = useState<'idle' | 'searching' | 'empty' | 'error'>('idle');
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
 
-  const shared = readSharedPlace(raw, known);
+  const shared = incoming || readSharedPlace(raw, known);
   const query = shared ? placeSearchText(name) : '';
   const local = query ? known.filter(place => normalizeSearchText(place.name).includes(normalizeSearchText(query))).slice(0, 4) : [];
   const remote = results.filter(place => !local.some(item => item.id === place.id));
@@ -122,14 +123,14 @@ function ImportFields({ locale, center, openMap, localPlaces, onPick }: Props) {
   );
 
   return <form autoComplete="off" onSubmit={event => { event.preventDefault(); void search(); }}>
-    <label>{t.share}
+    {!incoming && <label>{t.share}
       <textarea rows={3} maxLength={4096} spellCheck={false} value={raw} onChange={event => {
         const value = event.target.value;
         resetResults();
         setRaw(value);
         setName(readSharedPlace(value, known)?.suggestion ?? '');
       }}/>
-    </label>
+    </label>}
     {!shared ? <p role="status">{raw.trim() ? t.bad : t.hint}</p> : <>
       <p role="status">{shared.platform} · {shared.suggestion || name ? t.privacy : t.missing}</p>
       <label>{t.name}

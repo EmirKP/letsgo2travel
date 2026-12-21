@@ -14,6 +14,8 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(JourneyLiveActivityPlugin())
         bridge?.registerPluginInstance(OfflineTranslationPlugin())
         bridge?.registerPluginInstance(TicketImportPlugin())
+        bridge?.registerPluginInstance(PrepCalendarPlugin())
+        bridge?.registerPluginInstance(TravelSharePlugin())
         bridge?.registerPluginInstance(WebAuthenticationPlugin())
         bridge?.registerPluginInstance(AppSettingsPlugin())
         bridge?.registerPluginInstance(JourneyMoviePlugin())
