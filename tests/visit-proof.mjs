@@ -15,6 +15,9 @@ const load=(path,stubs)=>{
   return exports;
 };
 const mod=load('lib/visit-proof.ts',{
+  '../mobile/src/lib/visitCoasts':load('mobile/src/lib/visitCoasts.ts',{
+    'd3-geo':geo,'../data/visitCoasts.json':{default:require('../mobile/src/data/visitCoasts.json')}
+  }),
   'd3-geo':geo,
   './countries/isoSource':{ISO_COUNTRIES:require('../lib/countries/iso3166.json')},
   '../mobile/src/data/locationCountries.json':{default:require('../mobile/src/data/locationCountries.json')}
@@ -24,6 +27,19 @@ const owner='49e76167-d1c0-4e36-8894-9285d1b82208', guest='09b4688c-2312-4891-85
 const now=Date.now();
 const visit={action:'verify',code:'BEL',latCell:5085,lonCell:435,accuracy:22,offset:-60,measured:now,challenge:token};
 
+test('Coastal verification checks rounded land cells without overriding network, offshore, or accuracy rules',async()=>{
+  for(const [latCell,lonCell,code,network] of [[4101,2898,'TUR','TR'],[4104,2899,'TUR','TR'],[2520,5527,'ARE','AE'],[2524,5530,'ARE','AE']]){
+    const fix={...visit,latCell,lonCell,code};
+    assert.equal((await mod.visitCommand(fix,network,now))?.p_code,code,String(latCell));
+    assert.equal(await mod.visitCommand(fix,'BE',now),null);
+    assert.equal(await mod.visitCommand({...fix,code:'BEL'},'BE',now),null);
+    assert.equal(await mod.visitCommand({...fix,accuracy:650},network,now),null);
+  }
+  for(const [latCell,lonCell] of [[4102,2900],[4104,2902],[4098,2898],[2520,5518]]){
+    const [code,network]=latCell>4000?['TUR','TR']:['ARE','AE'];
+    assert.equal(await mod.visitCommand({...visit,code,latCell,lonCell},network,now),null);
+  }
+});
 test('Only a fresh inland cell matching the network and ISO country reaches the database',async()=>{
   const command=await mod.visitCommand(visit,'BE',now);
   assert.deepEqual(command,{p_action:'verify',p_code:'BEL',p_token:token,p_measured:now,p_offset:-60});

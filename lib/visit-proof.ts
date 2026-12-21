@@ -1,5 +1,6 @@
 import { geoContains, type ExtendedFeature } from "d3-geo";
 import { ISO_COUNTRIES } from "./countries/isoSource";
+import { visitCoast } from "../mobile/src/lib/visitCoasts";
 
 const countries = new Map(ISO_COUNTRIES.map(c=>[c.alpha3,c.alpha2]));
 const exact = (body:Record<string,unknown>,fields:string[]) =>
@@ -24,8 +25,11 @@ export async function visitCommand(input:unknown, networkCountry:string|null, no
     || countries.get(code)!==networkCountry) return null;
 
   // The provider sets the country header on ingress. Never accept a country hint from the client.
-  const features=(await import("../mobile/src/data/locationCountries.json")).default;
   const lat=latCell/100, lon=lonCell/100;
+  const coast=await visitCoast(lat,lon,accuracy);
+  const command={p_action:action,p_code:code,p_token:challenge,p_measured:measured,p_offset:offset};
+  if (coast !== undefined) return coast && coast===networkCountry ? command : null;
+  const features=(await import("../mobile/src/data/locationCountries.json")).default;
   const matches=features.filter(f=>geoContains(f as ExtendedFeature,[lon,lat]));
   if (matches.length!==1 || matches[0].properties.code!==networkCountry) return null;
   // The half diagonal of a 0.01 degree cell is at most 788 metres.
@@ -34,5 +38,5 @@ export async function visitCommand(input:unknown, networkCountry:string|null, no
     const angle=i*Math.PI/8;
     if (!geoContains(matches[0] as ExtendedFeature,[lon+Math.cos(angle)*radius/Math.cos(lat*Math.PI/180),lat+Math.sin(angle)*radius])) return null;
   }
-  return {p_action:action,p_code:code,p_token:challenge,p_measured:measured,p_offset:offset};
+  return command;
 }

@@ -11,6 +11,7 @@ function device(){
   const fixtures={
     'd3-geo':geo,
     '../data/locationCountries.json':{default:require('../mobile/src/data/locationCountries.json')},
+    '../data/visitCoasts.json':{default:require('../mobile/src/data/visitCoasts.json')},
     '../data/countryIso':{alpha3FromAlpha2:id=>require('../mobile/src/data/iso3166.json').find(c=>c.alpha2===id)?.alpha3||''},
     './journeyStamps':{readJourneyStamps:()=>[{date:'2026-12-20'}]},
     './travelJournal':{readJournal:()=>({entries:[{entryDate:'2026-12-21'}]})},
@@ -33,6 +34,17 @@ test('One-off visit requires a fresh, precise, inland position and stores no dev
   assert.deepEqual(Object.keys(belgium),['code','date']);
   assert.equal((await find(48.8566,2.3522)).code,'FRA');
   for(const args of [[0,0],[NaN,4],[91,0],[40,400],[50,4,1200],[50,4,0],[50,4,25,now-60000],[50,4,25,now+10000]])assert.equal(await find(...args),null);
+});
+test('Precise coastal fixes retain Istanbul and Dubai landmarks but reject open water and uncertain fixes',async()=>{
+  const {seals}=device(),now=Date.now();
+  const find=(latitude,longitude,accuracy=22)=>seals.resolveVisit({coords:{latitude,longitude,accuracy},timestamp:now},now);
+  for(const [lat,lon] of [[41.005385,28.976825],[41.011951,28.983604],[41.008333,28.98],[41.036944,28.985833]])
+    assert.equal((await find(lat,lon))?.code,'TUR',String(lat));
+  for(const [lat,lon] of [[25.197222,55.274167],[25.23553,55.30032]])
+    assert.equal((await find(lat,lon))?.code,'ARE',String(lat));
+  for(const [lat,lon] of [[41.02,29],[41.04,29.02],[40.98,28.98],[25.20,55.18]])
+    assert.equal(await find(lat,lon),null);
+  assert.equal(await find(41.01,28.98,601),null);
 });
 test('Duplicate, private, removable seals and local wonder marks stay bound to the account',()=>{
   const {seals,goals,keys,files}=device();

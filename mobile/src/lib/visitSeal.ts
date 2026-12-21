@@ -1,4 +1,5 @@
 import { geoContains } from 'd3-geo';
+import { visitCoast } from './visitCoasts';
 import { alpha3FromAlpha2 } from '../data/countryIso';
 import { visitKey as sealKey } from './guestPassportKeys';
 
@@ -11,6 +12,14 @@ export async function resolveVisit(position: GeolocationPosition, now = Date.now
   if (![latitude, longitude, accuracy, position.timestamp].every(Number.isFinite) ||
       Math.abs(latitude) >= 89 || Math.abs(longitude) > 180 || accuracy <= 0 || accuracy > 600 ||
       position.timestamp < now - 30000 || position.timestamp > now + 3000) return null;
+  const coast = await visitCoast(latitude, longitude, accuracy);
+  if (coast === null) return null;
+  const d = new Date(now);
+  const date = new Date(now - d.getTimezoneOffset() * 60000).toISOString().slice(0,10);
+  if (coast) {
+    const code = alpha3FromAlpha2(coast);
+    return code ? { code, date } : null;
+  }
   const features = (await import('../data/locationCountries.json')).default;
   const center: [number, number] = [longitude, latitude];
   const matches = features.filter(f => geoContains(f, center));
@@ -27,8 +36,7 @@ export async function resolveVisit(position: GeolocationPosition, now = Date.now
     ];
     if (!geoContains(country, point)) return null;
   }
-  const d = new Date(now);
-  return { code, date: new Date(now - d.getTimezoneOffset() * 60000).toISOString().slice(0,10) };
+  return { code, date };
 }
 
 export function locateVisit() {
