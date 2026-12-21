@@ -1,16 +1,17 @@
-name: iOS 1.4.4 temporary checks
+name: iOS 1.4.4 temporary internal TestFlight
 on:
   push:
-    branches: ['release/github-temp-ios-144-140']
+    branches: ['release/github-internal-144-140']
 
 permissions:
   contents: read
 
 jobs:
   ios:
-    if: github.repository == 'EmirKP/letsgo2travel' && github.actor == 'EmirKP'
+    if: github.repository == 'EmirKP/letsgo2travel' && github.actor == 'EmirKP' && github.triggering_actor == 'EmirKP' && github.run_attempt == '1'
+    environment: ios-internal-144-140
     runs-on: macos-26
-    timeout-minutes: 100
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -27,20 +28,30 @@ jobs:
           npm audit --audit-level=high
           npm --prefix mobile audit --audit-level=high
       - name: Run release requirements
-        run: npm run test:release
+        run: |
+          node --test tests/github-ios-temporary.mjs
+          npm run test:release
       - name: Prepare native app and widget
         run: node scripts/github-ios-prepare.mjs
       - name: Check first launch and relaunch on iPhone simulator
         run: python3 scripts/ios-scene-smoke.py
-      - name: Compile for iPhone without signing or distributing
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install standalone iOS tools
         run: |
-          xcodebuild -quiet -project ios/App/App.xcodeproj -scheme App \
-            -configuration Release -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/device" CODE_SIGNING_ALLOWED=NO build
-          app="$RUNNER_TEMP/device/Build/Products/Release-iphoneos/App.app"
-          test -d "$app"
-          test -d "$app/PlugIns/FlightActivityWidget.appex"
-          for part in "$app" "$app/PlugIns/FlightActivityWidget.appex"; do
-            test "$(plutil -extract CFBundleVersion raw -o - "$part/Info.plist")" = 140
-            test "$(plutil -extract CFBundleShortVersionString raw -o - "$part/Info.plist")" = 1.4.4
-          done
+          python3 -m pip install --disable-pip-version-check codemagic-cli-tools==0.73.3
+          ruby -rxcodeproj -e 'exit' || gem install xcodeproj --user-install --no-document
+      - name: Sign the app and its widget
+        env:
+          P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_BASE64 }}
+          P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_PASSWORD }}
+          APP_PROFILE_BASE64: ${{ secrets.IOS_APP_PROFILE_BASE64 }}
+          WIDGET_PROFILE_BASE64: ${{ secrets.IOS_WIDGET_PROFILE_BASE64 }}
+        run: bash scripts/github-ios-sign.sh
+      - name: Upload once and confirm existing internal group access
+        env:
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: bash scripts/github-ios-internal.sh
