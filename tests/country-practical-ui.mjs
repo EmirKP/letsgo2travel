@@ -183,6 +183,47 @@ test('Real currency photos and plug examples are scoped to the current fact and 
  } finally { h.unmount(); }
 });
 
+test('Adapter guidance uses verified local sockets only and never assumes voltage or earthing compatibility',()=>{
+ const {adapterFit,plugTypes}=load("mobile/src/lib/travelAdapter.ts");
+ assert.equal(plugTypes.length,15);
+ for (const plug of plugTypes) assert.deepEqual([...adapterFit(plug,[plug]).matching],[plug]);
+ assert.equal(adapterFit("A",["A","B"]).kind,"match");
+ assert.equal(adapterFit("B",["A"]).kind,"adapter");
+ assert.equal(adapterFit("C",["D","M"]).kind,"adapter");
+ assert.equal(adapterFit("C",["E","F"]).kind,"match");
+ assert.equal(adapterFit("C",["L"]).kind,"check");
+ assert.equal(adapterFit("E",["F"]).kind,"check");
+ assert.equal(adapterFit("F",["C","F"]).kind,"check");
+ assert.equal(adapterFit("C",["G"]).kind,"adapter");
+ assert.equal(adapterFit("X",["F"]),null);
+ assert.equal(adapterFit("F",["?"]),null);
+ assert.equal(adapterFit("C",[]),null);
+ const h=harness({country:'GB'});
+ try {
+  h.click(h.fact('Plugs & power'));
+  const choose=find(h.tree(),'select');
+  assert.equal(choose.props.value,'');
+  choose.props.onChange({target:{value:'C'}}); h.render();
+  assert.match(text(byClass(h.tree(),'country-adapter-result')),/adapter needed.*C → G.*230 V.*50 Hz.*frequency.*grounding/);
+  h.render({country:'TR'});h.click(h.fact('Plugs & power'));
+  assert.equal(find(h.tree(),'select').props.value,'');
+  h.render({country:'ZZ'});h.click(h.fact('Plugs & power'));
+  assert.equal(find(h.tree(),'select'),undefined);
+  assert.deepEqual(h.external,[]);
+ } finally { h.unmount(); }
+});
+
+test('Currency samples are localized even without a photograph and never presented as an exchange quote',()=>{
+ const h=harness({country:'JP'});
+ try {
+  h.click(h.fact('Currency'));
+  assert.match(text(byClass(h.tree(),'country-money-sample')),/JPY.*Sample amount.*1,235/);
+  assert.equal(byClass(h.tree(),'country-fact-example'),undefined);
+  h.render({country:'ZZ'});h.click(h.fact('Currency'));
+  assert.equal(byClass(h.tree(),'country-money-sample'),undefined);
+ } finally { h.unmount(); }
+});
+
 test('Six compact summaries retain values without miniature data diagrams or added image resources; details show the full real data',()=>{
  const h=harness({country:'TH',now:Date.parse('2026-10-21T12:00:00Z')}),expected=practical.countryPracticalInfo('TH').plugs.types;
  const summaries=factCards(h.tree());assert.equal(summaries.length,6);
@@ -514,6 +555,24 @@ test('A multi-currency destination lists both currencies and hands the supported
   assert.equal(find(h.tree(), 'TravelMoney').props.initialBaseCurrency, 'USD', 'The supported second code is passed instead of the unsupported primary PAB');
   assert.deepEqual(h.selections, []); assert.deepEqual(h.external, []);
   h.unmount();
+});
+
+test('Vancouver keeps UTC−7 after the cancelled November 2026 change for the clock, city picker and difference', () => {
+  const instant = Date.parse('2026-12-21T17:33:00Z');
+  const h = harness({country:'CA', now:instant});
+  h.click(h.fact('Time difference'));
+  find(h.tree(), 'select').props.onChange({target:{value:'America/Vancouver'}}); h.render();
+  assert.equal(value(h.fact('Time difference')), '−10 h');
+  assert.match(text(h.fact('Time difference')), /Vancouver 10:33/);
+  const picker = find(h.tree(), 'select');
+  assert.equal(picker.props.value, 'America/Vancouver');
+  assert.match(text(picker), /Vancouver · 10:33/);
+  const figure = nodes(byClass(h.tree(),'country-fact-detail')).find(n => n.type === 'figure' && text(n).includes('Vancouver'));
+  assert.ok(find(figure, 'svg', p => p['data-clock-hour'] === 10 && p['data-clock-minute'] === 33));
+  const home = harness({country:'TR', now:instant, deviceZone:'America/Vancouver'});
+  assert.equal(value(home.fact('Time difference')), '+10 h');
+  const past = harness({country:'TR', now:Date.parse('2025-12-21T17:33:00Z'), deviceZone:'America/Vancouver'});
+  assert.equal(value(past.fact('Time difference')), '+11 h');
 });
 
 test('A multi-zone country changes its reference clock on selection and resets that choice when the country changes', () => {

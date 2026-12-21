@@ -32,10 +32,14 @@ export async function findMapPlaces(center:Coordinates,category='all',query='',s
   if(!result.data||!Array.isArray(result.data.places))throw new Error('invalid_map_data');
   return {...result.data,places:result.data.places.filter(p=>coordinates(p)&&validJourneyPlaceSource(p.id,p.sourceUrl)).slice(0,250)};
 }
-export async function searchMapAreas(query:string,center:Coordinates,locale:string,signal?:AbortSignal){
+export async function searchMapAreas(query:string,center:Coordinates,locale:string,signal?:AbortSignal,openMap=false){
   const params=new URLSearchParams({q:query,lat:String(center.latitude),lon:String(center.longitude),lang:locale});
+  if(openMap)params.set('openMap','1');
   const result=await json<{data:MapAreaResult[]}>(`/api/maps/search?${params}`,signal);
-  return Array.isArray(result.data)?result.data.flatMap(p=>{const result=normalizeMapAreaResult(p);return result?[result]:[];}).slice(0,6):[];
+  return Array.isArray(result.data)?result.data.flatMap(p=>{
+    const place=normalizeMapAreaResult(p);
+    return place&&(!openMap||place.source==='openstreetmap')?[place]:[];
+  }).slice(0,6):[];
 }
 export async function getMapDirections(origin:Coordinates,destination:Coordinates,mode:'walking'|'driving',locale:string,signal?:AbortSignal){
   const result=await json<{data:MapDirections}>('/api/maps/directions',signal,{origin,destination,mode,locale});

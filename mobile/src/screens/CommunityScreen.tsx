@@ -920,7 +920,9 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
             <span className="community-avatar" aria-hidden="true">{initials(leader.username)}</span>
             <div className="community-leader-identity">
               <div><strong>@{leader.username}</strong>{isCurrentUser && <em>{copy("Sen", "You")}</em>}</div>
-              <small>{leader.level || copy("Seviye belirtilmedi", "Level not specified")}</small>
+              <small>{leader.level === "Balkan Kaşifi" || leader.level === "Deneyimli Kaşif"
+                ? copy("Deneyimli Kaşif", "Seasoned Explorer", "Eksplorues me përvojë")
+                : leader.level || copy("Seviye belirtilmedi", "Level not specified")}</small>
               {leader.verified && <span className="community-verified"><Icon name="shield" size={14} /> {copy("Doğrulanmış gezgin", "Verified traveller")}</span>}
             </div>
             <div className="community-leader-stats">

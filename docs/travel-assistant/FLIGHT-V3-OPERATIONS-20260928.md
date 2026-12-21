@@ -35,9 +35,13 @@ Review and apply `20261221110000_flight_change_alerts.sql` after the queue migra
 
 The signed-in iOS trip detail screen reads `POST /api/cockpit/flight-trips/alerts` with the v3 header and `{tripId}`. Only a deliberate tap sends `enabled: true`. Setting it to false invalidates pending leases even during a server pause. The setting applies to the trip owner's existing active Live Activities for this trip. A Live Activity token alone is insufficient. An existing activity may still receive a silent end on expiry.
 
+Set `APNS_ENVIRONMENT=production` for TestFlight and App Store builds. Local development may explicitly select `sandbox` outside production. Both opt-in and the scheduled endpoint check the APNs environment, signing identifiers and a readable P-256 key before allowing a background job. These local checks cannot confirm Apple's acceptance of the credentials. Opt-out remains available during a configuration failure.
+
+Before charging quota for a reserved background lookup, the worker checks the trip lease, current generation and active device sessions again. A revocation or logout during reservation skips the lookup if no eligible activity remains. A provider request already in progress cannot be recalled.
+
 The earliest eligibility window is two hours before scheduled departure. The worker compares consecutive fresh-source observations and sends at most one generic alert per delivery generation when a known gate changes, a relevant time shifts at least a minute, or the status changes. The in-app gate expires with the source. Missing gate information, provider quotas, a foreground refresh, interrupted requests or a closed card may prevent an alert. This feature does not provide guaranteed monitoring.
 
-Run `node scripts/prepare-flight-alert-schedule.mjs` to print a proposed configuration retaining the existing schedules. Leave the deployed schedule unchanged until provider rights, APNs delivery, quota, cost and existing plan support for a 15-minute cadence have been confirmed. Verify the API and revocation on a test flight before rollout. Do not upgrade the hosting plan automatically. To pause, disable `FLIGHT_LOOKUP_BACKGROUND_ENABLED` and remove only this optional schedule.
+Run `node scripts/prepare-flight-alert-schedule.mjs` to print a proposed configuration retaining the existing schedules. The preview stops if the flight job already has a different cadence or appears more than once. Leave the deployed schedule unchanged until provider rights, APNs delivery, quota, cost and existing plan support for a 15-minute cadence have been confirmed. Verify the API and revocation on a test flight before rollout. Do not upgrade the hosting plan automatically. To pause, disable `FLIGHT_LOOKUP_BACKGROUND_ENABLED` and remove only this optional schedule.
 
 ## Activation checklist and budget
 

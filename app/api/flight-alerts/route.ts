@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isValidTimeZone, isoDateAfterDays, sanitizeTimeZone, todayIsoInTimeZone } from "@/lib/date-utils";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { priceAlertPreferenceReader } from "@/lib/price-alert-preferences";
+import { alertSlotConflict } from "@/lib/price-alert-slots";
 import { alertBatchCopy, sendMailAndLog, generateAlertCreatedEmailHtml } from "@/lib/mail";
 import {
   createAlertToken,
@@ -164,23 +165,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Kabin veya fiyat eşiği geçersiz." }, { status: 400 });
     }
 
-    const checkAvailability = async (createdIds: string[] = []) => {
-      const { data, error } = await supabase.from("flight_price_alerts")
-        .select("id,origin_code,destination_code,departure_date")
-        .eq("email", normalizedEmail).in("status", ["active", "paused"]).limit(11);
-      if (error || !data) return NextResponse.json({ error: "Fiyat alarmları kontrol edilemedi." }, { status: 503 });
-      const existing = data.filter(row => !createdIds.includes(row.id));
-      if (existing.length + dates.length > 10) {
-        return NextResponse.json({ error: "Bu e-posta adresi için en fazla 10 aktif alarm oluşturabilirsiniz." }, { status: 409 });
-      }
-      if (existing.some(row => row.origin_code === normalizedOrigin && row.destination_code === normalizedDestination
-        && dates.includes(row.departure_date))) {
-        return NextResponse.json({ error: "Bu rota ve tarih için zaten aktif bir alarmınız var." }, { status: 409 });
-      }
-      return null;
-    };
-    const conflict = await checkAvailability();
-    if (conflict) return conflict;
+    const selection = { email: normalizedEmail, today, origin: normalizedOrigin, destination: normalizedDestination, dates };
+    const conflict = await alertSlotConflict(supabase, selection);
+    if (conflict) return NextResponse.json({ error: conflict.error }, { status: conflict.status });
 
     const userId = requestUser.user?.id || null;
     const preferences = await priceAlertPreferenceReader(supabase)(userId);
@@ -237,8 +224,10 @@ export async function POST(request: Request) {
     }
     // A concurrent request may have used the same dates or remaining slots
     // after the first read. Recheck before sending a confirmation.
-    const concurrentConflict = await checkAvailability(ids);
-    if (concurrentConflict) return (await rollback()) ?? concurrentConflict;
+    const concurrentConflict = await alertSlotConflict(supabase, selection, ids);
+    if (concurrentConflict) {
+      return (await rollback()) ?? NextResponse.json({ error: concurrentConflict.error }, { status: concurrentConflict.status });
+    }
 
     // Onay e-postasi YALNIZ e-posta kanali secildiyse gonderilir.
     // Push-only kullaniciya alarm olusturma e-postasi GONDERILMEZ.

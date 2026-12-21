@@ -10,18 +10,20 @@ import { clearCommunityFollows } from "../lib/communityPreferences";
 import { clearOwnerJourneySurveyDrafts } from "../lib/journeySurveyDraft";
 import { clearPlannerRecoveryDraft } from "../lib/plannerSignInDraft";
 import { clearDevicePassport } from "../lib/guestPassportKeys";
+import { clearPrivateAlbum } from "../lib/privateAlbum";
 import { Icon } from "./Icon";
 import { SupportSheet } from "./SupportSheet";
 import "./account-deletion.css";
 
-function clearAccountDeviceData(ownerId: string): boolean {
+async function clearAccountDeviceData(ownerId: string): Promise<boolean> {
   // Try every independent collection even when one storage operation fails.
   const cardsCleared = clearPersonalTravelCards(ownerId);
   const followsCleared = clearCommunityFollows(ownerId);
   const draftsCleared = clearOwnerJourneySurveyDrafts(ownerId);
   const plannerDraftCleared = clearPlannerRecoveryDraft(ownerId);
   const passportCleared = clearDevicePassport(ownerId);
-  return cardsCleared && followsCleared && draftsCleared && plannerDraftCleared && passportCleared;
+  const albumCleared = await clearPrivateAlbum(ownerId);
+  return cardsCleared && followsCleared && draftsCleared && plannerDraftCleared && passportCleared && albumCleared;
 }
 
 export function AccountDeletionPanel({ accessToken, email, ownerId, onBusyChange }: {
@@ -100,7 +102,7 @@ export function AccountDeletionPanel({ accessToken, email, ownerId, onBusyChange
     try {
       const result = await submitAccountDeletionRequest(token, locale, confirmation);
       const accepted = ["pending", "reviewing", "processed", "resolved"].includes(result.status);
-      const localCleared = !deletingOwner || !accepted || clearAccountDeviceData(deletingOwner);
+      const localCleared = !deletingOwner || !accepted || await clearAccountDeviceData(deletingOwner);
       if (!current()) return;
       requestSequence.current += 1;
       setRequest(result);
@@ -162,7 +164,27 @@ export function AccountDeletionPanel({ accessToken, email, ownerId, onBusyChange
     <h3 id={`${confirmationId}-heading`}>{copy("Hesap silme", "Account deletion")}</h3>
     {loading && <p role="status">{copy("Talep durumu yükleniyor…", "Loading request status…")}</p>}
     {notice && <p className="account-delete-notice" role="status">{notice}</p>}
-    {localCleanupFailed && <div className="account-delete-notice" role="status"><p>{copy("Hesap silme talebin alındı; ancak bu cihazdaki kişisel seyahat kartları, rota taslakları ve ülke grubu takipleri tamamen temizlenemedi. Diğer hesapların ve misafir kayıtları değişmedi.", "Your account deletion request was received, but personal travel cards, route drafts and country-group follows on this device could not be cleared completely. Other accounts and guest records were unchanged.", "Kërkesa për fshirjen e llogarisë u mor, por kartat personale të udhëtimit, draftet e itinerareve dhe ndjekjet e grupeve të shteteve në këtë pajisje nuk u pastruan plotësisht. Llogaritë e tjera dhe të dhënat e vizitorit nuk ndryshuan.")}</p><button type="button" className="secondary-wide" onClick={() => { if (ownerId && clearAccountDeviceData(ownerId)) { setLocalCleanupFailed(false); setNotice(copy("Bu hesabın cihazdaki kişisel kartları, rota taslakları ve ülke grubu takipleri temizlendi.", "This account's personal cards, route drafts and country-group follows were cleared from this device.", "Kartat personale, draftet e itinerareve dhe ndjekjet e grupeve të shteteve të kësaj llogarie u pastruan nga kjo pajisje.")); } }}>{copy("Cihaz verilerini temizlemeyi dene", "Retry clearing device data")}</button></div>}
+    {localCleanupFailed && <div className="account-delete-notice" role="status">
+      <p>{copy(
+        "Hesap silme talebin alındı. Bu cihazdaki kişisel albüm kopyaları, seyahat kartları, rota taslakları ve ülke grubu takipleri tamamen temizlenemedi. Diğer hesapların ve misafir kayıtları değişmedi.",
+        "Your account deletion request was received, but album copies, personal travel cards, route drafts and country-group follows on this device could not be cleared completely. Other accounts and guest records were unchanged.",
+        "Kërkesa për fshirjen e llogarisë u mor. Kopjet e albumit, kartat personale të udhëtimit, draftet e itinerareve dhe ndjekjet e grupeve në pajisje nuk u pastruan plotësisht. Llogaritë e tjera dhe të dhënat e vizitorit nuk ndryshuan.",
+      )}</p>
+      <button type="button" className="secondary-wide" disabled={busy} onClick={async () => {
+        if (!ownerId || busy) return;
+        setBusy(true);
+        try {
+          if (await clearAccountDeviceData(ownerId) && current()) {
+            setLocalCleanupFailed(false);
+            setNotice(copy(
+              "Bu hesabın cihazdaki albüm kopyaları, kişisel kartları, rota taslakları ve ülke grubu takipleri temizlendi.",
+              "This account's album copies, personal cards, route drafts and country-group follows were cleared from this device.",
+              "Kopjet e albumit, kartat personale, draftet e itinerareve dhe ndjekjet e grupeve të kësaj llogarie u pastruan nga kjo pajisje.",
+            ));
+          }
+        } finally { if (current()) setBusy(false); }
+      }}>{copy("Cihaz verilerini temizlemeyi dene", "Retry clearing device data")}</button>
+    </div>}
     {error && <p className="form-error" role="alert">{error}</p>}
     {request && <AccountDeletionRequestSummary request={request} email={email} />}
     {(expanded || pending) && <>
@@ -181,7 +203,11 @@ export function AccountDeletionPanel({ accessToken, email, ownerId, onBusyChange
     </>}
     {expanded && !pending && <div className="account-delete-confirm">
       <p>{copy("Silme tamamlandığında hesabın, profilin ve özel seyahat kayıtların kalıcı olarak kaldırılır. Diğer kullanıcıların cevapları korunur; topluluk içeriklerin anonimleştirilir. Bu işlem geri alınamaz.", "Once deletion is complete, your account, profile and private travel records are permanently removed. Other users’ replies are retained and your community content is anonymised. This cannot be undone.")}</p>
-      {ownerId && <p>{copy("Talebin kabul edildiğinde bu hesaba ait kişisel seyahat kartları, rota taslakları ve ülke grubu takipleri bu cihazdan da hemen silinir. Diğer hesapların ve misafir kayıtları korunur.", "Once your request is accepted, this account's personal travel cards, route drafts and country-group follows are also immediately deleted from this device. Other accounts and guest records are kept.", "Kur kërkesa të pranohet, kartat personale të udhëtimit, draftet e itinerareve dhe ndjekjet e grupeve të shteteve të kësaj llogarie fshihen menjëherë edhe nga kjo pajisje. Llogaritë e tjera dhe të dhënat e vizitorit ruhen.")}</p>}
+      {ownerId && <p>{copy(
+        "Talebin kabul edildiğinde bu hesaba ait albüm kopyaları, kişisel seyahat kartları, rota taslakları ve ülke grubu takipleri bu cihazdan da hemen silinir. Orijinal fotoğrafların, diğer hesapların ve misafir kayıtları korunur.",
+        "Once your request is accepted, this account's album copies, personal travel cards, route drafts and country-group follows are also immediately deleted from this device. Original photos, other accounts and guest records are kept.",
+        "Kur kërkesa të pranohet, kopjet e albumit, kartat personale të udhëtimit, draftet e itinerareve dhe ndjekjet e grupeve të kësaj llogarie fshihen menjëherë edhe nga kjo pajisje. Fotot origjinale, llogaritë e tjera dhe të dhënat e vizitorit ruhen.",
+      )}</p>}
       <label htmlFor={confirmationId}>{copy("Onaylamak için SİL yaz", "Type DELETE to confirm")}</label>
       <input id={confirmationId} value={confirmation} autoCapitalize="characters" autoComplete="off" spellCheck={false} placeholder={deleteWord} onChange={(event) => setConfirmation(event.target.value)} disabled={busy} />
       <button className="danger-wide" disabled={busy || loading || !loaded || !deletionConfirmationMatches(confirmation, locale)} onClick={() => void submit()}><Icon name="trash" size={18} /> {busy ? copy("Gönderiliyor…", "Submitting…") : copy("Kalıcı hesap silme talebini gönder", "Submit permanent account deletion request")}</button>

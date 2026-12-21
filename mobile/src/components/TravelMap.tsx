@@ -123,7 +123,19 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
     };
   },[]);
   useEffect(()=>()=>{searchController.current?.abort();routeController.current?.abort();serial.current++;},[]);
-  useEffect(()=>{if(!destinationCountry||TRAVEL_CENTRES.some(c=>c.country===destinationCountry)||manualArea.current)return;let active=true;void countryMapBounds(destinationCountry).then(b=>{if(active&&b&&!manualArea.current){const c={latitude:(b[0][0]+b[1][0])/2,longitude:(b[0][1]+b[1][1])/2};setCenter(c);setMapCenter(c);setAreaLabel(destinationCountry);}}).catch(()=>{});return()=>{active=false;};},[destinationCountry]);
+  useEffect(()=>{
+    if(!destinationCountry||TRAVEL_CENTRES.some(c=>c.country===destinationCountry)||manualArea.current)return;
+    let active=true;
+    void countryMapBounds(destinationCountry).then(bounds=>{
+      if(!active||!bounds||manualArea.current)return;
+      const [[south,west],[north,east]]=bounds;
+      // A box can span the date line, but map providers need a wrapped point.
+      const midpoint=(west+east)/2;
+      const c={latitude:(south+north)/2,longitude:midpoint>180?midpoint-360:midpoint};
+      setCenter(c);setMapCenter(c);setAreaLabel(destinationCountry);
+    }).catch(()=>{});
+    return()=>{active=false;};
+  },[destinationCountry]);
   useEffect(()=>{
     if(!watching)return;if(!navigator.geolocation){setLocationError(copy('Konum bu cihazda kullanılamıyor.','Location is unavailable on this device.','Vendndodhja nuk është e disponueshme.'));setWatching(false);return;}
     setLocationBusy(true);let first=true;let active=true;

@@ -75,5 +75,24 @@
 .country-fact-action { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:48px; width:100%; padding:11px 14px; margin-top:15px; border:0; border-radius:13px; background:#1467d5; color:#fff; font:inherit; font-size:13px; font-weight:750; text-align:start; }
 .country-fact-zone-select { display:grid; gap:8px; margin-top:16px; font-size:13px; font-weight:700; }
 .country-fact-zone-select select { width:100%; min-width:0; min-height:48px; padding:10px; border:1px solid var(--theme-border,#dce6f3); border-radius:12px; background:var(--theme-surface,#fff); color:var(--theme-ink,#14243b); font:inherit; font-size:16px; }
+.country-money-sample {
+  display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:12px;
+  margin-block:12px; padding:16px; border-radius:18px; color:#fff;
+  background:radial-gradient(ellipse at 100% 130%,#2a82e3 0 27%,transparent 27.5%),
+             radial-gradient(ellipse at 100% 130%,#195ac4 0 45%,transparent 45.5%),linear-gradient(118deg,#122e69,#1248a7);
+}
+.country-money-sample > strong {
+  display:grid; place-items:center; width:58px; aspect-ratio:1; border-radius:50%;
+  color:#132754; background:#ffda32; outline:1px solid #d1960b; outline-offset:-5px; font-size:16px;
+}
+.country-money-sample > span { min-width:0; display:grid; gap:3px; font-size:13px; font-weight:600; }
+.country-money-sample bdi { font-size:22px; font-weight:800; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.country-adapter-result:not(:empty) {
+  margin-top:12px; padding:14px; display:grid; gap:6px; line-height:1.45; overflow-wrap:anywhere;
+  border-inline-start:4px solid var(--theme-primary,#1165de); border-radius:12px;
+  background:color-mix(in srgb,var(--theme-primary,#1165de) 9%,var(--theme-surface,#fff)); color:var(--theme-ink,#14243b);
+}
+.country-adapter-result bdi { font-size:16px; font-weight:700; }
+.country-adapter-result small { font-size:14px; }
 .country-quick-facts .country-quick-facts-all { display:flex; align-items:center; justify-content:space-between; gap:9px; width:100%; min-height:48px; margin-top:14px; padding:12px 15px; border:1px solid var(--theme-border,#dce6f3); border-radius:15px; color:var(--theme-link,#1b5cce); background:var(--theme-surface,#fff); font:inherit; font-size:13px; font-weight:750; line-height:1.4; text-align:start; overflow-wrap:anywhere; }
 .country-quick-facts-all svg { flex:none; }

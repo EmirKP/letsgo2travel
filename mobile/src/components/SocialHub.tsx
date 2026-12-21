@@ -11,6 +11,7 @@ import { Icon } from "./Icon";
 import { Sheet } from "./Sheet";
 import { SocialComposer } from "./SocialComposer";
 import { CopySocialItinerary } from "./SocialItinerary";
+import { visibleSocialCaption } from "../lib/sharedItinerary";
 import { SocialPhoto } from "./SocialPhoto";
 import { ForumTranslation } from "./ForumTranslation";
 import emptyTravelPhoto from "../assets/editorial/social-empty-camera.webp";
@@ -107,14 +108,15 @@ function SocialBrowser({ userId, accessToken, onOpenAccount, onOpenProfile, onAd
   // Keep the existing feed mounted without rebuilding every photo and translation
   // while a search is debouncing, a page loads or a detail sheet opens.
   const posts = useMemo(() => page.items.map(post => {
+    const caption = visibleSocialCaption(post.caption);
     const openPost = (aspect?: string) => { setDetailAspect(aspect); setFocusComment(undefined); setDetailId(post.id); };
     return gallery ? <div className="social-gallery-tile" key={post.id}>
-      <SocialPhoto photoUrl={post.photoUrl} accessToken={accessToken || ""} alt={post.caption || post.place?.name || copy("Gönderiyi aç", "Open post", "Hap postimin")} onOpen={openPost}/>
+      <SocialPhoto photoUrl={post.photoUrl} accessToken={accessToken || ""} alt={caption || post.place?.name || copy("Gönderiyi aç", "Open post", "Hap postimin")} onOpen={openPost}/>
       {post.status !== "published" && <span className="social-gallery-status">{copy("İncelemede", "In review", "Në shqyrtim")}</span>}
     </div> : <article className="social-card" key={post.id}>
       <SocialAuthorButton post={post} onOpenProfile={onOpenProfile}/>
-      <SocialPhoto photoUrl={post.photoUrl} accessToken={accessToken || ""} alt={post.caption || post.place?.name || copy("Seyahat fotoğrafı", "Travel photo", "Foto udhëtimi")} onOpen={openPost}/>
-      <div className="social-card-summary">{post.status === "pending" && <span className="social-muted">{copy("İncelemede · Yalnızca sen görüyorsun", "In review · Only visible to you", "Në shqyrtim · Vetëm ti e sheh")}</span>}<button type="button" className="social-card-engagement" aria-haspopup="dialog" onClick={() => openPost()}><Icon name="heart" size={21}/><span>{post.likeCount}</span><Icon name="message" size={21}/><span>{post.commentCount}</span><span className="sr-only">{copy("Gönderiyi ve yorumları aç", "Open post and comments", "Hap postimin dhe komentet")}</span></button>{post.caption && <ForumTranslation text={post.caption} accessToken={accessToken || ""}>{display => <p>{display}</p>}</ForumTranslation>}{post.place && <button type="button" className="social-place" aria-haspopup="dialog" onClick={() => openPost()}><Icon name="map" size={15}/>{post.place.name}</button>}</div>
+      <SocialPhoto photoUrl={post.photoUrl} accessToken={accessToken || ""} alt={caption || post.place?.name || copy("Seyahat fotoğrafı", "Travel photo", "Foto udhëtimi")} onOpen={openPost}/>
+      <div className="social-card-summary">{post.status === "pending" && <span className="social-muted">{copy("İncelemede · Yalnızca sen görüyorsun", "In review · Only visible to you", "Në shqyrtim · Vetëm ti e sheh")}</span>}<button type="button" className="social-card-engagement" aria-haspopup="dialog" onClick={() => openPost()}><Icon name="heart" size={21}/><span>{post.likeCount}</span><Icon name="message" size={21}/><span>{post.commentCount}</span><span className="sr-only">{copy("Gönderiyi ve yorumları aç", "Open post and comments", "Hap postimin dhe komentet")}</span></button>{caption && <ForumTranslation text={caption} accessToken={accessToken || ""}>{display => <p>{display}</p>}</ForumTranslation>}{post.place && <button type="button" className="social-place" aria-haspopup="dialog" onClick={() => openPost()}><Icon name="map" size={15}/>{post.place.name}</button>}</div>
     </article>;
   }), [page.items, gallery, accessToken, copy, onOpenProfile]);
 
@@ -268,16 +270,17 @@ function SocialPostSheet({ postId, photoAspect, focusCommentId, accessToken, use
     authenticated, editing, editBody, deleteComment, changeComment,
   ]);
 
+  const caption = detail && visibleSocialCaption(detail.post.caption);
   return <Sheet open title={copy("Gönderi", "Post", "Postimi")} size="large" onClose={onClose} className="social-sheet social-post-sheet">
     <div className="social-detail">
       {loading && <p className="social-loading" role="status">{copy("Yükleniyor…", "Loading…", "Duke ngarkuar…")}</p>}
       {error && <div role="alert" className="social-error"><p>{error}</p>{!detail && <button type="button" className="social-text-button" onClick={() => setAttempt(value => value + 1)}>{copy("Tekrar dene", "Retry", "Provo sërish")}</button>}</div>}
       {detail && <>
         <SocialAuthorButton post={detail.post} onOpenProfile={key => { onClose(); onOpenProfile(key); }}/>
-        <SocialPhoto aspectRatio={photoAspect ?? "1"} photoUrl={detail.post.photoUrl} accessToken={accessToken || ""} alt={detail.post.caption || copy("Seyahat fotoğrafı", "Travel photo", "Foto udhëtimi")}/>
+        <SocialPhoto aspectRatio={photoAspect ?? "1"} photoUrl={detail.post.photoUrl} accessToken={accessToken || ""} alt={caption || copy("Seyahat fotoğrafı", "Travel photo", "Foto udhëtimi")}/>
         {detail.post.status !== "published" && <p className="social-notice" role="status">{detail.post.status === "pending" ? copy("Gönderin inceleniyor. Şimdilik yalnızca sen görebilirsin.", "Your post is in review. Only you can see it for now.", "Postimi po shqyrtohet. Për momentin vetëm ti mund ta shohësh.") : copy("Bu gönderi yayında değil.", "This post is not published.", "Ky postim nuk është publikuar.")}</p>}
         {detail.post.status === "published" && <div className="social-detail-actions"><button type="button" className={detail.post.liked ? "is-liked" : ""} aria-pressed={detail.post.liked} disabled={busy} onClick={like}><Icon name="heart" size={23}/>{detail.post.likeCount}<span className="sr-only">{copy("Beğen", "Like", "Pëlqe")}</span></button><button type="button" onClick={() => input.current?.focus()}><Icon name="message" size={23}/>{detail.post.commentCount}<span className="sr-only">{copy("Yorum yaz", "Comment", "Komento")}</span></button><button type="button" className="social-save-button" aria-haspopup="dialog" aria-pressed={detail.post.saved} onClick={() => { if (authenticated()) setSaveOpen(true); }}><Icon name="bookmark" size={23}/><span>{copy("Kaydet", "Save", "Ruaj")}</span></button></div>}
-        {detail.post.caption && <ForumTranslation text={detail.post.caption} accessToken={accessToken || ""}>{display => <p className="social-caption">{display}</p>}</ForumTranslation>}
+        {caption && <ForumTranslation text={caption} accessToken={accessToken || ""}>{display => <p className="social-caption">{display}</p>}</ForumTranslation>}
         {detail.post.status === "published" && !detail.post.isOwn && <CopySocialItinerary key={detail.post.id} caption={detail.post.caption} ownerId={userId}/>}
         {detail.post.place && <div className="social-place-card"><div><Icon name="map" size={21}/><strong>{detail.post.place.name}</strong></div>{onAddPlace && <button type="button" className="social-text-button" onClick={() => { onClose(); onAddPlace(detail.post.place!); }}><Icon name="route" size={18}/>{copy("Rotama ekle", "Add to my route", "Shto në itinerarin tim")}</button>}</div>}
         <div className="social-post-options">{detail.post.isOwn ? <button type="button" className="social-text-button" disabled={busy} onClick={() => setDeleteConfirm(value => !value)}><Icon name="trash" size={16}/>{copy("Gönderiyi sil", "Delete post", "Fshi postimin")}</button> : <button type="button" aria-haspopup="dialog" className="social-text-button" onClick={() => { if (authenticated()) setReport("post"); }}><Icon name="flag" size={16}/>{copy("Bildir", "Report", "Raporto")}</button>}</div>

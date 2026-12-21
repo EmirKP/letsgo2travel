@@ -11,6 +11,7 @@ const model = require('../mobile/src/lib/mapJourney.ts');
 const build72 = require('./fixtures/map-journey-build72.ts');
 const { printableJourney,exportJourneyPdf } = require('../mobile/src/lib/journeyPrint.ts');
 const { copySharedItinerary,prepareSharedItinerary,readSharedItinerary } = require('../mobile/src/lib/sharedItinerary.ts');
+const { copySharedMap,prepareSharedMap,readSharedMap,visibleSocialCaption } = require('../mobile/src/lib/sharedItinerary.ts');
 function place(number = 1, overrides = {}) {
   return { id: `node/${number}`, name: `Rome place ${number}`, category: 'boutique', group: 'shopping', kind: 'boutique',
     latitude: 41.9 + number / 10000, longitude: 12.5 + number / 10000, hours: null, address: 'Rome', website: null,
@@ -61,6 +62,59 @@ test('social route shares are explicit, names only, new independent text plans w
     assert.equal(readSharedItinerary(bad),null);
     assert.throws(()=>copySharedItinerary(bad,'Invalid'));
   }
+});
+
+test('An opted-in community map makes an independent editable copy with only ordered public stops and durations',()=>{
+  let route=expandedJourney();
+  route=model.addJourneyStop(route,place(94,{id:'apple/AB71',name:'Roman Forum',sourceUrl:'https://maps.apple.com/place?place-id=AB71',website:'https://private.example/record'}),1,{durationMinutes:135,note:'meet travellers',priority:'high'});
+  route=model.reorderJourneyStop(route,route.stops.at(-1).id,-1);
+  route.accommodation={name:'Private home',latitude:44,longitude:13};
+  route.budgetNote='payment account';route.title='Trip with Alex';route.participants=['Private traveller'];
+  const original=structuredClone(route);
+  const shared=prepareSharedMap(route);
+  assert.ok(shared);
+  const caption='My caption\n\n'+shared;
+  const copy=copySharedMap(caption);
+  assert.equal(readSharedItinerary(caption),null);
+  assert.equal(readSharedMap(prepareSharedItinerary(route)),null);
+  assert.deepEqual(route,original);
+  assert.ok(model.validateMapJourney(copy));assert.notEqual(copy.id,route.id);
+  assert.equal(copy.city,route.city);assert.equal(copy.dayCount,2);assert.equal(copy.startDate,null);
+  assert.equal(copy.accommodation,null);assert.equal(copy.planning,undefined);
+  const fields=stop=>[stop.place.id,stop.place.name,stop.place.category,stop.place.latitude,stop.place.longitude,stop.day,stop.order,stop.durationMinutes];
+  for(const day of [1,2])assert.deepEqual(model.journeyDayStops(copy,day).map(fields),model.journeyDayStops(route,day).map(fields));
+  for (const s of copy.stops){
+    assert.ok(!route.stops.some(originalStop=>originalStop.id===s.id));
+    assert.equal(s.note,'');assert.equal(s.fixedTime,null);assert.equal(s.priority,'normal');
+  }
+  assert.deepEqual(copy.center,{latitude:copy.stops[0].place.latitude,longitude:copy.stops[0].place.longitude});
+  assert.notDeepEqual(copy.center,route.center);
+  assert.doesNotMatch(shared,/https?:|Private|Alex|Keep my|Coast and|payment|15:30|2026-10|meet travellers/);
+  assert.doesNotMatch(JSON.stringify(copy),/My caption|private\.example|Private|participant|Alex|Keep my|Coast and|payment|15:30|meet travellers/);
+  assert.match(visibleSocialCaption(caption),/^My caption[\s\S]+Roman Forum → Actual beach/);
+  assert.doesNotMatch(visibleSocialCaption(caption),/apple\/|node\/|41\.9/);
+  const editable=model.updateJourneyStop(copy,copy.stops[0].id,{durationMinutes:25,note:'My visit'});
+  assert.equal(editable.stops[0].durationMinutes,25);assert.equal(copy.stops[0].durationMinutes,135);
+  assert.deepEqual(model.mapJourneyFromSavedRoute(model.mapJourneyToSavedRoute(copy)),copy);
+  assert.notEqual(copySharedMap(caption).id,copy.id);
+});
+
+test('Shared maps fail closed for malformed coordinates, provider links, private pins, missing days and tampered order',()=>{
+  const route=expandedJourney(),share=prepareSharedMap(route);
+  const point=route.stops[0].place, coords=point.latitude+','+point.longitude;
+  for(const bad of [share+'extra',share.replace('1.1','1.3'),share.replace('2.1','3.1'),share.replace('60 min','721 min'),
+    share.replace('60 min','4 min'),share.replace('node/92','node/91'),share.replace('node/92','personal/private'),
+    share.replace('node/91','apple/../../bad'),share.replace('node/91','https://outside.example'),
+    share.replace('Actual trail','https://outside.example'),share.replace('Actual trail','outside.example'),
+    share.replace('Actual trail','<script>bad'),share.replace('Actual trail','@name'),
+    ...['86,11','-86,11','45,181','45,-181','NaN,0','1,Infinity','1,0xFF'].map(value=>share.replace(coords,value))]){
+    assert.notEqual(bad,share);assert.equal(readSharedMap(bad),null);
+    assert.throws(()=>copySharedMap(bad),'invalid shares never fall back to a partial route');
+  }
+  assert.equal(prepareSharedMap({...route,dayCount:3}),null);
+  const long=create({dayCount:1});
+  const many=Array.from({length:15},(_,i)=>place(i+1,{name:'A'.repeat(160)})).reduce((j,p)=>model.addJourneyStop(j,p,1),long);
+  assert.equal(prepareSharedMap(many),null);
 });
 
 test('moving tomorrow is a single reversible edit preserving completed, timed and priority stops', () => {

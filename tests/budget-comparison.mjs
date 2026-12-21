@@ -1,7 +1,51 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { allocateNights, budgetComparisonInputs, cityBudgetInputs, closestCities, comparisonTotal, EMPTY_MANUAL_BUDGET, splitTripEstimate } from '../mobile/src/lib/budgetComparison.ts';
-import { DEFAULT_PERSONAL_BUDGET } from '../lib/country-intelligence/personal-budget.ts';
+import { DEFAULT_PERSONAL_BUDGET, personalTripBudget } from '../lib/country-intelligence/personal-budget.ts';
+import { CITY_BENCHMARKS } from '../lib/country-intelligence/city-benchmarks.ts';
+import { climateMonth, countryTripCosts } from '../mobile/src/lib/countryBudgetComparison.ts';
+import climate from '../mobile/src/data/budgetClimate.json' with { type: 'json' };
+
+test('Country comparisons use 12 matched climate months and preserve unreported countries as gaps',()=>{
+  for(const row of Object.values(climate)) {
+    assert.equal(row.temperatureC.length,12);
+    assert.equal(row.precipitationMm.length,12);
+    for(let month=1;month<=12;month++) assert.ok(climateMonth(row,month));
+  }
+  for(const city of CITY_BENCHMARKS) assert.ok(climate[city.code],city.code);
+  assert.deepEqual(climateMonth(climate.TR,7),{temperature:22.8,precipitation:16.71});
+  assert.deepEqual(climateMonth(climate.FR,1),{temperature:4.31,precipitation:72.28});
+  assert.equal(climateMonth(climate.AQ,1),null);
+  assert.equal(climateMonth(climate.IT,13),null);
+  assert.equal(climateMonth({temperatureC:[1],precipitationMm:[null]},1),null);
+  assert.deepEqual(climateMonth({temperatureC:[0],precipitationMm:[0]},1),{temperature:0,precipitation:0});
+});
+
+test('Country costs give the span of actual city scenarios for one departure month, keeping dates and extras intact',()=>{
+  const preferences=Object.freeze({...DEFAULT_PERSONAL_BUDGET,days:'1',startDate:'2028-02-27',endDate:'2028-03-01'});
+  const result=countryTripCosts('FR',7,preferences,2,33);
+  assert.ok(result.cities.length>1);
+  const amounts=result.cities.map(row=>comparisonTotal(personalTripBudget(row,{...preferences,startDate:'2028-07-01',endDate:'2028-07-04'}),2,33).amount);
+  assert.deepEqual(result.prices,{min:Math.min(...amounts),max:Math.max(...amounts)});
+  assert.ok(result.prices.min>countryTripCosts('FR',1,preferences,2,33).prices.min);
+  const fixed={...preferences,season:'normal'};
+  assert.deepEqual(countryTripCosts('FR',1,fixed,2,33).prices,countryTripCosts('FR',7,fixed,2,33).prices);
+  const single=countryTripCosts('RO',2,preferences,1,0);
+  assert.equal(single.cities.length,1);
+  assert.equal(single.prices.min,single.prices.max);
+});
+
+test('Unavailable and incomplete city costs cannot yield a country price even when climate is available',()=>{
+  assert.ok(climate.TR);
+  assert.deepEqual(countryTripCosts('TR',1,DEFAULT_PERSONAL_BUDGET,1,0),{cities:[],prices:null});
+  for(const [month,rate,extras] of [[0,1,0],[13,1,0],[1,0,0],[1,1,null],[1,1,-1]]) {
+    assert.equal(countryTripCosts('IT',month,DEFAULT_PERSONAL_BUDGET,rate,extras).prices,null);
+  }
+  assert.equal(countryTripCosts('IT',7,{...DEFAULT_PERSONAL_BUDGET,activities:'paid'},1,0).prices,null);
+  const partial=countryTripCosts('AT',7,{...DEFAULT_PERSONAL_BUDGET,transport:'taxi'},1,0);
+  assert.ok(partial.cities.length>1);
+  assert.equal(partial.prices,null);
+});
 
 test('city overrides respect people, taxes, explicit zero and inherited values without mutating shared costs',()=>{
   const base={target:"990",flight:"90",visa:"10",transfer:"40",other:"5"};

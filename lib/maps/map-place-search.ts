@@ -208,9 +208,11 @@ async function searchAppleMapPlaces(input: MapSearchInput): Promise<MapSearchRes
     try { return (await operation).map(row => ({ ...row })); } finally { applePending.delete(key); }
   } catch (error) { throw error instanceof MapSearchError ? error : new MapSearchError('search-unavailable'); }
 }
-export function getMapPlaceSearch(input: MapSearchInput) {
+export function getMapPlaceSearch(input: MapSearchInput, openMap = false) {
   const safe = normalizedInput(input);
-  if (appleMapsServerConfigured()) return searchAppleMapPlaces(safe);
+  // An open-map journey cannot display Apple POIs. This is an explicit source
+  // choice by that editor, never an automatic fallback after an Apple error.
+  if (!openMap && appleMapsServerConfigured()) return searchAppleMapPlaces(safe);
   const endpoint = process.env.MAP_SEARCH_PROVIDER_URL || process.env.TRAVEL_GEOCODER_URL?.trim() || PUBLIC_PROVIDER;
   // Public limits apply to the whole app. Do not silently multiply them on serverless workers.
   if (new URL(endpoint).hostname === 'nominatim.openstreetmap.org' && process.env.NODE_ENV === 'production' && process.env.MAP_SEARCH_SINGLE_GATEWAY !== '1') throw new MapSearchError('search-not-configured');

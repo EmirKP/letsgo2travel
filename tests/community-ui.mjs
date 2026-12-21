@@ -302,6 +302,19 @@ test('Guest composition opens sign-in; signed-in groups prefill the genuine ques
   } finally { h.dispose(); }
 });
 
+test('The explorer league translates legacy regional titles without changing points or verification', async () => {
+  const h = harness();
+  try {
+    await h.feed(); h.click('Explore League');
+    h.requests.at(-1).resolve({data:[{username:'ten_trips',visitedCount:10,points:100,level:'Balkan Kaşifi'}]});
+    const view = await h.settle();
+    assert.match(text(view), /Seasoned Explorer/);
+    assert.doesNotMatch(text(view), /Balkan/);
+    assert.match(text(view), /100/);
+    assert.equal(nodes(view).filter(node => node.props?.className === 'community-verified').length,0);
+  } finally { h.dispose(); }
+});
+
 test('League is lazy, reuses loaded results and never infers a verification badge from scores', async () => {
   const h = harness();
   try {

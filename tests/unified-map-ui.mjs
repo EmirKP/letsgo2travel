@@ -493,7 +493,7 @@ async function actualCountryBounds(country) {
   const {countryMapBounds}=load('mobile/src/lib/deviceArea.ts',{
     'd3-geo':require('d3-geo'),'./travelAssistant':{locateForTravel:()=>{throw Error('Country framing must not request GPS');}},
     '../../../lib/travel-assistant/places':placesModel,'./travelAreas':{TRAVEL_CENTRES:context.centres},
-    '../data/locationCountries.json':{default:JSON.parse(readFileSync('mobile/src/data/locationCountries.json','utf8'))},
+    '../data/locationBounds.json':{default:JSON.parse(readFileSync('mobile/src/data/locationBounds.json','utf8'))},
   });
   return countryMapBounds(country);
 }
@@ -517,6 +517,18 @@ test('A selected country without a bundled city uses its real country bounds ins
   waiting.resolve(bounds);await app.flush();
   assert.deepEqual(plain(app.map.props.center),{latitude:(bounds[0][0]+bounds[1][0])/2,longitude:(bounds[0][1]+bounds[1][1])/2});
   assert.equal(app.calls.gps,0);assert.equal(app.calls.find.length,0);app.dispose();
+});
+
+test('A country crossing the date line opens at a valid longitude for the map provider',async()=>{
+  for(const code of ['US','KI']){
+    const bounds=await actualCountryBounds(code);assert.ok(bounds);
+    const eastwardMidpoint=(bounds[0][1]+bounds[1][1])/2;
+    assert.ok(eastwardMidpoint>180);
+    const app=fixture('fictional-owner',{destinationCountry:code},'en',countryMapContext({countryBounds:async()=>bounds}));
+    await app.flush();
+    assert.equal(app.map.props.center.longitude,eastwardMidpoint-360);
+    assert.equal(app.calls.gps,0);assert.equal(app.calls.find.length,0);app.dispose();
+  }
 });
 
 test('Late selected-country bounds cannot overwrite a city that the user explicitly searched for',async()=>{

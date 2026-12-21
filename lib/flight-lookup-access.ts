@@ -1,3 +1,4 @@
+import { createPrivateKey } from "node:crypto";
 import { getFlightProviderConfig } from "./flight-provider";
 
 export const FLIGHT_LOOKUP_PROTOCOL = 2;
@@ -23,9 +24,17 @@ export function flightLookupAllowed(settings: NonNullable<ReturnType<typeof flig
 }
 
 export function flightBackgroundAvailable(settings: ReturnType<typeof flightLookupSettings>, env: NodeJS.ProcessEnv = process.env) {
-  return Boolean(settings?.mode === "commercial" && settings.nativeDisplayAllowed
-    && env.FLIGHT_LOOKUP_BACKGROUND_ENABLED === "true" && env.CRON_SECRET
-    && env.APNS_KEY_ID && env.APNS_TEAM_ID && env.APNS_PRIVATE_KEY);
+  if (settings?.mode !== "commercial" || !settings.nativeDisplayAllowed || env.FLIGHT_LOOKUP_BACKGROUND_ENABLED !== "true"
+    || !env.CRON_SECRET?.trim() || !env.APNS_PRIVATE_KEY || !/^[A-Za-z0-9]+$/.test(env.APNS_KEY_ID ?? "")
+    || !/^[A-Za-z0-9]+$/.test(env.APNS_TEAM_ID ?? "")) return false;
+  // Never fall back to sandbox with a production activity token. That would
+  // spend lookup quota and risk disabling the token on a BadDeviceToken reply.
+  const environment = env.APNS_ENVIRONMENT?.trim().toLowerCase();
+  if (environment !== "production" && (environment !== "sandbox" || env.VERCEL_ENV === "production" || env.NODE_ENV === "production")) return false;
+  try {
+    const key = createPrivateKey(env.APNS_PRIVATE_KEY.replace(/\\n/g, "\n"));
+    return key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "prime256v1";
+  } catch { return false; }
 }
 
 export function supportsFlightLookupV2(request: Request) {

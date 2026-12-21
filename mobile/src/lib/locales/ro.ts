@@ -1,5 +1,11 @@
 // Bundled Romanian interface and editorial copy.
 export const RO_MESSAGES: Record<string, string> = {
+  "Your account deletion request was received, but album copies, personal travel cards, route drafts and country-group follows on this device could not be cleared completely. Other accounts and guest records were unchanged.": "Am primit cererea de ștergere. Copiile din album, cardurile de călătorie, schițele de trasee și grupurile de țări urmărite nu au putut fi șterse complet de pe dispozitiv. Celelalte conturi și datele vizitatorilor au rămas neschimbate.",
+  "This account's album copies, personal cards, route drafts and country-group follows were cleared from this device.": "Copiile din album, cardurile personale, schițele de trasee și grupurile de țări urmărite de acest cont au fost șterse de pe acest dispozitiv.",
+  "Once your request is accepted, this account's album copies, personal travel cards, route drafts and country-group follows are also immediately deleted from this device. Original photos, other accounts and guest records are kept.": "După acceptarea cererii, copiile din album, cardurile de călătorie, schițele de trasee și grupurile de țări urmărite de acest cont se șterg imediat și de pe dispozitiv. Fotografiile originale, celelalte conturi și datele vizitatorilor se păstrează.",
+  "Choose an email with plain text up to 1 MB or paste the booking text.": "Alege un e-mail cu text simplu de cel mult 1 MB sau lipește textul rezervării.",
+  "Choose booking email": "Alege e-mailul de rezervare",
+  "This country or territory has several time-zone entries. The displayed clock applies only to the named reference location.": "Țara sau teritoriul are mai multe fusuri orare. Ora afișată este valabilă doar pentru localitatea indicată.",
   "App update notifications": "Notificări despre actualizările aplicației",
   "Your preference could not be confirmed. Check again.": "Nu am putut confirma preferința ta. Verifică din nou.",
   "Phone notifications are off. You can still withdraw your consent here.": "Notificările pe telefon sunt oprite. Îți poți retrage în continuare acordul aici.",
@@ -361,6 +367,7 @@ export const RO_MESSAGES: Record<string, string> = {
   "Balanced budget": "Buget echilibrat",
   "Balances free sights and paid experiences.": "Echilibrează obiectivele turistice gratuite și experiențele plătite.",
   "Balkan Explorer": "Explorator Balcanic",
+  "Seasoned Explorer": "Explorator experimentat",
   "Banjat e squfurit": "Banjat e squfurit",
   "Baseline: Post Office City Costs Barometer, 22 May 2026. Two nights in a central three-star double room, one dinner for two and a 48-hour transit pass per person. Hotel sample: 5–7 June. Survey prices are not current selling prices; current FX does not update them.": "Referință: Barometrul Costurilor Orașelor Post Office, 22 mai 2026. Două nopți într-o cameră dublă centrală de trei stele, o cină pentru două persoane și un abonament de tranzit de 48 de ore per persoană. Exemplu hotel: 5–7 iunie. Prețurile sondajului nu sunt prețuri curente de vânzare; cursul valutar curent nu le actualizează.",
   "Baselines are Budget Your Trip traveller spending averages, not countrywide or current hotel prices. Their collection month is unknown, so CPI is not added. The dated-quote calculator below applies inflation where a compatible monthly index exists.": "Referințele sunt medii de cheltuieli ale călătorilor Budget Your Trip, nu prețuri la nivel de țară sau prețuri curente ale hotelurilor. Luna colectării lor este necunoscută, deci IPC nu este adăugat. Calculatorul de cotații datat de mai jos aplică inflația acolo unde există un indice lunar compatibil.",

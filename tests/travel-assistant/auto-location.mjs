@@ -12,6 +12,8 @@ function load(path,imports={},globals={},extra=''){
 }
 const places=load('lib/travel-assistant/places.ts');
 const centers=load('mobile/src/lib/travelAreas.ts');
+const boundsIndex=JSON.parse(readFileSync('mobile/src/data/locationBounds.json','utf8'));
+const geometry=JSON.parse(readFileSync('mobile/src/data/locationCountries.json','utf8'));
 function locationHarness(mode='normal'){
  let now=1000,next=0;const timers=new Map(),calls=[];
  const api=load('mobile/src/lib/travelAssistant.ts',{'./api':{requestJson:async()=>{}},'./config':{config:{}},'./mapJourneyClient':{discoverJourneyPlaces:async()=>{throw Error('A location lookup must not search for places');}},'../../../lib/travel-assistant/money':load('lib/travel-assistant/money.ts'),'../../../lib/travel-assistant/places':places,'../../../lib/travel-assistant/responses':{createPlacesLoader:()=>{},validateQuote:()=>null}},
@@ -19,8 +21,19 @@ function locationHarness(mode='normal'){
  return{api,calls,timers,tick(ms){now+=ms;for(const [id,t] of [...timers])if(t.until<=now){timers.delete(id);t.fn();}}};
 }
 
+test('The map framing index matches every rounded boundary and preserves repeated country codes in feature order',()=>{
+ assert.equal(boundsIndex.length,geometry.length);
+ geometry.forEach((feature,index)=>{
+  const entry=boundsIndex[index];
+  assert.equal(entry.code,feature.properties.code);
+  const expected=geoBounds(feature).flat();
+  assert.equal(entry.bounds.flat().length,4);
+  entry.bounds.flat().forEach((value,n)=>assert.ok(Math.abs(value-expected[n])<1e-10,entry.code));
+ });
+});
+
 test('country lookup resolves TR/AL/GB/NO and coastal Istanbul without guessing countries in open ocean or invalid coordinates',async()=>{
- const api=load('mobile/src/lib/deviceArea.ts',{'d3-geo':{geoBounds,geoContains},'./travelAssistant':{locateForTravel:async()=>({latitude:41.01,longitude:28.98})},'../../../lib/travel-assistant/money':load('lib/travel-assistant/money.ts'),'../../../lib/travel-assistant/places':places,'./travelAreas':centers,'../data/locationCountries.json':{default:JSON.parse(readFileSync('mobile/src/data/locationCountries.json','utf8'))}});
+ const api=load('mobile/src/lib/deviceArea.ts',{'d3-geo':{geoContains},'./travelAssistant':{locateForTravel:async()=>({latitude:41.01,longitude:28.98})},'../../../lib/travel-assistant/money':load('lib/travel-assistant/money.ts'),'../../../lib/travel-assistant/places':places,'./travelAreas':centers,'../data/locationBounds.json':{default:boundsIndex},'../data/locationCountries.json':{default:geometry}});
  for(const [latitude,longitude,expected] of [[39.93,32.85,'TR'],[41.01,28.98,'TR'],[41.33,19.82,'AL'],[51.51,-.13,'GB'],[59.91,10.75,'NO'],[30,-30,''],[0,0,''],[91,0,''],[0,181,''],[NaN,0,'']])assert.equal(await api.countryAt({latitude,longitude}),expected,`${latitude},${longitude}`);
  assert.equal((await api.locateDeviceArea()).city,'İstanbul');
 });
@@ -154,14 +167,17 @@ test('Country area picker offers only matching city shortcuts and opens the dest
  }
 });
 
-test('Country map framing uses on-device boundaries, including dateline areas, and never requests location',async()=>{
+test('Country framing and fixes outside every bounding box request no GPS or full polygons',async()=>{
  let locations=0;
- const api=load('mobile/src/lib/deviceArea.ts',{'d3-geo':{geoBounds,geoContains},'./travelAssistant':{locateForTravel:async()=>{locations++;throw Error('unexpected');}},'../../../lib/travel-assistant/places':places,'./travelAreas':centers,'../data/locationCountries.json':{default:JSON.parse(readFileSync('mobile/src/data/locationCountries.json','utf8'))}});
- for(const code of ['FR','GB','ID','FJ']){
+ const api=load('mobile/src/lib/deviceArea.ts',{'d3-geo':{geoContains},'./travelAssistant':{locateForTravel:async()=>{locations++;throw Error('unexpected');}},'../../../lib/travel-assistant/places':places,'./travelAreas':centers,'../data/locationBounds.json':{default:boundsIndex}});
+ for(const code of new Set(geometry.map(feature=>feature.properties.code))){
   const bounds=await api.countryMapBounds(code);assert.ok(bounds);
   assert.ok(bounds[0][0]<=bounds[1][0]);assert.ok(bounds[0][1]<=bounds[1][1]);
   assert.ok(bounds[1][1]-bounds[0][1]<=360);
+  const [[w,s],[e,n]]=boundsIndex.find(item=>item.code===code).bounds;
+  assert.deepEqual(plain(bounds),[[Math.max(-85,s),w],[Math.min(85,n),e<w?e+360:e]],code);
  }
+ assert.equal(await api.countryAt({latitude:-20,longitude:-122}),'');
  assert.equal(await api.countryMapBounds('ZZ'),null);assert.equal(locations,0);
 });
 

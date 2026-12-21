@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveAlertDeliveryState, verifyAlertToken } from "@/lib/price-alerts";
-import { isPastTravelDate, isValidTimeZone, sanitizeTimeZone } from "@/lib/date-utils";
+import { isPastTravelDate, isValidTimeZone, sanitizeTimeZone, todayIsoInTimeZone } from "@/lib/date-utils";
+import { alertSlotConflict } from "@/lib/price-alert-slots";
 
 const PATCH_FIELDS = new Set(["is_active", "target_price", "threshold_percent", "notify_email", "notify_push", "restore", "timeZone"]);
 const RESTORE_WINDOW_MS = 60_000;
@@ -25,7 +26,7 @@ async function getCurrentUser(request: Request, supabase: any) {
 async function assertAlertAccess(request: Request, supabase: any, id: string, token?: string | null) {
   const { data: alertData, error: fetchError } = await supabase
     .from("flight_price_alerts")
-    .select("user_id, manage_token_hash, manage_token_expires_at, is_active, notify_email, notify_push, departure_date, status, cancelled_at")
+    .select("user_id, email, origin_code, destination_code, manage_token_hash, manage_token_expires_at, is_active, notify_email, notify_push, departure_date, status, cancelled_at")
     .eq("id", id)
     .single();
 
@@ -120,6 +121,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     const updatePayload: Record<string, unknown> = {};
     if (restore === true) {
+      const today = todayIsoInTimeZone(sanitizeTimeZone(timeZone));
+      const alert = access.alertData;
+      if (alert.departure_date >= today) {
+        const conflict = await alertSlotConflict(supabase, {
+          email: alert.email, today, origin: alert.origin_code, destination: alert.destination_code, dates: [alert.departure_date],
+        });
+        if (conflict) return NextResponse.json({ error: conflict.error }, { status: conflict.status });
+      }
       updatePayload.cancelled_at = null;
       updatePayload.is_active = is_active === true;
       updatePayload.status = is_active === true ? "active" : "paused";

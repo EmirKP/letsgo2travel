@@ -630,6 +630,35 @@ test('Active mode taps preserve a matched flight, while a changed lookup query c
   } finally { h.host.dispose(); }
 });
 
+test('A new ticket replaces all previous flight details, including blank fields, and keeps only a compatible trip end date', async () => {
+  const h = cockpitHarness();
+  try {
+    lookup(await h.open()).props.onSelect(flight());
+    const view = () => h.host.render();
+    const pnr = () => find(view(), 'input', props => props.placeholder === 'ABC123').props;
+    const end = () => dateField(view(), 'When does your trip end?').props;
+    const apply = fields => find(view(), 'CockpitTicketImport').props.onConfirm({ ...tickets.EMPTY_TICKET, ...fields });
+    end().onChange('2026-10-26');
+    pnr().onChange({target:{value:'OLD111'}});
+    await apply({flightNumber:'PC123',departureDate:'2026-10-02'});
+    assert.equal(pnr().value,'');
+    assert.equal(lookup(view()).props.flightNumber,'PC123');
+    assert.equal(lookup(view()).props.date,'2026-10-02');
+    assert.equal(end().value,'2026-10-26');
+    assert.ok(nodes(view()).filter(n => n.type === 'AirportField').every(n => n.props.value === null));
+    assert.equal(dateField(view(), 'Departure · airport local time').props.value,'');
+    assert.equal(dateField(view(), 'Arrival · airport local time').props.value,'');
+    await apply({flightPnr:'NEW456'});
+    assert.equal(pnr().value,'NEW456');
+    assert.equal(lookup(view()).props.flightNumber,'');
+    assert.equal(lookup(view()).props.date,'');
+    assert.equal(end().value,'2026-10-26');
+    await apply({departureDate:'2026-10-26',arrivalDate:'2026-10-27'});
+    assert.equal(end().value,'');
+    assert.equal(h.creates.length,0);
+  } finally { h.host.dispose(); }
+});
+
 test('Manual entry clears imported fields while keeping the user query, PNR and end date', async () => {
   const h = cockpitHarness();
   try {
@@ -868,6 +897,21 @@ function ongoingFlight() {
     departureDate: dep.date, departureTime: dep.time.slice(0, 5), arrivalDate: arr.date, arrivalTime: arr.time.slice(0, 5),
     progress: progress.flightProgress('EnRoute', new ClockDate(now - 60000).toISOString(), new ClockDate(now - 3000000).toISOString(), new ClockDate(arrival + 600000).toISOString()) };
 }
+test('Transfer estimate only uses a fresh, authorized arrival at the selected airport and drops stale data',()=>{
+  const f = {...ongoingFlight(),nativeDisplayAllowed:true}, trip=managedTrip(f);
+  const airport=f.destination.iata;
+  const result=flightSelection.transferArrival(trip,airport,now);
+  assert.equal(result?.minutes,10);
+  assert.equal(result.actual,false);
+  assert.equal(flightSelection.transferArrival(trip,f.origin.iata,now),null);
+  assert.equal(flightSelection.transferArrival(trip,airport,Date.parse(f.progress.freshUntil)),null);
+  for (const override of [{flightLookupManaged:false},{status:'completed'},{flightNumber:'PC1245'},
+    {providerFlight:{...f,nativeDisplayAllowed:false}},{providerFlight:{...f,progress:undefined}},
+    {providerFlight:{...f,progress:{...f.progress,arrival:{revisedAt:null,revisedKind:null}}}},
+    {flightLookupExpiresAt:new ClockDate(now-1).toISOString()}]){
+    assert.equal(flightSelection.transferArrival({...trip,...override},airport,now),null);
+  }
+});
 function managedTrip(providerFlight = flight()) {
   return { id: 'managed-trip', userId: 'test-user-a', destinationCountry: '', destinationCode: '', destinationCity: null,
     startDate: providerFlight.departureDate, endDate: '2026-10-10', departureAt: null, arrivalAt: null, appLanguage: 'en', flightPnr: 'USERPNR',
@@ -1003,18 +1047,55 @@ test('Ticket parser suggests explicit local dates and times; conflicting flights
   assert.equal(tickets.parseTicketText('Kalkış: 04.11.2026\nKalkış: 05.11.2026').fields.departureDate, '');
 });
 
+const reservation = load('mobile/src/lib/reservationEmail.ts', {}, {TextDecoder,atob});
+test('Email import isolates a single message body and ignores attachments, HTML, headers and tracking URLs', async()=>{
+  const body = 'Zbor: RO264\r\nIST → OTP\r\nPlecare: 21 decembrie 2027 09:30\r\nSosire: 21 decembrie 2027 10:45\r\nCod de rezervare: TEST42';
+  const source = ['From: TK9876@example.test', 'Date: 20 Jan 2026', 'Content-Type: multipart/mixed; boundary="a"', '',
+    '--a', 'Content-Type: multipart/alternative; boundary=b', '', '--b', 'Content-Type: text/html', '', '<img src="https://example.test">Flight: PC555',
+    '--b', 'Content-Type: text/plain; charset="utf-8"','Content-Transfer-Encoding: base64','',Buffer.from(body).toString('base64'),'--b--',
+    '--a', 'Content-Type: text/plain', 'Content-Disposition: attachment; filename="other.txt"', '', 'Flight: TK123', '--a--'].join('\r\n');
+  const text=await reservation.readReservationText(new File([source],'trip.eml'));
+  assert.equal(text,body);
+  const {fields}=tickets.parseTicketText(text);
+  assert.equal(fields.flightNumber,'RO264');assert.equal(fields.flightPnr,'TEST42');
+  assert.equal(fields.departureDate,'2027-12-21');assert.equal(fields.arrivalTime,'10:45');
+  const qp='Content-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: quoted-printable\n\nU=C3=A7u=C5=9F: TK=\n123';
+  assert.equal(await reservation.readReservationText(new File([qp],'ticket.EML')),'Uçuş: TK123');
+  for(const invalid of ['Content-Type: text/html\n\n<b>Flight: TK100</b>',source.replace('--a--',''),source.replace('attachment; filename="other.txt"','inline'),'Content-Type: text/plain\n\n'+'a'.repeat(24001)]){
+    await assert.rejects(reservation.readReservationText(new File([invalid],'trip.eml')));
+  }
+  await assert.rejects(reservation.readReservationText({size:1048577,name:'trip.eml',arrayBuffer:()=>assert.fail()}),/Unsupported/);
+});
+
 function ticketHarness(platform = 'web') {
   const host = hookHost(), reads = [], confirms = [];
   const bridge = { pickAndRead: options => { const wait = deferred(); reads.push({ options, ...wait }); return wait.promise; } };
   const component = load('mobile/src/components/CockpitTicketImport.tsx', {
     react: host.react, 'react/jsx-runtime': jsxRuntime, '../lib/capacitor': { isNativePlatform: () => platform !== 'web', plugin: () => bridge },
     '../lib/i18n': { useI18n: () => i18n.en }, '../lib/ticketText': tickets, '../lib/cockpitForm': cockpitForm,
+    '../lib/reservationEmail': reservation,
     './DateTimeField': { DateTimeField: 'DateTimeField' }, './Sheet': { Sheet: 'Sheet' }, './Icon': { Icon: 'Icon' },
   });
   host.start(component.CockpitTicketImport, { onConfirm: value => { const wait = deferred(); confirms.push({ value, ...wait }); return wait.promise; } });
   button(host.render(), 'Fill from my ticket').props.onClick(); host.render();
   return { host, reads, confirms };
 }
+test('Reading a chosen file clears the file field, shows review only and discards late results after close',async()=>{
+  const h=ticketHarness();
+  try {
+    const field=find(h.host.render(),'input',p=>p.type==='file');
+    const el={files:[new File([ticketText],'bilet.txt')],value:'private.txt'};
+    field.props.onChange({currentTarget:el});await tick();
+    assert.equal(el.value,''); assert.ok(find(h.host.render(),'input',p=>p.value==='TK1985')); assert.equal(h.confirms.length,0);
+    find(h.host.render(),'Sheet').props.onClose();
+    button(h.host.render(),'Fill from my ticket').props.onClick();
+    const wait=deferred(), bytes=new TextEncoder().encode(ticketText);
+    find(h.host.render(),'input',p=>p.type==='file').props.onChange({currentTarget:{files:[{name:'ticket.txt',size:bytes.length,arrayBuffer:()=>wait.promise}]}});
+    find(h.host.render(),'Sheet').props.onClose();wait.resolve(bytes.buffer);await tick();
+    button(h.host.render(),'Fill from my ticket').props.onClick();
+    assert.equal(find(h.host.render(),'textarea').props.value,'');assert.equal(h.confirms.length,0);
+  } finally {h.host.dispose();}
+});
 test('Ticket text stays temporary and requires editable explicit confirmation, with duplicate confirmation blocked', async () => {
   const h = ticketHarness();
   try {

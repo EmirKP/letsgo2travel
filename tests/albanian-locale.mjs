@@ -323,7 +323,7 @@ function withoutAlbanianIntl() {
   return { DateTimeFormat, DisplayNames, NumberFormat: Intl.NumberFormat };
 }
 
-test('Bundled Albanian dates, all 30 currencies and 250 countries survive an Intl runtime that falls back to Turkish', async () => {
+test('Bundled Albanian dates, all 31 currencies and 250 countries survive an Intl runtime that falls back to Turkish', async () => {
   const app = await readyFixture({ intl: withoutAlbanianIntl() });
   const { formatAppDate, appCurrencyName, appRegionName } = app.load('mobile/src/lib/localeFormatting.ts');
   assert.equal(app.value().countryName('ALB', 'Albania'), 'Shqipëri');
@@ -336,7 +336,9 @@ test('Bundled Albanian dates, all 30 currencies and 250 countries survive an Int
     assert.equal(appRegionName(country.alpha2, 'sq'), names[country.alpha2]);
   }
   const currencies = app.load('lib/travel-assistant/money.ts').CURRENCIES;
-  assert.equal(currencies.length, 30);
+  assert.equal(currencies.length, 31);
+  assert.ok(currencies.includes('RON'));
+  assert.equal(appCurrencyName('RON', 'sq'), 'Leu rumun');
   for (const currency of currencies) assert.notEqual(appCurrencyName(currency, 'sq'), currency);
   assert.equal(appCurrencyName('TRY', 'sq'), 'Lira turke');
   assert.equal(appCurrencyName('ALL', 'sq'), 'Leku shqiptar');

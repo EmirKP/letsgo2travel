@@ -1,5 +1,5 @@
 import type { FxQuote } from './types';
-export const CURRENCIES = ['TRY','EUR','USD','GBP','AED','JPY','CHF','CAD','AUD','THB','GEL','BAM','RSD','ALL','AZN','PLN','CZK','HUF','SEK','NOK','DKK','KRW','CNY','INR','BRL','SAR','SGD','HKD','NZD','ZAR'];
+export const CURRENCIES = ['TRY','EUR','USD','GBP','AED','JPY','CHF','CAD','AUD','THB','GEL','BAM','RSD','ALL','RON','AZN','PLN','CZK','HUF','SEK','NOK','DKK','KRW','CNY','INR','BRL','SAR','SGD','HKD','NZD','ZAR'];
 /** A unit converted to itself never needs a provider or a cached market rate. */
 export function identityQuote(base: string, quote: string, now = Date.now()): FxQuote | null {
   if (base !== quote || !CURRENCIES.includes(base)) return null;

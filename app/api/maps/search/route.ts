@@ -6,9 +6,11 @@ const headers = { 'Cache-Control': 'private, no-store', Pragma: 'no-cache', 'Acc
 
 /** Invoked only by an explicit search submission; never call this from autocomplete. */
 export async function GET(request: Request) {
-  const input = parseMapSearchInput(new URL(request.url).searchParams);
-  if (!input) return Response.json({ code: 'invalid' }, { status: 400, headers });
-  try { return Response.json({ data: await getMapPlaceSearch(input) }, { headers }); }
+  const params = new URL(request.url).searchParams;
+  const input = parseMapSearchInput(params);
+  const open = params.getAll('openMap');
+  if (!input || open.length > 1 || (open.length && open[0] !== '1')) return Response.json({ code: 'invalid' }, { status: 400, headers });
+  try { return Response.json({ data: await getMapPlaceSearch(input, open[0] === '1') }, { headers }); }
   catch (error) {
     const known = error instanceof MapSearchError ? error : new MapSearchError('search-unavailable');
     return Response.json({ code: known.code }, { status: known.status, headers: { ...headers, ...(known.retryAfter ? { 'Retry-After': String(known.retryAfter) } : {}) } });

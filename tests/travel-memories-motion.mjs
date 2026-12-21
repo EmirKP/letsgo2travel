@@ -16,6 +16,14 @@ const source = ts.transpileModule(readFileSync(path, 'utf8'), {
 const pick = (tree, type) => uiNodes(tree).find(n => n.type?.name === type || n.type === type || n.props?.className === type);
 const buttons = tree => uiNodes(tree).filter(n => n.type === 'button');
 
+test('The mobile explorer card describes verified country count without claiming travel to a particular region', () => {
+  const profile = readFileSync('mobile/src/screens/ProfileScreen.tsx', 'utf8');
+  const fn = profile.match(/function explorerLevel\(count: number\) \{[^}]+\}/)[0];
+  const level = vm.runInNewContext(ts.transpile(fn) + '\nexplorerLevel');
+  assert.deepEqual([0, 5, 9, 10, 24, 25].map(level),
+    ['Yeni Kaşif', 'Rota Meraklısı', 'Rota Meraklısı', 'Deneyimli Kaşif', 'Deneyimli Kaşif', 'Dünya Gezgini']);
+});
+
 function fixture(){
   const listeners = new Map(), metrics = { dates: 0 };
   const host = activityHooks({commit(tree){
@@ -39,6 +47,7 @@ function fixture(){
     '../lib/memoryPassport':{passportSummary:()=>({codes:['FRA']}), memoryTotals:()=>({cities:0}),cityCollections:()=>['A','B'].map(key=>({key,name:key,count:10}))},
     '../data/countries':{},'../data/countryIso':{},'../lib/native':{},'./CountryFlag':{},'./CountrySeal':{},
     './Icon':{},'./JourneyStampCollection':{},'./PassportWorldMap':{},'./TravelStory':{},'./Sheet':{Sheet:'Sheet'},
+    './PrivateAlbum':{PrivateAlbum:'PrivateAlbum'},
   };
   const exports={};
   vm.runInNewContext('(function(require,exports){'+source+'\nexports.testComponents={Year,Gallery,Walks,AlbumPhotos,Stop};})',{
@@ -46,6 +55,22 @@ function fixture(){
   })(id=>{assert.ok(id in imports,id);return imports[id];},exports);
   return {host,metrics,listeners,years,open:()=>host.start(exports.default,{visited:['FRA']}),components:exports.testComponents};
 }
+
+test('Switching owner remounts private copies, guest and map views never inherit an account gallery',()=>{
+  const {host,open}=fixture();
+  const album=tree=>pick(tree,'PrivateAlbum');
+  const guest=album(open());
+  const first=album(host.render({ownerId:'owner-a'}));
+  const second=album(host.render({ownerId:'owner-b'}));
+  assert.deepEqual([guest.props.owner,first.props.owner,second.props.owner],[null,'owner-a','owner-b']);
+  assert.ok(guest.key && first.key && second.key);
+  assert.equal(new Set([guest.key,first.key,second.key]).size,3);
+  const signedOut=host.render({ownerId:null});
+  assert.equal(album(signedOut).key,guest.key);
+  buttons(pick(signedOut,'mt-switch'))[1].props.onClick();
+  assert.equal(album(host.render()),undefined);
+  host.dispose();
+});
 
 test('Album selection, completed day and load limit survive a map visit and reset on a different year',()=>{
   const {host,open}=fixture();

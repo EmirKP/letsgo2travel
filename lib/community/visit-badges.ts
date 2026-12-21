@@ -19,9 +19,16 @@ export async function visibleVisitBadges(db: SupabaseClient, scope: "forum" | "s
   }
   if (pairs.size) {
     try {
-      const result = await db.from("verified_visits").select("user_id,country_code")
-        .eq(scope === "social" ? "show_social_badge" : "show_badge", true)
-        .in("user_id", [...users]).in("country_code", [...countries]);
+      const query = db.from("verified_visits").select("user_id,country_code")
+        .eq(scope === "social" ? "show_social_badge" : "show_badge", true);
+      // Only use an IN cross-product when every pair occurs on this page.
+      // Mixed feeds contain at most 40 pairs. Both fields are validated above.
+      const result = pairs.size === users.size * countries.size
+        ? await query.in("user_id", [...users]).in("country_code", [...countries])
+        : await query.or([...pairs.keys()].map(pair => {
+          const [user, code] = pair.split(":");
+          return `and(user_id.eq.${user},country_code.eq.${code})`;
+        }).join(","));
       if (!result.error) for (const row of result.data || []) {
         const country = pairs.get(`${row.user_id}:${row.country_code}`);
         if (country) approved.add(`${row.user_id}:${country}`);

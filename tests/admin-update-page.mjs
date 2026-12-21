@@ -140,4 +140,48 @@ test("Admin update announcements with isolated, synthetic responses", async t =>
     assert.equal(await send.count(), 0);
     assert.deepEqual(errors, []);
   });
+
+  await t.test("Scheduling needs fresh confirmation, cannot send immediately and can be cancelled after a new preview", async () => {
+    const start = calls.length;
+    reply = () => ({json:{...base,canSchedule:true,schedules:[]}});
+    await preview.click();
+    await checkbox.check();
+    await page.getByRole("button",{name:"Gönderim saati seç"}).click();
+    assert.equal(await send.count(),0);
+    assert.equal(await checkbox.isChecked(),false);
+    assert.equal(await checkbox.isDisabled(),true);
+    const time = page.locator("input[type=datetime-local]");
+    const plan = page.getByRole("button",{name:"Duyuruyu planla"});
+    await time.fill("2020-01-01T00:00");
+    await checkbox.check();
+    await plan.click();
+    await page.getByRole("alert").filter({hasText:/yedi gün/}).waitFor();
+    assert.equal(calls.length,start+1);
+    const later = await page.evaluate(() => {
+      const d = new Date(Date.now()+3600000);
+      d.setSeconds(0,0);
+      return {local:new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16),sendAt:d.toISOString()};
+    });
+    await checkbox.check();
+    await time.fill(later.local);
+    assert.equal(await plan.isDisabled(),true);
+    await checkbox.check();
+    const job = {...target,id:previewId,sendAt:later.sendAt,state:"queued"};
+    reply = () => ({json:job});
+    await plan.click();
+    await page.getByText(/Duyuru planlandı/).waitFor();
+    assert.deepEqual(calls.at(-1),{action:"schedule",...target,sendAt:later.sendAt,previewId,confirm:true});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    reply = () => ({json:{...base,canSchedule:true,schedules:[job]}});
+    await preview.click();
+    await page.getByText(/önce planı iptal et/).waitFor();
+    assert.equal(await send.count(),0);
+    reply = () => ({json:{cancelled:previewId}});
+    await page.getByRole("button",{name:/planını iptal et/}).click();
+    await page.getByText(/Plan iptal edildi/).waitFor();
+    assert.deepEqual(calls.at(-1),{action:"cancel",...target,scheduleId:previewId});
+    assert.equal(await page.getByText("Planlı duyurular").count(),0);
+    assert.deepEqual(calls.slice(start).map(call => call.action), ["preview","schedule","preview","cancel"]);
+    assert.deepEqual(errors,[]);
+  });
 });

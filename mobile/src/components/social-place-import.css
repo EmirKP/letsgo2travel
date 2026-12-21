@@ -1,0 +1,54 @@
+.mj-social-import {
+  margin: 12px 0;
+  border: 1px solid var(--mj-line);
+  border-radius: 16px;
+  background: var(--mj-bg);
+  color: var(--mj-ink);
+  overflow-wrap: anywhere;
+}
+.mj-social-import > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  background: none;
+  border: 0;
+  border-radius: inherit;
+  color: var(--mj-blue);
+  font-weight: 700;
+  text-align: start;
+}
+.mj-social-import > button svg { flex: none; }
+.mj-social-import > button[aria-expanded="true"] svg { transform: rotate(45deg); }
+.mj-social-import form, .mj-social-import label, .mj-import-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.mj-social-import form { padding: 0 12px 12px; gap: 10px; }
+.mj-social-import label { font-weight: 650; }
+.mj-social-import textarea, .mj-social-import input, .mj-social-import .mj-import-option {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 10px;
+  border: 1px solid var(--mj-line);
+  border-radius: 12px;
+  background: var(--mj-soft);
+  color: var(--mj-ink);
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: start;
+}
+.mj-social-import p, .mj-import-option span, .mj-import-option small {
+  margin: 0;
+  color: var(--mj-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.mj-social-import .mj-import-option { background: var(--mj-tint); }
+.mj-social-import :focus-visible { outline: 2px solid var(--mj-blue); outline-offset: 2px; }

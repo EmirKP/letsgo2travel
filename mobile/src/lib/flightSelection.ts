@@ -46,6 +46,26 @@ export function activeFlightExpiry(value: unknown, fetchedAt: string, now = Date
   return Number.isFinite(expiry) && expiry > now && expiry > fetched && expiry <= fetched + 5 * 86400000 + 1000;
 }
 
+// Reuse the selected trip's licensed in-memory result only at its arrival
+// airport. No lookup, storage or fallback to the departure delay.
+export function transferArrival(trip: {
+  flightLookupManaged?: boolean; flightLookupExpiresAt?: string | null; providerFlight?: unknown;
+  status: string; flightNumber?: string | null; startDate: string;
+}, airport: string, now: number) {
+  if (!trip.flightLookupManaged || !trip.flightNumber || !["upcoming","active"].includes(trip.status)) return null;
+  const flight = parseFlightMatch(trip.providerFlight, trip.flightNumber, trip.startDate);
+  if (!flight?.nativeDisplayAllowed || flight.destination.iata !== airport
+    || !activeFlightExpiry(trip.flightLookupExpiresAt, flight.fetchedAt, now)) return null;
+  const progress = flight.progress;
+  if (!progress?.freshUntil || !progress.sourceUpdatedAt || Date.parse(progress.freshUntil) <= now
+    || Date.parse(progress.sourceUpdatedAt) > now || Date.parse(flight.fetchedAt) > now
+    || !progress.arrival.revisedAt || !["estimated","actual"].includes(progress.arrival.revisedKind || "")) return null;
+  const arrival = Date.parse(progress.arrival.revisedAt);
+  const minutes = Math.ceil((arrival - Date.parse(flight.arrivalAt)) / 60_000);
+  if (Math.abs(minutes) > 1440 || (progress.arrival.revisedKind === "estimated" && arrival <= now)) return null;
+  return { airport, minutes: Math.max(0, minutes), updatedAt: progress.sourceUpdatedAt, actual: progress.arrival.revisedKind === "actual" };
+}
+
 export function parseFlightSelection(value: unknown, number: string, date: string): FlightSelection | null {
   const flight = parseFlightMatch(value, number, date);
   if (!flight) return null;

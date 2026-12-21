@@ -62,16 +62,16 @@ test('both Release targets preserve the profile ID and use the Apple name for th
   assert.ok(exporter.includes('if changed != set(profiles):'));
 });
 
-test('the uploader checks both targets, guards against reusing 140 and performs exactly one upload', () => {
+test('the uploader checks both targets, guards against reusing 141 and performs exactly one upload', () => {
   assert.match(uploader,/FlightActivityWidget\.appex/);
-  assert.match(uploader,/CFBundleVersion.*"140"/);
+  assert.match(uploader,/CFBundleVersion.*"141"/);
   assert.match(uploader,/CFBundleShortVersionString.*"1\.4\.4"/);
   assert.ok(uploader.indexOf('get-latest-testflight-build-number 6798807237') > 0);
-  assert.ok(uploader.indexOf('"$latest" -lt 140') < uploader.indexOf('app-store-connect publish'));
-  assert.match(uploader,/"\$latest" -lt 140/);
+  assert.ok(uploader.indexOf('"$latest" -lt 141') < uploader.indexOf('app-store-connect publish'));
+  assert.match(uploader,/"\$latest" -lt 141/);
   assert.equal(uploader.match(/app-store-connect publish/g)?.length,1);
   assert.doesNotMatch(uploader,/--(?:testflight|app-store|beta-group|submit|create|expire|cancel)\b/);
   assert.ok(uploader.indexOf('app-store-connect publish') < uploader.indexOf('for attempt'));
-  assert.match(uploader,/LETSGO_EXPECTED_TESTFLIGHT_BUILD_NUM=140/);
+  assert.match(uploader,/LETSGO_EXPECTED_TESTFLIGHT_BUILD_NUM=141/);
   assert.match(uploader,/verify-testflight-current\.py/);
 });

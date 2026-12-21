@@ -68,7 +68,7 @@ function readJournalState(ownerId?: string | null): JournalReadState {
   catch { return { entries: [], readError: true }; }
 }
 
-export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId, accessToken, onNavigate, onNotice, onOpenAccount, onEditVisitedCountries, tripOptions, hideOverview = false, initialAirportCode }: {
+export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId, accessToken, onNavigate, onNotice, onOpenAccount, onEditVisitedCountries, tripOptions, hideOverview = false, initialAirportCode, arrivalUpdate }: {
   initialTool?: ToolId;
   toolRequestId?: number;
   user: AuthUser | null;
@@ -79,6 +79,7 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
   tripOptions?: readonly SafetyTrip[];
   hideOverview?: boolean;
   initialAirportCode?: string;
+  arrivalUpdate?: { airport: string; minutes: number; updatedAt: string; actual: boolean } | null;
   onNavigate: (view: ViewId) => void;
   onNotice: (message: string) => void;
 }) {
@@ -98,7 +99,7 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
   const [selectedMapCountry, setSelectedMapCountry] = useState<string | null>(null);
   const [transferAirport, setTransferAirport] = useState<AirportOption | null>(null);
   const [transferMinutes, setTransferMinutes] = useState("120");
-  const [arrivalDelay, setArrivalDelay] = useState("0");
+  const [manualDelay, setManualDelay] = useState<string | null>(null);
   const [checkedBag, setCheckedBag] = useState(false);
   const [separateTickets, setSeparateTickets] = useState(false);
   const [terminalChange, setTerminalChange] = useState(false);
@@ -178,6 +179,8 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
 
   const transferText = (tr: string, en: string, sq: string, ro: string) => locale === "ro" ? ro : copy(tr, en, sq);
   const planned = Number(transferMinutes);
+  const latestArrival = arrivalUpdate && transferAirport?.iata === arrivalUpdate.airport ? arrivalUpdate : null;
+  const arrivalDelay = manualDelay ?? (latestArrival ? String(latestArrival.minutes) : initialAirportCode ? "" : "0");
   const delay = Number(arrivalDelay);
   const validTiming = Number.isInteger(planned) && planned >= 1 && planned <= 1440
     && arrivalDelay !== "" && Number.isInteger(delay) && delay >= 0 && delay <= 1440;
@@ -226,17 +229,29 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
       <div className="journey-sheet-intro journey-artwork-intro"><span><TravelToolArtwork kind="flight" size={64} /></span><div><small>{copy("AKTARMANI KAÇIRMA", "MAKE YOUR CONNECTION")}</small><h3>{copy("Aktarma planını kontrol et", "Check your connection plan")}</h3><p>{copy("Son terminal ve kapı bilgisini her zaman havayolundan doğrula.", "Always verify the latest terminal and gate with your airline.")}</p></div></div>
       <div className="transfer-form">
         <Suspense fallback={<div className="journey-inline-loading" role="status"><span className="button-loader dark" /> {copy("Havalimanları hazırlanıyor", "Preparing airports")}</div>}>
-          <AirportField label={copy("Aktarma havalimanı", "Transfer airport")} value={transferAirport} onChange={airport => { setTransferAirport(airport); setArrivalDelay("0"); }} />
+          <AirportField label={copy("Aktarma havalimanı", "Transfer airport")} value={transferAirport} onChange={airport => { setTransferAirport(airport); setManualDelay(null); }} />
         </Suspense>
         <div className="journey-form-row transfer-timing">
           <label>{transferText("Planlanan aktarma (dk)", "Planned layover (min)", "Tranziti i planifikuar (min)", "Escală planificată (min)")}
             <input type="number" inputMode="numeric" min="1" max="1440" value={transferMinutes} onChange={event => setTransferMinutes(event.target.value)} />
           </label>
           <label>{transferText("Varış gecikmesi (dk)", "Arrival delay (min)", "Vonesa në mbërritje (min)", "Întârziere la sosire (min)")}
-            <input type="number" inputMode="numeric" min="0" max="1440" value={arrivalDelay} onChange={event => setArrivalDelay(event.target.value)} />
+            <input type="number" inputMode="numeric" min="0" max="1440" value={arrivalDelay} onChange={event => setManualDelay(event.target.value)} />
           </label>
         </div>
-        <small>{transferText("Gecikmeyi kendin gir. Sonraki uçuşun planlandığı saatte kalkacağı varsayılır.", "Enter the delay manually. The next flight is assumed to leave on schedule.", "Shkruaj vonesën. Fluturimi tjetër supozohet të niset në orar.", "Introdu manual întârzierea. Se presupune că următorul zbor pleacă la timp.")}</small>
+        {latestArrival && manualDelay === null ? <small role="status">
+          {latestArrival.actual ? transferText("Gerçek varış", "Actual arrival", "Mbërritja reale", "Sosire efectivă")
+            : transferText("Tahmini varış", "Estimated arrival", "Mbërritja e parashikuar", "Sosire estimată")}
+          {" · AeroDataBox · "}<time dateTime={latestArrival.updatedAt}>{formatAppDate(new Date(latestArrival.updatedAt), dateLocale, {hour:"2-digit",minute:"2-digit",timeZone:"UTC"})} UTC</time>
+        </small> : <>
+          <small>{initialAirportCode && !latestArrival
+            ? transferText("Güncel varış verisi yok. Gecikmeyi kendin gir.", "No current arrival data. Enter the delay manually.", "Nuk ka të dhëna të fundit për mbërritjen. Shkruaj vonesën.", "Nu există date actualizate despre sosire. Introdu întârzierea manual.")
+            : transferText("Gecikmeyi kendin gir.", "Enter the delay manually.", "Shkruaj vonesën.", "Introdu manual întârzierea.")}</small>
+          {latestArrival && <button type="button" className="secondary-wide" onClick={()=>setManualDelay(null)}>
+            {transferText("Uçuş verisini kullan", "Use flight data", "Përdor të dhënat e fluturimit", "Folosește datele zborului")}
+          </button>}
+        </>}
+        <small>{transferText("Sonraki uçuşun planlandığı saatte kalkacağı varsayılır.", "The next flight is assumed to leave on schedule.", "Fluturimi tjetër supozohet të niset në orar.", "Se presupune că următorul zbor pleacă la timp.")}</small>
         <label className="journey-toggle"><span>{copy("Bagajı yeniden vereceğim", "I must recheck baggage")}</span><input type="checkbox" checked={checkedBag} onChange={(event) => setCheckedBag(event.target.checked)} /></label>
         <label className="journey-toggle"><span>{copy("Biletlerim ayrı rezervasyonlarda", "My flights are on separate bookings")}</span><input type="checkbox" checked={separateTickets} onChange={event => setSeparateTickets(event.target.checked)} /></label>
         <label className="journey-toggle"><span>{copy("Terminal değiştireceğim", "I must change terminals")}</span><input type="checkbox" checked={terminalChange} onChange={event => setTerminalChange(event.target.checked)} /></label>

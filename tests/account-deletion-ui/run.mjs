@@ -86,6 +86,7 @@ const { AccountDeletionRequestSummary } = loadSource("mobile/src/components/Acco
   "../lib/communityPreferences": {},
   "../lib/journeySurveyDraft": {}, "../lib/plannerSignInDraft": {},
   "../lib/guestPassportKeys": {},
+  "../lib/privateAlbum": {},
 });
 const summary = (request) => renderToStaticMarkup(React.createElement(AccountDeletionRequestSummary, { request, email: "fixture@example.com" }));
 await test("pending summary shows server submission, 30-day deadline and result email", () => {
@@ -117,8 +118,8 @@ const jsx = (type, props) => ({ type, props });
 const nodes = value => value && typeof value === 'object' ? [value,...[value.props?.children].flat(Infinity).flatMap(nodes)] : [];
 const text = value => Array.isArray(value) ? value.map(text).join('') : typeof value === 'string' ? value : value?.props ? text(value.props.children) : '';
 const tick = () => new Promise(resolve => setImmediate(resolve));
-function deletionPanel({ failRequest=false, failCleanup=false, failFollows=false, failDrafts=false, responseStatus='pending' }={}) {
-  const slots=[];let cursor=0,dirty=false,effects=[],submitted=0;const cleared=[],followsCleared=[],draftsCleared=[];
+function deletionPanel({ failRequest=false, failCleanup=false, failFollows=false, failDrafts=false, failAlbum=false, responseStatus='pending' }={}) {
+  const slots=[];let cursor=0,dirty=false,effects=[],submitted=0;const cleared=[],followsCleared=[],draftsCleared=[],albumsCleared=[];
   const changed=(left,right)=>!left||!right||right.some((value,i)=>!Object.is(value,left[i]));
   const memo=(fn,deps)=>{const index=cursor++;if(!slots[index]||changed(slots[index].deps,deps))slots[index]={deps,value:fn()};return slots[index].value;};
   const hooks={
@@ -134,17 +135,18 @@ function deletionPanel({ failRequest=false, failCleanup=false, failFollows=false
     '../lib/communityPreferences':{clearCommunityFollows:owner=>{followsCleared.push(owner);return !failFollows;}},
     '../lib/plannerSignInDraft':{clearPlannerRecoveryDraft:()=>true},
     '../lib/guestPassportKeys':{clearDevicePassport:()=>true},
+    '../lib/privateAlbum':{clearPrivateAlbum:async owner=>{albumsCleared.push(owner);return !failAlbum;}},
     '../lib/journeySurveyDraft':{clearOwnerJourneySurveyDrafts:owner=>{draftsCleared.push(owner);return !failDrafts;}},
     '../lib/native':{},'./Icon':{Icon:'Icon'},'./SupportSheet':{SupportSheet:'SupportSheet'},'./account-deletion.css':{},
   });
   const props={ownerId:'owner-a',accessToken:'test-token',email:'fixture@example.com',onBusyChange(){}};
   const render=()=>{for(let i=0;i<15;i++){cursor=0;dirty=false;effects=[];const tree=AccountDeletionPanel(props);effects.forEach(fn=>fn());if(!dirty)return tree;}throw Error('Unstable hooks');};
   const button=label=>nodes(render()).find(node=>node.type==='button'&&text(node.props.children).trim()===label);
-  return {render,cleared,followsCleared,draftsCleared,button,submitted:()=>submitted,recoverCleanup:()=>{failCleanup=false;failFollows=false;failDrafts=false;},dispose:()=>slots.forEach(slot=>slot?.cleanup?.()),async confirm(){render();await tick();button('Request account deletion')?.props.onClick();nodes(render()).find(node=>node.type==='input').props.onChange({target:{value:'DELETE'}});button('Submit permanent account deletion request').props.onClick();await tick();}};
+  return {render,cleared,followsCleared,draftsCleared,albumsCleared,button,submitted:()=>submitted,recoverCleanup:()=>{failCleanup=false;failFollows=false;failDrafts=false;failAlbum=false;},dispose:()=>slots.forEach(slot=>slot?.cleanup?.()),async confirm(){render();await tick();button('Request account deletion')?.props.onClick();nodes(render()).find(node=>node.type==='input').props.onChange({target:{value:'DELETE'}});button('Submit permanent account deletion request').props.onClick();await tick();}};
 }
 await test('route drafts are cleared only for the accepted deletion owner and failed cleanup remains retryable',async()=>{
   const failed=deletionPanel({failRequest:true});try{await failed.confirm();assert.deepEqual(failed.draftsCleared,[]);}finally{failed.dispose();}
-  const panel=deletionPanel({failDrafts:true});try{await panel.confirm();assert.deepEqual(panel.draftsCleared,['owner-a']);assert.match(text(panel.render()),/route drafts.*could not be cleared/);panel.recoverCleanup();panel.button('Retry clearing device data').props.onClick();assert.equal(panel.button('Retry clearing device data'),undefined);}finally{panel.dispose();}
+  const panel=deletionPanel({failDrafts:true});try{await panel.confirm();assert.deepEqual(panel.draftsCleared,['owner-a']);assert.match(text(panel.render()),/route drafts.*could not be cleared/);panel.recoverCleanup();await panel.button('Retry clearing device data').props.onClick();assert.equal(panel.button('Retry clearing device data'),undefined);}finally{panel.dispose();}
 });
 await test('accepted account deletion clears the confirmed owner device cards only after explicit confirmation',async()=>{
   const panel=deletionPanel();try{panel.render();await tick();assert.equal(panel.cleared.length,0);assert.equal(panel.followsCleared.length,0);panel.button('Request account deletion').props.onClick();assert.match(text(panel.render()),/country-group follows are also immediately deleted from this device/);assert.equal(panel.cleared.length,0);assert.equal(panel.followsCleared.length,0);await panel.confirm();assert.deepEqual(panel.cleared,['owner-a']);assert.deepEqual(panel.followsCleared,['owner-a']);assert.match(text(panel.render()),/deletion request was received/);}finally{panel.dispose();}
@@ -156,9 +158,26 @@ await test('device cleanup failure keeps server success and offers a separate lo
   const panel=deletionPanel({failCleanup:true});try{await panel.confirm();assert.deepEqual(panel.cleared,['owner-a']);assert.deepEqual(panel.followsCleared,['owner-a'],'A failed card cleanup must not skip follows cleanup');const view=text(panel.render());assert.match(view,/deletion request was received/);assert.match(view,/could not be cleared/);assert.doesNotMatch(view,/request could not be sent/);assert.ok(panel.button('Retry clearing device data'));}finally{panel.dispose();}
 });
 await test('failed follows cleanup offers a local retry without resubmitting account deletion',async()=>{
-  const panel=deletionPanel({failFollows:true});try{await panel.confirm();assert.deepEqual(panel.cleared,['owner-a']);assert.deepEqual(panel.followsCleared,['owner-a']);assert.match(text(panel.render()),/could not be cleared completely/);panel.recoverCleanup();panel.button('Retry clearing device data').props.onClick();assert.deepEqual(panel.cleared,['owner-a','owner-a']);assert.deepEqual(panel.followsCleared,['owner-a','owner-a']);assert.equal(panel.submitted(),1);assert.match(text(panel.render()),/country-group follows were cleared from this device/);assert.doesNotMatch(text(panel.render()),/could not be cleared/);}finally{panel.dispose();}
+  const panel=deletionPanel({failFollows:true});try{await panel.confirm();assert.deepEqual(panel.cleared,['owner-a']);assert.deepEqual(panel.followsCleared,['owner-a']);assert.match(text(panel.render()),/could not be cleared completely/);panel.recoverCleanup();await panel.button('Retry clearing device data').props.onClick();assert.deepEqual(panel.cleared,['owner-a','owner-a']);assert.deepEqual(panel.followsCleared,['owner-a','owner-a']);assert.equal(panel.submitted(),1);assert.match(text(panel.render()),/country-group follows were cleared from this device/);assert.doesNotMatch(text(panel.render()),/could not be cleared/);}finally{panel.dispose();}
 });
 await test('a rejected deletion response leaves device cards and followed countries unchanged',async()=>{
   const panel=deletionPanel({responseStatus:'rejected'});try{await panel.confirm();assert.deepEqual(panel.cleared,[]);assert.deepEqual(panel.followsCleared,[]);}finally{panel.dispose();}
+});
+await test('only an accepted deletion clears private copies and a local retry never re-submits the request',async()=>{
+  for (const options of [{failRequest:true},{responseStatus:'rejected'}]) {
+    const panel=deletionPanel(options);
+    try { await panel.confirm();assert.deepEqual(panel.albumsCleared,[]); } finally { panel.dispose(); }
+  }
+  const panel=deletionPanel({failAlbum:true});
+  try {
+    await panel.confirm();
+    assert.deepEqual(panel.albumsCleared,['owner-a']);
+    assert.match(text(panel.render()),/album copies.*could not be cleared/);
+    panel.recoverCleanup();
+    await panel.button('Retry clearing device data').props.onClick();
+    assert.deepEqual(panel.albumsCleared,['owner-a','owner-a']);
+    assert.equal(panel.submitted(),1);
+    assert.equal(panel.button('Retry clearing device data'),undefined);
+  } finally { panel.dispose(); }
 });
 console.log(`PASS ${passed} account deletion UI checks`);

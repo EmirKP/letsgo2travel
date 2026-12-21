@@ -1,9 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isPushConfigured } from "./index";
 import { apnsEnvironment, sendApnsNotification } from "./apns";
-import { sendFcmNotification } from "./fcm";
+import { prepareFcmSender } from "./fcm";
 import {
-  isPushId, isUpdateLanguage, updateMessages, type UpdateLanguage, type UpdatePlatform,
+  isPushId, isUpdateLanguage, isUpdateSchedule, updateMessages, type UpdateLanguage, type UpdatePlatform, type UpdateSchedule,
 } from "./update-contract";
 
 type Recipient = { device_id: string; device_token: string; language: UpdateLanguage };
@@ -13,13 +13,39 @@ export function updateProviderConfigured(platform: UpdatePlatform) {
   return platform === "ios" ? cfg.apns && apnsEnvironment() === "production" : cfg.fcm;
 }
 
+export function updateSchedulingEnabled() {
+  return process.env.UPDATE_SCHEDULING_ENABLED === "true" && !!process.env.CRON_SECRET;
+}
+
+export async function activeUpdateSchedules(db: SupabaseClient): Promise<UpdateSchedule[]> {
+  const { data, error } = await db.from("push_update_schedules")
+    .select("id,platform,version,sendAt:send_at,state").in("state", ["queued", "running"]).order("send_at");
+  if (error || !Array.isArray(data) || !data.every(isUpdateSchedule)) throw new Error("Schedule lookup failed");
+  return data;
+}
+
 // Never call sendPushToUser here. A person's second phone may not have opted in.
 export async function sendUpdateBatch(
-  db: SupabaseClient, actor: string, platform: UpdatePlatform, version: string, previewId: string,
+  db: SupabaseClient, platform: UpdatePlatform, version: string,
+  source: { actor: string; previewId: string } | { scheduleId: string },
 ) {
-  const claim = await db.rpc("claim_app_update", {
-    p_preview_id: previewId, p_actor: actor, p_platform: platform, p_version: version,
-  });
+  const scheduled = "scheduleId" in source;
+  if (scheduled && !updateSchedulingEnabled()) return "disabled";
+
+  // No access-token round trip between the database permission check and handoff.
+  const fcm = platform === "android" && updateProviderConfigured(platform) ? await prepareFcmSender() : null;
+  const send = platform === "ios" && updateProviderConfigured(platform) ? sendApnsNotification : fcm?.ok ? fcm.send : null;
+  if (!send) {
+    if (scheduled) {
+      const { error } = await db.rpc("finish_scheduled_app_update", { p_id: source.scheduleId, p_state: "unavailable" });
+      if (error) throw new Error("Schedule settlement failed");
+    }
+    return "provider-error";
+  }
+  const common = { p_platform: platform, p_version: version };
+  const claim = scheduled
+    ? await db.rpc("claim_scheduled_app_update", { ...common, p_id: source.scheduleId })
+    : await db.rpc("claim_app_update", { ...common, p_preview_id: source.previewId, p_actor: source.actor });
   if (claim.error?.code === "P0001") return "invalid-preview";
   if (claim.error || !Array.isArray(claim.data)) throw new Error("Claim failed");
   const targets: Recipient[] = claim.data;
@@ -27,9 +53,17 @@ export async function sendUpdateBatch(
       !isUpdateLanguage(row.language) || typeof row.device_token !== "string" || !row.device_token)) {
     throw new Error("Invalid claim");
   }
-  if (targets.length === 0) return "ok";
+  const result = targets.length ? await deliver(db, send, version, targets) : "ok";
+  if (scheduled) {
+    const { error } = await db.rpc("finish_scheduled_app_update", {
+      p_id: source.scheduleId, p_state: result === "provider-error" ? "failed" : targets.length === 10 ? "queued" : "done",
+    });
+    if (error) throw new Error("Schedule settlement failed");
+  }
+  return result;
+}
 
-  const send = platform === "ios" ? sendApnsNotification : sendFcmNotification;
+async function deliver(db: SupabaseClient, send: typeof sendApnsNotification, version: string, targets: Recipient[]) {
   const messages = updateMessages(version);
   const accepted: string[] = [], failed: string[] = [], expired: string[] = [];
   // Claim just before handoff, then start all transports without an intervening wait.

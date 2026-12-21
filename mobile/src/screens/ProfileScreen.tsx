@@ -63,7 +63,7 @@ function displayName(user: AuthUser | null) {
 
 function explorerLevel(count: number) {
   if (count >= 25) return "Dünya Gezgini";
-  if (count >= 10) return "Balkan Kaşifi";
+  if (count >= 10) return "Deneyimli Kaşif";
   if (count >= 5) return "Rota Meraklısı";
   return "Yeni Kaşif";
 }
@@ -292,7 +292,9 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
   const countryCountText = t(`${approvedCount} doğrulanmış ülke`, `${approvedCount} approved ${approvedCount === 1 ? "country" : "countries"}`,
     `${approvedCount} shtete të verifikuara`, `${approvedCount} țări verificate`);
   const level = explorerLevel(approvedCount);
-  const localizedLevel = level === "Dünya Gezgini" ? copy(level, "World Traveller") : level === "Balkan Kaşifi" ? copy(level, "Balkan Explorer") : level === "Rota Meraklısı" ? copy(level, "Route Enthusiast") : copy(level, "New Explorer");
+  const localizedLevel = level === "Dünya Gezgini" ? copy(level, "World Traveller")
+    : level === "Deneyimli Kaşif" ? copy(level, "Seasoned Explorer", "Eksplorues me përvojë")
+    : level === "Rota Meraklısı" ? copy(level, "Route Enthusiast") : copy(level, "New Explorer");
   const progress = Math.min(100, Math.max(0, Math.round((approvedCount / 25) * 100)));
   const verificationStatusText = verificationLoading || verification.loading
     ? copy("Doğrulamalar yükleniyor…", "Loading verifications…", "Duke ngarkuar verifikimet…")

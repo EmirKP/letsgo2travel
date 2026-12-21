@@ -18,6 +18,7 @@ function harness() {
         select: (_, options) => { count = options?.count === 'exact'; return q; },
         single: () => { single = true; return q; },
         eq: (key, value) => { filters.push(row => row[key] === value); return q; },
+        gte: (key, value) => { filters.push(row => row[key] >= value); return q; },
         is: (key, value) => { filters.push(row => value === null ? row[key] == null : row[key] === value); return q; },
         or: () => { filters.push(row => row.status == null || row.status !== 'cancelled'); return q; },
         in: (key, values) => { filters.push(row => values.includes(row[key])); return q; },
@@ -164,6 +165,40 @@ test('Quota and existing dates reject the whole batch, including paused records 
   assert.equal((await h.list.POST(h.request('POST',selection(5)))).status,409);
   assert.deepEqual(h.state.rows,[paused]);
   assert.equal(h.state.mailCalls,0);
+});
+
+test('Already notified and retrying dates are still tracked, including when a user tries to undo a deletion',async()=>{
+  for (const status of ['triggered', 'error']) {
+    const h=harness();
+    const tracked=h.alert({id:'new',origin_code:'IST',destination_code:'LHR',status});
+    h.state.rows=[tracked];
+    assert.equal((await h.list.POST(h.request('POST',selection(5)))).status,409);
+    assert.equal(h.state.inserts,0);
+    assert.equal(h.state.mailCalls,0);
+    h.state.rows.push(h.alert({origin_code:'IST',destination_code:'LHR',status:'cancelled',
+      is_active:false,cancelled_at:new Date(h.state.now).toISOString()}));
+    assert.equal((await h.item.PATCH(h.request('PATCH',{restore:true,is_active:true}),h.params)).status,409);
+    assert.equal(h.state.rows[1].status,'cancelled');
+  }
+});
+
+test('Expired slots and stale active tombstones are free. Today follows the device timezone',async()=>{
+  for (const [timeZone,expected] of [['Europe/Istanbul',200],['America/Los_Angeles',409]]) {
+    const h=harness();
+    h.state.rows=Array.from({length:10},(_,i)=>h.alert({id:String(i),departure_date:'2026-10-10',status:i%2?'paused':'active'}));
+    h.state.rows.push(h.alert({origin_code:'IST',destination_code:'LHR',cancelled_at:new Date(h.state.now).toISOString()}));
+    const result=await h.list.POST(h.request('POST',{...selection(7),timeZone}));
+    assert.equal(result.status,expected);
+    assert.equal(h.state.rows.length,expected===200 ? 18 : 11);
+  }
+});
+
+test('Undo does not add an eleventh alarm after a replacement has occupied the last slot',async()=>{
+  const h=harness();
+  h.state.rows=[h.alert({origin_code:'IST',destination_code:'LHR',status:'cancelled',is_active:false,cancelled_at:new Date(h.state.now).toISOString()}),
+    ...Array.from({length:10},(_,i)=>h.alert({id:String(i),origin_code:'CDG',destination_code:'OTP',status:'triggered'}))];
+  assert.equal((await h.item.PATCH(h.request('PATCH',{restore:true,is_active:false}),h.params)).status,409);
+  assert.equal(h.state.rows[0].status,'cancelled');
 });
 
 test('A missing middle date is skipped. A failed mail-only confirmation rolls back only new dates',async()=>{

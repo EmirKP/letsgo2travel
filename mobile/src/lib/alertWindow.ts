@@ -1,4 +1,4 @@
-import { isCalendarDate } from "./dates";
+import { isCalendarDate, localIsoDate } from "./dates";
 import type { FlightAlert } from "../types";
 
 type PricePoint = { at: number; price: number };
@@ -7,7 +7,9 @@ export type PriceHistory = Record<string, Series>;
 
 export function alertWindow(alerts: FlightAlert[], origin: string, destination: string, start: string, days: number) {
   // Keep the same duplicate and quota rules as POST /api/flight-alerts.
-  const counted = alerts.filter(item => item.status === "active" || item.status === "paused");
+  const today = localIsoDate();
+  const counted = alerts.filter(item => item.departure_date >= today
+    && (item.status === "active" || item.status === "paused" || item.status === "triggered" || item.status === "error"));
   const taken = new Set(counted.filter(item => item.origin_code === origin && item.destination_code === destination).map(item => item.departure_date));
   const dates: string[] = [];
   if (isCalendarDate(start) && [1, 2, 3, 5, 7].includes(days)) {

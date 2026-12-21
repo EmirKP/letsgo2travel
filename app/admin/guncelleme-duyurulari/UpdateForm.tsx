@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Eye, Pause, Send } from "lucide-react";
-import { isAppVersion, isPushId, type UpdateLanguage, type UpdatePlatform } from "@/lib/push/update-contract";
+import { isAppVersion, isPushId, isUpdateSchedule, type UpdateLanguage, type UpdatePlatform, type UpdateSchedule } from "@/lib/push/update-contract";
 import styles from "./updates.module.css";
 
 const platforms: Record<UpdatePlatform, string> = { ios: "iOS", android: "Android" };
@@ -12,6 +12,8 @@ type Target = { platform: UpdatePlatform; version: string };
 type Summary = Target & {
   previewId: string;
   configured: boolean;
+  canSchedule?: boolean;
+  schedules?: UpdateSchedule[];
   eligible: number;
   accepted: number;
   failed: number;
@@ -22,10 +24,7 @@ type Summary = Target & {
 
 class RequestError extends Error {}
 
-async function request(target: Target, signal: AbortSignal, previewId?: string): Promise<Summary> {
-  const body = previewId
-    ? { ...target, action: "send", confirm: true, previewId }
-    : { ...target, action: "preview" };
+async function post(body: object, signal: AbortSignal) {
   const response = await fetch("/api/admin/update-notifications", {
     method: "POST", mode: "same-origin", credentials: "same-origin", redirect: "error",
     cache: "no-store", headers: { "Content-Type": "application/json" },
@@ -35,8 +34,16 @@ async function request(target: Target, signal: AbortSignal, previewId?: string):
   if (!response.ok) {
     throw new RequestError(typeof data?.error === "string" ? data.error : "İşlem tamamlanamadı.");
   }
+  return data;
+}
+
+async function request(target: Target, signal: AbortSignal, previewId?: string): Promise<Summary> {
+  const data = await post(previewId
+    ? { ...target, action: "send", confirm: true, previewId }
+    : { ...target, action: "preview" }, signal);
   if (data?.platform !== target.platform || data.version !== target.version ||
       !isPushId(data.previewId) || (previewId && data.previewId !== previewId) ||
+      (data.schedules !== undefined && (!Array.isArray(data.schedules) || !data.schedules.every(isUpdateSchedule))) ||
       typeof data.configured !== "boolean" ||
       ![data.eligible, data.accepted, data.failed, data.pending, data.remaining].every(n => Number.isSafeInteger(n) && n >= 0) ||
       data.eligible !== data.accepted + data.failed + data.pending + data.remaining ||
@@ -47,19 +54,28 @@ async function request(target: Target, signal: AbortSignal, previewId?: string):
   return data;
 }
 
-export default function UpdateForm() {
+const istanbulTime = new Intl.DateTimeFormat("tr-TR", {
+  timeZone: "Europe/Istanbul", dateStyle: "medium", timeStyle: "short",
+});
+
+export default function UpdateForm({ initialSchedules = [] }: { initialSchedules?: UpdateSchedule[] }) {
   const [platform, setPlatform] = useState<UpdatePlatform>("ios");
   const [version, setVersion] = useState("");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [confirmed, setConfirmed] = useState(false);
+  const [schedules, setSchedules] = useState(initialSchedules);
+  const [later, setLater] = useState(false);
+  const [localTime, setLocalTime] = useState("");
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [phase, setPhase] = useState<"idle" | "loading" | "ready" | "sending" | "stopping" | "stopped" | "done">("idle");
+  const [phase, setPhase] = useState<"idle" | "loading" | "ready" | "sending" | "stopping" | "stopped" | "done" | "saving">("idle");
   const active = useRef<AbortController | null>(null);
   const stopRequested = useRef(false);
   const sending = phase === "sending" || phase === "stopping";
-  const busy = phase === "loading" || sending;
+  const busy = phase === "loading" || phase === "saving" || sending;
   const valid = isAppVersion(version);
-  const canSend = phase === "ready" && summary?.configured && summary.remaining > 0 &&
+  const scheduled = schedules.some(job => job.platform === platform && job.version === version);
+  const canSend = !scheduled && phase === "ready" && summary?.configured && summary.remaining > 0 &&
     summary.platform === platform && summary.version === version;
 
   useEffect(() => () => active.current?.abort(), []);
@@ -78,29 +94,73 @@ export default function UpdateForm() {
 
   function reset() {
     setSummary(null);
+    setLocalTime("");
+    setLater(false);
+    setNotice("");
     setConfirmed(false);
     setError("");
     setPhase("idle");
   }
 
-  async function run(action: "preview" | "send") {
+  async function cancel(job: UpdateSchedule) {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    reset();
+    setPhase("saving");
+    try {
+      const result = await post({ action: "cancel", platform: job.platform, version: job.version,
+        scheduleId: job.id }, controller.signal);
+      if (controller.signal.aborted) return;
+      if (result?.cancelled !== job.id) throw new RequestError("İptal işlemi doğrulanamadı.");
+      setSchedules(list => list.filter(item => item.id !== job.id));
+      setNotice("Plan iptal edildi. Başlamış bir grup varsa o gruptan sonra gönderim durur.");
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(reason instanceof RequestError ? reason.message : "İptal doğrulanamadı. Sayfayı yenile.");
+    } finally {
+      if (!controller.signal.aborted) setPhase("idle");
+      active.current = null;
+    }
+  }
+
+  async function run(action: "preview" | "send" | "schedule") {
     if (active.current || !valid) return;
-    if (action === "send" && (!canSend || !confirmed || !summary)) return;
+    if (action !== "preview" && (!canSend || !confirmed || !summary || (action === "schedule") !== later)) return;
     const controller = new AbortController();
     active.current = controller;
     stopRequested.current = false;
     setError("");
+    setNotice("");
     setConfirmed(false);
     const target = { platform, version };
     try {
       if (action === "preview") {
+        setLater(false);
+        setLocalTime("");
         setPhase("loading");
         setSummary(null);
         const preview = await request(target, controller.signal);
         if (controller.signal.aborted) return;
+        if (preview.schedules) setSchedules(preview.schedules);
         setSummary(preview);
         setPhase("ready");
-      } else if (summary) {
+      } else if (action === "schedule" && summary?.canSchedule === true) {
+        const when = new Date(localTime);
+        const delay = when.getTime() - Date.now();
+        if (!Number.isFinite(delay) || delay <= 0 || delay > 7 * 86400000) {
+          setError("Önümüzdeki yedi gün içinden bir saat seç.");
+          return;
+        }
+        setPhase("saving");
+        const sendAt = when.toISOString();
+        const job = await post({ ...target, action, confirm: true, previewId: summary.previewId, sendAt }, controller.signal);
+        if (controller.signal.aborted) return;
+        if (!isUpdateSchedule(job) || job.id !== summary.previewId || job.version !== version ||
+            job.platform !== platform || job.sendAt !== sendAt) throw new RequestError("Planlama doğrulanamadı.");
+        setSchedules(list => [...list, job]);
+        reset();
+        setNotice("Duyuru planlandı. Gönderim sırasında cihaz izinleri yeniden kontrol edilecek.");
+      } else if (action === "send" && summary) {
         setPhase("sending");
         let remaining = summary.remaining;
         while (remaining > 0 && !stopRequested.current) {
@@ -148,6 +208,22 @@ export default function UpdateForm() {
       </form>
       {version && !valid && <p>Sürümü 1.4.5 biçiminde, başa fazladan sıfır eklemeden yaz.</p>}
       {error && <p role="alert" className={styles.error}>{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {schedules.length > 0 && (
+        <section className={styles.summary}>
+          <h2>Planlı duyurular</h2>
+          {schedules.map(job => (
+            <div key={job.id} className={styles.job}>
+              <div>
+                <strong>{platforms[job.platform]} {job.version} · {job.state === "running" ? "Gönderiliyor" : "Sırada"}</strong>
+                <p><time dateTime={job.sendAt}>{istanbulTime.format(new Date(job.sendAt))}</time> · İstanbul saati</p>
+              </div>
+              <button type="button" disabled={busy} aria-label={`${platforms[job.platform]} ${job.version} planını iptal et`}
+                onClick={() => void cancel(job)}>Planı iptal et</button>
+            </div>
+          ))}
+        </section>
+      )}
       {summary && (
         <section className={styles.summary}>
           <h2>{platforms[platform]} {summary.version} · {summary.eligible.toLocaleString("tr-TR")} cihaz</h2>
@@ -169,7 +245,8 @@ export default function UpdateForm() {
             ))}
           </ul>
           <div role="status">
-            {!summary.configured ? "Bu platform için telefon bildirimi gönderimi sunucuda etkin değil."
+            {scheduled ? "Bu sürüm için planlı duyuru var. Değiştirmek için önce planı iptal et."
+              : !summary.configured ? "Bu platform için telefon bildirimi gönderimi sunucuda etkin değil."
               : phase === "done" ? "Gönderim tamamlandı. Sonuçları yukarıda görebilirsin."
               : phase === "stopped" ? "Gönderim durduruldu. Kalan cihazlara devam etmek için yeniden önizle."
               : phase === "stopping" ? "Devam eden grup bitince gönderim duracak."
@@ -179,12 +256,30 @@ export default function UpdateForm() {
           </div>
           {canSend && (
             <>
+              {summary.canSchedule === true && (
+                <div className={styles.timing}>
+                  <button type="button" aria-pressed={later} onClick={() => {
+                    setLater(!later);
+                    setConfirmed(false);
+                    setError("");
+                  }}>{later ? "Hemen göndermeye dön" : "Gönderim saati seç"}</button>
+                  {later && (
+                    <>
+                      <label>Gönderim zamanı · {Intl.DateTimeFormat().resolvedOptions().timeZone}
+                        <input type="datetime-local" required value={localTime}
+                          onChange={event => { setLocalTime(event.target.value); setConfirmed(false); setError(""); }} />
+                      </label>
+                      <p>Önümüzdeki 7 gün içinden seç. Gönderim seçtiğin saatten sonraki ilk kontrolde başlar. Bir saat sonra kalan gönderimler durur.</p>
+                    </>
+                  )}
+                </div>
+              )}
               <label className={styles.confirm}>
-                <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
-                <span>{platforms[platform]} {summary.version} sürümünün {platform === "ios" ? "App Store’da" : "Google Play’de"} yayında olduğunu doğruladım. Kalan {summary.remaining.toLocaleString("tr-TR")} cihaza bu duyuruyu göndermeyi onaylıyorum.</span>
+                <input type="checkbox" disabled={later && !localTime} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+                <span>{platforms[platform]} {summary.version} sürümünün {platform === "ios" ? "App Store’da" : "Google Play’de"} yayında olduğunu doğruladım. Kalan {summary.remaining.toLocaleString("tr-TR")} cihaza bu duyuruyu {later ? "seçtiğim saatte" : "şimdi"} göndermeyi onaylıyorum.</span>
               </label>
-              <button type="button" className={styles.send} disabled={!confirmed} onClick={() => void run("send")}>
-                <Send size={18} aria-hidden /> Duyuruyu gönder
+              <button type="button" className={styles.send} disabled={!confirmed} onClick={() => void run(later ? "schedule" : "send")}>
+                <Send size={18} aria-hidden /> {later ? "Duyuruyu planla" : "Duyuruyu gönder"}
               </button>
             </>
           )}

@@ -12,7 +12,7 @@ const reply = (body: Record<string, unknown>, status = 200): FlightRefreshResult
 /** Shared by authenticated foreground calls and leased background jobs.
  * Caller supplies the independently authenticated owner, never a client body. */
 export async function refreshFlight(supabase: SupabaseClient, userId: string, tripId: string, requestId: string,
-  settings: NonNullable<ReturnType<typeof flightLookupSettings>>): Promise<FlightRefreshResult> {
+  settings: NonNullable<ReturnType<typeof flightLookupSettings>>, stillActive?: () => Promise<boolean>): Promise<FlightRefreshResult> {
   if (settings.mode !== "commercial") return reply({ code: "unavailable" }, 503);
   try {
     const rpc = async (name: string, args?: Record<string, unknown>) => {
@@ -39,6 +39,9 @@ export async function refreshFlight(supabase: SupabaseClient, userId: string, tr
       const original = reservation.flight;
       const query = flightLookupInput(reservation.trip.flight_number, reservation.trip.start_date);
       if (!query) return failed("refresh-unavailable", 409);
+      // The background lease can be revoked while waiting for the trip lock.
+      // Close the reservation before consuming any quota in that case.
+      if (stillActive && !await stillActive()) return failed("refresh-inactive", 409);
       const quota = await rpc("consume_flight_lookup_quota", { p_user: userId, p_monthly_limit: settings.limit });
       if (quota.error) return failed("unavailable", 503);
       if (quota.data !== true) return failed("limit", 429);

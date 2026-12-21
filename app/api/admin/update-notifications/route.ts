@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { adminPrincipalFromRequest } from "@/lib/admin-auth";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { isAppVersion, isPushId, updateMessages } from "@/lib/push/update-contract";
-import { sendUpdateBatch, updateProviderConfigured } from "@/lib/push/update-delivery";
+import { activeUpdateSchedules, sendUpdateBatch, updateProviderConfigured, updateSchedulingEnabled } from "@/lib/push/update-delivery";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -24,12 +24,25 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => null);
     const { platform, version, action } = body ?? {};
     if ((platform !== "ios" && platform !== "android") || !isAppVersion(version) ||
-        (action !== "preview" && action !== "send")) {
+        (action !== "preview" && action !== "send" && action !== "schedule" && action !== "cancel")) {
       return failure(400, "Platform, işlem veya sürüm geçersiz.");
     }
     const db = getSupabaseAdmin();
     if (!db) return failure(503, "Duyuru hizmetine ulaşılamadı.");
+    // Cancellation must work even if the provider or scheduler is disabled.
+    if (action === "cancel") {
+      if (!isPushId(body.scheduleId)) return failure(400, "Planlanan duyuruyu seç.");
+      const { data, error } = await db.rpc("cancel_app_update", {
+        p_id: body.scheduleId, p_platform: platform, p_version: version,
+      });
+      if (error) return failure(503, "İptal işlemi doğrulanamadı.");
+      if (data !== true) return failure(409, "Duyuru artık planlı değil. Sayfayı yenile.");
+      return NextResponse.json({ cancelled: body.scheduleId }, { headers });
+    }
     const configured = updateProviderConfigured(platform);
+    const enabled = updateSchedulingEnabled();
+    const canSchedule = enabled && isPushId(principal.subject);
+    const schedules = enabled ? await activeUpdateSchedules(db) : undefined;
     let previewId: string;
     if (action === "preview") {
       const { data, error } = await db.rpc("preview_app_update", {
@@ -43,7 +56,27 @@ export async function POST(request: Request) {
       }
       if (!configured) return failure(503, "Bu platform için bildirim gönderimi etkin değil.");
       previewId = body.previewId;
-      const result = await sendUpdateBatch(db, actor, platform, version, previewId);
+      if (schedules?.some(job => job.platform === platform && job.version === version)) {
+        return failure(409, "Bu sürüm için zaten bir duyuru planlandı. Sayfayı yenile.");
+      }
+      if (action === "schedule") {
+        if (!canSchedule) return failure(403, "Bu oturumda zamanlama etkin değil.");
+        const when = typeof body.sendAt === "string" ? Date.parse(body.sendAt) : NaN;
+        const delay = when - Date.now();
+        if (!Number.isFinite(when) || new Date(when).toISOString() !== body.sendAt ||
+            delay <= 0 || delay > 7 * 86400000) return failure(400, "Önümüzdeki yedi gün içinden bir saat seç.");
+        const { data, error } = await db.rpc("schedule_app_update", {
+          p_preview_id: previewId, p_actor: actor, p_admin_id: principal.subject,
+          p_platform: platform, p_version: version, p_send_at: body.sendAt,
+        });
+        if (error?.code === "23505" || error?.code === "P0001") {
+          return failure(409, "Planlama yapılamadı. Zamanı kontrol edip yeniden önizle.");
+        }
+        if (error || data !== previewId) return failure(503, "Planlama doğrulanamadı. Sayfayı yenile.");
+        return NextResponse.json({ id: data, platform, version, sendAt: body.sendAt, state: "queued" }, { headers });
+      }
+      if (body.sendAt !== undefined) return failure(400, "Zamanlı gönderim için planlama işlemini seç.");
+      const result = await sendUpdateBatch(db, platform, version, { actor, previewId });
       if (result === "invalid-preview") return failure(409, "Önizleme geçersiz veya süresi dolmuş.");
       if (result === "provider-error") return failure(502, "Bildirim sağlayıcısı grubu kabul etmedi veya yanıt vermedi. Gönderim durdu.");
     }
@@ -54,7 +87,7 @@ export async function POST(request: Request) {
       return failure(503, "Gönderim sonuçları doğrulanamadı.");
     }
     return NextResponse.json({
-      platform, version, previewId, configured, accepted, failed, pending, remaining,
+      platform, version, previewId, configured, accepted, failed, pending, remaining, canSchedule, schedules,
       eligible: accepted + failed + pending + remaining, messages: updateMessages(version),
     }, { headers });
   } catch {

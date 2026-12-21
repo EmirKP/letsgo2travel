@@ -132,6 +132,7 @@ function fixture(options = {}) {
       progress:{completedStopIds:[]},active:false,preparing:false,start:props.beforeStart,
     }})})},
     './JourneyPlacePhoto': {JourneyPlacePhoto:'JourneyPlacePhoto'},
+    './SocialPlaceImport': {SocialPlaceImport:'SocialPlaceImport'},
     '../lib/journeyPhotoClient': {journeyPhotoKey:place=>JSON.stringify([place.id,place.name,place.latitude,place.longitude,place.sourceUrl]),loadJourneyPhotos:(...args)=>{calls.photos.push(args);return options.photos?options.photos(...args):Promise.resolve(new Map());}},
     '../lib/journeyPlanClient': { ...planClient, hasPendingJourneyPlan:()=>!!options.recovery,hasJourneyPlanRecovery:async (...args)=>typeof options.recovery==='function'?options.recovery(...args):!!options.recovery,
       loadJourneyPlanQuota:(...args)=>{calls.quota.push(args);if(options.quota)return options.quota(...args);const reset=new Date();reset.setUTCHours(24,0,0,0);return {then(fn){fn({limit:3,used:0,remaining:3,pending:false,resetAt:reset.toISOString(),timeZone:'UTC'});return {catch(){}};}};},
@@ -408,6 +409,29 @@ test('Saving or adding a photo-enriched discovered place keeps the original prov
     button(detail,'Save').props.onClick();app.render();assert.equal(app.calls.placeSaves[0][0].imageUrl,undefined);
     app.click('Add to my plan');app.click('Save');await tick();app.render();
     const added=app.calls.saved[0][0].stops.find(stop=>stop.place.id==='node/11');assert.ok(added);assert.equal(added.place.imageUrl,undefined);
+  }finally{app.dispose();}
+});
+
+test('A socially shared place only opens the existing review step. Adding and saving still require separate actions', async()=>{
+  const app=fixture({initialJourney:journey()});
+  try {
+    app.click('Discover places');
+    const candidate=place(110,'Trevi Fountain');
+    find(app.tree,'SocialPlaceImport').props.onPick(candidate);
+    app.render();
+    assert.equal(app.map.selectedPlaceId,candidate.id);
+    assert.equal(app.map.stops.some(stop=>stop.id===candidate.id),false);
+    assert.equal(app.calls.saved.length,0);
+    assert.equal(app.calls.placeSaves.length,0);
+    assert.equal(app.calls.gps,0);
+    assert.ok(button(app.tree,'Add to my plan'));
+    app.click('Add to my plan');
+    assert.equal(app.calls.saved.length,0);
+    app.click('Save');await tick();app.render();
+    const added=app.calls.saved[0][0].stops.filter(stop=>stop.place.id===candidate.id);
+    assert.equal(added.length,1);
+    assert.equal(added[0].note,'');
+    assert.equal(added[0].place.sourceUrl,candidate.sourceUrl);
   }finally{app.dispose();}
 });
 
@@ -904,6 +928,37 @@ test('Returning to setup aborts walking and discovery batches and never starts h
     assert.ok(app.calls.route.every(([,signal])=>signal.aborted));
     assert.equal(app.map,undefined);assert.doesNotMatch(text(app.tree),/Obsolete hidden shop/);
   }finally{app.dispose();}
+});
+
+test('Walking changes compare only the same provider and same stops, clear on undo and never trigger additional routes', async()=>{
+  for(const variant of ['faster','longer','other-provider','expired','unavailable']){
+    const response=deferred();
+    const app=fixture({initialJourney:journey(),route:stops=>{
+      if(stops[0].name==='Museum A'){
+        const first=route(stops,540);
+        if(variant==='expired')first.fetchedAt=new Date(Date.now()-16*60_000).toISOString();
+        return Promise.resolve(first);
+      }
+      return response.promise;
+    }});
+    try{
+      await tick();app.render();
+      assert.doesNotMatch(text(app.tree),/Walk vs\./);
+      app.click('Museum A: Move down');await tick();app.render();
+      assert.doesNotMatch(text(app.tree),/Walk vs\./);
+      const updated=route(app.calls.route[1][0],variant==='longer'?660:300);
+      updated.legs[0].distanceMeters=updated.distanceMeters=variant==='longer'?455:275;
+      if(variant==='other-provider')updated.sourceUrl='https://maps.apple.com/';
+      if(variant==='unavailable')response.reject(Error('offline'));else response.resolve(updated);
+      await tick();app.render();
+      if(variant==='faster')assert.match(text(app.tree),/Walk vs\. previous order · -4 min · -125 m/);
+      else if(variant==='longer')assert.match(text(app.tree),/Walk vs\. previous order · \+2 min · \+55 m/);
+      else assert.doesNotMatch(text(app.tree),/Walk vs\./);
+      assert.equal(app.calls.route.length,2);
+      app.click('Undo last change');await tick();app.render();
+      assert.doesNotMatch(text(app.tree),/Walk vs\./);
+    }finally{app.dispose()}
+  }
 });
 
 test('A reordered itinerary ignores old route geometry and displays only the matching new walking legs', async () => {

@@ -9,6 +9,7 @@ import { alpha2FromAlpha3 } from "../data/countryIso";
 import { CountryPicker } from "./CountryPicker";
 import { Icon } from "./Icon";
 import { ChooseSocialItinerary } from "./SocialItinerary";
+import { readSharedMap } from "../lib/sharedItinerary";
 import { Sheet } from "./Sheet";
 import "./social.css";
 
@@ -17,6 +18,10 @@ export function SocialComposer({ ownerId, accessToken, onClose, onPublished }: {
 }) {
   const { copy, countryName } = useI18n();
   const [draft, setDraft] = useState(() => readSocialDraft(ownerId));
+  const [allowCopy, setAllowCopy] = useState(false);
+  const attachment = readSharedMap(draft.caption);
+  const maxCaption = attachment ? Math.max(0, 2200 - attachment.attachment.length - 2) : 2200;
+  const needsConsent = !!attachment && !allowCopy;
   const [phase, setPhase] = useState<"idle" | "preparing" | "uploading">("idle");
   const [error, setError] = useState("");
   const [storageError, setStorageError] = useState(false);
@@ -28,6 +33,10 @@ export function SocialComposer({ ownerId, accessToken, onClose, onPublished }: {
   const selection = useRef(0);
   const countries = COUNTRY_LIST.map(country => ({ code: alpha2FromAlpha3(country.alpha3), flagCode: alpha2FromAlpha3(country.alpha3), name: countryName(country.alpha3, country.name) })).filter(country => /^[A-Z]{2}$/.test(country.code));
   const update = (values: Partial<SocialDraft>) => {
+    // Restored drafts and a different audience both require fresh consent.
+    if (values.visibility || (values.caption !== undefined && readSharedMap(values.caption)?.attachment !== attachment?.attachment)) {
+      setAllowCopy(false);
+    }
     current.current = { ...current.current, ...values, ...(current.current.attempted ? { requestId: createId(), attempted: false } : {}) };
     setDraft(current.current);
     setError("");
@@ -55,7 +64,7 @@ export function SocialComposer({ ownerId, accessToken, onClose, onPublished }: {
     } finally { if (alive.current && selection.current === version) setPhase("idle"); }
   };
   const publish = async () => {
-    if (busy.current || phase !== "idle" || !draft.photo) return;
+    if (busy.current || phase !== "idle" || !draft.photo || needsConsent) return;
     busy.current = true; setPhase("uploading"); setError("");
     current.current = { ...current.current, attempted: true };
     setDraft(current.current);
@@ -84,8 +93,12 @@ export function SocialComposer({ ownerId, accessToken, onClose, onPublished }: {
       <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" tabIndex={-1} aria-label={copy("Gönderi fotoğrafı", "Post photo", "Fotografia e postimit")} disabled={phase !== "idle"} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; void choosePhoto(file); }} />
       {draft.photo ? <div className="social-photo-preview"><img src={draft.photo} alt={copy("Gönderi önizlemesi", "Post preview", "Parapamja e postimit")} /><button type="button" disabled={phase !== "idle"} aria-label={copy("Fotoğrafı kaldır", "Remove photo", "Hiq fotografinë")} onClick={() => update({ photo: "" })}><Icon name="close" size={20}/></button></div> : <button type="button" className="social-photo-picker" disabled={phase !== "idle"} onClick={() => fileInput.current?.click()}><Icon name="camera" size={32}/><strong>{copy("Fotoğraf seç", "Choose a photo", "Zgjidh një fotografi")}</strong><span>{copy("Fotoğrafın yükleme için küçültülür.", "Your photo is optimized for upload.", "Fotografia optimizohet për ngarkim.")}</span></button>}
       {draft.photo && <button className="social-text-button" type="button" disabled={phase !== "idle"} onClick={() => fileInput.current?.click()}>{copy("Fotoğrafı değiştir", "Change photo", "Ndrysho fotografinë")}</button>}
-      <label>{copy("Açıklama", "Caption", "Përshkrimi")}<textarea rows={4} value={draft.caption} maxLength={2200} disabled={phase === "uploading"} onChange={event => update({ caption: event.target.value })} placeholder={copy("Bu anın hikâyesi…", "The story behind this moment…", "Historia pas këtij çasti…")}/><small className="social-muted">{draft.caption.length}/2200</small></label>
-      <ChooseSocialItinerary key={ownerId} ownerId={ownerId} caption={draft.caption} disabled={phase!=="idle"} onChange={caption => update({ caption })}/>
+      <label>{copy("Açıklama", "Caption", "Përshkrimi")}<textarea rows={4} value={attachment?.prefix ?? draft.caption} maxLength={maxCaption} disabled={phase === "uploading"} onChange={event => {
+        const prefix = event.target.value;
+        update({caption: attachment ? [prefix, attachment.attachment].filter(Boolean).join("\n\n") : prefix});
+      }} placeholder={copy("Bu anın hikâyesi…", "The story behind this moment…", "Historia pas këtij çasti…")}/><small className="social-muted">{draft.caption.length}/2200</small></label>
+      <ChooseSocialItinerary key={ownerId} ownerId={ownerId} caption={draft.caption} disabled={phase!=="idle"} attachment={attachment}
+        allowed={allowCopy} onAllow={setAllowCopy} onChange={caption => update({ caption })}/>
       <label>{copy("Yer · isteğe bağlı", "Place · optional", "Vendi · opsional")}<input value={draft.place} maxLength={120} disabled={phase === "uploading"} onChange={event => update({ place: event.target.value })} placeholder={copy("Örn. Ksamil, Arnavutluk", "E.g. Ksamil, Albania", "P.sh. Ksamil, Shqipëri")}/></label>
       {draft.place.trim() && <CountryPicker value={draft.countryCode} options={countries} disabled={phase === "uploading"} onChange={countryCode => { if (phase !== "uploading") update({ countryCode }); }} label={copy("Ülke · isteğe bağlı", "Country · optional", "Shteti · opsional")} placeholder={copy("Ülke seç", "Choose country", "Zgjidh shtetin")} />}
       <fieldset className="social-visibility" disabled={phase === "uploading"}><legend>{copy("Kimler görebilir?", "Who can see this?", "Kush mund ta shohë?")}</legend>
@@ -95,7 +108,7 @@ export function SocialComposer({ ownerId, accessToken, onClose, onPublished }: {
       {storageError && <p role="alert" className="social-error">{copy("Cihazda taslak kaydedilemedi. Bu ekranı kapatırsan değişiklikler kaybolabilir.", "Could not save the draft on this device. Closing this screen may lose changes.", "Drafti nuk u ruajt në pajisje. Mbyllja mund të humbasë ndryshimet.")}</p>}
       {phase !== "idle" && <div role="status" className="social-progress"><progress aria-label={phase === "preparing" ? copy("Fotoğraf hazırlanıyor", "Preparing photo", "Duke përgatitur fotografinë") : copy("Gönderi yükleniyor", "Uploading post", "Duke ngarkuar postimin")}/><span>{phase === "preparing" ? copy("Fotoğraf hazırlanıyor…", "Preparing photo…", "Duke përgatitur fotografinë…") : copy("Gönderi yükleniyor…", "Uploading post…", "Duke ngarkuar postimin…")}</span></div>}
       {error && <p role="alert" className="social-error">{error}</p>}
-      <button type="button" className="primary-wide" disabled={phase !== "idle" || !draft.photo} onClick={() => void publish()}><Icon name={error ? "refresh" : "plus"} size={20}/>{error ? copy("Tekrar dene", "Try again", "Provo sërish") : copy("Paylaş", "Share", "Ndaj")}</button>
+      <button type="button" className="primary-wide" disabled={phase !== "idle" || !draft.photo || needsConsent} onClick={() => void publish()}><Icon name={error ? "refresh" : "plus"} size={20}/>{error ? copy("Tekrar dene", "Try again", "Provo sërish") : copy("Paylaş", "Share", "Ndaj")}</button>
     </div>
   </Sheet>;
 }

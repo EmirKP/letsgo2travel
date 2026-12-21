@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 
+const require=createRequire(import.meta.url);
+require('ts-node').register({transpileOnly:true,moduleTypes:{'**':'cjs'},compilerOptions:{module:'CommonJS',moduleResolution:'node',esModuleInterop:true}});
+const {runFlightRefreshCron}=require('../lib/flight-refresh-cron.ts');
 const owner='10000000-0000-4000-8000-000000000001', other='10000000-0000-4000-8000-000000000002';
 const sql=name=>readFileSync(new URL(`../supabase/migrations/${name}`,import.meta.url),'utf8');
 async function fixture() {
@@ -47,6 +51,47 @@ test('Flight changes default off, prohibit cross-account opt-in and fence a revo
     assert.equal((await h.delivery(job,before.generation)).token,null);
     assert.equal(await set(owner,true),true);assert.equal((await h.delivery(job,before.generation)).token,null);
   }finally{await h.db.close();}
+});
+
+test('A revoked lease or signed-out device during reservation stops the paid lookup before quota is taken',async t=>{
+  const provider=t.mock.method(globalThis,'fetch',async()=>{throw new Error('unexpected provider call');});
+  for(const scenario of ['active','revoked','signed-out']) {
+    const h=await fixture();try {
+      await h.db.exec(sql('20261221110000_flight_change_alerts.sql'));
+      const set=value=>h.db.query('select public.flight_change_alert_preference($1,$2,$3)',[owner,h.trip.id,value]);
+      await set(true);
+      let quota=0,reservations=0,sends=0;
+      const rpc=(name,args)=>({abortSignal:async()=>{
+        const values=Object.values(args);
+        let data;
+        if(name==='claim_flight_change_refresh_batch') data=(await h.db.query('select * from public.claim_flight_change_refresh_batch($1)',values)).rows;
+        else if(name==='consume_flight_lookup_quota') {
+          quota++;
+          data=false; // Even the eligible control case never contacts the provider.
+        } else {
+          const functions=['read_flight_native_refresh','reserve_flight_lookup_refresh','finish_flight_lookup_refresh','release_flight_native_refresh'];
+          assert.ok(functions.includes(name));
+          const params=Object.keys(args).map((key,i)=>key+'=> $'+(i+1)).join(',');
+          data=(await h.db.query('select public.'+name+'('+params+') as result',values)).rows[0].result;
+          if(name==='reserve_flight_lookup_refresh'&&data.kind==='reserved') {
+            reservations++;
+            if(scenario==='revoked') await set(false);
+            if(scenario==='signed-out') await h.db.query('update public.live_activity_installation_sessions set active=false where installation_id=$1',[h.installation]);
+          }
+        }
+        return {data,error:null};
+      }});
+      const result=await runFlightRefreshCron({rpc},{mode:'commercial',nativeDisplayAllowed:true,limit:1},async()=>{sends++;});
+      assert.equal(reservations,1,scenario);
+      assert.equal(quota,scenario==='active'?1:0,scenario);
+      assert.equal(result.skipped,scenario==='active'?0:1,scenario);
+      assert.equal(result.failed,scenario==='active'?1:0,scenario);
+      assert.equal(sends,0);
+      assert.equal(provider.mock.callCount(),0);
+      assert.equal((await h.db.query('select state from public.flight_lookup_refresh_requests')).rows[0].state,'failed');
+      assert.equal((await h.db.query('select lease_id from public.flight_native_refresh_queue')).rows[0].lease_id,null);
+    }finally{await h.db.close();}
+  }
 });
 
 test('Background queue is private; leases bound parallel batches and only current owner sessions receive tokens',async()=>{

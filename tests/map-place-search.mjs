@@ -12,11 +12,11 @@ const params = value => model.parseMapSearchInput(new URLSearchParams(value));
 const row = (overrides = {}) => ({ osm_type: 'relation', osm_id: 1741311, lat: '44.8178131', lon: '20.4568974', name: 'Belgrad', display_name: 'Belgrad, Sırbistan', category: 'boundary', type: 'administrative', addresstype: 'city', ...overrides });
 const response = value => Response.json(value);
 const contract = () => require('../lib/maps/map-search-result.ts');
-function appleHarness({ configured = true, raw, fail = false, mode = 'production' } = {}) {
+function appleHarness({ configured = true, raw, fail = false, mode = 'production', openFetch } = {}) {
   const calls = [], fixtureModule = { exports: {} };
   const code = ts.transpileModule(readFileSync(new URL('../lib/maps/map-place-search.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(`(function(require,module,exports){${code}\n})`, { Error, Date, URL, URLSearchParams, AbortController, TextDecoder, setTimeout, clearTimeout,
-    process: { env: { NODE_ENV: mode } }, fetch: () => { throw Error('Public fallback must not run'); } })(name => name === './apple-maps-server'
+    process: { env: { NODE_ENV: mode } }, fetch: openFetch || (() => { throw Error('Public fallback must not run'); }) })(name => name === './apple-maps-server'
     ? { appleMapsServerConfigured: () => configured, appleMapsServerIdentity: () => 'fixture-key', appleMapsSearch: async (params, deadline) => {
       calls.push({ params, deadline }); if (fail) throw Error('private provider error'); return raw;
     } } : require(`../lib/maps/${name.slice(2)}.ts`), fixtureModule, fixtureModule.exports);
@@ -233,4 +233,33 @@ test('mobile search retains Apple cities and POIs while filtering forged provide
   const results = await fixtureModule.exports.searchMapAreas('Paris', { latitude: 41, longitude: 29 }, 'tr');
   assert.deepEqual(Array.from(results, p => p.id), ['apple-area/48.85,2.35', 'apple/I_LOUVRE']);
   assert.match(calls[0].url, /^https:\/\/app.test\/api\/maps\/search\?/); assert.equal(calls[0].options.credentials, 'omit');
+  assert.equal(new URL(calls[0].url).searchParams.has('openMap'),false);
+  const open = await fixtureModule.exports.searchMapAreas('Paris',{latitude:41,longitude:29},'tr',undefined,true);
+  assert.equal(new URL(calls[1].url).searchParams.get('openMap'),'1');
+  assert.equal(open.length,0,'Older servers cannot leak Apple POIs onto an open journey map');
+});
+
+test('Open journey editor requests the compatible source explicitly, preserving Apple defaults and production limits', async () => {
+  const input = {query:'Louvre',locale:'en'};
+  const calls = [];
+  const fixture = appleHarness({mode:'test',raw:{results:[]},openFetch:async url => {
+    calls.push(new URL(url));
+    return response([row({osm_type:'node',osm_id:91,category:'tourism',type:'museum',name:'Louvre'})]);
+  }});
+  const mod={exports:{}};
+  const code=ts.transpileModule(readFileSync('app/api/maps/search/route.ts','utf8'), {
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
+  }).outputText;
+  vm.runInNewContext(`(function(require,module,exports){${code}\n})`,{URL,Response,Error})(() => fixture.model,mod,mod.exports);
+  const get = (query='') => mod.exports.GET(new Request('https://app.invalid/api/maps/search?q=Louvre&lang=en'+query));
+  for(const invalid of ['&openMap=0','&openMap=1&openMap=1']) assert.equal((await get(invalid)).status,400);
+  assert.equal((await get()).status,200);
+  assert.equal(fixture.calls.length,1);
+  assert.equal(calls.length,0);
+  const result = await get('&openMap=1');
+  assert.equal(result.status,200);
+  assert.equal((await result.json()).data[0].id,'node/91');
+  assert.equal(fixture.calls.length,1);
+  assert.equal(calls.length,1);
+  assert.throws(()=>appleHarness().model.getMapPlaceSearch(input,true),e=>e.code==='search-not-configured');
 });

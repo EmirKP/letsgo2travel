@@ -15,6 +15,7 @@ import { Icon } from './Icon';
 import { Sheet } from './Sheet';
 import TravelStory from './TravelStory';
 import { CountrySeal } from './CountrySeal';
+import { PrivateAlbum } from './PrivateAlbum';
 
 const MemoryWalkMap=lazy(()=>import('./MemoryWalkMap'));
 
@@ -49,10 +50,11 @@ export default function TravelMemories({ownerId,visited,onEdit}:Props){
       <button type="button" aria-pressed={map} onClick={()=>setMap(true)}><Icon name="map" size={18}/>{t('Haritam','My map','Harta ime','Harta mea')}</button>
     </div>
     {map?<World passport={passport} onEdit={onEdit} walks={walks} journeys={result.items} ownerId={ownerId}/>:<>
+      <PrivateAlbum key={ownerId ? 'user:'+ownerId : 'guest'} owner={ownerId ?? null}/>
       {result.partial&&<p role="status">{t('Bazı kayıtların okunamadı. Kayıtların korundu.','Some records could not be read. Your data is intact.','Disa të dhëna nuk u lexuan. Të dhënat e tua u ruajtën.','Unele înregistrări nu au putut fi citite. Datele sunt intacte.')}</p>}
       {!selected?<div className="mt-empty">
         <Icon name="camera" size={34}/>
-        <h3>{t('İlk anını biriktir','Start your album','Nis albumin','Începe albumul')}</h3>
+        <h3>{t('Gezdiğin duraklar','Visited stops','Ndalesat e vizituara','Opriri vizitate')}</h3>
         <p>{t('Rotanda bir durağı tamamla. Duraklar ve mevcut fotoğrafları otomatik olarak burada birikir.','Finish a stop on your route. Completed stops and available photos appear here automatically.','Përfundo një ndalesë. Ndalesat dhe fotot e disponueshme shfaqen këtu automatikisht.','Finalizează o oprire. Opririle și fotografiile disponibile apar aici automat.')}</p>
       </div>:<>
         {result.years.length>1&&<label className="mt-year">{t('Yıl','Year','Viti','Anul')}

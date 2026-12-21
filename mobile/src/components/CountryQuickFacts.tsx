@@ -9,6 +9,7 @@ import { openExternal } from "../lib/native";
 import { Icon } from "./Icon";
 import { CountryFactDiagram } from "./CountryFactDiagram";
 import { countryFactClockTime } from "../lib/countryFactClock";
+import { adapterFit, currencySample, plugTypes } from "../lib/travelAdapter";
 import { CountryGuideHighlights } from "./CountryGuideHighlights";
 import "./country-quick-facts.css";
 import euro from "../assets/country-guide/currency-eur.webp";
@@ -54,6 +55,17 @@ function FactPictogram({ kind }: {kind:FactId}) {
   </svg>;
 }
 
+// tzdb 2026b removed Vancouver's November clock change. Only compensate on
+// engines still applying the old rule. Never change the stored city identifier.
+function guideClockZone(zone: string, now: number) {
+  if (zone !== "America/Vancouver" || now < Date.UTC(2026, 10, 1, 9)) return zone;
+  try {
+    const probe = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", hourCycle: "h23" });
+    if (probe.format(Date.UTC(2026, 11, 21, 12)) === "04") return "Etc/GMT+7";
+  } catch { /* The existing unsupported-zone fallback handles this. */ }
+  return zone;
+}
+
 /** A new country starts a fresh disclosure, including its source-opening state. */
 export function CountryQuickFacts(props: CountryQuickFactsProps) {
   return <CountryQuickFactsContent key={props.country.trim().toUpperCase()} {...props}/>;
@@ -65,6 +77,7 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
   const info = countryPracticalInfo(country);
   const [selected, setSelected] = useState<FactId | null>(null);
   const [seeAdapter, setSeeAdapter] = useState(false);
+  const [myPlug, setMyPlug] = useState("");
   const [selectedTimeZone, setSelectedTimeZone] = useState("");
   const now = useCurrentTime();
   const [sourceState, setSourceState] = useState<{ url: string; busy: boolean; error: boolean } | null>(null);
@@ -83,7 +96,8 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
   const chosenZone = timeZones.includes(selectedTimeZone) ? selectedTimeZone : info.time?.zone;
   const zoneCity = (value: string) => value.split("/").at(-1)?.replaceAll("_", " ") || value;
   const chosenTime = chosenZone ? chosenZone === info.time?.zone ? info.time : {zone:chosenZone,referenceCity:{tr:zoneCity(chosenZone),en:zoneCity(chosenZone),sq:zoneCity(chosenZone)},multipleZones:true,sourceUrl:"https://www.iana.org/time-zones"} : null;
-  const difference = deviceZone ? countryTimeDifference({time:chosenTime || null}, deviceZone, now) : null;
+  const clockTime = chosenTime ? { ...chosenTime, zone: guideClockZone(chosenTime.zone, now) } : null;
+  const difference = deviceZone ? countryTimeDifference({time:clockTime}, guideClockZone(deviceZone, now), now) : null;
   const unknown = copy("Kontrol et", "Check details", "Kontrollo");
   const unknownBody = copy("Bu ülke için doğrulanmış kayıt yok. Seyahatinden önce ülkenin resmî bilgilerini kontrol et.", "There is no verified record for this country. Check official country information before travelling.", "Nuk ka të dhëna të verifikuara për këtë shtet. Kontrollo informacionin zyrtar përpara udhëtimit.");
   const noDate = copy("Kontrol tarihi belirtilmemiş", "Check date not provided", "Data e kontrollit nuk është dhënë");
@@ -108,7 +122,7 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
     return Number.isFinite(date.getTime()) ? formatAppDate(date, dateLocale, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : noDate;
   }
   function localTime(zone: string) {
-    try { return formatAppDate(new Date(now), dateLocale, { hour: "2-digit", minute: "2-digit", timeZone: zone }); } catch { return unknown; }
+    try { return formatAppDate(new Date(now), dateLocale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: guideClockZone(zone, now) }); } catch { return unknown; }
   }
   function differenceLabel(minutes: number) {
     if (!minutes) return copy("Aynı saat", "Same time", "E njëjta orë");
@@ -197,6 +211,8 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
     detail?.id === 'plugs' ? ['F','E','G','B','C'].find(type => power?.types.includes(type)) : undefined;
   const examples = detail?.id === 'currency' ? notes : adapters;
   const example = exampleCode && Object.hasOwn(examples, exampleCode) ? examples[exampleCode] : undefined;
+  const fit = detail?.id === "plugs" && power ? adapterFit(myPlug, power.types) : null;
+  const local = (tr:string, en:string, sq:string, ro:string) => locale === "ro" ? ro : copy(tr, en, sq);
 
   function closeDetail() {
     sourceRequest.current++; setSourceState(null); setSelected(null);
@@ -229,6 +245,35 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
     <section className="country-fact-detail" id={detailId} hidden={!detail} aria-labelledby={`${detailId}-heading`} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); closeDetail(); } }}>
       {detail && <><div className="country-fact-detail-heading"><h4 id={`${detailId}-heading`} ref={headingRef} tabIndex={-1}>{detail.label}</h4><button type="button" onClick={closeDetail} aria-label={copy("Bilgi ayrıntısını kapat", "Close fact details", "Mbyll hollësitë")}><Icon name="close" size={18}/></button></div>{detail.id === "plugs" && power && <div className="country-fact-detail-visual"><CountryFactDiagram kind="plugs" plugTypes={power.types}/></div>}{detail.id === "driving" && driving && <div className="country-fact-detail-visual"><CountryFactDiagram kind="driving" drivingSide={driving.side}/></div>}{detail.id === "time" && difference && <div className="country-fact-detail-visual"><CountryFactDiagram kind="time" targetClock={targetClock || undefined} deviceClock={deviceClock || undefined} targetLabel={timeCity} deviceLabel={copy("Sen", "You", "Ti")}/></div>}<p>{detail.body}</p>{detail.notice && <p className="country-fact-provenance" role="status">{detail.notice}</p>}
         {detail.id === "emergency" && contacts.length > 0 && <ul className="country-fact-numbers">{contacts.map(item => <li key={`${item.category}-${item.number}`}><div><span>{emergencyLabel(item.category)}</span>{item.note && <small>{emergencyNote(item.note)}</small>}</div><strong>{item.number}</strong></li>)}</ul>}
+        {detail.id === "currency" && currencyCodes.map(code => {
+          const sample = currencySample(code, dateLocale);
+          return sample && <div className="country-money-sample" key={code}>
+            <strong>{code}</strong>
+            <span>{local("Örnek tutar", "Sample amount", "Shumë shembull", "Sumă exemplu")}<bdi>{sample}</bdi></span>
+          </div>;
+        })}
+        {detail.id === "plugs" && power && <>
+          <label className="country-fact-zone-select">{local("Cihazının fiş tipi", "Your plug type", "Lloji i spinës", "Tipul ștecărului tău")}
+            <select value={myPlug} onChange={event => setMyPlug(event.target.value)}>
+              <option value="">{local("Fiş tipini seç", "Choose a plug", "Zgjidh spinën", "Alege ștecărul")}</option>
+              {plugTypes.map(type => <option key={type} value={type}>{type === "C" ? "C · Europlug" : type}</option>)}
+            </select>
+          </label>
+          <div role="status" aria-live="polite" aria-atomic="true" className="country-adapter-result">
+            {fit && <>
+              <strong>{fit.kind === "adapter"
+                ? local("Priz adaptörü gerekli", "Plug adapter needed", "Duhet përshtatës", "Ai nevoie de adaptor")
+                : fit.kind === "check"
+                ? local("Prizi ve fişin modelini kontrol et", "Check the socket and plug variant", "Kontrollo prizën dhe modelin e spinës", "Verifică priza și modelul ștecărului")
+                : local("Fiş şekli uyumlu görünüyor", "Plug shape appears to match", "Forma e spinës duket e përshtatshme", "Forma ștecărului pare compatibilă")}</strong>
+              <bdi>{myPlug} → {(fit.matching.length ? fit.matching : power.types).join(" / ")} · {powerHint}</bdi>
+              <small>{local("Adaptör voltajı veya frekansı değiştirmez. Cihaz etiketini ve topraklamayı kontrol et.",
+                "An adapter cannot change voltage or frequency. Check the device label and grounding.",
+                "Përshtatësi nuk ndryshon tensionin ose frekuencën. Kontrollo etiketën dhe tokëzimin.",
+                "Adaptorul nu schimbă tensiunea sau frecvența. Verifică eticheta aparatului și împământarea.")}</small>
+            </>}
+          </div>
+        </>}
         {example && detail.id === 'plugs' && <button className="country-fact-action" type="button" aria-expanded={seeAdapter} onClick={() => setSeeAdapter(value => !value)}>
           {seeAdapter ? (locale === 'ro' ? 'Ascunde fotografia' : copy('Fotoğrafı gizle', 'Hide photo', 'Fshih foton'))
             : (locale === 'ro' ? 'Vezi fotografia' : copy('Gerçek fotoğrafı gör', 'View real photo', 'Shiko foton reale'))} · {exampleCode}
@@ -249,7 +294,7 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
         {detail.id === "time" && difference && <p className="country-fact-provenance">{copy("Hesaplandı: ", "Calculated: ", "Llogaritur: ")}<time dateTime={new Date(now).toISOString()}>{formatAppDate(new Date(now), dateLocale, {day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"})}</time></p>}
         {detail.id === "currency" && onOpenMoney && convertibleCurrency && <button type="button" className="country-fact-action" onClick={() => onOpenMoney(convertibleCurrency)}>{copy("Döviz hesabı yap", "Convert currency", "Konverto monedhën")}{currencyCodes.length > 1 ? ` · ${convertibleCurrency}` : ""}<Icon name="chevron" size={16}/></button>}
         {detail.id === "currency" && info.currency && !convertibleCurrency && <p className="country-fact-provenance" role="status">{copy("Bu para birimi döviz hesaplayıcımızda henüz desteklenmiyor. Başka bir para birimiyle hesap açmıyoruz.", "This currency is not yet supported by our converter. We will not open a different currency instead.", "Kjo monedhë ende nuk mbështetet nga konvertuesi. Nuk hapim një monedhë tjetër në vend të saj.")}</p>}
-        {detail.id === "time" && timeZones.length > 1 && <label className="country-fact-zone-select">{copy("Şehir / saat dilimi", "Location / time zone", "Vendi / zona orare")}<select value={chosenZone || ""} onChange={event => setSelectedTimeZone(event.target.value)}>{!chosenZone && <option value="" disabled>{copy("İstasyonunu seç", "Choose your station", "Zgjidh stacionin")}</option>}{timeZones.map(zone=><option key={zone} value={zone}>{zoneCity(zone)} · {zone}</option>)}</select></label>}
+        {detail.id === "time" && timeZones.length > 1 && <label className="country-fact-zone-select">{copy("Şehir / saat dilimi", "Location / time zone", "Vendi / zona orare")}<select value={chosenZone || ""} onChange={event => setSelectedTimeZone(event.target.value)}>{!chosenZone && <option value="" disabled>{copy("İstasyonunu seç", "Choose your station", "Zgjidh stacionin")}</option>}{timeZones.map(zone=><option key={zone} value={zone}>{zoneCity(zone)} · {localTime(zone)}</option>)}</select></label>}
         {detail.id === "emergency" && onOpenSafety && <button type="button" className="country-fact-action" onClick={onOpenSafety}>{copy("Acil yardımı aç", "Open emergency help", "Hap ndihmën e urgjencës")}<Icon name="chevron" size={16}/></button>}
         {detail.sources.length > 0 ? <ul className="country-fact-sources">{detail.sources.map(source => <li key={source.url}><button type="button" disabled={!!sourceState?.busy} onClick={() => void openSource(source.url)}>{source.label}<Icon name="external" size={15}/></button><small>{source.checkedAt ? <>{copy("Kontrol: ", "Checked: ", "Kontrolluar: ")}<time dateTime={source.checkedAt}>{dateLabel(source.checkedAt)}</time></> : detail.id === "time" && difference ? <>{copy("Hesaplandı: ", "Calculated: ", "Llogaritur: ")}<time dateTime={new Date(now).toISOString()}>{formatAppDate(new Date(now), dateLocale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time></> : noDate}</small></li>)}</ul> : !detail.provenance && <p className="country-fact-provenance">{copy("Kaynak ve kontrol tarihi mevcut değil.", "Source and check date are unavailable.", "Burimi dhe data e kontrollit nuk janë të disponueshme.")}</p>}
         {sourceState?.error && <div className="country-fact-source-error" role="alert"><p>{copy("Kaynak açılamadı. İnternet bağlantını kontrol edip tekrar dene.", "Could not open the source. Check your connection and retry.", "Burimi nuk u hap. Kontrollo lidhjen dhe provo sërish.")}</p><button type="button" disabled={sourceState.busy} onClick={() => void openSource(sourceState.url)}><Icon name="refresh" size={16}/>{sourceState.busy ? copy("Açılıyor…", "Opening…", "Duke hapur…") : copy("Tekrar dene", "Retry", "Provo sërish")}</button></div>}

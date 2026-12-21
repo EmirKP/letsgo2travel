@@ -64,20 +64,33 @@ export async function sendFcmNotification(
   deviceToken: string,
   message: PushMessage,
 ): Promise<{ ok: boolean; shouldDisableToken: boolean; reason?: string }> {
+  const sender = await prepareFcmSender();
+  return sender.ok ? sender.send(deviceToken, message) : sender;
+}
+
+// Resolve OAuth once per batch, before reserving any opt-in recipients.
+export async function prepareFcmSender() {
   const account = readServiceAccount();
-  if (!account) return { ok: false, shouldDisableToken: false, reason: "fcm_not_configured" };
+  if (!account) return { ok: false, shouldDisableToken: false, reason: "fcm_not_configured" } as const;
 
   let accessToken: string | null = null;
   try {
     accessToken = await fcmAccessToken(account);
   } catch {
-    return { ok: false, shouldDisableToken: false, reason: "fcm_auth_error" };
+    return { ok: false, shouldDisableToken: false, reason: "fcm_auth_error" } as const;
   }
-  if (!accessToken) return { ok: false, shouldDisableToken: false, reason: "fcm_auth_failed" };
+  if (!accessToken) return { ok: false, shouldDisableToken: false, reason: "fcm_auth_failed" } as const;
+  const token = accessToken;
+  return {
+    ok: true,
+    send: (deviceToken: string, message: PushMessage) => sendAuthorized(account.project_id, token, deviceToken, message),
+  } as const;
+}
 
+async function sendAuthorized(projectId: string, accessToken: string, deviceToken: string, message: PushMessage) {
   try {
     const response = await fetch(
-      `https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`,
+      `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`,
       {
         method: "POST",
         headers: {

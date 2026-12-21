@@ -50,18 +50,20 @@ export async function GET(request: Request) {
       // Reuse the privacy-filtered RPC in bounded pages. The returned offset is
       // the original feed cursor, so matches never skip unseen public posts.
       const items: unknown[] = [];
+      const needle = searchText(query);
       let nextOffset: number | null = Number(input.offset);
       for (let scanned = 0; scanned < 2 && nextOffset !== null; scanned++) {
         const pageOffset: number = nextOffset;
         const { data, error } = await db.rpc("read_travel_social", { p_viewer: viewer.userId, p_input: { ...input, offset: pageOffset } });
         if (error) return socialError(error);
         if (data === null) return socialError({ code: "P0002" });
-        const page = socialRecord(await hydrateSocialData(db, data));
+        const page = socialRecord(data);
         if (!Array.isArray(page.items)) return socialError();
-        items.push(...page.items.filter(item => matchesPostSearch(item, searchText(query))));
+        items.push(...page.items.filter(item => matchesPostSearch(item, needle)));
         nextOffset = typeof page.nextOffset === "number" && Number.isInteger(page.nextOffset) && page.nextOffset > pageOffset && page.nextOffset <= 10000 ? page.nextOffset : null;
       }
-      return reply({ items, nextOffset, searchPartial: nextOffset !== null });
+      // Resolve consent once, after the last page, only for returned authors.
+      return reply(await hydrateSocialData(db, { items, nextOffset, searchPartial: nextOffset !== null }));
     }
     const { data, error } = await db.rpc("read_travel_social", { p_viewer: viewer.userId, p_input: input });
     if (error) return socialError(error);

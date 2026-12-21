@@ -244,6 +244,26 @@ function journeyHub({ trips = [], ...initial } = {}) {
  return { h, d, calls, tripReads, snapshotWrites, tree, travelSelection: load('mobile/src/lib/travelSelection.ts') };
 }
 
+test("A matching arrival updates the transfer time until manual override and clears on expiry", () => {
+ const update = {airport:'IST',minutes:35,updatedAt:'2026-12-21T11:00:00Z',actual:false};
+ const {h,tree}=journeyHub({initialTool:"airport",arrivalUpdate:update});
+ const airport=screen=>find(screen,'AirportField',p=>p.label==='Transfer airport');
+ airport(tree).props.onChange({iata:'IST',city:'Istanbul'});
+ const result=tree=>text(find(tree,'Sheet',p=>p.title==='Airport & transfer assistant').props.children);
+ const delay=tree=>find(tree,'input',p=>p.min==='0'&&p.max==='1440');
+ let current=h.render();
+ assert.match(result(current),/Estimated arrival.*AeroDataBox.*Time left \(min\): 85/);
+ delay(current).props.onChange({target:{value:'12'}});
+ current=h.render({arrivalUpdate:{...update,minutes:45}});
+ assert.match(result(current),/Time left \(min\): 108/);
+ find(current,'button',p=>text(p.children)==='Use flight data').props.onClick();
+ assert.match(result(h.render()),/Time left \(min\): 75/);
+ assert.doesNotMatch(result(h.render({arrivalUpdate:null})),/AeroDataBox/);
+ airport(h.render()).props.onChange({iata:'ATH',city:'Athens'});
+ assert.doesNotMatch(result(h.render({arrivalUpdate:update})),/AeroDataBox/);
+ h.dispose();
+});
+
 test("Transfer time responds to arrival delay and extra steps, rejects invalid data and resets on airport change", () => {
  const {h,tree}=journeyHub({initialTool:"airport"});
  const airport=screen=>find(screen,'AirportField',p=>p.label==='Transfer airport');

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { CITY_BENCHMARKS } from "../../../lib/country-intelligence/city-benchmarks";
 import { personalTripBudget } from "../../../lib/country-intelligence/personal-budget";
 import type { BudgetCurrency } from "../../../lib/country-intelligence/trip-budget";
@@ -7,6 +7,8 @@ import { useI18n } from "../lib/i18n";
 import type { PersonalBudgetPreferences } from "../lib/personalBudgetPreferences";
 import { EMPTY_MANUAL_BUDGET, allocateNights, budgetComparisonInputs, cityBudgetInputs, closestCities, comparisonTotal, splitTripEstimate, type ManualBudget } from "../lib/budgetComparison";
 import "./budget-comparison.css";
+
+const CountryBudgetComparison = lazy(() => import("./CountryBudgetComparison"));
 
 type Props = {
   preferences: PersonalBudgetPreferences;
@@ -95,6 +97,7 @@ export function BudgetComparison({ preferences, currency, rate, initialCity }: P
   const { locale } = useI18n();
   const t = (tr: string, en: string, sq: string, ro: string) => ({ tr, en, sq, ro })[locale];
   const [open, setOpen] = useState(false);
+  const [showCountries, setShowCountries] = useState(false);
   // Keep session-only drafts separate per currency, including the offline GBP fallback.
   const [drafts, setDrafts] = useState<Partial<Record<BudgetCurrency, ManualBudget>>>({});
   const [chosen, setChosen] = useState<[string, string]>(["", ""]);
@@ -126,7 +129,14 @@ export function BudgetComparison({ preferences, currency, rate, initialCity }: P
     ["transfer", t("Transfer / grup", "Transfer / group", "Transfer / grup", "Transfer / grup")],
     ["other", t("Vergi ve diğer / grup", "Tax & extras / group", "Taksa dhe shtesa / grup", "Taxe și altele / grup")],
   ] as const;
-  return <details className="bc-comparison" onToggle={event => setOpen(event.currentTarget.open)}>
+  return <>
+    <details className="bc-comparison" onToggle={event => { if (event.currentTarget.open) setShowCountries(true); }}>
+      <summary>{t("Ülkeleri karşılaştır · Bütçe ve iklim", "Compare countries · Budget and climate", "Krahaso vendet · Buxheti dhe klima", "Compară țările · Buget și climă")}</summary>
+      {showCountries && <Suspense fallback={<p className="bc-content" role="status">{t("Yükleniyor…","Loading…","Po ngarkohet…","Se încarcă…")}</p>}>
+        <CountryBudgetComparison preferences={preferences} rate={rate} money={money} initialCity={initialCity} extras={inputs?.extras ?? null}/>
+      </Suspense>}
+    </details>
+    <details className="bc-comparison" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{t("Uçuş ve ek giderlerle karşılaştır", "Compare with flights and extras", "Krahaso me fluturimet dhe shtesat", "Compară cu zboruri și alte costuri")}</summary>
     {open && <div className="bc-content">
       <p>{t("Ortak tutarları gir. Her şehrin altında o şehre özel fiyat belirleyebilirsin.", "Enter shared costs, then adjust prices under each city.", "Vendos kostot e përbashkëta dhe ndrysho çmimet për çdo qytet.", "Introdu costurile comune, apoi ajustează prețurile fiecărui oraș.")}</p>
@@ -179,5 +189,6 @@ export function BudgetComparison({ preferences, currency, rate, initialCity }: P
         <p>{t("Tahminler canlı teklif değildir. Boş bıraktığın tutarlar eklenmez.", "Estimates are not live offers. Empty fields are excluded.", "Vlerësimet nuk janë oferta aktuale. Fushat bosh nuk përfshihen.", "Estimările nu sunt oferte în timp real. Câmpurile goale sunt excluse.")}</p>
       </>}
     </div>}
-  </details>;
+    </details>
+  </>;
 }

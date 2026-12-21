@@ -22,7 +22,7 @@ import { CockpitJourneySection } from "../components/CockpitJourneySection";
 import { validJourneyIntent, type CockpitJourneyIntent } from "../lib/cockpitJourney";
 import { validEventTripIntent, travelEventChecklistItem, type EventTripIntent } from "../lib/eventTripIntent";
 import { journeyCountry } from "../lib/journeyCountry";
-import { activeFlightExpiry, canSaveFlightSelection, parseFlightMatch, type FlightSelection } from "../lib/flightSelection";
+import { activeFlightExpiry, canSaveFlightSelection, parseFlightMatch, transferArrival, type FlightSelection } from "../lib/flightSelection";
 import { flightSelectionDeadline } from "../../../lib/flight-progress";
 import type { TicketFields } from "../lib/ticketText";
 import { COUNTRY_LIST } from "../data/countries";
@@ -286,7 +286,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
   useLayoutEffect(() => { scanRef.current = scan; }, [scan]);
   const [selectedTripId, setSelectedTripId] = useState(() => user?.id ? readActiveTripContext(user.id)?.tripId || "" : "");
   const [airportGuideCode, setAirportGuideCode] = useState("");
-  const [transferRequest, setTransferRequest] = useState<{ code: string; id: number } | null>(null);
+  const [transferRequest, setTransferRequest] = useState<{ code: string; id: number; tripId?: string } | null>(null);
   const [savedTripId, setSavedTripId] = useState("");
   const selector = useRef<HTMLDivElement>(null);
   const saveNotice = useRef<HTMLDivElement>(null);
@@ -600,16 +600,13 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       const [origin, destination] = await Promise.all([exact(fields.originIata).catch(() => null), exact(fields.destinationIata).catch(() => null)]);
       if (!isCurrentSession(session)) return;
       setForm(current => {
-        const base = clearProviderForm(current);
-        const startDate = fields.departureDate || base.startDate;
-        const arrivalDate = fields.arrivalDate || base.arrivalDate;
-        return { ...base, mode: "flight", flightNumber: fields.flightNumber || base.flightNumber, startDate,
-          endDate: base.endDate && base.endDate >= [startDate, arrivalDate].sort().at(-1)! ? base.endDate : "",
-          flightPnr: fields.flightPnr || base.flightPnr, originAirport: origin || base.originAirport, airport: destination || base.airport,
-          destinationCity: destination?.city || base.destinationCity, destinationCountry: destination?.country || base.destinationCountry,
-          destinationCode: destination?.countryCode || base.destinationCode, departureTime: fields.departureTime || base.departureTime,
-          arrivalDate, arrivalTime: fields.arrivalTime || base.arrivalTime,
-          departureUtc: undefined, arrivalUtc: undefined };
+        // A blank field in a newly confirmed ticket must not inherit an earlier booking.
+        const { departureDate: startDate, arrivalDate, flightNumber, flightPnr, departureTime, arrivalTime } = fields;
+        return { ...EMPTY_FORM, flightNumber, flightPnr, startDate, arrivalDate, departureTime, arrivalTime,
+          endDate: current.endDate >= startDate && current.endDate >= arrivalDate ? current.endDate : "",
+          originAirport: origin, airport: destination,
+          destinationCity: destination?.city || "", destinationCountry: destination?.country || "",
+          destinationCode: destination?.countryCode || "" };
       });
       setMatchedFlight(null); setManualFlight(true); setEditTicket(false);
       onNotice(copy("Onayladığın bilgiler aktarıldı. Yalnız eksik alanları tamamla.", "Your confirmed details are ready. Complete only the missing fields."));
@@ -1191,8 +1188,9 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       </Sheet>
       {editingTrip && <CockpitTripEditor key={editingTrip.id} trip={editingTrip} busy={Boolean(busy)} error={editError} conflict={editConflict} onReload={reloadTripForEdit} onSave={saveTripEdits} onClose={() => setEditingTrip(null)}/>}
       <Sheet open={Boolean(airportGuideCode)} title={copy("Uçuşunun havalimanı", "Your flight's airport", "Aeroporti i fluturimit")} size="large" onClose={() => setAirportGuideCode("")}>
-        {airportGuideCode && <Suspense fallback={<p role="status">{copy("Havalimanı bilgileri açılıyor…", "Opening airport information…", "Po hapet informacioni i aeroportit…")}</p>}><AirportGuideScreen initialAirportCode={airportGuideCode} onNotice={onNotice} onOpenTransfer={() => { setTransferRequest({ code: airportGuideCode, id: Date.now() }); setAirportGuideCode(""); }}/></Suspense>}
+        {airportGuideCode && <Suspense fallback={<p role="status">{copy("Havalimanı bilgileri açılıyor…", "Opening airport information…", "Po hapet informacioni i aeroportit…")}</p>}><AirportGuideScreen initialAirportCode={airportGuideCode} onNotice={onNotice} onOpenTransfer={() => { setTransferRequest({ code: airportGuideCode, id: Date.now(), tripId: selectedTrip?.id }); setAirportGuideCode(""); }}/></Suspense>}
       </Sheet>
-      {transferRequest && <Suspense fallback={<p role="status">{copy("Aktarma yardımcısı açılıyor…", "Opening transfer assistant…", "Po hapet ndihmësi i tranzitit…")}</p>}><JourneyToolsHub key={transferRequest.id} hideOverview initialAirportCode={transferRequest.code} initialTool="airport" user={user} ownerId={userId} accessToken={accessToken} onOpenAccount={onOpenAccount} onNotice={onNotice} onNavigate={() => {}}/></Suspense>}
+      {transferRequest && <Suspense fallback={<p role="status">{copy("Aktarma yardımcısı açılıyor…", "Opening transfer assistant…", "Po hapet ndihmësi i tranzitit…")}</p>}><JourneyToolsHub key={transferRequest.id} hideOverview initialAirportCode={transferRequest.code}
+        arrivalUpdate={selectedTrip && selectedTrip.id === transferRequest.tripId ? transferArrival(selectedTrip, transferRequest.code, clock) : null} initialTool="airport" user={user} ownerId={userId} accessToken={accessToken} onOpenAccount={onOpenAccount} onNotice={onNotice} onNavigate={() => {}}/></Suspense>}
   </div>;
 }

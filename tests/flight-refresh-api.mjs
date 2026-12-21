@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { generateKeyPairSync } from 'node:crypto';
 import { existsSync,readFileSync } from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -56,7 +57,14 @@ test('Flight change opt-in requires explicit boolean, authenticated owner and co
   assert.equal((await post({tripId,enabled:'true'})).status,400);
   assert.equal(h.calls.rpc.length,0);
   assert.equal((await post({tripId,enabled:false})).status,200);
-  const ready=harness({FLIGHT_LOOKUP_NATIVE_DISPLAY_ALLOWED:'true',FLIGHT_LOOKUP_BACKGROUND_ENABLED:'true',CRON_SECRET:'fixture',APNS_TEAM_ID:'fixture',APNS_KEY_ID:'fixture',APNS_PRIVATE_KEY:'fixture'});
+  const settings={FLIGHT_LOOKUP_NATIVE_DISPLAY_ALLOWED:'true',FLIGHT_LOOKUP_BACKGROUND_ENABLED:'true',CRON_SECRET:'fixture',APNS_TEAM_ID:'fixture',APNS_KEY_ID:'fixture',APNS_ENVIRONMENT:'production',APNS_PRIVATE_KEY:generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey.export({format:'pem',type:'pkcs8'})};
+  const disabled=harness({...settings,APNS_ENVIRONMENT:undefined});
+  assert.equal((await disabled.alerts().POST(disabled.request({tripId,enabled:true}))).status,503);
+  assert.equal(disabled.calls.rpc.length,0);
+  const revoked=await disabled.alerts().POST(disabled.request({tripId,enabled:false}));
+  assert.deepEqual(await revoked.json(),{protocol:3,enabled:false,available:false});
+  assert.equal(disabled.calls.rpc.length,1);
+  const ready=harness(settings);
   for(const enabled of [undefined,true,false]) {
     const response=await ready.alerts().POST(ready.request({tripId,enabled,userId:'not-the-session'}));
     assert.deepEqual(await response.json(),{protocol:3,enabled:enabled??false,available:true});

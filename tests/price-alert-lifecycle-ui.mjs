@@ -152,6 +152,14 @@ function submit(h) {
   h.render();
 }
 
+test('Flexible dates skip notified or retrying alerts and release expired slots',()=>{
+  const active = ['active','paused','triggered','error'].map((status,i)=>fixture({status,departure_date:day(i)}));
+  const past = Array.from({length:10},(_,i)=>fixture({departure_date:dates.localIsoDate(-i-1)}));
+  const plan=tracking.alertWindow([...active,...past,fixture({status:'cancelled',departure_date:day(4)})],'IST','LHR',day(0),7);
+  assert.deepEqual([...plan.pending],[day(4),day(5),day(6)]);
+  assert.equal(plan.available,6);
+});
+
 test('Flexible departures roll through month, year and leap-day boundaries without timezone drift',()=>{
   for(const [start,end] of [['2028-02-28','2028-03-01'],['2027-12-31','2028-01-02'],['2027-03-27','2027-03-29']]){
     assert.equal(tracking.alertWindow([],'IST','LHR',start,3).dates.at(-1),end);

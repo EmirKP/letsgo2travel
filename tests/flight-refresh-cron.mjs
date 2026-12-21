@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { generateKeyPairSync } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
 const require=createRequire(import.meta.url);
@@ -9,7 +13,8 @@ require('ts-node').register({transpileOnly:true,moduleTypes:{'**':'cjs'},compile
 const {runFlightRefreshCron}=require('../lib/flight-refresh-cron.ts');
 const {flightLookupSettings,flightBackgroundAvailable}=require('../lib/flight-lookup-access.ts');
 const clock=Date.parse('2026-09-28T10:00Z'), trip='10000000-0000-4000-8000-000000000001', owner='20000000-0000-4000-8000-000000000001',lease='30000000-0000-4000-8000-000000000001';
-const env={FLIGHT_LOOKUP_ENABLED:'true',FLIGHT_LOOKUP_MODE:'commercial',FLIGHT_LOOKUP_NATIVE_DISPLAY_ALLOWED:'true',FLIGHT_LOOKUP_BACKGROUND_ENABLED:'true',FLIGHT_LOOKUP_MONTHLY_LIMIT:'100',AERODATABOX_API_KEY:'NONFUNCTIONAL_KEY',FLIGHT_LOOKUP_RECEIPT_SECRET:'NONFUNCTIONAL_SECRET_32_CHARACTERS_MINIMUM',CRON_SECRET:'NONFUNCTIONAL_CRON',APNS_KEY_ID:'fixture',APNS_TEAM_ID:'fixture',APNS_PRIVATE_KEY:'NONFUNCTIONAL'};
+const fixtureKey=namedCurve=>generateKeyPairSync('ec',{namedCurve}).privateKey.export({format:'pem',type:'pkcs8'});
+const env={FLIGHT_LOOKUP_ENABLED:'true',FLIGHT_LOOKUP_MODE:'commercial',FLIGHT_LOOKUP_NATIVE_DISPLAY_ALLOWED:'true',FLIGHT_LOOKUP_BACKGROUND_ENABLED:'true',FLIGHT_LOOKUP_MONTHLY_LIMIT:'100',AERODATABOX_API_KEY:'NONFUNCTIONAL_KEY',FLIGHT_LOOKUP_RECEIPT_SECRET:'NONFUNCTIONAL_SECRET_32_CHARACTERS_MINIMUM',CRON_SECRET:'NONFUNCTIONAL_CRON',APNS_KEY_ID:'fixture',APNS_TEAM_ID:'fixture',APNS_ENVIRONMENT:'production',APNS_PRIVATE_KEY:fixtureKey('prime256v1')};
 function fixture() {
   const progress={status:'EnRoute',phase:'en-route',sourceUpdatedAt:new Date(clock-60000).toISOString(),freshUntil:new Date(clock+14*60000).toISOString(),freshness:'fresh',departure:{revisedAt:null,revisedKind:null},arrival:{revisedAt:null,revisedKind:null}};
   const flight={departureAt:new Date(clock-3600000).toISOString(),arrivalAt:new Date(clock+3600000).toISOString(),nativeDisplayAllowed:true,progress};
@@ -116,4 +121,52 @@ test('Cron authenticates header only and requires explicit background, commercia
     const h=route(value);assert.equal((await h.api.GET(new Request('https://app.example/api/cron/refresh-flight-data',{headers:{Authorization:'Bearer NONFUNCTIONAL_CRON'}}))).status,503);assert.equal(h.calls.db,0);
   }
   const h=route();const response=await h.api.GET(new Request('https://app.example/api/cron/refresh-flight-data',{headers:{Authorization:'Bearer NONFUNCTIONAL_CRON'}}));assert.equal(response.status,200);assert.deepEqual(await response.json(),{success:true,sent:0});
+});
+
+test('No billable worker starts with ambiguous APNs routing or unusable signing inputs',async()=>{
+  const request=()=>new Request('https://app.example/api/cron/refresh-flight-data',{headers:{Authorization:'Bearer NONFUNCTIONAL_CRON'}});
+  for(const override of [
+    {APNS_ENVIRONMENT:undefined},{APNS_ENVIRONMENT:'prodution'},
+    {APNS_ENVIRONMENT:'sandbox',VERCEL_ENV:'production'},{APNS_ENVIRONMENT:'sandbox',NODE_ENV:'production'},
+    {APNS_TEAM_ID:'  '},{APNS_KEY_ID:'invalid id'},{APNS_PRIVATE_KEY:'BROKEN'},{APNS_PRIVATE_KEY:fixtureKey('secp384r1')},
+  ]) {
+    const h=route(override);
+    assert.equal((await h.api.GET(request())).status,503);
+    assert.deepEqual(h.calls,{db:0,worker:0});
+  }
+  for (const override of [
+    {APNS_ENVIRONMENT:' Production ',APNS_PRIVATE_KEY:env.APNS_PRIVATE_KEY.replace(/\n/g,'\\n')},
+    {APNS_ENVIRONMENT:'sandbox',NODE_ENV:'development'},
+  ]) {
+    const h=route(override);
+    assert.equal((await h.api.GET(request())).status,200);
+    assert.equal(h.calls.worker,1);
+  }
+});
+
+test('Flight scheduler preview preserves unrelated jobs, never writes and rejects duplicate or conflicting cadences',t=>{
+  const root=mkdtempSync(join(tmpdir(),'flight-schedule-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  mkdirSync(join(root,'scripts'));
+  const script=join(root,'scripts','prepare-flight-alert-schedule.mjs'),file=join(root,'vercel.json');
+  copyFileSync(new URL('../scripts/prepare-flight-alert-schedule.mjs',import.meta.url),script);
+  const other={path:'/api/cron/purge-flight-data',schedule:'45 3 * * *'};
+  const flight={path:'/api/cron/refresh-flight-data',schedule:'*/15 * * * *'};
+  const preview=extra=>{
+    const original=JSON.stringify({crons:[other,...extra],region:'fixture'});
+    writeFileSync(file,original);
+    const result=spawnSync(process.execPath,[script],{encoding:'utf8'});
+    assert.equal(readFileSync(file,'utf8'),original);
+    return result;
+  };
+  for(const jobs of [[],[flight]]) {
+    const result=preview(jobs);
+    assert.equal(result.status,0);
+    assert.deepEqual(JSON.parse(result.stdout),{crons:[other,flight],region:'fixture'});
+  }
+  for(const jobs of [[flight,flight],[{...flight,schedule:'* * * * *'}]]) {
+    const result=preview(jobs);
+    assert.notEqual(result.status,0);
+    assert.equal(result.stdout,'');
+  }
 });

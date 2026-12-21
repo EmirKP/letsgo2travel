@@ -10,7 +10,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 class ApiError extends Error { constructor(message, status = 0, code = '') { super(message); this.status = status; this.code = code; } }
 function load(path, imports, globals = {}, expose = '') {
-  const code = ts.transpileModule(readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  const code = ts.transpileModule(readFileSync(path, 'utf8'), { fileName:path, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const loaded = { exports: {} };
   vm.runInNewContext(`(function(require,module,exports){${code}\n${expose}})`, { Date, Intl, URL, URLSearchParams, AbortController, setTimeout, clearTimeout, ...globals })(name => {
     if (name.endsWith('.css')) return {}; if(name.endsWith('.webp')) return 'empty-art.webp';
@@ -42,6 +42,9 @@ function hookHost() {
 }
 const uuid = n => `11111111-2222-4333-8444-${String(n).padStart(12, '0')}`;
 const photo = 'data:image/jpeg;base64,/9j/AA==';
+const publicStops=load('lib/travel-assistant/places.ts',{});
+const mapModel=load('mobile/src/lib/mapJourney.ts',{'./id':{createId:()=>uuid(123)},'../../../lib/travel-assistant/places':publicStops});
+const itinerary=load('mobile/src/lib/sharedItinerary.ts',{'./mapJourney':mapModel,'./id':{createId:()=>uuid(456)}});
 const samplePost = (n = 1, overrides = {}) => ({ id: uuid(n), author: { key: 'user:me', userId: 'me', username: 'traveller', avatarUrl: null }, caption: `My trip ${n}`, photoUrl: `/api/country-community/social/${uuid(n)}/photo`, createdAt: '2026-10-11T10:00:00Z', visibility: 'public', status: 'published', likeCount: 2, commentCount: 0, liked: false, saved: false, collectionIds: [], isOwn: true, place: { name: 'Ksamil', countryCode: 'AL' }, ...overrides });
 const sampleComment = (n = 2) => ({ id: uuid(n), author: { key: 'user:me', userId: 'me', username: 'traveller', avatarUrl: null }, body: 'Beautiful!', parentId: null, createdAt: '2026-10-11T10:10:00Z', status: 'published', isOwn: true });
 function environment(storage = new Map()) {
@@ -58,6 +61,7 @@ function harness(kind, initial = {}, env = environment()) {
   const i18n = { useI18n: () => ({ copy, dateLocale: 'en-GB', countryName: (_, fallback) => fallback }) };
   const imports = { react: host.react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, '../lib/i18n': i18n, '../lib/social': env.social, '../lib/id': env.id, '../lib/api': { ApiError }, '../lib/localeFormatting': { formatAppDate: value => value.toISOString().slice(0, 10) }, './Icon': { Icon: 'Icon' }, './Sheet': { Sheet: 'Sheet' }, './CommunityAvatar': { CommunityAvatar: 'CommunityAvatar' }, './OfficialBadge': { OfficialBadge: 'OfficialBadge' }, './SocialComposer': { SocialComposer: 'SocialComposer' }, './SocialPhoto': { SocialPhoto: 'SocialPhoto' }, './ForumTranslation': { ForumTranslation: 'ForumTranslation' }, '../lib/communityPhoto': { prepareCommunityPhoto: async () => photo }, '../data/countries': { COUNTRY_LIST: [] }, '../data/countryIso': { alpha2FromAlpha3: x => x }, './CountryPicker': { CountryPicker: 'CountryPicker' } };
   imports['./SocialItinerary'] = {ChooseSocialItinerary:'ChooseSocialItinerary', CopySocialItinerary:'CopySocialItinerary'};
+  imports['../lib/sharedItinerary'] = itinerary;
   const path = kind === 'SocialComposer' ? 'mobile/src/components/SocialComposer.tsx' : 'mobile/src/components/SocialHub.tsx';
   const source = load(path, imports, env.globals, kind === 'SocialComposer' ? '' : 'exports.SocialBrowser = SocialBrowser; exports.SocialPostSheet = SocialPostSheet; exports.CollectionsSheet = CollectionsSheet; exports.ReportSheet = ReportSheet;');
   let props = { ownerId: 'me', userId: 'me', accessToken: 'TOKEN', onClose: () => calls.closed++, onPublished: post => calls.published.push(post), onOpenAccount: () => calls.login++, onOpenProfile: key => calls.profiles.push(key), onAddPlace: place => calls.places.push(place), onChanged: post => calls.changed.push(post), onDeleted: (...value) => calls.deleted.push(value), onSelect: collection => calls.selected.push(collection), onIntentHandled: () => calls.handled++, onBlocked: userId => calls.blocked.push(userId), ...initial };
@@ -77,6 +81,31 @@ test('social drafts are isolated by account, validate corrupted input and retain
   assert.equal(env.social.readSocialDraft('alice').photo, '');
   env.storage.set('l2t.social.draft.v1.alice', 'not-json');
   assert.equal(env.social.readSocialDraft('alice').caption, '');
+});
+
+test('Map copy consent is off on draft restore, resets with audience and can be removed without losing the caption',async()=>{
+  const env=environment();
+  const attachment='✈ LetsGo2Travel · Roma\n1.1  •  45 min · 41.2,12.1 · museum · node/9 · Museo\n#LetsGo2TravelMap';
+  const caption='Weekend\n\n'+attachment;
+  env.social.saveSocialDraft('me',{...env.social.emptySocialDraft(),photo,caption,visibility:'followers'});
+  const h=harness('SocialComposer',{},env);
+  const choose=()=>find(h.tree,'ChooseSocialItinerary').props;
+  assert.equal(find(h.tree,'textarea').props.value,'Weekend');
+  assert.equal(choose().attachment.days[0][0].place.name,'Museo');
+  assert.equal(choose().allowed,false);assert.equal(button(h.tree,'Share').props.disabled,true);
+  h.click('Share');assert.equal(h.requests.length,0);
+  choose().onAllow(true);h.render();assert.equal(button(h.tree,'Share').props.disabled,false);
+  find(h.tree,'input',props=>props.type==='radio'&&!props.checked).props.onChange();h.render();
+  assert.equal(choose().allowed,false);assert.equal(button(h.tree,'Share').props.disabled,true);
+  choose().onChange(choose().attachment.prefix);h.render();
+  assert.equal(find(h.tree,'textarea').props.value,'Weekend');assert.equal(choose().attachment,null);
+  assert.equal(button(h.tree,'Share').props.disabled,false);
+  choose().onChange(caption);h.render();assert.equal(choose().allowed,false);
+  choose().onAllow(true);h.render();
+  find(h.tree,'textarea').props.onChange({target:{value:'My weekend'}});h.render();
+  h.click('Share');assert.equal(h.requests.length,1);
+  assert.equal(h.requests[0].options.body.caption,'My weekend\n\n'+attachment);
+  await h.resolve(0,samplePost());h.dispose();
 });
 
 test('composer persists on close, retries without duplicate IDs and clears only on confirmed upload', async () => {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { createClient } from '@supabase/supabase-js';
 import vm from 'node:vm';
 import ts from 'typescript';
 function load(path,imports={}){
@@ -18,6 +19,42 @@ const iso=load('lib/countries/isoSource.ts',{'./iso3166.json':{default:JSON.pars
 const badges=load('lib/community/visit-badges.ts',{'./safety':safety,'../countries/isoSource':iso});
 const social=load('lib/community/social.ts',{'./safety':safety,'./profiles':profiles,'./social-contract':contract,'./visit-badges':badges});
 const moderation=load('lib/community/moderation.ts');
+
+test('Mixed-country feeds query only displayed author-country pairs under the correct scope',async()=>{
+  const requests=[];
+  const db=createClient('https://database.invalid','local-only',{
+    auth:{persistSession:false,autoRefreshToken:false},
+    global:{fetch:async input=>{
+      requests.push(new URL(input));
+      return Response.json([{user_id:a,country_code:'BEL'},{user_id:b,country_code:'JPN'},{user_id:a,country_code:'JPN'}]);
+    }},
+  });
+  for(const scope of ['forum','social']) {
+    const has=await badges.visibleVisitBadges(db,scope,[
+      {authorId:a,countryCode:'BE'},{authorId:b,countryCode:'JP'},{authorId:a,countryCode:'BE'},
+      {authorId:'invalid',countryCode:'BE'},{authorId:b,countryCode:'ZZ'},
+    ]);
+    assert.equal(has(a,'BE'),true);assert.equal(has(b,'JP'),true);assert.equal(has(a,'JP'),false);
+    const request=requests.at(-1);
+    assert.equal(request.pathname,'/rest/v1/verified_visits');
+    assert.equal(request.searchParams.get('select'),'user_id,country_code');
+    assert.equal(request.searchParams.get(scope==='forum'?'show_badge':'show_social_badge'),'eq.true');
+    assert.equal(request.searchParams.get('or'),`(and(user_id.eq.${a},country_code.eq.BEL),and(user_id.eq.${b},country_code.eq.JPN))`);
+  }
+  assert.equal(requests.length,2);
+});
+
+test('Until the social permission column exists, a forum badge grants no social permission',async()=>{
+  const db=createClient('https://database.invalid','local-only',{
+    auth:{persistSession:false,autoRefreshToken:false},
+    global:{fetch:async input=>new URL(input).searchParams.has('show_social_badge')
+      ?Response.json({code:'42703',message:'column missing'},{status:400})
+      :Response.json([{user_id:a,country_code:'BEL'}])},
+  });
+  const items=[{authorId:a,countryCode:'BE'}];
+  assert.equal((await badges.visibleVisitBadges(db,'forum',items))(a,'BE'),true);
+  assert.equal((await badges.visibleVisitBadges(db,'social',items))(a,'BE'),false);
+});
 
 test('Only separate matching social consent displays a post or comment badge, without visit dates or identities on unrelated rows',async()=>{
   const author=userId=>({key:'user:'+userId,userId,username:'reader',visitBadge:'BE'});
@@ -301,6 +338,32 @@ test('saved collection ignores following feed; comment actions validate and mode
  assert.equal((await h.route.POST(body({action:'comment-edit',postId:id,commentId:b,body:'   '}))).status,400);
 });
 
+
+test('Search resolves badges after both pages, respects revocation and skips unrelated avatars and badges',async()=>{
+  const h=harness(),lookups=[],avatars=[];
+  let visible=true;
+  h.db.rpc=async(_name,{p_input:{offset}})=>{
+    const user=offset===0?a:b;
+    if(offset!==0)visible=false;
+    const post={id,status:'published',caption:offset===0?'Matching':'Other',place:{countryCode:'BE'},
+      author:{key:'user:'+user,userId:user,avatarPath:user+'/'+id+'.jpg'}};
+    return {data:{items:[post],nextOffset:offset===0?20:null},error:null};
+  };
+  h.db.storage.from=()=>({createSignedUrls:async paths=>{avatars.push(...paths);return{data:[]};}});
+  h.db.from=()=>({
+    select(){return this;},eq(){return this;},
+    in(field,ids){if(field==='user_id')lookups.push(...ids);return this;},
+    then(resolve){resolve({data:visible?[{user_id:a,country_code:'BEL'}]:[]});},
+  });
+  const get=async q=>(await (await h.route.GET(new Request('https://example.com?q='+q))).json()).data;
+  const page=await get('matching');
+  assert.equal(page.items.length,1);
+  assert.equal(page.items[0].visitBadge,undefined);
+  assert.equal(page.items[0].author.avatarPath,undefined);
+  assert.deepEqual(lookups,[a]);assert.deepEqual(avatars,[a+'/'+id+'.jpg']);
+  assert.equal((await get('missing')).items.length,0);
+  assert.deepEqual(lookups,[a]);assert.deepEqual(avatars,[a+'/'+id+'.jpg']);
+});
 
 test('Post search checks at most two privacy-filtered pages, retains original pagination and matches captions, travellers and places',async()=>{
  const h=harness({user:null});const offsets=[];

@@ -4,7 +4,7 @@ import { isCalendarDate } from "../lib/dates";
 
 type Stop = { id: string; day: string; title: string };
 type Route = { revision: number; stops: Stop[]; role: "owner" | "editor" | "viewer" };
-type Draft = Stop & { revision: number };
+type Draft = Stop & { revision: number; original?: Stop };
 export type RouteRequest = <T>(path: string, options: {
   method?: "POST"; signal?: AbortSignal; timeoutMs?: number; body?: unknown;
 }) => Promise<T>;
@@ -75,7 +75,24 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
     };
   }, [open, active, refresh]);
 
-  const conflict = draft && draft.revision !== route?.revision;
+  const newerRoute = !!(draft && route && route.revision > draft.revision);
+  const conflict = draft && (draft.revision !== route?.revision || problem === "conflict");
+  const latestStop = newerRoute && draft?.id ? route?.stops.find(stop => stop.id === draft.id) : undefined;
+
+  function continueDraft() {
+    if (!draft || !route || !newerRoute || saving || route.role === "viewer") return;
+    if (!latestStop && route.stops.length >= 80) return;
+    // Keep teammates' changes to fields this editor never touched. A removed
+    // stop can only become a fresh draft, never an update to the old ID.
+    setDraft({
+      id: latestStop?.id ?? "",
+      original: latestStop,
+      revision: route.revision,
+      title: latestStop && draft.title === draft.original?.title ? latestStop.title : draft.title,
+      day: latestStop && draft.day === draft.original?.day ? latestStop.day : draft.day,
+    });
+    setProblem(null);
+  }
   const write = async (stops: Stop[]) => {
     if (!route || writing.current || conflict || route.role === "viewer") return;
     writing.current = true;
@@ -144,17 +161,25 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
             {editable && !draft && <>
               {route.stops[index-1]?.day === stop.day && <button type="button" disabled={saving} onClick={() => move(index,index-1)} aria-label={label("Yukarı taşı", "Move up", "Lëviz lart", "Mută sus") + " " + stop.title}>↑</button>}
               {route.stops[index+1]?.day === stop.day && <button type="button" disabled={saving} onClick={() => move(index,index+1)} aria-label={label("Aşağı taşı", "Move down", "Lëviz poshtë", "Mută jos") + " " + stop.title}>↓</button>}
-              <button type="button" disabled={saving} aria-label={edit + " " + stop.title} onClick={() => { setProblem(null); setDraft({ ...stop, revision: route.revision }); }}>{edit}</button>
+              <button type="button" disabled={saving} aria-label={edit + " " + stop.title} onClick={() => { setProblem(null); setDraft({ ...stop, original: stop, revision: route.revision }); }}>{edit}</button>
             </>}
           </div>
         </div>)}
         {editable && !draft && route.stops.length < 80 && <button type="button" className="secondary-wide" disabled={saving} onClick={() => { setProblem(null); setDraft({ id: "", title: "", day: trip.startDate, revision: route.revision }); }}>{add}</button>}
         {editable && draft && <form className="shared-stop-form" onSubmit={event => { event.preventDefault(); submitStop(); }}>
+          {newerRoute && draft.id && <small>{latestStop
+            ? [label("Güncel durak", "Current stop", "Ndalesa aktuale", "Oprirea actuală"), latestStop.title, dateText(latestStop.day)].join(" · ")
+            : label("Bu durak kaldırıldı.", "This stop was removed.", "Kjo ndalesë u hoq.", "Această oprire a fost eliminată.")}</small>}
           <DateField type="date" label={label("Gün", "Day", "Dita", "Ziua")} min={trip.startDate} max={trip.endDate} value={draft.day} onChange={day => setDraft({ ...draft, day })} required disabled={saving || !!conflict} />
           <label>{label("Durak adı", "Stop name", "Emri i ndalesës", "Numele opririi")}
             <input required maxLength={100} readOnly={saving || !!conflict} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })} />
           </label>
           {!conflict && <button className="primary-wide" type="submit" disabled={saving || !draft.title.trim() || !isCalendarDate(draft.day) || draft.day < trip.startDate || draft.day > trip.endDate}>{label("Rotaya kaydet", "Save to route", "Ruaj në itinerar", "Salvează în traseu")}</button>}
+          {newerRoute && (latestStop || route.stops.length < 80
+            ? <button type="button" className="primary-wide" disabled={saving} onClick={continueDraft}>{draft.id && !latestStop
+              ? label("Yeni durak olarak düzenle", "Edit as a new stop", "Ndrysho si ndalesë të re", "Editează ca oprire nouă")
+              : label("Taslağı düzenlemeye devam et", "Continue editing draft", "Vazhdo të ndryshosh draftin", "Continuă editarea schiței")}</button>
+            : <small>{label("Rotada 80 durak var. Yeni durak için yer aç.", "80 stops reached. Make room for a new stop.", "Ka 80 ndalesa. Liro vend për një tjetër.", "Ai 80 de opriri. Fă loc pentru una nouă.")}</small>)}
           {draft.id && !conflict && <button type="button" className="danger-wide" disabled={saving} onClick={() => window.confirm(remove + " · " + draft.title + "?") && void write(route.stops.filter(stop => stop.id !== draft.id))}>{remove}</button>}
           <button type="button" className="secondary-wide" disabled={saving} onClick={() => { setDraft(null); setProblem(null); }}>{cancel}</button>
         </form>}

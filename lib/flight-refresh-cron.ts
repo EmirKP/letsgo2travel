@@ -54,15 +54,23 @@ export async function runFlightRefreshCron(supabase: SupabaseClient, settings: S
   const work = async (job: Job) => {
     if (clock() > deadline - 25000) { summary.deferred++; return; }
     try {
-      const before = await rpc("read_flight_native_refresh", { p_trip_id: job.trip_id, p_lease_id: job.lease_id }) as Envelope | null;
-      if (!before || before.tripId !== job.trip_id || before.userId !== job.user_id || !Array.isArray(before.tokens) || !before.tokens.length) { summary.skipped++; return; }
+      const read = async () => {
+        const entry = await rpc("read_flight_native_refresh", { p_trip_id: job.trip_id, p_lease_id: job.lease_id }) as Envelope | null;
+        return entry && entry.tripId === job.trip_id && entry.userId === job.user_id && Array.isArray(entry.tokens) && entry.tokens.length ? entry : null;
+      };
+      const before = await read();
+      if (!before) { summary.skipped++; return; }
       if (!before.terminal) {
-        const result = await refresh(supabase, job.user_id, job.trip_id, job.lease_id, settings);
+        const result = await refresh(supabase, job.user_id, job.trip_id, job.lease_id, settings, async () => {
+          const current = await read();
+          return !!current && !current.terminal && current.generation === before.generation && current.flight?.nativeDisplayAllowed === true;
+        });
+        if (result.body.code === "refresh-inactive") { summary.skipped++; return; }
         if (result.status !== 200) { summary.failed++; return; }
         if (result.body.cached !== true) summary.refreshed++;
       }
-      const latest = await rpc("read_flight_native_refresh", { p_trip_id: job.trip_id, p_lease_id: job.lease_id }) as Envelope | null;
-      if (!latest || latest.tripId !== job.trip_id || latest.userId !== job.user_id || !Array.isArray(latest.tokens)) { summary.skipped++; return; }
+      const latest = await read();
+      if (!latest) { summary.skipped++; return; }
       const f = latest.flight, p = f?.progress, now = clock();
       if (!Number.isSafeInteger(latest.generation) || latest.generation * 1000 > now + 30000) { summary.skipped++; return; }
       // Retrieval does not make an old source fresh. Unknown/stale provider

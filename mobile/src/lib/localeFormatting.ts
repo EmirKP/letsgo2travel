@@ -4,6 +4,7 @@ import { SQ_REGIONS } from './locales/sq-regions';
 // Some WebViews ship without Albanian Intl data and silently use the device
 // language. Keep visible currency/region names and dates in the selected language.
 const SQ_CURRENCIES: Record<string, string> = {
+  RON: 'Leu rumun',
   TRY: 'Lira turke', EUR: 'Euroja', USD: 'Dollari amerikan', GBP: 'Sterlina britanike',
   AED: 'Dirhami i Emirateve të Bashkuara Arabe', JPY: 'Jeni japonez', CHF: 'Franga zvicerane',
   CAD: 'Dollari kanadez', AUD: 'Dollari australian', THB: 'Bata tajlandeze', GEL: 'Laria gjeorgjiane',
