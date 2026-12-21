@@ -21,7 +21,7 @@ install_profile() {
   local src="$1" expected="$2" id target
   id="$(security cms -D -i "$src" | python3 -c '
 import datetime as dt, plistlib, sys, uuid
-profile = plistlib.load(sys.stdin.buffer)
+profile = plistlib.loads(sys.stdin.buffer.read())
 attrs = profile["Entitlements"]
 team, = profile["TeamIdentifier"]
 if (attrs["application-identifier"] != team+"."+sys.argv[1]
@@ -43,18 +43,23 @@ printf '%s' "$P12_BASE64" | base64 -D > "$work/sign.p12"
 printf '%s' "$APP_PROFILE_BASE64" | base64 -D > "$work/app"
 printf '%s' "$WIDGET_PROFILE_BASE64" | base64 -D > "$work/widget"
 unset P12_BASE64 APP_PROFILE_BASE64 WIDGET_PROFILE_BASE64
+echo 'Checking App Store profiles for both bundle identifiers'
 app_profile="$(install_profile "$work/app" tr.com.letsgo2travel.app)"
 widget_profile="$(install_profile "$work/widget" tr.com.letsgo2travel.app.FlightActivityWidget)"
+echo 'Preparing the temporary signing keychain'
 keychain initialize >"$work/keychain.log" 2>&1
 keychain add-certificates --certificate "$work/sign.p12" --certificate-password '@env:P12_PASSWORD' >>"$work/keychain.log" 2>&1
 unset P12_PASSWORD
+echo 'Matching signing settings to the app and widget'
 xcode-project use-profiles --project ios/App/App.xcodeproj \
   --profile "$app_profile" --profile "$widget_profile" --archive-method app-store \
   --custom-export-options '{"manageAppVersionAndBuildNumber":false}' >"$work/sign.log" 2>&1
+echo 'Archiving and exporting the signed package'
 (cd ios/App && xcode-project build-ipa --project App.xcodeproj --scheme App) >"$work/build.log" 2>&1
 shopt -s nullglob
 ipas=(ios/App/build/ios/ipa/*.ipa)
 [[ ${#ipas[@]} == 1 ]] || exit 1
 ditto -xk "${ipas[0]}" "$work/verify"
+echo 'Verifying the exported code signature'
 codesign --verify --deep --strict "$work/verify/Payload/App.app"
 echo 'Signed the iOS app and flight widget.'

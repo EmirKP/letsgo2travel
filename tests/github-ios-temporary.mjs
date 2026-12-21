@@ -36,6 +36,8 @@ test('both launches and the complete release suite are mandatory before isolated
   assert.doesNotMatch(JSON.stringify(ios.steps.at(-2)),/APP_STORE_CONNECT/);
   assert.doesNotMatch(JSON.stringify(ios.steps.at(-1)),/P12_|PROFILE_BASE64/);
   assert.match(signer,/tr\.com\.letsgo2travel\.app\.FlightActivityWidget/);
+  // security cms supplies a non-seekable pipe on macOS. Parse its bytes directly.
+  assert.ok(signer.includes('plistlib.loads(sys.stdin.buffer.read())'));
   assert.match(signer,/manageAppVersionAndBuildNumber":false/);
 });
 
