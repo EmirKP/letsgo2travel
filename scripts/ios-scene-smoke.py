@@ -51,8 +51,19 @@ def smoke(udid, derived):
         sim("terminate", udid, bundle)
 
 
+def available_devices():
+    # CoreSimulator may still be starting on a fresh Mac. Only retry discovery,
+    # before creating a simulator or running any build or launch checks.
+    try:
+        listing = sim("list", "devices", "available", "-j")
+    except subprocess.TimeoutExpired:
+        print("CoreSimulator discovery timed out. Retrying device discovery once.", flush=True)
+        listing = sim("list", "devices", "available", "-j", timeout=180)
+    return json.loads(listing)["devices"]
+
+
 if __name__ == "__main__":
-    devices = json.loads(sim("list", "devices", "available", "-j"))["devices"]
+    devices = available_devices()
     phones = [(tuple(map(int, runtime.split("iOS-")[1].split("-"))), device["name"] == "iPhone 16",
                runtime, device["deviceTypeIdentifier"])
               for runtime, items in devices.items() if re.search(r"\.iOS-\d+(-\d+)*$", runtime)
