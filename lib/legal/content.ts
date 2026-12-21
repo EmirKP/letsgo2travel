@@ -98,7 +98,7 @@ const KULLANIM_SARTLARI: LegalDocument = {
 const GIZLILIK_POLITIKASI: LegalDocument = {
   slug: "gizlilik-politikasi",
   title: "Gizlilik Politikası",
-  updatedAt: "18 Ekim 2026",
+  updatedAt: "21 Aralık 2026",
   sections: [
     {
       blocks: [
@@ -121,10 +121,10 @@ const GIZLILIK_POLITIKASI: LegalDocument = {
           "Hesap silme, diğer veri hakları ve destek talepleri ile işletme itiraz kayıtları",
           "Telefon bildirimi ve Live Activity için cihaz/kurulum tanımlayıcıları, bildirim adresleme tokenları ve teslim durumu veya hata kayıtları",
           "Teknik işlem güvenliği kayıtları",
-          "Kullanıcı açıkça 'Konumuma göre öner' dediğinde anlık olarak kullanılan yaklaşık konum",
+          "Harita, yakın çevre önerileri ve isteğe bağlı ziyaret doğrulaması için konum bilgisi",
         ] },
         { type: "p", text: "Doğrulama belgeleri kalıcı olarak saklanmaz. Belge özel erişimli alanda yalnızca inceleme için geçici olarak tutulur; karar verilirken önce, karar verilmemişse yüklemeden itibaren en geç 30 gün içinde silinir." },
-        { type: "p", text: "Yaklaşık konum, yalnız o anda hava durumuna ve çevredeki aramaya uygun öneri üretmek için kullanılır; LetsGo2Travel hesabına veya veri tabanına kaydedilmez. Kullanıcı bu özelliği açmadıkça konum izni istenmez." },
+        { type: "p", text: "Hava durumu ve yakın çevre önerileri için yaklaşık konumunuz anlık olarak kullanılır ve LetsGo2Travel hesabınıza veya veri tabanına kaydedilmez. Dijital pasaportta ziyaretinizi doğrulamayı seçerseniz hangi bilgilerin kaydedileceği 7. bölümde açıklanmıştır." },
         { type: "p", text: "Anlık cihaz konumundan farklı olarak, profil veya günlükte kendiniz kaydettiğiniz ülke ve yer bilgileri hesabınıza bağlı seyahat geçmişinin parçası olabilir. Misafir kullanımında yalnız cihazda tutulan kayıtlar, hesapla eşitleme gerçekleşene kadar hesabınıza kaydedilmiş sayılmaz." },
       ],
     },
@@ -137,7 +137,7 @@ const GIZLILIK_POLITIKASI: LegalDocument = {
           "Rota önerisi üretmek, kaydedilen plan ve günlükleri hesaba eşitlemek",
           "Ortak seyahat, kontrol listesi, oylama ve masraf paylaşımı özelliklerini sunmak",
           "Kullanıcının etkinleştirdiği hatırlatma, telefon bildirimi ve Live Activity özelliklerini çalıştırmak; teslim hatalarını çözmek",
-          "Doğrulanmış gezgin sistemini çalıştırmak",
+          "Ziyaretleri doğrulamak, lig katılımcılarının puanlarını hesaplamak ve izin verdiğiniz ülkelerin forumlarında rozetinizi göstermek",
           "Kullanıcının talebiyle anlık hava ve yakındaki aktivite önerisi sunmak",
           "Yorum ve içerik güvenliğini sağlamak", "Spam ve kötüye kullanımı önlemek",
           "İşletme itirazlarını değerlendirmek", "KVKK taleplerini yönetmek",
@@ -175,6 +175,17 @@ const GIZLILIK_POLITIKASI: LegalDocument = {
         { type: "p", text: "Kullanıcılar, kişisel verilerine ilişkin taleplerini web'de /veri-silme-ve-hak-talebi sayfasından, mobil uygulamada ise Hesabım → Hesap silme bölümünden iletebilir. Uygulama talebin durumunu ve sonuçlandırma süresini gösterir; sonuç hesaba kayıtlı e-posta adresine bildirilir. Apple ile bağlantılı hesaplarda silme sırasında Apple yetkilendirmesinin de kaldırılması için yeniden doğrulama istenebilir." },
         { type: "p", text: "Kamera, fotoğraf ve konum erişimleri ilgili özelliğin kullanımı sırasında istenir. Bu izinler cihaz ayarlarından yönetilebilir. Bildirimleri kapatmak veya hesaptan çıkmak, daha önce kaydedilmiş tüm hesap verilerinin silinmesi anlamına gelmez." },
         { type: "p", text: "Hesaba kaydedilen plan, günlük, profil ve topluluk kayıtları ilgili özellik veya hesap silme akışıyla yönetilir. Teknik güvenlik ve talep kayıtlarının saklanması, işleme amacı ve geçerli yükümlülükler kapsamında değerlendirilir. Veri hakları ve destek için hello@letsgo2travel.com.tr adresine veya /destek sayfasına başvurabilirsiniz." },
+      ],
+    },
+    {
+      heading: "7. Dijital Pasaport ve Konumla Ziyaret Doğrulaması",
+      blocks: [
+        { type: "p", text: "Ziyaretinizi konumla doğrulamak isteğe bağlıdır. “Yalnızca bu cihaza damga ekle” seçeneğiyle aldığınız damga cihazınızda kalır, hesabınıza gönderilmez ve lig puanınızı değiştirmez." },
+        { type: "p", text: "“Ziyaretimi doğrula” seçeneğine dokunduğunuzda cihazınız konumunuzu bir kez ölçer. Cihazınız koordinatları iki ondalık basamağa yuvarlar ve bu yaklaşık konumu ülke kodu, ölçüm zamanı, doğruluk bilgisi ve saat dilimi farkıyla birlikte sunucuya gönderir. Sunucu, konumun ve internet bağlantınızın aynı ülkeyi gösterip göstermediğini kontrol eder. Bu işlem sürekli konum takibi başlatmaz." },
+        { type: "p", text: "Doğrulama başarılı olursa ülke ve ziyaret tarihi hesabınıza kaydedilir. Ziyaret kaydında koordinatlar saklanmaz. Tekrarlanan istekleri sınırlamak için geçici bir doğrulama kodu, istek zamanı ve son başarılı doğrulamanın zamanı tutulur." },
+        { type: "p", text: "Doğruladığınız ülkeler dijital pasaportunuza, profil haritanıza ve Kaşif Kartınıza yansır. Lige katıldıysanız her farklı doğrulanmış ülke için 10 puan kazanırsınız. Aynı ülkeyi hem belgeyle hem konumla doğrulamak ek puan kazandırmaz." },
+        { type: "p", text: "Forum rozeti başlangıçta kapalıdır. “Ülke rozetlerim” bölümünde izin verdiğiniz her ülke için rozetiniz o ülkenin forumundaki soru ve yanıtlarınızda görünür. Rozet ziyaret tarihinizi göstermez. İstediğiniz zaman aynı bölümden rozetinizi gizleyebilirsiniz." },
+        { type: "p", text: "“Doğrulamayı kaldır” seçeneğini onayladığınızda ilgili ülkenin konum damgası ve rozeti hesabınızdan silinir. Bu işlem lig puanınızı değiştirebilir. Aynı ülke için daha önce onaylanmış belgeyle yapılan doğrulama geçerliliğini korur." },
       ],
     },
   ],
