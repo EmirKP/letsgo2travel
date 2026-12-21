@@ -1,7 +1,7 @@
 name: iOS 1.4.4 temporary checks
 on:
   push:
-    tags: ['ios-check-144-140']
+    branches: ['release/github-temp-ios-144-140']
 
 permissions:
   contents: read

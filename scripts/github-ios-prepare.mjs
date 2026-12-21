@@ -39,8 +39,8 @@ if (process.argv[2] === '--check') {
   console.log('Public settings and iOS 1.4.4 build inputs verified');
 } else {
   if (process.argv.length !== 2 || process.env.GITHUB_ACTIONS !== 'true' ||
-      !['refs/tags/ios-check-144-140', 'refs/tags/ios-internal-144-140'].includes(process.env.GITHUB_REF)) {
-    throw new Error('This build is only for the temporary iOS release tags');
+      !['refs/heads/release/github-temp-ios-144-140', 'refs/tags/ios-internal-144-140'].includes(process.env.GITHUB_REF)) {
+    throw new Error('This build is only for the temporary iOS release');
   }
   writeFileSync(projectPath, project.replace(/\bCURRENT_PROJECT_VERSION = \d+;/g, 'CURRENT_PROJECT_VERSION = ' + build + ';'));
   writeFileSync(manifestPath, JSON.stringify({ ...manifest, nativeBuildNumber: build }, null, 2) + '\n');
