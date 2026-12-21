@@ -41,7 +41,7 @@ jobs:
       - name: Install standalone iOS tools
         run: |
           python3 -m pip install --disable-pip-version-check codemagic-cli-tools==0.73.3
-          ruby -rxcodeproj -e 'exit' || gem install xcodeproj --user-install --no-document
+          python3 -c "import cryptography.x509"
       - name: Sign the app and its widget
         env:
           P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_BASE64 }}
