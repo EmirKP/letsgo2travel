@@ -10,7 +10,7 @@ jobs:
   ios:
     if: github.repository == 'EmirKP/letsgo2travel' && github.actor == 'EmirKP' && github.triggering_actor == 'EmirKP' && github.run_attempt == '1'
     environment: ios-internal-144-140
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -20,11 +20,18 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Install and audit locked dependencies
+      - name: Check Xcode availability
+        timeout-minutes: 4
+        run: xcodebuild -version
+      - name: Install locked workspace dependencies
+        timeout-minutes: 15
+        run: npm ci --no-audit --fetch-timeout=90000
+      - name: Install locked mobile dependencies
+        timeout-minutes: 10
+        run: npm --prefix mobile ci --no-audit --fetch-timeout=90000
+      - name: Audit both dependency trees
+        timeout-minutes: 8
         run: |
-          xcodebuild -version
-          npm ci --no-audit
-          npm --prefix mobile ci --no-audit
           npm audit --audit-level=high
           npm --prefix mobile audit --audit-level=high
       - name: Run release requirements
