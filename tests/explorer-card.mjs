@@ -37,8 +37,34 @@ function fixture() {
     '../data/countryIso':load('mobile/src/data/countryIso.ts',{'./countries':countries}),
     './dates':load('mobile/src/lib/dates.ts'),'./guestPassportKeys':keys,
   });
-  return { entries, card, keys, goals, iso, visits };
+  const groups=load('mobile/src/lib/countryGroups.ts',{
+    '../data/countries':countries,'./guestPassportKeys':keys,'./searchText':load('mobile/src/lib/searchText.ts'),
+  });
+  return { entries, card, keys, goals, iso, visits, groups };
 }
+
+test('Private country collections are isolated, checked before overwriting, and erased with only their own account',()=>{
+  const {entries,keys,groups:{readCountryGroups:read,writeCountryGroups:write}}=fixture();
+  const route={name:'  Ege    kıyıları  ',codes:['GRC','TUR'],secret:'ignored'};
+  const saved=write('owner',[],[route]);
+  assert.deepEqual(saved,[{name:'Ege kıyıları',codes:['GRC','TUR']}]);
+  assert.deepEqual(read('owner'),saved);
+  assert.deepEqual(read(),[]);
+  assert.deepEqual(read('other'),[]);
+  assert.throws(()=>write('owner',[],[]));
+  for (const bad of [{name:' '},{codes:['TUR','TUR']},{codes:[]},{codes:['ZZZ']},{codes:['TR']},{name:'a'.repeat(49)}])
+    assert.throws(()=>write('owner',saved,[{...route,...bad}]));
+  assert.throws(()=>write('owner',saved,[route,{...route,name:'EGE KIYILARI'}]));
+  assert.deepEqual(read('owner'),saved);
+  write(null,[],[route]); write('other',[],[route]);
+  assert.equal(keys.clearDevicePassport('owner'),true);
+  assert.deepEqual(read('owner'),[]);
+  assert.deepEqual(read('other'),saved);
+  assert.deepEqual(read(null),saved);
+  entries.set(keys.countryGroupsKey('owner'),'broken');
+  assert.throws(()=>write('owner',[],[route]));
+  assert.equal(entries.get(keys.countryGroupsKey('owner')),'broken');
+});
 
 test('Manual visits remember dates locally and never become earned stamps or verified visits',()=>{
   const {entries,card,keys,visits}=fixture();

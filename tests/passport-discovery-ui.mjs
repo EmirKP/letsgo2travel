@@ -8,7 +8,19 @@ const engines = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 
 const engine = process.env.PASSPORT_BROWSER || 'chromium';
 const evidence = process.env.PASSPORT_EVIDENCE;
 const sample = `
-  import { PassportEntry } from './components/PassportEntry';
+  import { PassportEntry, ExplorerLandscape } from './components/PassportEntry';
+  import { CountryGallery, CountryGuideGallery } from './components/CountryGallery';
+  import { useI18n } from './lib/i18n';
+  function Covers() {
+    const {countryName}=useI18n();
+    return <>
+      <CountryGuideGallery code="MN" country={countryName('MNG','Mongolia')}/>
+      <CountryGallery countryCode="NR" country="Nauru" cities={[{
+        code:'sample',name:'Nauru',country:'Nauru',countryCode:'NR',
+        photo:'data:image/png;base64,AA==',photoCredit:{source:'sample'}
+      }]}/>
+    </>;
+  }
   import { ExplorerHighlights } from './components/ExplorerHighlights';
   import { explorerCollection, cardTotals } from './lib/explorerCollection';
   import './components/explorer-highlights.css';
@@ -26,6 +38,8 @@ const sample = `
       <PassportEntry codes={codes} approved={[]} pastVisits={cities} collectedCodes={collection.codes} card={card} edit={()=>{}}/>
       <ExplorerHighlights {...card} collection={latest} handle={newHandle} storyCodes={codes}/>
     </section>
+    <div className="sample-covers"><Covers/></div>
+    <div className="profile-screen"><div className="explorer-card"><ExplorerLandscape codes={['MNG']}/></div></div>
     </I18nProvider></StrictMode>);
   };
   window.refreshCard();
@@ -62,13 +76,19 @@ test('Local passport search and opt-in explorer card with real components, '+eng
       localStorage.setItem('l2t-theme',theme);
       localStorage.setItem('l2t:visit-seals:v1:guest',JSON.stringify([{code:'TUR',date:'2024-01-20'}]));
       localStorage.setItem('l2t:city-stamps:v1:guest',JSON.stringify(
-        ['Paris','San Cristóbal de La Laguna','London','Berlin','İstanbul'].map((city,i)=>({city,key:String(i),date:'2024-01-02'}))));
+        ['Paris','San Cristóbal de La Laguna','London','Bursa','İstanbul','Konya','Çanakkale'].map(city=>({city,key:city.toLowerCase(),date:'2024-01-02'}))));
     },{language,theme});
     const find = selector=>page.locator(selector);
     const shot = name=>evidence && page.screenshot({path:resolve(evidence,engine+'-'+language+'-'+name+'.png'),animations:'disabled'});
     const fits = selector=>find(selector).evaluate(el=>el.scrollWidth<=el.clientWidth+1);
     await page.goto(origin);
     await find('.dp-entry-link').waitFor();
+    await find('.country-gallery .country-cover[data-country=MNG] .country-cover-shape').waitFor();
+    assert.equal(await find('.country-cover[data-country=NRU]').getAttribute('aria-label'),'Nauru');
+    assert.equal(await find('.country-cover[data-country=NRU] .country-cover-shape').count(),0);
+    assert.equal(await find('.exp-landscape .country-cover[data-country=MNG]').count(),1);
+    assert.equal(await find('.country-gallery button').count(),0);
+    if(evidence)await find('.sample-covers').screenshot({path:resolve(evidence,engine+'-'+language+'-country-covers.png')});
     assert.equal(await find('.explorer-card button').count(),2,'Only passport and story entry points');
     assert.equal(await find('.ec-stamps').count(),0);
     await find('.dp-entry-link').press('Enter');
@@ -95,6 +115,8 @@ test('Local passport search and opt-in explorer card with real components, '+eng
     assert.match(await find('.dp-seals [aria-current=true]').innerText(),/İstanbul/);
     assert.equal(await find('.dp-page-picker select').inputValue(),'5');
     assert.equal(await find('.dp-sheet .sheet-body').evaluate(el=>el.scrollTop),0);
+    assert.equal(new Set(await find('.dp-seals .l2t-stamp svg path').evaluateAll(paths=>paths.map(path=>path.getAttribute('d')))).size,4);
+    await shot('new-stamps');
     await trigger.click();
     await field.fill('cristobal');
     await find('.dp-find-results button').click();
@@ -109,6 +131,40 @@ test('Local passport search and opt-in explorer card with real components, '+eng
     assert.match(await find('.dp-seals [aria-current=true]').innerText(),/NLD/);
     assert.equal(await find('.dp-page-picker select').inputValue(),'2');
     assert.ok(await fits('.dp-nav'));
+    const group=find('.cg-book');
+    await group.locator('summary').click();
+    await group.locator('button.cg-primary').click();
+    const trip={tr:'İpek Yolu',en:'Silk Road',ro:'Drumul Mătăsii',sq:'Rruga e Mëndafshit'}[language];
+    await group.locator('input[type=text]').fill(trip);
+    const search=group.locator('input[type=search]');
+    for (const code of ['MNG','TUR']) {
+      await search.fill(code);
+      await group.locator('input[type=checkbox][value='+code+']').check();
+    }
+    assert.ok(await fits('.cg-content'));
+    await group.locator('button[type=submit]').click();
+    assert.equal(await group.locator('.cg-title b').textContent(),'1/2');
+    assert.equal(await group.locator('li[data-visited=true]').count(),1);
+    await group.evaluate(el=>el.scrollIntoView({block:'center'}));
+    await shot('country-group');
+    await find('.dp-sheet .sheet-header button').click();
+    await find('.dp-entry-link').click();
+    await group.locator('summary').click();
+    assert.equal(await group.locator('.cg-title strong').innerText(),trip);
+    await group.locator('.cg-route button').first().click();
+    await group.locator('input[type=text]').fill('Private 2027');
+    await search.fill('MNG');
+    await group.locator('input[type=checkbox][value=MNG]').uncheck();
+    await group.locator('button[type=submit]').click();
+    assert.equal(await group.locator('.cg-title b').textContent(),'1/1');
+    await group.locator('.cg-route button').last().click();
+    await group.locator('.cg-route button').first().click();
+    assert.equal(await group.locator('.cg-title strong').innerText(),'Private 2027');
+    if (language==='en') {
+      await group.locator('.cg-route button').last().click();
+      await group.locator('.cg-route button').last().click();
+      assert.equal(await group.locator('.cg-route').count(),0);
+    }
     await find('.dp-sheet .sheet-header button').click();
     await find('.ec-make').click();
     const canvas=find('.ec-share canvas');
@@ -116,7 +172,7 @@ test('Local passport search and opt-in explorer card with real components, '+eng
     const png=()=>canvas.evaluate(c=>c.toDataURL());
     await page.waitForFunction(()=>document.querySelector('.ec-share canvas')?.width===1080);
     const original=await png();
-    assert.doesNotMatch(await summary(),/TUR|PRT|@demo|2024/);
+    assert.doesNotMatch(await summary(),/TUR|PRT|@demo|2024|MNG|Private/);
     const boxes=find('.ec-share input');
     await boxes.nth(1).check();
     await boxes.nth(2).check();

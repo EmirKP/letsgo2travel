@@ -1,6 +1,6 @@
 import { ApiError, requestJson } from "./api";
 import { config } from "./config";
-import { validateBudgetCockpitIntent, type BudgetCockpitIntent } from "./budgetCockpitIntent";
+import { savedBudgetMatches, validateBudgetCockpitIntent, type BudgetCockpitIntent } from "./budgetCockpitIntent";
 import { validateRouteCockpitIntent, type RouteCockpitIntent } from "./routeCockpitIntent";
 import { decodeStoredMapJourney, encodeStoredMapJourney } from "./mapJourney";
 
@@ -58,5 +58,9 @@ export async function saveCockpitJourney(owner: string, tripId: string, token: s
     throw error;
   }
   if (!Array.isArray(rows) || rows.length !== 1) throw new ApiError("Journey changed; reload before saving", 409);
-  return parse(rows[0], owner, tripId);
+  const saved = parse(rows[0], owner, tripId);
+  if (intent.kind === "city-budget" && intent.comparison && !savedBudgetMatches(intent, saved.budget)) {
+    throw new ApiError("Budget snapshot mismatch", 409, "journey_conflict");
+  }
+  return saved;
 }

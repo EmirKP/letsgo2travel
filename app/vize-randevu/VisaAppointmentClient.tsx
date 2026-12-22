@@ -246,12 +246,11 @@ export default function VisaAppointmentClient() {
               <span className={styles.kicker}><SearchCheck size={16} /> Vize Randevu Asistanı</span>
               <h1>Vize randevu sürecini tek yerden izle.</h1>
               <p>
-                Ülke, başvuru şehri ve tarih aralığını kaydet. LetsGo2Travel uygunluk kontrollerini tek panelde
-                düzenlesin ve işlem gerektiğinde seni haberdar etsin.
+                Ülke, başvuru şehri ve tarih aralığını kaydet. Son kontrolü ve senden işlem bekleyen adımları burada incele.
               </p>
               <div className={styles.heroBadges}>
                 <span><Clock3 size={17} /> Planlı kontroller</span>
-                <span><BellRing size={17} /> Anlık uyarı altyapısı</span>
+                <span><BellRing size={17} /> Panel bildirimleri</span>
                 <span><ShieldCheck size={17} /> Güvenli işlem devri</span>
               </div>
             </div>
@@ -259,7 +258,7 @@ export default function VisaAppointmentClient() {
               <div className={`${styles.pulse} ${styles[`pulse_${workerStatus.state}`] || ""}`} />
               <span>Sistem durumu</span>
               <strong>{currentWorkerCopy.title}</strong>
-              <p>{currentWorkerCopy.detail} Sağlayıcı doğrulama istediğinde işlem güvenli biçimde sana devredilir.</p>
+              <p>{currentWorkerCopy.detail} Randevu ve doğrulama işlemlerini resmî sitede sen tamamlarsın.</p>
               {workerStatus.lastSeenAt && <small>Son canlılık sinyali: {formatDate(workerStatus.lastSeenAt, true)}</small>}
             </div>
           </div>
@@ -360,16 +359,16 @@ export default function VisaAppointmentClient() {
               <h2>Nasıl çalışacak?</h2>
               <ol>
                 <li><span>1</span><div><strong>Tercihler kaydedilir</strong><p>Ülke, şehir, kategori ve tarih aralığı tek görevde tutulur.</p></div></li>
-                <li><span>2</span><div><strong>Sağlayıcı kontrol edilir</strong><p>Etkin sağlayıcı modülü planlı aralıklarla çalışır.</p></div></li>
-                <li><span>3</span><div><strong>İşlem sana devredilir</strong><p>Uygun tarih veya doğrulama adımı çıktığında bildirim gönderilir.</p></div></li>
+                <li><span>2</span><div><strong>Son sonucu incele</strong><p>Bazı kontroller yalnızca sayfaya erişimi doğrular. Sağlayıcı giriş veya doğrulama isteyebilir.</p></div></li>
+                <li><span>3</span><div><strong>Resmî sayfada doğrula</strong><p>Panelde görünen bir tarih değişebilir. Telefonuna bildirim gelmesini beklemeden resmî sayfayı kontrol et.</p></div></li>
               </ol>
             </div>
 
             <div className={styles.documentCard}>
               <FileCheck2 size={25} />
               <div>
-                <strong>Randevudan sonra sistem bitmeyecek</strong>
-                <p>Evrak kontrol listesi, görüşme hatırlatması ve Seyahat Kokpiti bağlantısı sonraki pakette aynı takibe bağlanacak.</p>
+                <strong>Belgelerini hazırla</strong>
+                <p>Güncel evrak listesini ve başvuru sürelerini ilgili temsilciliğin resmî sayfasından kontrol et.</p>
               </div>
             </div>
           </aside>

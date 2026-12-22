@@ -30,12 +30,12 @@ function fixture(file, names, importsByFile = {}) {
 
 const { hooks, load, find, button, text, tick } = fixture('tests/active-trip-shared-flow.mjs', ['hooks', 'load', 'find', 'button', 'text', 'tick']);
 
-function sharedBudgetFixture({ target = 100, expenses = [], performAction, loadQuote } = {}) {
+function sharedBudgetFixture({ target = 100, expenses = [], performAction, loadQuote, members } = {}) {
   const h = hooks(), actions = [], notices = [];
   let nextId = 0;
   const language = { copy: (_tr, en) => en, locale: 'en', countryName: (_code, name) => name };
   const trip = { id: 'trip-a', title: 'Paris trip', destinationCity: 'Paris', destinationCountry: 'France', destinationCode: 'FR', startDate: '2026-10-01', endDate: '2026-10-03', status: 'upcoming', role: 'owner', memberCount: 1 };
-  const workspace = { trip, myRole: 'owner', members: [{ userId: 'owner-a', name: 'Owner', role: 'owner' }], options: [], budget: { currency: 'EUR', targetAmount: target }, expenses, balances: [] };
+  const workspace = { trip, myRole: 'owner', members: members ?? [{ userId: 'owner-a', name: 'Owner', role: 'owner' }], options: [], budget: { currency: 'EUR', targetAmount: target }, expenses, balances: [] };
   const imports = {
     react: h.react,
     '../lib/localeFormatting': { formatAppDate: date => date.toISOString().slice(0, 10) },
@@ -110,6 +110,28 @@ test('Foreign spending uses integer rounding, the original receipt and the group
     assert.equal(f.actions[0].title,'Lunch · 10.50 USD × 0.91 EUR · 2026-10-29');
     assert.equal(f.actions[0].currency,'EUR');
     assert.equal(f.actions[0].amount,'9.56');
+  } finally {f.h.close();}
+});
+
+test('Shared expense rounding previews the same extra cent as SQL after the conversion', async () => {
+  const {expenseSharePreview} = load('mobile/src/lib/sharedTripTools.ts', {});
+  const ids = ['owner-c','owner-b','owner-a'];
+  assert.deepEqual(Array.from(expenseSharePreview('100.00',[...ids,ids[0]]).shares,x=>x.amount), [33.34,33.33,33.33]);
+  assert.equal(expenseSharePreview('0.001',ids), null);
+  for(let cents=1;cents<250;cents++) {
+    const split=expenseSharePreview((cents/100).toFixed(2),ids);
+    assert.equal(split.shares.reduce((sum,s)=>sum+Math.round(s.amount*100),0),cents);
+  }
+  const f=sharedBudgetFixture({members:ids.map(userId=>({userId,name:userId.toUpperCase(),role:'editor'})),
+    loadQuote:async(base,quote)=>({base,quote,rate:2,date:'2026-10-29'})});
+  try {
+    const view=await f.openBudget();
+    find(view,'input',p=>p['aria-label']==='Expense amount').props.onChange({target:{value:'50'}});
+    const form=find(view,'form',p=>p.className==='trip-expense-form');
+    find(form,'select',p=>p.value==='EUR').props.onChange({target:{value:'USD'}});
+    await tick();
+    assert.match(text(f.h.render()), /Shares after rounding.*OWNER-A · €33.34.*OWNER-B · €33.33.*OWNER-C · €33.33/s);
+    assert.equal(f.actions.length,0);
   } finally {f.h.close();}
 });
 

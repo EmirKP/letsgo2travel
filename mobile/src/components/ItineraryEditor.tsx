@@ -4,7 +4,24 @@ import { isCalendarDate } from "../lib/dates";
 
 type Stop = { id: string; day: string; title: string };
 type Route = { revision: number; stops: Stop[]; role: "owner" | "editor" | "viewer" };
-type Draft = Stop & { revision: number; original?: Stop };
+type Draft = Stop & { revision: number; original?: Stop; merged?: boolean; review?: boolean };
+// Merge only disjoint changes into an unsent draft. A rejected save, a
+// deletion, or competing edits to the same field always require review.
+function updateDraft(draft: Draft | null, route: Route): Draft | null {
+  if (!draft || route.role === "viewer") return null;
+  if (draft.review || route.revision <= draft.revision) return draft;
+  if (!draft.id) return route.stops.length < 80
+    ? { ...draft, revision: route.revision, merged: true } : draft;
+  const base = draft.original;
+  const latest = route.stops.find(stop => stop.id === draft.id);
+  if (!base || !latest) return draft;
+  for (const field of ["day","title"] as const) {
+    if (latest[field] !== base[field] && draft[field] !== base[field] && draft[field] !== latest[field]) return draft;
+  }
+  return { id: latest.id, original: latest, revision: route.revision, merged: true,
+    day: draft.day === base.day ? latest.day : draft.day,
+    title: draft.title === base.title ? latest.title : draft.title };
+}
 export type RouteRequest = <T>(path: string, options: {
   method?: "POST"; signal?: AbortSignal; timeoutMs?: number; body?: unknown;
 }) => Promise<T>;
@@ -51,6 +68,7 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
         signal: read.signal, timeoutMs: 10000,
       });
       if (read.signal.aborted) return;
+      setDraft(current => updateDraft(current, data));
       setRoute(current => current && (current.revision > data.revision ||
         (current.revision === data.revision && current.role === data.role)) ? current : data);
       setProblem(current => current === "read" || current === "access" ? null : current);
@@ -137,6 +155,7 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
       const status = statusOf(error);
       reload = status === 409 || status === 403 || status === 401;
       if (status === 401 || status === 403) { setRoute(null); setDraft(null); }
+      if (status === 409) setDraft(current => current && { ...current, review: true });
       setProblem(status === 409 ? "conflict" : reload ? "access" : "write");
     } finally {
       writing.current = false;
@@ -175,6 +194,12 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
       <div className="shared-route-meta"><small>{label("Ekipteki herkes görür.", "Visible to your team.", "E sheh gjithë ekipi.", "Vizibil echipei.")}</small>
         <button type="button" disabled={saving} onClick={refresh}>{reload}</button>
       </div>
+      {route && <details><summary>{label("Kim ne görebilir?", "Who sees what?", "Kush sheh çfarë?", "Cine vede ce?")}</summary>
+        <p>{label("Ortak rotadaki durak adlarını, tarihleri ve sıralamayı ekip görür. Sahibi ve düzenleyiciler değiştirebilir. Bu form konumunu, fotoğraflarını veya kişisel notlarını göndermez.",
+          "The team sees stop names, dates and order. Owners and editors can change them. This form does not send your location, photos or personal notes.",
+          "Ekipi sheh emrat, datat dhe rendin e ndalesave. Pronari dhe redaktorët mund t’i ndryshojnë. Ky formular nuk dërgon vendndodhjen, fotot ose shënimet personale.",
+          "Echipa vede numele, datele și ordinea opririlor. Proprietarul și editorii le pot modifica. Formularul nu trimite locația, pozele sau notițele personale.")}</p>
+      </details>}
       {(problem || conflict) && <p role="alert" className="trip-workspace-note">{conflict || problem === "conflict"
         ? label("Rota değişti. Yeni listeyi kontrol et. Değişikliklerin kaydedilmedi.", "Route changed. Check the latest list. Your changes weren’t saved.", "Itinerari ndryshoi. Kontrollo listën. Ndryshimet nuk u ruajtën.", "Traseul s-a schimbat. Verifică lista. Modificările nu s-au salvat.")
         : problem === "access" ? label("Erişimini kontrol et.", "Check your access.", "Kontrollo qasjen.", "Verifică accesul.")
@@ -199,6 +224,9 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
         </div>)}
         {editable && !draft && route.stops.length < 80 && <button type="button" className="secondary-wide" disabled={saving} onClick={() => { setProblem(null); setDraft({ id: "", title: "", day: trip.startDate, revision: route.revision }); }}>{add}</button>}
         {editable && draft && <form className="shared-stop-form" onSubmit={event => { event.preventDefault(); submitStop(); }}>
+          {draft.merged && !conflict && <small role="status">{label("Ekip değişiklikleri taslağına eklendi. Kontrol edip kaydet.",
+            "Team changes merged into your draft. Review and save.", "Ndryshimet e ekipit u bashkuan me draftin. Kontrollo dhe ruaj.",
+            "Modificările echipei au fost incluse în ciornă. Verifică și salvează.")}</small>}
           {newerRoute && draft.id && <small>{latestStop
             ? [label("Güncel durak", "Current stop", "Ndalesa aktuale", "Oprirea actuală"), latestStop.title, dateText(latestStop.day)].join(" · ")
             : label("Bu durak kaldırıldı.", "This stop was removed.", "Kjo ndalesë u hoq.", "Această oprire a fost eliminată.")}</small>}

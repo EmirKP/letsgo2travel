@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 const require=createRequire(import.meta.url);
 require('ts-node').register({transpileOnly:true,moduleTypes:{'**':'cjs'},compilerOptions:{module:'CommonJS',moduleResolution:'node'}});
-const {calendarChange,createLinkedTask,loadLinks,syncTask,storeLink,calendarChoices}=require('../mobile/src/lib/prepCalendarSync.ts');
+const {calendarChange,createLinkedTask,loadLinks,syncTask,storeLink,calendarChoices,restoreLinkedTask}=require('../mobile/src/lib/prepCalendarSync.ts');
 const {clearDevicePassport}=require('../mobile/src/lib/guestPassportKeys.ts');
 
 const scope={owner:'account',trip:'paris'};
@@ -115,4 +116,35 @@ test('An unchanged reply cannot apply a calendar date after the owner cleared th
   };
   await assert.rejects(syncTask(scope,link,'accept',link.date),/stale-link/);
   assert.deepEqual(loadLinks(scope),[]);
+});
+
+test('Restoring an absent event preserves the exact marker across lost replies and never appends a second link',async t=>{
+  const {bridge}=fixture(t);
+  await createLinkedTask(scope,'home',task,'en');
+  const [link]=loadLinks(scope);
+  bridge.task=async()=>{throw Error('lost')};
+  await assert.rejects(restoreLinkedTask(scope,link,'tr'),/lost/);
+  bridge.task=async request=>{
+    assert.equal(request.action,'restore');
+    assert.equal(request.key,link.key);
+    assert.equal(request.item,link.item);
+    assert.equal(request.date,task.date);
+    return {date:task.date,item:'restored',alarm:true};
+  };
+  assert.equal((await restoreLinkedTask(scope,link,'tr')).alarm,true);
+  assert.deepEqual(loadLinks(scope),[{...link,item:'restored'}]);
+  await assert.rejects(restoreLinkedTask(scope,link,'tr'),/stale-link/);
+});
+
+test('Alarm repair cannot move an event or claim an unconfirmed alarm',async t=>{
+  const {bridge}=fixture(t);
+  await createLinkedTask(scope,'home',task,'tr');
+  const [link]=loadLinks(scope);
+  await assert.rejects(syncTask(scope,link,'alarm',task.date,'2027-03-31'));
+  await assert.rejects(syncTask(scope,link,'alarm',task.date,task.date));
+  bridge.task=async()=>({...link,alarm:true});
+  assert.equal((await syncTask(scope,link,'alarm',task.date,task.date)).alarm,true);
+  const swift=readFileSync('ios/App/App/PrepCalendarPlugin.swift','utf8');
+  assert.match(swift,/!event\.hasAlarms[\s\S]*bySettingHour: 9[\s\S]*EKAlarm\(relativeOffset: at\.timeIntervalSince\(start\)\)/);
+  assert.match(swift,/action == "restore"[\s\S]*matches\.count == 1[\s\S]*event = EKEvent/);
 });

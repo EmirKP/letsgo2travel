@@ -43,6 +43,7 @@ export function useVisitProof(id: string | null | undefined, token: string) {
   const [busy, setBusy] = useState(false);
   const epoch = useRef(0);
   const writing = useRef(false);
+  const known = useRef<Set<string> | null>(null);
   const seq = useRef(0);
   const run = useCallback(async (action?: Action) => {
     if (!owner || writing.current) return;
@@ -54,9 +55,17 @@ export function useVisitProof(id: string | null | undefined, token: string) {
       body, timeoutMs: 12000,
     });
     if (action) { writing.current = true; setBusy(true); }
+    const previous = known.current;
+    const accept = (data: unknown) => {
+      const seals = readProofRows(data);
+      known.current = new Set(seals.map(row => row.code));
+      set({ owner, seals, loading:false, enabled:true, error:false });
+      return seals;
+    };
+    let code = "";
+    let submitted = false;
     try {
       let body: object | undefined = action;
-      let code = "";
       if (action?.action === "verify") {
         const { challenge } = await call<{challenge:string}>({ action: "start" });
         if (!current() || !challenge) return;
@@ -65,10 +74,10 @@ export function useVisitProof(id: string | null | undefined, token: string) {
         code = proof.code;
         body = { ...proof, action: "verify", challenge };
       }
+      submitted = Boolean(action);
       const result = await call<{ data: unknown; created?: boolean }>(body);
       if (!current()) return;
-      const seals = readProofRows(result.data);
-      set({ owner, seals, loading:false, enabled:true, error:false });
+      const seals = accept(result.data);
       const rowIndex = seals.findIndex(row=>row.code===code);
       return rowIndex >= 0 ? { seal:seals[rowIndex], rowIndex, created:result.created === true } : undefined;
     } catch (err) {
@@ -78,11 +87,22 @@ export function useVisitProof(id: string | null | undefined, token: string) {
         if (status === 404 || status === 401 || status === 403) set(empty);
         else set(old => ({ ...(old.owner===owner ? old : empty), owner, loading:false, error:true }));
       } else {
-        if (!status && !(err instanceof Error && ["permission","inaccurate"].includes(err.message))) {
+        if (submitted && (!status || status >= 500 || status === 408)) {
           // Confirm the outcome of a lost response without resubmitting a measurement.
           try {
             const rows = await call<{data:unknown}>();
-            if (current()) set({ owner, seals:readProofRows(rows.data), enabled:true, loading:false, error:false });
+            if (!current()) return;
+            const seals = accept(rows.data);
+            if (action.action === "verify") {
+              const rowIndex = seals.findIndex(row => row.code === code);
+              // Only celebrate an addition to a previously confirmed account
+              // list. Reopening, retries and device-only stamps grant no points.
+              if (rowIndex >= 0) return { seal:seals[rowIndex], rowIndex, created:previous !== null && !previous.has(code) };
+            } else {
+              const row = seals.find(seal => seal.code === action.code);
+              if (action.action === "remove" ? !row :
+                (action.action === "badge" ? row?.visible : row?.socialVisible) === action.visible) return;
+            }
           } catch { if (current()) set(old => ({...old, error:true})); }
         }
         throw err;
@@ -94,6 +114,7 @@ export function useVisitProof(id: string | null | undefined, token: string) {
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === "visible" && navigator.onLine !== false) void run(); };
     writing.current = false;
+    known.current = null;
     setBusy(false);
     if (!owner) { set(empty); return; }
     set(old => old.owner === owner ? old : {...empty, owner, loading:true});

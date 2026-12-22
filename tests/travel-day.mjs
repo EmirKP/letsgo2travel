@@ -107,6 +107,12 @@ test('Group share counts only today, no currency mixing or unrelated budget esti
   assert.equal(dayBudget(trip,date,{...group,expenses:[...expenses,{...expenses[0],currency:'USD'}]}),undefined);
   const budget={displayTotal:800,displayCurrency:'EUR',city:'Paris',countryCode:'FR',estimate:{days:4}};
   assert.deepEqual(dayBudget(trip,date,null,{...details,budget}),{kind:'estimate',currency:'EUR',limit:20000,spent:0});
+  const comparison={currency:'EUR',amount:1240.24,legs:[{city:'Rome',countryCode:'IT',id:'IT-rome'},{city:'Paris',countryCode:'FR',id:'FR-paris'}]};
+  const saved={...details,budget:{...budget,comparison}};
+  assert.deepEqual(dayBudget(trip,date,null,saved),{kind:'estimate',currency:'EUR',limit:31006,spent:0});
+  assert.deepEqual(dayBudget(trip,date,group,saved),{kind:'group',limit:10000,spent:1425,currency:'EUR'});
+  assert.equal(dayBudget(trip,date,null,{...saved,ownerId:'someone-else'}),undefined);
+  assert.equal(dayBudget(trip,date,null,{...details,budget:{...budget,comparison:{...comparison,currency:'USD'}}}),undefined);
   assert.equal(dayBudget(trip,date,null,{...details,budget:{...budget,city:'Berlin'}}),undefined);
 });
 test('Daily personal totals are owner, day and route specific and never overwrite damaged storage',()=>{

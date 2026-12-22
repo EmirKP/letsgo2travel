@@ -9,7 +9,7 @@ import { PGlite } from '@electric-sql/pglite';
 const require = createRequire(import.meta.url);
 const owner = '10000000-0000-4000-8000-000000000001', other = '10000000-0000-4000-8000-000000000002', tripId = '20000000-0000-4000-8000-000000000001';
 class ApiError extends Error { constructor(message, status, code = "") { super(message); this.status = status; this.code = code; } }
-function harness() {
+function harness(request) {
   const calls = [], cache = new Map(); let rows = [], failure = null;
   const load = filename => {
     let file = path.resolve(filename);
@@ -19,7 +19,7 @@ function harness() {
     if (file.endsWith('.json')) return fixtureModule.exports = JSON.parse(readFileSync(file, 'utf8'));
     const source = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
     vm.runInNewContext(`(function(require,module,exports){${source}\n})`, { URL, URLSearchParams, Date, Intl, console })(name => {
-      if (name === './api') return { ApiError, requestJson: async (url, options) => { calls.push({ url, options }); if (failure) throw failure; return structuredClone(rows); } };
+      if (name === './api') return { ApiError, requestJson: async (url, options) => { calls.push({ url, options }); if (failure) throw failure; return request ? request(url, options) : structuredClone(rows); } };
       if (name === './config') return { config: { supabaseUrl: 'https://fixture.supabase.co', supabaseAnonKey: 'PUBLIC_KEY' } };
       return name.startsWith('.') ? load(path.resolve(path.dirname(file), name)) : require(name);
     }, fixtureModule, fixtureModule.exports);
@@ -30,6 +30,65 @@ function harness() {
 const intent = () => ({ kind: 'saved-route', ownerId: owner, sourceRouteId: 'saved-route-1', sourceSavedAt: '2026-10-01T00:00:00Z', routeIndex: 0, input: null, dates: { startDate: '2026-10-01', endDate: '2026-10-04' },
   route: { name: 'Istanbul to Bodrum', country: 'Türkiye', destinationCode: 'TR', cityOrRegion: 'Bodrum', why: 'A coastal trip', dailyPlan: ['Old town', 'Coast'] } });
 const row = () => ({ trip_id: tripId, owner_id: owner, route_snapshot: intent(), budget_snapshot: null, updated_at: '2026-10-01T10:00:00Z' });
+
+function comparisonFixture(h) {
+  const api = h.load('mobile/src/lib/budgetCockpitIntent.ts');
+  const { CITY_BENCHMARKS } = h.load('lib/country-intelligence/city-benchmarks.ts');
+  const { DEFAULT_PERSONAL_BUDGET } = h.load('lib/country-intelligence/personal-budget.ts');
+  const comparison = h.load('mobile/src/lib/budgetComparison.ts');
+  const stays = ['FR-paris','IT-rome'].map((id, i) => {
+    const row = CITY_BENCHMARKS.find(city => city.id === id);
+    return {row, label:row.city.en, nights:i + 1};
+  });
+  const prefs = {...DEFAULT_PERSONAL_BUDGET, startDate:'2026-10-01', endDate:'2026-10-04', adults:'2', children:'1', roomType:'family'};
+  const manual = {target:'2000', flight:'111,35', visa:'17.50', transfer:'15', other:'0.01'};
+  const fx = {date:'2026-10-01', base:'GBP', quote:'EUR', rate:1.137};
+  const save = (selected = stays, extras = manual, quote = fx) =>
+    api.createComparisonBudgetIntent(selected, extras, prefs, 'EUR', quote, owner, Date.parse('2026-10-01T12:00:00Z'));
+  return {api, comparison, stays, manual, prefs, fx, save};
+}
+
+test('Multi-city quotes bind the exact party, manual costs, selected destinations, saved FX and dates', () => {
+  const h = harness();
+  const {api, comparison, stays, manual, fx, save} = comparisonFixture(h);
+  const saved = save();
+  assert.ok(saved && api.validateBudgetCockpitIntent(saved));
+  assert.equal(saved.comparison.extras,401.56);
+  assert.deepEqual(Array.from(saved.comparison.legs, leg => [leg.days,leg.nights]), [[1,1],[3,2]]);
+  assert.equal(Math.round(saved.comparison.amount * 100), 40156 + saved.comparison.legs.reduce((sum, leg) => sum + Math.round(leg.amount * 100), 0));
+  const context = h.load('mobile/src/lib/budgetTripContext.ts');
+  const trip = {destinationCode:'IT',destinationCity:'Roma',startDate:'2026-10-01',endDate:'2026-10-04'};
+  assert.equal(context.budgetTripContext(saved, trip).differs,false);
+  assert.equal(context.budgetTripContext(saved, {...trip,destinationCity:'Paris'}).differs,true);
+  const single = save([{...stays[1],nights:3}], comparison.cityBudgetFields(manual,{visa:'0',flight:'90',other:''}));
+  assert.equal(single.comparison.extras,285.01);
+  assert.equal(single.comparison.amount,comparison.comparisonTotal(single.estimate,fx.rate,285.01).amount);
+  assert.equal(save([stays[0],{...stays[0],nights:2}]),null);
+  assert.equal(save([{...stays[1],nights:2}]),null);
+  assert.equal(save(stays, manual, {...fx,date:'2025-09-30'}),null);
+  assert.equal(save(stays, manual, {...fx,quote:'TRY'}),null);
+  for(const change of [
+    item=>item.comparison.amount+=.01, item=>item.comparison.legs[0].nights++,
+    item=>item.comparison.legs[0].row.hotel++, item=>item.comparison.legs[1].amount++,
+    item=>item.comparison.legs[1].id='FR-paris', item=>item.comparison.legs.reverse(),
+    item=>item.comparison.manual.flight='0', item=>item.personalPreferences.adults='1',
+    item=>item.exchangeRate.rate++, item=>item.displayCurrency='USD',
+    item=>item.comparison.currency='TRY', item=>item.comparison.legs[0]=null,
+  ]){
+    const next = structuredClone(saved);
+    change(next);
+    assert.equal(api.validateBudgetCockpitIntent(next),false,String(change));
+  }
+});
+
+test('A backend returning only the original city fields cannot report a saved multi-city budget', async () => {
+  const h=harness(), api=h.load('mobile/src/lib/cockpitJourney.ts');
+  const budget=comparisonFixture(h).save();
+  const partial=structuredClone(budget);
+  delete partial.comparison;
+  h.reply([{...row(),budget_snapshot:partial}]);
+  await assert.rejects(()=>api.saveCockpitJourney(owner,tripId,'FIXTURE',budget,null),e=>e.status===409);
+});
 
 test('Journey writes are owner bound, preserve selected snapshot and use optimistic concurrency', async () => {
   const h = harness(), api = h.load('mobile/src/lib/cockpitJourney.ts');
@@ -125,6 +184,39 @@ test('Journey storage enforces ownership, protects concurrent changes, and casca
     await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]); await db.exec('set role authenticated');
     await db.query('insert into trip_journey_details(trip_id,owner_id,route_snapshot) values($1,$2,$3)', [tripId, owner, JSON.stringify(intent())]);
     const initial = (await db.query('select * from trip_journey_details')).rows[0];
+    const h = harness(async (url, options) => {
+      const params = new URL(url).searchParams;
+      assert.equal(params.get('owner_id'),'eq.'+owner);
+      assert.equal(params.get('trip_id'),'eq.'+tripId);
+      let rows;
+      if (options.method === 'PATCH') {
+        assert.deepEqual(Object.keys(options.body),['budget_snapshot']);
+        rows = (await db.query('update trip_journey_details set budget_snapshot=$1 where owner_id=$2 and trip_id=$3 and updated_at=$4 returning *',
+          [JSON.stringify(options.body.budget_snapshot), owner, tripId, params.get('updated_at').slice(3)])).rows;
+      } else {
+        rows = (await db.query('select * from trip_journey_details where owner_id=$1 and trip_id=$2',[owner,tripId])).rows;
+      }
+      return JSON.parse(JSON.stringify(rows));
+    });
+    const { save, api, prefs, manual, fx } = comparisonFixture(h);
+    const journeys = h.load('mobile/src/lib/cockpitJourney.ts');
+    const originalJourney = await journeys.readCockpitJourney(owner, tripId, 'FIXTURE');
+    const selected = save();
+    const attached = await journeys.saveCockpitJourney(owner,tripId,'FIXTURE',selected,originalJourney);
+    const reopened = await journeys.readCockpitJourney(owner,tripId,'FIXTURE');
+    assert.deepEqual(reopened.budget, JSON.parse(JSON.stringify(selected)));
+    assert.equal(attached.budget.comparison.amount, reopened.budget.comparison.amount);
+    assert.deepEqual(reopened.route, originalJourney.route);
+    assert.ok((await db.query('select octet_length(budget_snapshot::text) as size from trip_journey_details')).rows[0].size<20000);
+    await assert.rejects(()=>journeys.saveCockpitJourney(owner,tripId,'FIXTURE',selected,originalJourney),e=>e.status===409);
+    const { CITY_BENCHMARKS } = h.load('lib/country-intelligence/city-benchmarks.ts');
+    const stays = CITY_BENCHMARKS.slice(0,29).map(row=>({row, label:row.city.tr, nights:1}));
+    const longQuote = api.createComparisonBudgetIntent(stays,manual,{...prefs,endDate:'2026-10-30'},'EUR',fx,owner,Date.parse('2026-10-01T12:00:00Z'));
+    assert.equal(longQuote?.comparison.legs.length,29);
+    const maximum = await journeys.saveCockpitJourney(owner,tripId,'FIXTURE',longQuote,reopened);
+    assert.deepEqual(maximum.budget,JSON.parse(JSON.stringify(longQuote)));
+    assert.ok((await db.query('select octet_length(budget_snapshot::text) as size from trip_journey_details')).rows[0].size<20000);
+    initial.updated_at = maximum.updatedAt;
     await db.query("update trip_journey_details set route_snapshot=jsonb_set(route_snapshot,'{route,name}','\"Changed copy\"') where trip_id=$1 and updated_at=$2", [tripId, initial.updated_at]);
     const stale = await db.query('update trip_journey_details set route_snapshot=null where trip_id=$1 and updated_at=$2 returning *', [tripId, initial.updated_at]);
     assert.equal(stale.rows.length, 0);

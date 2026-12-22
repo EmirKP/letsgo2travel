@@ -256,6 +256,9 @@ test('Tour scenery uses native cultural POIs plus bounded passive geometry, inde
   assert.match(native, /shift < distance/);
   assert.match(layout, /modelFrame\(at: anchor, side: side, visible: visible, reserved: reserved\)/);
   assert.match(layout, /modelCount < 5/);
+  assert.match(layout, /placementBounds\.contains\(center\)/);
+  assert.equal((layout.match(/map\.camera\b/g) ?? []).length, 1, 'One camera snapshot per landmark layout');
+  assert.match(native, /!reserved\.contains\(where: \{ \$0\.intersects\(base\) \}\) \{ return base \}/);
   assert.match(layout, /!reserved\.contains\(where:/);
   const view = native.split('private final class JourneyLandmarkView:')[1].split('private final class JourneyPhotoAnnotationView:')[0];
   for (const invariant of ['isEnabled = false', 'isUserInteractionEnabled = false', 'zPriority = .min',

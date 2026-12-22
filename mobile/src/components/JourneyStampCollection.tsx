@@ -197,6 +197,31 @@ const engravings: [country:string|null, names:string, path:string][] = [
   ['ESP','granada|granade','M2 35h44M4 29h40M6 29V14h4v3h4v-3h4v15M18 20h11V9h4v3h5V9h4v20M7 35l3-6m28 6-3-6M23 29v-5q2-4 4 0v5M12 21v3m22-8v3m4-3v3M3 12l13-8 10 5'],
   ['CAN','quebec city|quebec|kebek','M3 34h42M5 34V22l4-6 4 6v12M13 23h6V14l5-10 5 10v20M29 20h8l3-7 3 7v14M17 14h14M9 25v4m15-11v4m0 4v3m11-5v4m5-4v4M15 34v-6'],
   ['PER','machu picchu|macchu picchu|macu picchu','M3 27l9-12 5 4L26 4l7 13 6-6 6 12M14 27h28M7 30h20m5 0h10M3 34h42M12 26v-5l6-4 5 4v5M29 27l2-5h9v5M23 15l3-6'],
+  // Ulu Cami, Mevlâna Museum and the 1915 Çanakkale suspension bridge.
+  ['TUR','bursa|prusa','M2 35h44M4 35V14l2-9 2 9v21m32 0V14l2-9 2 9v21M3 17h6m30 0h6M8 23h32M9 22q5-11 10 0 5-14 10 0 5-11 10 0M14 28v2m20-2v2M20 35v-5l4-4 4 4v5'],
+  ['TUR','konya|iconium','M2 35h44M5 35V18l2-8 2 8v17m-5-14h6M11 35V24h30v11M19 24v-6l6-14 6 14v6M18 18h14M22 18l3-14 3 14M11 24q4-10 8 0m12 0q5-10 10 0M22 35v-5q3-5 6 0v5'],
+  ['TUR','canakkale|dardanelles','M2 25h44M11 31V6h3v25m20 0V6h3v25M2 21Q7 17 11 9m3 0q10 24 20 0m3 0q4 8 9 12M6 18v7m13-7v7m5-4v4m5-7v7m13-7v7M3 34q5-3 10 0t10 0 10 0 10 0'],
+  // Skopje Fortress, Alexander Nevsky Cathedral, Berat Citadel and Kotor Cathedral.
+  ['MKD','skopje|uskup|shkup|shkupi|scopje|скопје','M2 35l12-3 12-4 20-2M6 34V16h4v3h4v-3h4v14M18 22l11-5V8h4v3h5V8h4v18M28 18v10M10 24v3m23-10v3M21 30v-4q2-5 4-2v5M8 8l7-3 6 3'],
+  ['BGR','sofia|sofya|sofje|софия','M2 35h44M4 35V24q5-8 10 0v11m20 0V24q5-8 10 0v11M14 26V15h20v11M16 15q0-7 8-9 8 2 8 9M24 6V2m-2 2h4M19 20v3m5-3v3m5-3v3M4 27h10q10-6 20 0h10M21 35v-4a3 3 0 0 1 6 0v4'],
+  ['ALB','berat|berati','M2 35l10-8 9 1 8-6 17 13M7 30V18h8v9m0-6h6V11h3v3h5v-3h4v12M33 18h7v12M25 19h3M10 23v2M14 35l8-4 7 4M3 10l6-4 7 5'],
+  ['MNE','kotor|kotorri|cattaro','M2 35h44M5 35V10h9v25M34 35V10h9v25M6 10l4-7 3 7m22 0 4-7 3 7M5 20h9m20 0h9M9 14v3m30-3v3M14 24q10-13 20 0M14 27h20M20 35v-4q4-5 8 0v4M24 19v4'],
+  // St John's Co-Cathedral, Nicosia's former St Sophia, Blue Mosque and Mariinskyi Palace.
+  ['MLT','valletta|valeta|valetta|il-belt valletta','M3 35h42M5 35V12h9v23M34 35V12h9v23M5 12q4-9 9 0m20 0q4-9 9 0M9 16v3m30-3v3M14 16h20M20 16l4-5 4 5M4 23h40M19 35v-8h10v8M9 28h1m28 0h1M22 23v-3h4v3'],
+  ['CYP','nicosia|lefkosa|lefkosia|nikozia|nicosie|λευκωσια','M3 35h42M6 35V12l3-10 3 10v23m24 0V12l3-10 3 10v23M5 16h8m22 0h8M12 21l12-9 12 9M12 25h24M24 17l3 3-3 3-3-3zM17 35v-5l2-2 2 2v5m6 0v-5l2-2 2 2v5'],
+  ['ARM','yerevan|erevan|erivan|jerevan|երեվան','M2 35h44M4 35V19h12V15q-2-6 7-11 9 5 7 11v4h13v16M16 15h14M16 19h14v16M19 35v-7q0-3 4-6 4 3 4 6v7M35 19V9l2-6 2 6v10M8 35v-8h4v8m22 0v-8h5v8'],
+  ['UKR','kyiv|kiev|kiiv|kijev|kievul|київ','M2 34h44M4 34V19h11v-7h18v7h11v15M13 12h22M17 12l7-7 7 7M22 7l2-4 2 4M15 23h18M4 26h10m20 0h10M9 21v2m30-2v2M19 16v4m5-4v4m5-4v4M20 34v-6q4-5 8 0v6'],
+  // Bayterek, El Capitolio, Sükhbaatar Square, Martyrs' Memorial and Al-Amin Mosque.
+  ['KAZ','astana|nur sultan|nur-sultan|астана','M6 35h36M15 31h18M19 31l-4-17 9 6 9-6-4 17M24 20v11M24 4a7 7 0 1 1-.01 14A7 7 0 1 1 24 4M11 13l8 10m18-10-8 10M3 35V25h5v10m31 0v-7h6v7'],
+  ['CUB','havana|la habana|habana|havane','M2 36h44M5 32V20h10l9-5 9 5h10v12M13 32V21h22v11M17 21v11m5-11v11m5-11v11m5-11v11M17 18v-6h14v6M18 12q0-7 6-8 6 1 6 8M24 4V1M3 32h42M10 25v3m28-3v3'],
+  ['MNG','ulaanbaatar|ulan bator|ulan-bator|ulanbator|ulaan baatar|улаанбаатар','M2 34h44M4 34V19h12l8-6 8 6h12v15M2 19h13m18 0h13M8 23v6m32-6v6M13 23v6m22-6v6M17 21h14M17 34v-4h14v4M20 30l-2-5 7 1 3-4 2 4-2 4M24 13V4l8 3-8 3'],
+  ['DZA','algiers|alger|cezayir|algeria|algjer','M4 35h40M10 35Q25 22 22 4l2-2 2 2q-3 18 12 31M15 35l9-14 9 14M24 21v14M5 31l10-7m28 7-10-7M19 20h10M22 11h4'],
+  ['LBN','beirut|beyrut|bejrut|beirutul|بيروت','M2 35h44M4 35V12l2-9 2 9v23m32 0V12l2-9 2 9v23M10 26V15l2-8 2 8v7m20 0v-7l2-8 2 8v11M8 26h32M14 26v-5h20v5M15 21q1-9 9-10 8 1 9 10M24 11V7M19 35v-4q5-6 10 0v4'],
+  // Boudhanath, Kuwait Towers, Pha That Luang and Nkrumah Mausoleum.
+  ['NPL','kathmandu|katmandu|katmandou','M3 35h42M7 31h34M10 31q2-12 14-12t14 12M19 19V13h10v6M20 13l4-11 4 11M22 16h.2m3.6 0h.2M5 23l14-10m10 0 14 10M8 21v4m7-8v4m18-4v4m7-1v5'],
+  ['KWT','kuwait city|kuveyt|al kuwayt|kuvajt','M4 35h40M14 35l1-10m4 0 1 10M17 11V3M17 10a3 3 0 1 1-.1 6A3 3 0 1 1 17 10M17 16a5 5 0 1 1-.1 10A5 5 0 1 1 17 16M29 35l1-9m2 0 1 9M31 18V9M31 18a4 4 0 1 1-.1 8A4 4 0 1 1 31 18M39 35V16'],
+  ['LAO','vientiane|vientian|viang chan','M3 35h42M6 31h36M9 31V21l3-7 3 7v10m18 0V21l3-7 3 7v10M15 27h18M16 27l3-9 5-16 5 16 3 9M19 18h10M21 22h6M21 31v-4m6 0v4M3 24l6 4m30 0 6-4'],
+  ['GHA','accra|akra','M3 35h42M7 31h34M12 31l5-16-5-6 10 5v17m4 0V14l10-5-5 6 5 16M15 26h7m4 0h7M24 2l1 3h4l-3 2 1 4-3-2-3 2 1-4-3-2h4z'],
 ];
 
 const byCity = new Map<string,string>();

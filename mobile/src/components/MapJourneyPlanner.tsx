@@ -49,6 +49,20 @@ const dayColors = ['#175fe6','#b6419b','#008271','#b86100','#744ac2','#b73d42','
 const drafts = new Map<string,MapJourney>();
 type DayRoute = WalkingRoute & { stopSignature:string };
 const stopSignature = (stops:JourneyStop[]) => JSON.stringify(stops.map(stop=>[stop.id,stop.place.latitude,stop.place.longitude]));
+const walkingKey = (stops:JourneyStop[]) => JSON.stringify(stops.map(s=>[s.place.latitude,s.place.longitude]));
+type OrderProposal = {
+  original: MapJourney; suggested: MapJourney; day: number | null;
+  changes: { day:number; before: JourneyStop[]; after: JourneyStop[] }[];
+  checking?: boolean; measured?: DayRoute | null; conflict?: boolean;
+};
+
+function walkingLegs(stops: JourneyStop[], route: DayRoute): JourneyLeg[] {
+  if (route.stopSignature !== stopSignature(stops)) return [];
+  return route.legs.flatMap((leg,index) => stops[index+1] ? [{
+    fromId:stops[index].id, toId:stops[index+1].id, mode:'walking' as const,
+    durationMinutes:leg.durationSeconds/60, sourceUrl:route.sourceUrl, fetchedAt:route.fetchedAt,
+  }] : []);
+}
 type WalkBefore = Pick<DayRoute, 'distanceMeters'|'durationSeconds'|'sourceUrl'|'fetchedAt'> & {day:number; target:string};
 
 // Only compare a permutation of the very same stops. Moving to another day,
@@ -225,6 +239,8 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   const [mapInsets,setMapInsets] = useState({top:130,right:12,bottom:120,left:12});
   const [routes,setRoutes] = useState<Record<number,DayRoute>>({});
   const [previousWalks,setPreviousWalks] = useState<WalkBefore[]>([]);
+  const [proposal,setProposal] = useState<OrderProposal|null>(null);
+  const proposalRequest = useRef<AbortController|null>(null);
   const [routeStatus,setRouteStatus] = useState<'idle'|'loading'|'ready'|'unavailable'>('idle');
   const [routeRetry,setRouteRetry] = useState(0);
   const [saveStatus,setSaveStatus] = useState('');
@@ -561,7 +577,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
       const stops=journeyDayStops(current,day);if(stops.length<2)continue;
       if(useOpenMap && stops.some(s=>s.place.id.startsWith('apple/'))){failed=true;continue;}
       if(stops.length>20){failed=true;continue;}
-      const key=JSON.stringify(stops.map(s=>[s.place.latitude,s.place.longitude]));
+      const key=walkingKey(stops);
       const cached=routeCache.current.get(key);
       const age=cached?Date.now()-Date.parse(cached.fetchedAt):Infinity;
       if(cached&&age>=0&&age<15*60_000)result[day]={...cached,stopSignature:stopSignature(stops)};
@@ -590,11 +606,8 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     });
     return()=>{active=false;controller.abort();};
   },[routeKey,routeRetry,step,requestedOpenDay,ownerId]);
-  const legs:JourneyLeg[]=useMemo(()=>journey?Object.entries(routes).flatMap(([day,route])=>{
-    const stops=journeyDayStops(journey,Number(day));
-    if(route.stopSignature!==stopSignature(stops))return [];
-    return route.legs.flatMap((leg,index)=>stops[index+1]?[{fromId:stops[index].id,toId:stops[index+1].id,mode:'walking' as const,durationMinutes:leg.durationSeconds/60,sourceUrl:route.sourceUrl,fetchedAt:route.fetchedAt}]:[]);
-  }):[],[journey,routes]);
+  const legs:JourneyLeg[]=useMemo(()=>journey?Object.entries(routes).flatMap(([day,route])=>
+    walkingLegs(journeyDayStops(journey,Number(day)),route)) : [],[journey,routes]);
   const matchingRoutes = useMemo(()=>Object.entries(routes).filter(([day,route])=>journey
     && (!useOpenMap || route.sourceUrl!=='https://maps.apple.com/')
     && route.stopSignature===stopSignature(journeyDayStops(journey,Number(day)))),[routes,journey,useOpenMap]);
@@ -615,6 +628,67 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   const walkingDistance=(walkingMeters/1000).toLocaleString(DATE_LOCALES[locale],{maximumFractionDigits:1,minimumFractionDigits:1});
   const walkingSource=[...new Set(visibleRoutes.map(([,route])=>route.attribution))].join(' · ');
   const walkingChange=undo&&showSchedule ? walkDifference(previousWalks,visibleRoutes,activeDay,locale) : null;
+  const suggestion = proposal?.original === journey && proposal?.day === activeDay ? proposal : null;
+  const before = suggestion && activeDay ? beforeReorder(journey, suggestion.suggested, routes) : [];
+  const difference = suggestion?.measured && activeDay ?
+    walkDifference(before, [[String(activeDay), suggestion.measured]], activeDay, locale) : null;
+  const orderText = (tr:string, en:string, sq:string, ro:string) => ({tr,en,sq,ro})[locale];
+  useEffect(() => {
+    setProposal(null);
+    return () => { proposalRequest.current?.abort(); proposalRequest.current = null; };
+  }, [journey, activeDay, selectedId, tab, step, showTour, confirmClose]);
+
+  function dismissProposal() {
+    proposalRequest.current?.abort();
+    proposalRequest.current = null;
+    setProposal(null);
+  }
+  function previewOrder() {
+    if (!journey) return;
+    try {
+      const suggested = optimizeJourney(journey, activeDay || undefined, legs);
+      const changes = visibleDays.flatMap(day => {
+        const before = journeyDayStops(journey, day), after = journeyDayStops(suggested, day);
+        return before.some((stop,i)=>stop.id!==after[i].id) ? [{ day, before, after }] : [];
+      });
+      setProposal({original:journey, suggested, day:activeDay, changes});
+    } catch {
+      setError(orderText("Sıra önerisi oluşturulamadı.", "Could not suggest an order.", "Nuk u propozua dot rendi.", "Nu s-a putut propune o ordine."));
+    }
+  }
+  // Request a single day's proposed walk only after the traveller asks for it.
+  // Keep preview geometry away from the actual map until the edit is accepted.
+  async function measureProposal() {
+    if (!suggestion || !activeDay || !before.length || proposalRequest.current) return;
+    const stops = suggestion.changes[0].after;
+    if (stops.length > 20 || (useOpenMap && stops.some(s=>s.place.id.startsWith('apple/')))) return;
+    const key = walkingKey(stops);
+    const controller = new AbortController();
+    proposalRequest.current = controller;
+    setProposal({...suggestion, checking:true});
+    try {
+      const cached = routeCache.current.get(key);
+      const age = cached ? Date.now() - Date.parse(cached.fetchedAt) : Infinity;
+      const result = cached && age>=0 && age<15*60_000 ? cached :
+        await loadWalkingRoute(stops.map(s=>s.place), controller.signal);
+      if (controller.signal.aborted) return;
+      const measured = {...result, stopSignature:stopSignature(stops)};
+      if (result.profile!=='foot-walking' || result.legs.length !== stops.length-1 ||
+          !walkDifference(before, [[String(activeDay), measured]], activeDay, locale)) throw new Error();
+      const old = schedules.get(activeDay);
+      const next = scheduleJourneyDay(suggestion.suggested, activeDay, walkingLegs(stops, measured));
+      const conflict = next.stops.some(stop=>stop.issues.some(issue=>
+        ['reservation-conflict','closed','outside-day'].includes(issue) &&
+        !old?.stops.find(previous=>previous.stopId===stop.stopId)?.issues.includes(issue)));
+      if (routeCache.current.size>=30) routeCache.current.delete(routeCache.current.keys().next().value!);
+      routeCache.current.set(key,result);
+      setProposal({...suggestion, measured, conflict});
+    } catch {
+      if (!controller.signal.aborted) setProposal({...suggestion, measured:null});
+    } finally {
+      if (proposalRequest.current === controller) proposalRequest.current = null;
+    }
+  }
 
   function openJourney(next:MapJourney,saved=false) {
     operation.current++;request.current?.abort();setBusy(false);
@@ -980,12 +1054,34 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
               <strong role="status">{visibleRoutes.length>0
                 ? <>{walkingDistance} km · {Math.ceil(walkingSeconds/60)} {copy('dk yürüme','min walk','min ecje')}</>
                 : activeDay?dayName(activeDay):copy('Tüm günler','All days','Të gjitha ditët')}</strong>
-              <button onClick={()=>{
-                safeChange(()=>optimizeJourney(journey,activeDay||undefined,legs));
-                setNotice(copy('Yakınlık ve mevcut yol sürelerine göre düzenlendi. Sabit saatler ve öncelikler korundu.','Arranged using proximity and available travel times. Fixed times and priorities are preserved.','U rregullua sipas afërsisë dhe kohëve të disponueshme. Orët fikse dhe përparësitë ruhen.'));
-              }}>{copy('Rotayı iyileştir','Improve route','Përmirëso itinerarin')}</button>
+              <button type="button" aria-expanded={!!suggestion} onClick={suggestion?dismissProposal:previewOrder}>
+                {orderText('Rotayı iyileştir','Improve route','Përmirëso itinerarin','Optimizează traseul')}
+              </button>
             </div>
-            {walkingChange && <p className="mj-walking-summary" role="status">{walkingChange}</p>}
+            {suggestion && <section className="mj-order-preview">
+              {!suggestion.changes.length ? <p role="status">{orderText("Mevcut sıra korunuyor.", "Keep the current order.", "Ruhet rendi aktual.", "Păstrează ordinea actuală.")}</p> : <>
+                {suggestion.changes.map(({day,before,after})=><div key={day}>
+                  <strong>{dayName(day)}</strong>
+                  <p>{orderText("Şimdi", "Current", "Tani", "Acum")} · {before.map(stop=>stop.place.name).join(' → ')}</p>
+                  <p>{orderText("Öneri", "Suggested", "Sugjerimi", "Propunere")} · {after.map(stop=>stop.place.name).join(' → ')}</p>
+                </div>)}
+                {difference ? <p role="status">{difference}</p> : before.length && suggestion.measured !== null ?
+                  <button type="button" disabled={suggestion.checking} onClick={()=>void measureProposal()}>
+                    {suggestion.checking ? orderText("Hesaplanıyor…", "Calculating…", "Po llogaritet…", "Se calculează…") :
+                      orderText("Yürüyüş süresini karşılaştır", "Compare walking time", "Krahaso kohën e ecjes", "Compară timpul de mers")}
+                  </button> :
+                  <p role="status">{orderText("Yürüyüş süresi farkı bilinmiyor.", "Walking time difference unknown.", "Diferenca e kohës së ecjes nuk dihet.", "Diferența de timp nu este cunoscută.")}</p>}
+                {suggestion.conflict ? <p role="alert">{orderText("Yeni sıra saat çakışması yaratıyor. Mevcut sırayı koru.", "The new order creates a time conflict. Keep the current order.", "Rendi i ri krijon konflikt orari. Ruaj rendin aktual.", "Noua ordine creează un conflict de orar. Păstrează ordinea actuală.")}</p> :
+                  <button type="button" disabled={suggestion.checking||saveBusy} onClick={()=>{
+                    if(savedCurrent.current===suggestion.original) change(suggestion.suggested);
+                    dismissProposal();
+                  }}>{orderText("Yeni sırayı uygula","Apply new order","Zbato rendin e ri","Aplică ordinea nouă")}</button>}
+              </>}
+              <button type="button" className="mj-text-button" onClick={dismissProposal}>
+                {orderText("Kapat", "Close preview", "Mbyll", "Închide")}
+              </button>
+            </section>}
+            {!suggestion && walkingChange && <p className="mj-walking-summary" role="status">{walkingChange}</p>}
             {journey.stops.length > 0 && <button type="button" className="mj-text-button mj-pdf" disabled={exporting}
               onClick={async () => {
                 if (exporting) return;

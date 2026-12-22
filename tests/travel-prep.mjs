@@ -64,6 +64,23 @@ test('Calendar shares only localized dated tasks and reminder instructions, incl
   assert.throws(()=>prepCalendar([{kind:'notify',date:'2026-12-01'}],'sq'));
 });
 
+test('An appointment moves preparation only, without disclosing its date to the calendar', () => {
+  const tasks=suggestedTasks('2027-06-30','2027-04-01','2027-05-12');
+  assert.deepEqual(tasks.map(x=>x.date),['2027-04-12','2027-04-28','2027-06-27']);
+  assert.doesNotMatch(prepCalendar(tasks,'en'),/20270512/);
+  for (const invalid of ['2027-07-01','2027-03-31','2027-04-31']) assert.deepEqual(suggestedTasks('2027-06-30','2027-04-01',invalid),[]);
+});
+
+test('Optional accommodation, funding and return details replace only supplied facts in all languages',()=>{
+  for(const language of ['tr','en','sq','ro']){
+    const text=travelIntent('Paris','Museum visit','2027-03-01','2027-03-04',language,{stay:'Test hotel',funding:'Personal savings',returnPlan:'Train home'});
+    assert.match(text,/Test hotel[\s\S]+Personal savings[\s\S]+Train home/);
+    assert.equal(text.match(/\[/g).length,1);
+    const partial=travelIntent('Paris','Museum visit','2027-03-01','2027-03-04',language,{stay:'Test hotel',funding:'    '});
+    assert.equal(partial.match(/\[/g).length,3);
+  }
+});
+
 test('Editable letter uses only explicitly entered travel data with placeholders for facts not supplied', () => {
   for (const language of ['tr','en','sq','ro']) {
     const text=travelIntent('Paris','Museum visit','2027-03-01','2027-03-04',language);

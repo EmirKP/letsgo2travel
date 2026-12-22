@@ -8,7 +8,7 @@ import './video-place-reader.css';
 const labels = {
   tr: {
     scan: 'Videoda yer bul · Deneme',
-    scope: 'Yazı olmasa da görüntüler Eyfel Kulesi, Ayasofya, Kolezyum ve Roma’daki Pantheon ile karşılaştırılır.',
+    scope: 'Yazı olmasa da Paris, İstanbul, Roma, Brüksel, Budapeşte, Helsinki ve Oslo’daki 8 simge için görsel eşleşme aranır.',
     match: 'Olası görsel eşleşme',
     scanning: 'Görüntüler ve yer adları inceleniyor…',
     noMatch: 'Net bir ad veya görsel eşleşme bulunamadı.',
@@ -21,7 +21,7 @@ const labels = {
   },
   en: {
     scan: 'Find places in video · Beta',
-    scope: 'Even without text, we check for visual matches with the Eiffel Tower, Hagia Sophia, Colosseum and Pantheon in Rome.',
+    scope: 'Even without text, we check for 8 landmarks in Paris, Istanbul, Rome, Brussels, Budapest, Helsinki and Oslo.',
     match: 'Possible visual match',
     scanning: 'Checking images and place names…',
     noMatch: 'No clear name or visual match found.',
@@ -34,7 +34,7 @@ const labels = {
   },
   sq: {
     scan: 'Gjej vende në video · Beta',
-    scope: 'Edhe pa tekst, kërkojmë ngjashmëri me Kullën Eifel, Shën Sofinë, Koloseun dhe Panteonin e Romës.',
+    scope: 'Edhe pa tekst, kërkojmë 8 objekte të njohura në Paris, Stamboll, Romë, Bruksel, Budapest, Helsinki dhe Oslo.',
     match: 'Përputhje e mundshme pamore',
     scanning: 'Po shqyrtohen pamjet dhe emrat e vendeve…',
     noMatch: 'Nuk u gjet emër i qartë ose përputhje pamore.',
@@ -47,7 +47,7 @@ const labels = {
   },
   ro: {
     scan: 'Găsește locuri în videoclip · Beta',
-    scope: 'Chiar și fără text, căutăm asemănări cu Turnul Eiffel, Sfânta Sofia, Colosseumul și Panteonul din Roma.',
+    scope: 'Chiar și fără text, căutăm 8 obiective din Paris, Istanbul, Roma, Bruxelles, Budapesta, Helsinki și Oslo.',
     match: 'Posibilă potrivire vizuală',
     scanning: 'Se verifică imaginile și numele locurilor…',
     noMatch: 'Nu am găsit un nume clar sau o potrivire vizuală.',
@@ -67,6 +67,10 @@ const landmarks = [
   { id: 'ayasofya', tr: 'Ayasofya, İstanbul', en: 'Hagia Sophia, Istanbul', sq: 'Shën Sofia, Stamboll', ro: 'Sfânta Sofia, Istanbul' },
   { id: 'colosseum', tr: 'Kolezyum, Roma', en: 'Colosseum, Rome', sq: 'Koloseu, Romë', ro: 'Colosseum, Roma' },
   { id: 'pantheon', tr: 'Pantheon, Roma', en: 'Pantheon, Rome', sq: 'Panteoni, Romë', ro: 'Panteonul, Roma' },
+  { id: 'mont-des-arts', tr: 'Mont des Arts, Brüksel', en: 'Mont des Arts, Brussels', sq: 'Mont des Arts, Bruksel', ro: 'Mont des Arts, Bruxelles' },
+  { id: 'fishermans-bastion', tr: 'Balıkçı Tabyası, Budapeşte', en: 'Fisherman’s Bastion, Budapest', sq: 'Bastioni i Peshkatarëve, Budapest', ro: 'Bastionul Pescarilor, Budapesta' },
+  { id: 'helsinki-cathedral', tr: 'Helsinki Katedrali, Helsinki', en: 'Helsinki Cathedral, Helsinki', sq: 'Katedralja e Helsinkit, Helsinki', ro: 'Catedrala din Helsinki, Helsinki' },
+  { id: 'oslo-opera-house', tr: 'Oslo Opera Binası, Oslo', en: 'Oslo Opera House, Oslo', sq: 'Opera e Oslos, Oslo', ro: 'Opera din Oslo, Oslo' },
 ];
 
 function visualMatches(raw: unknown, names: string[]) {

@@ -30,7 +30,7 @@ const pathFor = key => {
 const originals = new Set(engravings.map(([, , path]) => path));
 
 test('All city seals stay unique and resolve every stored spelling, including names with a country suffix', () => {
-  assert.ok(engravings.length >= 152);
+  assert.ok(engravings.length >= 172);
   assert.equal(originals.size, engravings.length);
   const emblems = new Set();
   for (const [code, aliases, path] of engravings) {
@@ -44,7 +44,7 @@ test('All city seals stay unique and resolve every stored spelling, including na
       assert.equal(CountryEngraving({ code }).props.children.props.d, path);
     }
   }
-  assert.ok(emblems.size >= 71);
+  assert.ok(emblems.size >= 96);
   assert.ok(!originals.has(pathFor('Unlisted village')));
   assert.equal(CountryEngraving({ code: 'ZZZ' }), null);
 });
@@ -94,7 +94,11 @@ test('New passport seals have a corresponding landmark in the same country',()=>
     Reykjavík:['IS','q271466'],Doha:['QA','q1148353'],Muscat:['OM','q1548443'],Samarkand:['UZ','q1373583'],
     Hanoi:['VN','q1151254'],Saigon:['VN','q428129'],'Hạ Long':['VN','q190128'],'Abu Dhabi':['AE','q695604'],
     Sigiriya:['LK','q272153'],Kairouan:['TN','q1255269'],Mombasa:['KE','q379080'],Bogotá:['CO','q152073'],
-    Köln:['DE','q4176'],Turin:['IT','q201902'],Granada:['ES','q47476'],Québec:['CA','q745964'],'Machu Picchu':['PE','q676203']};
+    Köln:['DE','q4176'],Turin:['IT','q201902'],Granada:['ES','q47476'],Québec:['CA','q745964'],'Machu Picchu':['PE','q676203'],
+    Bursa:['TR','q32339'],Konya:['TR','q902957'],Çanakkale:['TR','q8077503'],Üsküp:['MK','q1262367'],Sofya:['BG','q43282'],
+    Berat:['AL','q2968550'],Kotor:['ME','q966429'],Valletta:['MT','q613619'],Lefkoşa:['CY','q1476251'],Yerevan:['AM','q1979112'],
+    Kyiv:['UA','q732489'],Astana:['KZ','q804210'],Havana:['CU','q1352908'],Ulaanbaatar:['MN','q1348864'],Algiers:['DZ','q3056085'],
+    Beyrut:['LB','q1942724'],Kathmandu:['NP','q889902'],'Kuwait City':['KW','q1335640'],Vientiane:['LA','q1059720'],Accra:['GH','q13848097']};
   for (const [city,[cc,id]] of Object.entries(cities)) {
     assert.ok(landmarks.some(row=>row.cc===cc && row.id===id),city);
     assert.ok(originals.has(pathFor(city)),city);

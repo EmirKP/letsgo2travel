@@ -11,6 +11,7 @@ interface Alert {
   destination_code: string;
   destination_label: string;
   departure_date: string;
+  return_date?: string | null;
   target_price: number | null;
   base_price: number | null;
   last_checked_price: number | null;
@@ -158,7 +159,8 @@ export default function UserPriceAlertsPage() {
                     {alert.origin_label} <ArrowRight size={16} /> {alert.destination_label}
                   </h3>
                   <p className="l2t-myalarm-date">
-                    <Calendar size={14} /> {new Date(alert.departure_date).toLocaleDateString("tr-TR")}
+                    <Calendar size={14} /> {new Date(alert.departure_date + "T12:00:00").toLocaleDateString("tr-TR")}
+                    {alert.return_date && " → " + new Date(alert.return_date + "T12:00:00").toLocaleDateString("tr-TR")}
                   </p>
                   <div className="l2t-myalarm-facts">
                     <span>Hedef: <strong>{formatPrice(alert.target_price) || "%5 düşüş"}</strong></span>

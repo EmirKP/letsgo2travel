@@ -139,3 +139,36 @@ export async function readReservationText(file: File, allowHTML = false) {
   if (!text.trim() || text.length > MAX_BODY || text.includes("\0")) reject();
   return text;
 }
+
+// Extract an explicitly labelled stay only. Never copy the email itself,
+// reference numbers, payment/guest fields or unlabelled follow-up lines.
+export function hotelReservationFields(text: string) {
+  if (!text || text.length > MAX_BODY || text.includes("\0")) return null;
+  const result = { hotelName: "", address: "", checkIn: "", checkOut: "" };
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^([^:：]{1,32})[:：]\s*(.+)$/.exec(line.trim());
+    if (!match) continue;
+    const key = match[1].replace(/İ/g, "i").trim().toLowerCase();
+    const field = /^(hotel|hotel name|otel|otel adı|konaklama|tesis adı|accommodation|property name|emri i hotelit|akomodimi|hotelul|numele hotelului|cazare)$/.test(key) ? "hotelName"
+      : /^(address|hotel address|adres|otel adresi|adresa|adresă|adresa hotelului|adresa e hotelit)$/.test(key) ? "address"
+      : /^(check[ -]?in|check[ -]?in date|giriş|giriş tarihi|hyrja|data e hyrjes|sosire)$/.test(key) ? "checkIn"
+      : /^(check[ -]?out|check[ -]?out date|çıkış|çıkış tarihi|dalja|data e daljes|plecare)$/.test(key) ? "checkOut" : null;
+    if (!field) continue;
+    let value = match[2].trim();
+    if (field === "checkIn" || field === "checkOut") {
+      // Only unambiguous local dates; a printed arrival time is not an alarm.
+      const day = /^(\d{4}-\d{2}-\d{2})(?:[ T](?:[01]\d|2[0-3]):[0-5]\d)?$/.exec(value);
+      if (!day) continue;
+      value = day[1];
+    }
+    if (!value || /[<>@:\u200b-\u200f\u202a-\u202e\u2066-\u2069]|www\.|(?:\d[ -]?){9}|\b(?:pin|pnr|password|şifre|card|kart|cvv|booking|reservation|rezervasyon|passport|pasaport)\b/i.test(value)) return null;
+    if (field === "checkIn" || field === "checkOut") {
+      const parsed = new Date(value + "T12:00:00Z");
+      if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) return null;
+    } else if (value.length > (field === "hotelName" ? 120 : 400) || !/\p{L}/u.test(value)) return null;
+    if (result[field] && result[field] !== value) return null;
+    result[field] = value;
+  }
+  if (!result.hotelName || (result.checkIn && result.checkOut && result.checkOut < result.checkIn)) return null;
+  return result;
+}

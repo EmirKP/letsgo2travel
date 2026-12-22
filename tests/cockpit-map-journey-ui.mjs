@@ -48,6 +48,7 @@ function fixture(detail = snapshot(), saveResult) {
     './Sheet': { Sheet: 'Sheet' }, './LazyOverlay': { LazyOverlay: 'LazyOverlay' }, '../lib/id': { createId: () => 'new-map-copy' },
     '../lib/routeCockpitIntent': handoff, '../lib/mapJourney': model, '../lib/api': { ApiError: class ApiError extends Error {} }, '../lib/cockpitJourney': api,
     '../lib/budgetTripContext': require('../mobile/src/lib/budgetTripContext.ts'),
+    './SavedBudgetComparison': { SavedBudgetComparison: 'SavedBudgetComparison' },
     '../lib/activeTripContext': {readActiveTripContext:()=>null,activeTripContextFromTrip:()=>null,writeActiveTripContext:()=>false}, '../lib/i18n': { useI18n: () => language } };
   const file = 'mobile/src/components/CockpitJourneySection.tsx';
   const source = ts.transpileModule(readFileSync(file, 'utf8'), { fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;

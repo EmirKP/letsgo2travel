@@ -1230,7 +1230,8 @@ function costHarness({preferences={},locale:initialLocale='en',activeTrip=null,d
   const cityNames=row=>[row.city.tr,row.city.en,...Object.values(cityLabels[row.id]||{})];
   const destinationSearch=load('mobile/src/lib/budgetDestinationSearch.ts',{'../../../lib/country-intelligence/city-benchmarks':benchmarks,'./localeFormatting':localeFormatting,'./searchText':search});
   const activityInput=load('mobile/src/lib/budgetActivityInput.ts');
-  const intentModule=load('mobile/src/lib/budgetCockpitIntent.ts',{'../../../lib/country-intelligence/city-benchmarks':benchmarks,'../../../lib/country-intelligence/trip-budget':budget,'../../../lib/country-intelligence/personal-budget':personal});
+  const comparison = load('mobile/src/lib/budgetComparison.ts', {'../../../lib/country-intelligence/personal-budget.ts':personal});
+  const intentModule=load('mobile/src/lib/budgetCockpitIntent.ts',{'./budgetComparison':comparison,'../../../lib/country-intelligence/city-benchmarks':benchmarks,'../../../lib/country-intelligence/trip-budget':budget,'../../../lib/country-intelligence/personal-budget':personal});
   const fakeDaily={useDailyBudgetRate:currency=>({quote,rate:budget.usableBudgetRate(quote,currency),loading:false,failed:currency!=='GBP'&&budget.usableBudgetRate(quote,currency)===null})};
   const {CityPriceCatalog}=load('mobile/src/components/CityPriceCatalog.tsx',{
     './BudgetComparison':{BudgetComparison:'BudgetComparison'},
@@ -1288,6 +1289,58 @@ function costHarness({preferences={},locale:initialLocale='en',activeTrip=null,d
   };
   host.start(CityPriceCatalog,{ownerId,initialCityQuery,onOpenCountryNews:code=>openedNews.push(code),onPrepareCockpitBudget:intent=>intents.push(intent)});return h;
 }
+
+test('Comparing cities sends the chosen quote to the trip and reopens in all four languages without a second FX conversion', () => {
+  for (const locale of ['tr','en','sq','ro']) {
+    const fx = {base:'GBP', quote:'EUR', date:new Date().toISOString().slice(0,10), rate:1.217};
+    const h = costHarness({initialCityQuery:'Paris', locale, preferences:{days:'5', currency:'EUR'}, quote:fx});
+    const parent = hooks(), nested = hooks();
+    let current = parent;
+    const labels = load('mobile/src/data/budgetCityLabels.ts');
+    const helpers = load('mobile/src/lib/budgetComparison.ts', {'../../../lib/country-intelligence/personal-budget.ts':h.personal});
+    const {BudgetComparison} = load('mobile/src/components/BudgetComparison.tsx', {
+      ...common(parent), react:new Proxy({},{get:(_,k)=>current.react[k]}), '../lib/i18n': {useI18n:()=>({locale})},
+      '../../../lib/country-intelligence/city-benchmarks':h.benchmarks,'../../../lib/country-intelligence/personal-budget':h.personal,
+      '../lib/budgetCockpitIntent':h.intentModule,'../lib/budgetComparison':helpers, '../data/budgetCityLabels':labels,
+    });
+    const {SavedBudgetComparison} = load('mobile/src/components/SavedBudgetComparison.tsx', {
+      'react/jsx-runtime':runtime,'../data/budgetCityLabels':labels,
+    });
+    const props = find(h.render(),'BudgetComparison').props;
+    const tree = parent.start(BudgetComparison, props);
+    nodes(tree).filter(n=>n.type==='details').at(-1).props.onToggle({currentTarget:{open:true}});
+    const fields = nodes(parent.render()).filter(n=>n.type==='input');
+    ['3000','120,35','45','15.05','1.99'].forEach((value,i)=>fields[i].props.onChange({currentTarget:{value}}));
+    fields[5].props.onChange({currentTarget:{value:'0'}});
+    const view = parent.render();
+    const buttons = nodes(view).filter(n=>n.props.className==='bc-save');
+    assert.equal(buttons.length,2);
+    buttons[0].props.onClick();
+    assert.equal(h.intents[0].comparison.extras,107.04,'per-city flight override is explicitly zero');
+    const child = nodes(view).find(n=>n.type?.name==='NightDistribution');
+    current = nested;
+    nested.start(child.type,child.props).props.onToggle({currentTarget:{open:true},stopPropagation(){}});
+    find(nested.render(),'select').props.onChange({currentTarget:{value:'1'}});
+    const distribution = nested.render();
+    find(distribution,'button',p=>p.className==='bc-save').props.onClick();
+    assert.equal(h.intents.length,2);
+    const recorded = JSON.parse(JSON.stringify(h.intents[1]));
+    assert.equal(recorded.ownerId,'owner-a');
+    assert.equal(recorded.comparison.extras,347.74,'multi-city uses shared costs once');
+    assert.deepEqual(recorded.comparison.legs.map(leg=>leg.nights),[1,3]);
+    const expected = new Intl.NumberFormat(locale,{style:'currency',currency:'EUR'}).format(recorded.comparison.amount);
+    assert.ok(text(distribution).includes(expected));
+    const reopened = SavedBudgetComparison({budget:recorded,locale});
+    const review = SavedBudgetComparison({budget:recorded,locale,review:true});
+    const warning = {tr:'Eski sürümlerde',en:'Older versions',sq:'Versionet e vjetra',ro:'Versiunile vechi'}[locale];
+    assert.ok(text(review).includes(warning));
+    assert.ok(!text(reopened).includes(warning));
+    assert.equal(text(find(reopened,'strong')),expected);
+    assert.equal(nodes(reopened).filter(n=>n.type==='dd').length,6);
+    assert.ok(text(reopened).includes(fx.date));
+    parent.dispose(); nested.dispose(); h.dispose();
+  }
+});
 
 test('An exact initial budget city opens only its researched estimate, including Roma rather than Romania', () => {
   for (const [initialCityQuery, locale, expected] of [['Roma', 'tr', 'IT-rome'], ['Rome', 'en', 'IT-rome'], ['  rOmA  ', 'sq', 'IT-rome'], ['PARIS', 'en', 'FR-paris']]) {
@@ -2275,6 +2328,32 @@ test('The actual planner Save retains its produced plan and previous records on 
       store.refused.clear(); nodes(h.host.render()).find(node => node.type === 'button' && /Save (?:this plan|2 suggestions)/.test(text(node))).props.onClick(); await tick();
       const after = JSON.parse(store.data.get(key)); assert.equal(after.length, 3); assert.ok(after.some(item => item.id === 'old-A')); assert.ok(after.some(item => item.id === 'old-B')); assert.equal(h.syncCalls.length, account ? 1 : 0);
     } finally { h.host.dispose(); }
+  }
+});
+
+test('Dream routes use chosen dates only, stay separate from trips and never mutate guest or cloud saves', async () => {
+  const map = load('mobile/src/lib/mapJourney.ts', { '../../../lib/travel-assistant/places': load('lib/travel-assistant/places.ts'), './id': { createId: () => 'fixture-map-id' } });
+  const plan = (city,startDate) => map.mapJourneyToSavedRoute(map.createMapJourney({city,center:{latitude:41,longitude:29},dayCount:2,startDate}),'en');
+  const draft = {...plan('Paris',null),id:'local-draft'}, dated = {...plan('Rome','2027-05-02'),id:'dated'};
+  draft.input.month='2027-06';
+  const cloud = [{id:8,mobileKind:'route_plan',clientKey:'cloud-only',title:'Lisbon',createdAt:dated.createdAt,tripData:plan('Lisbon',null)}];
+  for(const [locale,heading,link] of [['tr','Hayalimdeki rotalar','Seyahatlerim'],['en','Dream routes','My trips'],['sq','Itineraret e ëndrrave','Udhëtimet e mia'],['ro','Trasee de vis','Călătoriile mele']]) {
+    const signedIn = locale==='en', original = JSON.stringify([draft,dated,cloud]);
+    const h = plansUXHarness({saved:[draft,dated],locale,list:async()=>cloud,initial:{initialSection:'routes',...(signedIn?{ownerId:'owner-a',user:{id:'owner-a'},accessToken:'TEST'}:{})}});
+    try {
+      await tick();
+      const view = h.host.render();
+      const dream = find(view,'section',p=>p['data-timing']==='dream');
+      const scheduled = find(view,'section',p=>p['data-timing']==='dated');
+      assert.ok(text(dream).includes(heading));
+      assert.match(text(dream),/Paris/); assert.doesNotMatch(text(dream),/Rome/);
+      assert.match(text(scheduled),/Rome/); assert.doesNotMatch(text(scheduled),/Paris/);
+      assert.equal(text(dream).includes('Lisbon'),signedIn);
+      assert.equal(h.requests.length,Number(signedIn));
+      assert.deepEqual(h.cockpitRequests,[]);
+      button(view,link).props.onClick();assert.deepEqual(h.navigations,['cockpit']);
+      assert.equal(JSON.stringify([draft,dated,cloud]),original);
+    } finally {h.host.dispose();}
   }
 });
 

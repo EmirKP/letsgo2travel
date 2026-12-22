@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase-client";
 import { readWebJourney, WebTripConflict, type WebJourney } from "@/lib/cockpit/web-data";
 import { saveWebJourney, type JourneyAttachment } from "./web-journey";
 import CockpitAttachmentEditor from "./CockpitAttachmentEditor";
+import { SavedBudgetComparison } from "../../../mobile/src/components/SavedBudgetComparison";
 import type { Trip } from "./types";
 import styles from "./Cockpit.module.css";
 
@@ -36,13 +37,15 @@ export function JourneyContent({ journey, trip }: { journey: WebJourney; trip: T
       </details>}
     </article>}
     {budget && <article className={`${styles.card} ${styles.journeyCard}`}>
-      <span className={styles.cardEyebrow}>KAYITLI BÜTÇE TAHMİNİN</span><h2>{budget.city}</h2>
+      <span className={styles.cardEyebrow}>KAYITLI BÜTÇE TAHMİNİN</span>
+      {budget.comparison ? <SavedBudgetComparison budget={budget} locale="tr"/> : <><h2>{budget.city}</h2>
       <strong className={styles.budgetTotal}>{personal ? range(personal.totalRange) : money(budget.displayTotal ?? budget.estimate.total, budgetCurrency)}</strong>
       <p>{budget.estimate.days} gün · {budget.estimate.people} kişi · {budget.estimate.nights} gece{personal && budget.personalPreferences?.accommodation === "hostel" ? <> · {personal.people} yatak</> : <> · {budget.estimate.rooms} oda</>}</p>
       {personal && <p>Kişi başı seyahat: {range(personal.perPersonRange)} · Kişi başı günlük: {range(personal.perPersonDayRange)}</p>}
       <dl><div><dt>Konaklama</dt><dd>{personal ? range(personal.ranges.hotel) : money(budget.estimate.hotel, "GBP")}</dd></div><div><dt>{personal ? "Yeme içme (tüm öğünler)" : "Akşam yemeği"}</dt><dd>{personal ? range(personal.ranges.meals) : money(budget.estimate.meals, "GBP")}</dd></div><div><dt>{personal ? "Şehir içi ulaşım" : "Toplu taşıma"}</dt><dd>{personal ? range(personal.ranges.travel) : money(budget.estimate.travel, "GBP")}</dd></div>{personal && <><div><dt>Etkinlik payı</dt><dd>{personal.ranges.activities ? range(personal.ranges.activities) : "Henüz eklenmedi"}</dd></div><div><dt>Yedek bütçe</dt><dd>{range(personal.ranges.contingency)}</dd></div></>}</dl>
       <p>{personal ? personal.partial ? "Etkinlik veya ulaşım fiyatları eksik olduğundan kısmi planlama aralığıdır. Uçuş ve şehirler arası ulaşım dahil değildir." : "Planlama aralığıdır; canlı otel teklifi değildir. Uçuş ve şehirler arası ulaşım dahil değildir." : "Kısmi tahmin; uçuş ve diğer harcamalar dahil değildir."} Bu tutar harcama kaydı veya belirlenmiş bütçe hedefi değildir.</p>
       <p>Kaynak fiyat ayı: {budget.sourceMonth}. {budget.exchangeRate && <>Kur: 1 GBP = {budget.exchangeRate.rate} {budget.displayCurrency} · {budget.exchangeRate.date} · {budget.exchangeRate.provider}.</>}</p>
+      </>}
       <a href={budget.sourceUrl} target="_blank" rel="noopener noreferrer">Kaynak fiyat araştırması</a>
     </article>}
   </>;

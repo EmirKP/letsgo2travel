@@ -3,6 +3,7 @@ import { Icon } from "./Icon";
 import { TravelToolArtwork } from "./TravelToolArtwork";
 import { useI18n } from "../lib/i18n";
 import { formatAppDate } from "../lib/localeFormatting";
+import { hotelReservationFields, readReservationText } from "../lib/reservationEmail";
 import { MAX_PERSONAL_CARDS, PERSONAL_TRAVEL_CARDS_EVENT, readPersonalTravelCards, removePersonalTravelCard, restorePersonalTravelCard, savePersonalTravelCard, type PersonalCardDraft, type PersonalTravelCard } from "../lib/personalTravelCards";
 import "./personal-travel-cards.css";
 
@@ -32,12 +33,43 @@ function revealCardField(container: HTMLElement) {
 }
 
 function PersonalCardsEditor({ ownerId, tripId, trips = [] }: PersonalTravelCardsProps) {
-  const { copy, dateLocale } = useI18n();
+  const { copy, dateLocale, locale } = useI18n();
+  const t = (tr: string, en: string, sq: string, ro: string) => locale === "ro" ? ro : copy(tr, en, sq);
   const [stored, setStored] = useState(() => readPersonalTravelCards(ownerId));
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<PersonalCardDraft>({ title: "", hotelName: "", address: "", reservationNote: "", tripId: tripId || null });
   const [removed, setRemoved] = useState<PersonalTravelCard | null>(null);
   const [message, setMessage] = useState("");
+  const [importState, setImportState] = useState<"idle" | "loading" | "ready" | "invalid">("idle");
+  const pasted = useRef<HTMLTextAreaElement>(null);
+  const selected = useRef<HTMLInputElement>(null);
+  const importId = useRef(0);
+  useEffect(() => () => { importId.current++; }, [editing]);
+  const importStay = async () => {
+    const id = ++importId.current;
+    const source = pasted.current?.value.trim();
+    const file = selected.current?.files?.[0];
+    setImportState("loading");
+    try {
+      if (file && source) throw Error("Choose one source");
+      const parsed = hotelReservationFields(file ? await readReservationText(file, true) : source || "");
+      if (id !== importId.current) return;
+      if (!parsed) throw Error("Unrecognized stay");
+      const note = [
+        parsed.checkIn && t("Giriş", "Check-in", "Hyrja", "Sosire") + " " + parsed.checkIn,
+        parsed.checkOut && t("Çıkış", "Check-out", "Dalja", "Plecare") + " " + parsed.checkOut,
+      ].filter(Boolean).join(" · ");
+      setDraft(previous => ({
+        ...previous, title: previous.title.trim() ? previous.title : parsed.hotelName.slice(0, 80),
+        hotelName: parsed.hotelName, address: parsed.address, reservationNote: note,
+      }));
+      if (pasted.current) pasted.current.value = "";
+      if (selected.current) selected.current.value = "";
+      setImportState("ready");
+    } catch {
+      if (id === importId.current) setImportState("invalid");
+    }
+  };
   const [failure, setFailure] = useState<{ text: string } | null>(null);
   const panel = useRef<HTMLElement>(null);
   const opener = useRef<CardFocus | null>(null);
@@ -111,11 +143,13 @@ function PersonalCardsEditor({ ownerId, tripId, trips = [] }: PersonalTravelCard
     };
     pendingFocus.current = { selector: ".ptc-form input" };
     setEditing(card?.id || "new");
+    setImportState("idle");
     setDraft(card ? { title: card.title, hotelName: card.hotelName, address: card.address, reservationNote: card.reservationNote, tripId: card.tripId } : { title: "", hotelName: "", address: "", reservationNote: "", tripId: tripId || null });
     setFailure(null); setMessage("");
   };
   const save = (event: FormEvent) => {
     event.preventDefault();
+    if (importState === "loading") return;
     const result = savePersonalTravelCard(ownerId, draft, editing === "new" ? undefined : editing || undefined);
     if (result.error) {
       fail(result.error === "limit" ? copy(`En fazla ${MAX_PERSONAL_CARDS} kart saklayabilirsin.`, `You can keep up to ${MAX_PERSONAL_CARDS} cards.`, `Mund të ruash deri në ${MAX_PERSONAL_CARDS} karta.`) : result.error === "invalid" ? copy("Bir başlık ve en az bir otel, adres veya not yaz.", "Add a title and at least one hotel, address or note.") : copy("Kart kaydedilemedi. Cihaz depolamasını kontrol et; yazdıkların formda duruyor.", "Could not save. Check device storage; your text is still in the form."));
@@ -147,8 +181,19 @@ function PersonalCardsEditor({ ownerId, tripId, trips = [] }: PersonalTravelCard
     {failure && <p className="ptc-error" role="alert" tabIndex={-1}>{failure.text}</p>}
     {message && <p className="ptc-message" role="status" tabIndex={-1}>{message}</p>}
     {removed && <div className="ptc-undo" role="status"><span>{copy("Kart kaldırıldı.", "Card removed.")}</span><button type="button" onClick={undo}>{copy("Geri al", "Undo")}</button><button type="button" onClick={() => { pendingFocus.current = { selector: editing ? ".ptc-form input" : ".ptc-card header button" }; setRemoved(null); }} aria-label={copy("Geri almayı kapat", "Dismiss undo")}><Icon name="close" size={17}/></button></div>}
-    {editing ? <form className="ptc-form" onSubmit={save}>
+    {editing ? <form className="ptc-form" onSubmit={save} inert={importState === "loading"}>
       <label htmlFor={`${formId}-name`}>{copy("Kartın adı", "Card title")}<input id={`${formId}-name`} required maxLength={80} value={draft.title} placeholder={copy("Roma hafta sonu", "Rome weekend")} onChange={event => setDraft(value => ({ ...value, title: event.target.value }))}/></label>
+      {editing === "new" && !draft.hotelName && !draft.address && !draft.reservationNote && <details className="ptc-import">
+        <summary>{t("Oteli e-postadan al", "Import hotel from email", "Importo hotelin nga emaili", "Importă hotelul din e-mail")}</summary>
+        <p>{t("Metni yapıştır veya en fazla 1 MB dosya seç. İçerik bu cihazda okunur. Ödeme ve kimlik bilgilerini çıkar.", "Paste text or select one file up to 1 MB. Read on this device. Remove payment and ID details.", "Ngjit tekstin ose zgjidh një skedar deri në 1 MB. Lexohet në pajisje. Hiq të dhënat e pagesës dhe identitetit.", "Lipește textul sau alege un fișier de maximum 1 MB. Se citește pe dispozitiv. Elimină datele de plată și identitate.")}</p>
+        <label>{t("Otel onayı", "Hotel confirmation", "Konfirmimi i hotelit", "Confirmarea hotelului")}
+          <textarea ref={pasted} rows={3} maxLength={24000} autoComplete="off" spellCheck={false} placeholder={"Hotel: Roma\nCheck-in: 2027-06-14\nCheck-out: 2027-06-16"} />
+        </label>
+        <label>EML · TXT · HTML<input type="file" ref={selected} accept=".eml,.txt,.html,.htm" /></label>
+        <button type="button" onClick={importStay}>{t("Taslağa aktar", "Fill draft", "Plotëso draftin", "Completează schița")}</button>
+        {importState === "invalid" && <p role="alert">{t("Tek bir otel onayı seç. Bilgiler okunamazsa elle doldur.", "Choose a single hotel confirmation or fill in manually.", "Zgjidh një konfirmim të vetëm ose plotëso me dorë.", "Alege o singură confirmare de hotel sau completează manual.")}</p>}
+      </details>}
+      {importState === "ready" && <small role="status">{t("Kaydetmeden önce oteli, adresi ve tarihleri kontrol et.", "Review the hotel, address and dates before saving.", "Kontrollo hotelin, adresën dhe datat para ruajtjes.", "Verifică hotelul, adresa și datele înainte de salvare.")}</small>}
       <label htmlFor={`${formId}-trip`}>{copy("Bağlı seyahat", "Linked trip", "Udhëtimi i lidhur")}<select id={`${formId}-trip`} value={draft.tripId || ""} aria-describedby={`${formId}-trip-help`} onChange={event => setDraft(value => ({ ...value, tripId: event.target.value || null }))}>
         <option value="">{copy("Bir seyahate bağlı değil", "Not linked to a trip", "Nuk është lidhur me një udhëtim")}</option>
         {draft.tripId && !tripOptions.some(trip => trip.id === draft.tripId) && <option value={draft.tripId}>{copy("Kayıtlı seyahat (şu anda listede yok)", "Saved trip (currently unavailable)", "Udhëtim i ruajtur (aktualisht i padisponueshëm)")}</option>}

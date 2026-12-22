@@ -87,6 +87,24 @@ function cloudRoutePlan(item: UserTripData, locale: "tr" | "en" | "sq" | "ro"): 
   };
 }
 
+// Saving a suggestion (even for a particular month) does not book a trip.
+// Read only the chosen map dates. Leave damaged or mixed copies unclassified.
+function routeTiming(plan?: RoutePlan) {
+  if (!plan?.routes.length) return "other";
+  const dates = plan.routes.map(route => route.mapJourney?.startDate);
+  if (dates.every(day => day == null || day === "")) return "dream";
+  return dates.every(day => {
+    if (!day || typeof day !== "string" || !/^\d{4}-\d\d-\d\d$/.test(day)) return false;
+    const parsed = Date.parse(day);
+    return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === day;
+  }) ? "dated" : "other";
+}
+
+function routeDate(plan: RoutePlan | undefined, locale: string) {
+  const start = plan?.routes[0]?.mapJourney?.startDate;
+  return start && routeTiming(plan) === "dated" ? date(start + "T12:00:00", locale) + " · " : "";
+}
+
 function date(value: string, locale = "tr-TR") {
   try {
     return formatAppDate(new Date(value), locale, { day: "2-digit", month: "short", year: "numeric" });
@@ -120,6 +138,7 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
   onNotice: (message: string) => void;
 }) {
   const { copy, countryName, dateLocale, locale } = useI18n();
+  const routeText = (tr: string, en: string, sq: string, ro: string) => ({ tr, en, sq, ro })[locale];
   const [initialLibrary] = useState(() => readSavedLibrarySnapshot(ownerId));
   const [routes, setRoutes] = useState<SavedRoutePlan[]>(initialLibrary.routes.items);
   const [favorites, setFavorites] = useState(initialLibrary.favorites.items);
@@ -423,6 +442,22 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
   const matches = (...parts: (string | undefined)[]) => !searchText || normalizeSearchText(parts.filter(Boolean).join(" ")).includes(searchText);
   const visibleRoutes = knownRoutes.filter(item => matches(item.plan.summary, ...item.plan.routes.map(route => `${route.name} ${route.country}`)));
   const visibleCloudRoutes = cloudRoutes.filter(item => matches(item.title, item.destination));
+  const routeGroups = libraryTab === "routes" ? [
+    { key: "dated", label: routeText("Tarihli rotalar", "Dated routes", "Itinerare me datë", "Trasee cu dată") },
+    { key: "dream", label: routeText("Hayalimdeki rotalar", "Dream routes", "Itineraret e ëndrrave", "Trasee de vis") },
+    { key: "other", label: routeText("Diğer kayıtlar", "Other saved plans", "Plane të tjera", "Alte planuri") },
+  ].map(group => ({ ...group, local: [] as SavedRoutePlan[], remote: [] as {saved: UserTripData; cloudPlan: SelectedPlan | null}[] })) : [];
+  if (routeGroups.length) {
+    for (const saved of visibleRoutes) {
+      const timing = routeTiming(saved.plan);
+      routeGroups.find(group => group.key === timing)!.local.push(saved);
+    }
+    for (const saved of visibleCloudRoutes) {
+      const cloudPlan = cloudRoutePlan(saved, locale);
+      const timing = routeTiming(cloudPlan?.plan);
+      routeGroups.find(group => group.key === timing)!.remote.push({saved, cloudPlan});
+    }
+  }
   const visibleEvents = savedEvents.filter(event => matches(event.title, event.city, event.venue));
   const visibleFavorites = favorites.filter(country => matches(country.name, countryName(country.alpha3, country.name), country.alpha3));
   const categories: { id: LibrarySection; icon: TravelToolArtworkKind; title: string; note: string; count: number }[] = [
@@ -558,20 +593,31 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
       {libraryTab === "routes" && <div className="saved-list" data-guide="saved-route-list">
         {(knownRoutes.length > 0 || cloudRoutes.length > 0) && <div className="plans-list-action"><span>{copy("Bir sonraki yolculuk için", "For your next journey")}</span><button type="button" onClick={() => onNavigate("route")}><Icon name="plus" size={18}/>{copy("Yeni rota", "New route")}</button></div>}
         {pendingRoutes > 0 && <div className="info-box" role="status"><p>{copy(`${pendingRoutes} kayıt işlemi eşitleme bekliyor.`, `${pendingRoutes} changes waiting to sync.`)}</p><button type="button" className="secondary-wide" onClick={() => { if (ownerId && accessToken) void syncSavedRoutes(ownerId, accessToken).catch(() => onNotice(copy("Bağlantı kurulamadı; kayıtlar cihazda korundu.", "Could not connect; on-device records were kept."))); }}>{copy("Tekrar dene", "Retry")}</button></div>}
-        {visibleRoutes.map((saved) => <article className="saved-card" key={saved.id}>
-          <div className="saved-card-head"><img className="saved-route-thumbnail" src={destinationArtwork(saved.plan.routes[0]?.destinationCode)} alt="" loading="lazy" width="64" height="54" /><button className="saved-card-open" onClick={() => setSelectedPlan({ id: saved.id, title: saved.plan.routes.map((route) => route.name).join(" · "), createdAt: saved.createdAt, input: saved.input, plan: saved.plan })}><small>{date(saved.createdAt, dateLocale)} · {saved.input?.days}</small><strong>{saved.plan.routes.map((route) => route.name).join(" · ")}</strong></button><button disabled={Boolean(busyCloud) || localReadError.routes} onClick={() => setPendingDelete({ kind: "route", item: saved })} aria-label={copy("Rotayı sil", "Delete route")}><Icon name="trash" size={18} /></button></div>
+        {visibleCount > 0 && <div className="plans-trip-link">
+          <span>{routeText("Kaydettiğin rotalar taslaktır. Kesinleşen planlarını seyahatlerinde takip et.",
+            "Saved routes are drafts. Follow confirmed plans in My trips.",
+            "Itineraret e ruajtura janë skica. Ndiq planet e konfirmuara te udhëtimet e tua.",
+            "Traseele salvate sunt schițe. Urmărește planurile confirmate în călătoriile tale.")}</span>
+          <button type="button" onClick={() => onNavigate("cockpit")}>{routeText("Seyahatlerim", "My trips", "Udhëtimet e mia", "Călătoriile mele")}</button>
+        </div>}
+        {routeGroups.filter(group => group.local.length || group.remote.length).map(group =>
+        <section key={group.key} className="plans-route-group" aria-label={group.label} data-timing={group.key}>
+          <h2>{group.label} · {group.local.length + group.remote.length}</h2>
+          {group.key === "dream" && <span>{routeText("Henüz seyahat tarihi seçmedin.", "No travel date chosen yet.", "Ende pa datë udhëtimi.", "Nu ai ales încă data călătoriei.")}</span>}
+        {group.local.map((saved) => <article className="saved-card" key={saved.id}>
+          <div className="saved-card-head"><img className="saved-route-thumbnail" src={destinationArtwork(saved.plan.routes[0]?.destinationCode)} alt="" loading="lazy" width="64" height="54" /><button className="saved-card-open" onClick={() => setSelectedPlan({ id: saved.id, title: saved.plan.routes.map((route) => route.name).join(" · "), createdAt: saved.createdAt, input: saved.input, plan: saved.plan })}><small>{routeDate(saved.plan, dateLocale)}{saved.input?.days}</small><strong>{saved.plan.routes.map((route) => route.name).join(" · ")}</strong></button><button disabled={Boolean(busyCloud) || localReadError.routes} onClick={() => setPendingDelete({ kind: "route", item: saved })} aria-label={copy("Rotayı sil", "Delete route")}><Icon name="trash" size={18} /></button></div>
           <small role="status">{!ownerId ? copy("Bu cihazda", "On this device") : routeQueue?.[saved.id]?.pending || !routeQueue?.[saved.id] ? copy("Eşitleme bekliyor", "Waiting to sync") : copy("Hesaba kaydedildi", "Saved to account")}</small>
           <small className="saved-route-updated">{copy("Çevrimdışı kopya · Son kayıt:", "Offline copy · Last saved:", "Kopje pa internet · Ruajtur së fundmi:")} <time dateTime={saved.createdAt}>{formatAppDate(new Date(saved.createdAt), dateLocale, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</time></small>
           <p><RouteTranslation text={saved.plan.summary} sourceLocale={saved.plan.routes[0]?.mapJourney?.planning?.locale} accessToken={accessToken}/></p>
           <button className="saved-card-detail-action" data-guide="saved-route-open" onClick={() => setSelectedPlan({ id: saved.id, title: saved.plan.routes.map((route) => route.name).join(" · "), createdAt: saved.createdAt, input: saved.input, plan: saved.plan })}>{copy("Planı aç", "Open plan")} <Icon name="chevron" size={16} /></button>
         </article>)}
-        {visibleCloudRoutes.map((saved) => {
-          const cloudPlan = cloudRoutePlan(saved, locale);
+        {group.remote.map(({saved, cloudPlan}) => {
           return <article className="saved-card cloud-saved-card" key={`cloud-${saved.id}`}>
-          <div className="saved-card-head"><span className="saved-icon plans-saved-artwork"><TravelToolArtwork kind="explore" size={56}/></span><button className="saved-card-open" disabled={!cloudPlan} onClick={() => cloudPlan && setSelectedPlan(cloudPlan)}><small>{date(saved.createdAt, dateLocale)} · {copy("HESAPLA EŞİTLENDİ", "SYNCED TO ACCOUNT")}</small><strong>{saved.title || saved.destination}</strong></button><button disabled={busyCloud === String(saved.id)} onClick={() => setPendingDelete({ kind: "cloud", item: saved })} aria-label={copy("Hesap kaydını sil", "Delete account item")}><Icon name="trash" size={18} /></button></div>
+          <div className="saved-card-head"><span className="saved-icon plans-saved-artwork"><TravelToolArtwork kind="explore" size={56}/></span><button className="saved-card-open" disabled={!cloudPlan} onClick={() => cloudPlan && setSelectedPlan(cloudPlan)}><small>{routeDate(cloudPlan?.plan, dateLocale)}{copy("HESAPLA EŞİTLENDİ", "SYNCED TO ACCOUNT")}</small><strong>{saved.title || saved.destination}</strong></button><button disabled={busyCloud === String(saved.id)} onClick={() => setPendingDelete({ kind: "cloud", item: saved })} aria-label={copy("Hesap kaydını sil", "Delete account item")}><Icon name="trash" size={18} /></button></div>
           <p><RouteTranslation text={cloudPlan?.plan.summary || saved.destination} sourceLocale={cloudPlan?.plan.routes[0]?.mapJourney?.planning?.locale} accessToken={accessToken}/></p>
           {cloudPlan && <button className="saved-card-detail-action" data-guide="saved-route-open" onClick={() => setSelectedPlan(cloudPlan)}>{copy("Planı aç", "Open plan")} <Icon name="chevron" size={16} /></button>}
         </article>})}
+        </section>)}
         {cloudLoading && <div className="skeleton-list"><div /></div>}
         {!knownRoutes.length && !cloudRoutes.length && !cloudLoading && !cloudError && !localReadError.routes && <Empty guide="saved-routes-empty" icon="explore" title={copy("Henüz kayıtlı rotan yok", "No saved routes yet")} text={copy("Tercihlerini seç, sana uygun rotayı birlikte oluşturalım.", "Choose your preferences and we'll create a route that fits you.")} action={copy("İlk rotamı oluştur", "Create my first route")} onAction={() => onNavigate("route")} />}
       </div>}
@@ -637,7 +683,7 @@ function PlanDetail({ selected, accessToken, onClose, onPrepareCockpit, onOpenMa
   const tierLabel = selected?.input?.tier === "economy" ? copy("Ekonomik", "Economy", "Ekonomik") : selected?.input?.tier === "plus" ? "Plus" : copy("Orta", "Balanced", "Mesatar");
   return <Sheet open={Boolean(selected)} title={copy("Rota planın", "Your route plan")} onClose={onClose} size="large">
     {selected && <div className="saved-plan-detail">
-      <header><small>{date(selected.createdAt, dateLocale)}{selected.input?.days ? ` · ${selected.input.days}` : ""}</small><h3>{selected.title}</h3><p><RouteTranslation text={selected.plan.summary} sourceLocale={selected.plan.routes[0]?.mapJourney?.planning?.locale} accessToken={accessToken}/></p></header>
+      <header><small>{{tr:"Kayıt tarihi", en:"Saved on", sq:"Ruajtur më", ro:"Salvat la"}[locale]} · {date(selected.createdAt, dateLocale)}{selected.input?.days ? ` · ${selected.input.days}` : ""}</small><h3>{selected.title}</h3><p><RouteTranslation text={selected.plan.summary} sourceLocale={selected.plan.routes[0]?.mapJourney?.planning?.locale} accessToken={accessToken}/></p></header>
       {selected.input?.party && <p className="saved-planner-preferences">{copy(`${selected.input.party.adults} yetişkin, ${selected.input.party.children} çocuk`, `${selected.input.party.adults} adults, ${selected.input.party.children} children`, `${selected.input.party.adults} të rritur, ${selected.input.party.children} fëmijë`)}{selected.input.party.children > 0 ? ` · ${copy("Çocuk yaşları", "Child ages", "Moshat e fëmijëve")}: ${selected.input.party.childAges.join(", ")}` : ""} · {selected.input.tier === "economy" ? copy("Ekonomik", "Economy", "Ekonomik") : selected.input.tier === "plus" ? "Plus" : copy("Orta", "Balanced", "Mesatar")}</p>}
       {displayRoutes.map((route, index) => <article key={`${route.name}-${index}`}>
         <div className="saved-plan-route-head"><span>{index + 1}</span><div><small>{route.mapJourney ? copy('Haritalı günlük plan','Daily map itinerary','Program ditor në hartë') : `${route.country} · ${route.visaStatus}`}</small><strong>{route.name}</strong></div></div>

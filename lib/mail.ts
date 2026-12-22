@@ -206,8 +206,9 @@ export function generateAlertCreatedEmailHtml(params: {
   originLabel: string;
   destinationLabel: string;
   departureDate: string;
+  returnDate?: string | null;
   unsubscribeLink: string | null;
-  additionalDates?: { departureDate: string; unsubscribeLink: string | null }[];
+  additionalDates?: { departureDate: string; returnDate?: string | null; unsubscribeLink: string | null }[];
   language?: string | null;
 }): string {
   const originLabel = escapeHtml(params.originLabel);
@@ -218,7 +219,7 @@ export function generateAlertCreatedEmailHtml(params: {
   const copy = alertBatchCopy(params.language ?? null);
   const dateLinks = batch ? dates.map(entry => {
     const link = safeMailUrl(entry.unsubscribeLink);
-    const date = escapeHtml(entry.departureDate.split("-").reverse().join("."));
+    const date = escapeHtml([entry.departureDate, entry.returnDate].filter(Boolean).map(value => value!.split("-").reverse().join(".")).join(" → "));
     return `<li>${date}${link ? ` · <a href="${link}">${copy.cancel}</a>` : ""}</li>`;
   }).join("") : "";
 
@@ -228,7 +229,7 @@ export function generateAlertCreatedEmailHtml(params: {
         <div style="display:inline-block;background:#06183A;color:#FFB400;padding:8px 14px;border-radius:999px;font-weight:800;font-size:12px;letter-spacing:.04em;margin-bottom:18px;">LETSGO2TRAVEL</div>
         <h1 style="color: #06183A; font-size: 26px; margin-top: 0; margin-bottom: 24px;">${batch ? copy.title : "Fiyat Alarmınız Kuruldu 🔔"}</h1>
         <p style="color: #475569; font-size: 16px; line-height: 1.6; margin-bottom: 24px;">
-          <strong>${originLabel} → ${destinationLabel}</strong> ${batch ? `<br>${copy.intro}` : `(${formattedDate(params.departureDate)}) rotası için uçak bileti fiyatlarını takip etmeye başladık.`}
+          <strong>${originLabel} → ${destinationLabel}</strong> ${batch ? `<br>${copy.intro}` : `(${formattedDate(params.departureDate)}${params.returnDate ? " → " + formattedDate(params.returnDate) : ""}) rotası için uçak bileti fiyatlarını takip etmeye başladık.`}
         </p>
         ${batch ? `<ul style="text-align:left;line-height:2">${dateLinks}</ul>` : ""}
         <div style="background:#F7F9FC;border:1px solid #e2e8f0;border-radius:18px;padding:20px;margin:24px 0;text-align:left;color:#334155;line-height:1.6;">

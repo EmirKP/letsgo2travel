@@ -106,6 +106,34 @@ test('A flexible selection uses one INSERT and one confirmation with a separate 
   }
 });
 
+test('Return batches are bound to one departure and pair-specific confirmations and duplicates',async()=>{
+  const h=harness();
+  const payload={originCode:'IST',destinationCode:'LHR',departureDate:'2026-11-05',tripType:'round_trip',returnDates:departures(3),notifyEmail:true};
+  const result=await h.list.POST(h.request('POST',payload));
+  assert.equal(result.status,200);
+  assert.deepEqual((await result.json()).createdReturnDates,payload.returnDates);
+  assert.deepEqual(h.state.rows.map(r=>r.return_date),payload.returnDates);
+  assert.ok(h.state.rows.every(r=>r.departure_date===payload.departureDate && r.trip_type==='round_trip'));
+  assert.equal(h.state.mail.html.match(/href=/g).length,3);
+  assert.equal((await h.list.POST(h.request('POST',payload))).status,409);
+  assert.equal((await h.list.POST(h.request('POST',{...payload,departureDate:'2026-11-06'}))).status,200);
+  assert.equal(h.state.rows.length,6);
+});
+
+test('A return range cannot carry a fallback, mixed directions, invalid dates or unauthenticated writes',async()=>{
+  const payload={originCode:'IST',destinationCode:'LHR',departureDate:'2026-11-05',tripType:'round_trip',returnDates:departures(3),notifyEmail:true};
+  for(const invalid of [{departureDate:undefined},{returnDate:'2026-11-10'},{departureDates:departures(3)},
+    {departureDate:'2026-11-11'},{tripType:'one_way'},{returnDates:departures(1)},{returnDates:['2026-11-10','2026-11-17']}]){
+    const h=harness();
+    assert.equal((await h.list.POST(h.request('POST',{...payload,...invalid}))).status,400);
+    assert.equal(h.state.inserts,0);
+  }
+  const h=harness(), guest=h.request('POST',payload);
+  guest.headers.delete('Authorization');
+  assert.equal((await h.list.POST(guest)).status,401);
+  assert.equal(h.state.inserts,0);
+});
+
 test('A legacy single-date guest can still track a round trip with one confirmation link', async()=>{
   const h=harness();
   const request=h.request('POST',{originCode:'IST',destinationCode:'LHR',email:'guest@example.test',

@@ -836,6 +836,10 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     private func modelFrame(at anchor: CGPoint, side: CGFloat, visible: CGRect, reserved: [CGRect]) -> CGRect? {
         for size in [side, side * 0.74] {
             let base = CGRect(x: anchor.x - size / 2, y: anchor.y - size * 0.66, width: size, height: size)
+            // Most markers on a zoomed map have no neighbours. A valid
+            // zero-offset placement is already optimal, even during a pinch.
+            if visible.contains(CGPoint(x: base.midX, y: base.midY)),
+               !reserved.contains(where: { $0.intersects(base) }) { return base }
             var candidates = [base]
             for obstacle in reserved where obstacle.intersects(base) {
                 candidates.append(base.offsetBy(dx: 0, dy: obstacle.minY - base.maxY - 2))
@@ -866,9 +870,14 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         // Reserve all numbered stops, including upcoming stops in a reveal.
         // Move the view only. The coordinate, route and selectable ID stay put.
         var pins: [CGRect] = []
+        pins.reserveCapacity(annotations.count)
+        // A silhouette can extend beyond the visible edge. Retain a margin
+        // wider than the largest model and its possible collision offset.
+        let placementBounds = map.bounds.insetBy(dx: -320, dy: -320)
         let controls = surface?.controlBounds ?? []
         for marker in annotations {
             let center = map.convert(marker.coordinate, toPointTo: map)
+            guard placementBounds.contains(center) else { continue }
             let original = CGRect(x: center.x - 23, y: center.y - 23, width: 46, height: 46)
             var pin = original
             if visible.contains(center), pins.contains(where: { $0.intersects(original) }) {
@@ -897,6 +906,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         }
         var names: [(JourneyLandmarkView, CGPoint, CGRect?)] = []
         var modelCount = 0
+        let frameCamera = tilted && !landmarks.isEmpty ? map.camera : nil
         for landmark in landmarks {
             guard let view = map.view(for: landmark) as? JourneyLandmarkView else { continue }
             let anchor = map.convert(landmark.coordinate, toPointTo: map)
@@ -905,12 +915,12 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
                 continue
             }
             var frame: CGRect?
-            if tilted, let mesh = landmark.mesh, modelCount < 5,
+            if let frameCamera = frameCamera, let mesh = landmark.mesh, modelCount < 5,
                let box = modelFrame(at: anchor, side: side, visible: visible, reserved: reserved) {
                 frame = box
                 reserved.append(box)
                 modelCount += 1
-                view.showModel(mesh, frame: box.offsetBy(dx: -anchor.x, dy: -anchor.y), camera: map.camera,
+                view.showModel(mesh, frame: box.offsetBy(dx: -anchor.x, dy: -anchor.y), camera: frameCamera,
                                night: state?.dark == true, detailed: zoom > 16.25)
             }
             if frame == nil { view.hideModel() }

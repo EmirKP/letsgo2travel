@@ -26,7 +26,7 @@ async function getCurrentUser(request: Request, supabase: any) {
 async function assertAlertAccess(request: Request, supabase: any, id: string, token?: string | null) {
   const { data: alertData, error: fetchError } = await supabase
     .from("flight_price_alerts")
-    .select("user_id, email, origin_code, destination_code, manage_token_hash, manage_token_expires_at, is_active, notify_email, notify_push, departure_date, status, cancelled_at")
+    .select("user_id, email, origin_code, destination_code, manage_token_hash, manage_token_expires_at, is_active, notify_email, notify_push, departure_date, return_date, status, cancelled_at")
     .eq("id", id)
     .single();
 
@@ -126,6 +126,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       if (alert.departure_date >= today) {
         const conflict = await alertSlotConflict(supabase, {
           email: alert.email, today, origin: alert.origin_code, destination: alert.destination_code, dates: [alert.departure_date],
+          returns: [alert.return_date ?? null],
         });
         if (conflict) return NextResponse.json({ error: conflict.error }, { status: conflict.status });
       }

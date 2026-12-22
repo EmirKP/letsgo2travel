@@ -1,10 +1,10 @@
 # On-device video landmark suggestions
 
-The iOS video picker checks the same eight or fewer frames used for text recognition. It compares the view with four reference images bundled in the app. Image features stay in memory for one selection. Only the recognized IDs and filtered text labels cross into the app's review screen. There is no upload, network lookup or automatic save. A map search still requires a separate action.
+The iOS video picker checks the same eight or fewer frames used for text recognition. It compares the view with eight reference images bundled in the app. Image features stay in memory for one selection. Only the recognized IDs and filtered text labels cross into the app's review screen. There is no upload, network lookup or automatic save. A map search still requires a separate action.
 
 ## Reference images
 
-The four images in `ios/App/App/Assets.xcassets/VideoRef-*.imageset` are JPEG renditions of [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) photographs, scaled proportionally to at most 480 pixels on the long side, with orientation applied and metadata removed.
+The eight images in `ios/App/App/Assets.xcassets/VideoRef-*.imageset` are JPEG renditions of [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) photographs, scaled proportionally to at most 480 pixels on the long side, with orientation applied and metadata removed. The four new references use the existing city guide photographs at up to 288 pixels.
 
 | ID | Original | Photographer |
 | --- | --- | --- |
@@ -12,6 +12,10 @@ The four images in `ios/App/App/Assets.xcassets/VideoRef-*.imageset` are JPEG re
 | ayasofya | [AYASOFYA MANZARASI İstanbul](https://commons.wikimedia.org/wiki/File:AYASOFYA_MANZARASI_%C4%B0stanbul.jpg) | Elif rukiye ensaroğlu |
 | colosseum | [Colosseum of Rome, Italy](https://commons.wikimedia.org/wiki/File:Colosseum_of_Rome,_Italy.jpg) | Wilfredor |
 | pantheon | [Extérieur du Panthéon à Rome](https://commons.wikimedia.org/wiki/File:Ext%C3%A9rieur_du_Panth%C3%A9on_%C3%A0_Rome.jpg) | Van Der Meulen Christofle |
+| mont-des-arts | [Mont des Arts](https://commons.wikimedia.org/wiki/File:Mont_des_Arts,_Brussels,_Belgium.jpg) | Julian Lupyan |
+| fishermans-bastion | [Fisherman’s Bastion](https://commons.wikimedia.org/wiki/File:Fisherman%27s_Bastion_2014.jpg) | Perituss |
+| helsinki-cathedral | [Kirkko3](https://commons.wikimedia.org/wiki/File:Kirkko3.png) | Manster323 |
+| oslo-opera-house | [Oslo Opera House](https://commons.wikimedia.org/wiki/File:Oslo_Opera_House_-_2025.jpg) | Pierre Blaché |
 
 ## Limitations and checks
 

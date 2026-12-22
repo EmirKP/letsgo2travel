@@ -33,6 +33,21 @@ export function weeklyGoals(owner?:string|null,now=new Date()){
   const journal=readJournal(owner).entries.some(entry=>during(entry.entryDate));
   return {city,journal};
 }
+// Compute achievements locally from dates only. Deleting entries also removes
+// their contribution. Multiple entries on the same day earn one day of progress.
+export function journalDays(entries:ReadonlyArray<{entryDate:string}>,today=localIsoDate()){
+  const days=new Set<string>();
+  let month=0;
+  for(const {entryDate} of entries){
+    if(!isCalendarDate(entryDate)||entryDate>today||days.has(entryDate))continue;
+    days.add(entryDate);
+    if(entryDate.slice(0,7)===today.slice(0,7))month++;
+  }
+  return {first:days.size>0,month};
+}
+export function journalProgress(owner?:string|null){
+  return journalDays(readJournal(owner).entries);
+}
 export function tripCountdown(owner?:string|null,today=localIsoDate()){
   const trip=readSafetyTrips(owner).filter(row=>row.status==='upcoming'&&isCalendarDate(row.startDate)&&row.startDate>=today)
     .sort((a,b)=>a.startDate.localeCompare(b.startDate))[0];

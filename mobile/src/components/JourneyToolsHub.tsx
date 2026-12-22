@@ -100,6 +100,7 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
   const [transferAirport, setTransferAirport] = useState<AirportOption | null>(null);
   const [transferMinutes, setTransferMinutes] = useState("120");
   const [manualDelay, setManualDelay] = useState<string | null>(null);
+  const [connectionMinimum, setConnectionMinimum] = useState("");
   const [checkedBag, setCheckedBag] = useState(false);
   const [separateTickets, setSeparateTickets] = useState(false);
   const [terminalChange, setTerminalChange] = useState(false);
@@ -182,11 +183,15 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
   const latestArrival = arrivalUpdate && transferAirport?.iata === arrivalUpdate.airport ? arrivalUpdate : null;
   const arrivalDelay = manualDelay ?? (latestArrival ? String(latestArrival.minutes) : initialAirportCode ? "" : "0");
   const delay = Number(arrivalDelay);
+  const minimum = connectionMinimum ? Number(connectionMinimum) : null;
   const validTiming = Number.isInteger(planned) && planned >= 1 && planned <= 1440
+    && (minimum === null || (Number.isInteger(minimum) && minimum >= 1 && minimum <= 1440))
     && arrivalDelay !== "" && Number.isInteger(delay) && delay >= 0 && delay <= 1440;
   const transfer = Math.max(0, planned - delay);
   const extraTransferSteps = checkedBag || separateTickets || terminalChange;
-  const transferLevel = transfer < (extraTransferSteps ? 120 : 75) ? "risk" : "tight";
+  const planningBuffer = extraTransferSteps ? 120 : 75;
+  const transferLevel = transfer < Math.max(planningBuffer, minimum ?? 0) ? "risk" : "tight";
+  const margin = minimum === null ? null : planned - delay - minimum;
   const selectedMapName = selectedMapCountry ? countryName(selectedMapCountry, COUNTRY_LIST.find((item) => item.alpha3 === selectedMapCountry)?.name || selectedMapCountry) : "";
 
   const shareYear = async () => {
@@ -229,7 +234,7 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
       <div className="journey-sheet-intro journey-artwork-intro"><span><TravelToolArtwork kind="flight" size={64} /></span><div><small>{copy("AKTARMANI KAÇIRMA", "MAKE YOUR CONNECTION")}</small><h3>{copy("Aktarma planını kontrol et", "Check your connection plan")}</h3><p>{copy("Son terminal ve kapı bilgisini her zaman havayolundan doğrula.", "Always verify the latest terminal and gate with your airline.")}</p></div></div>
       <div className="transfer-form">
         <Suspense fallback={<div className="journey-inline-loading" role="status"><span className="button-loader dark" /> {copy("Havalimanları hazırlanıyor", "Preparing airports")}</div>}>
-          <AirportField label={copy("Aktarma havalimanı", "Transfer airport")} value={transferAirport} onChange={airport => { setTransferAirport(airport); setManualDelay(null); }} />
+          <AirportField label={copy("Aktarma havalimanı", "Transfer airport")} value={transferAirport} onChange={airport => { setTransferAirport(airport); setManualDelay(null); setConnectionMinimum(""); }} />
         </Suspense>
         <div className="journey-form-row transfer-timing">
           <label>{transferText("Planlanan aktarma (dk)", "Planned layover (min)", "Tranziti i planifikuar (min)", "Escală planificată (min)")}
@@ -252,6 +257,9 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
           </button>}
         </>}
         <small>{transferText("Sonraki uçuşun planlandığı saatte kalkacağı varsayılır.", "The next flight is assumed to leave on schedule.", "Fluturimi tjetër supozohet të niset në orar.", "Se presupune că următorul zbor pleacă la timp.")}</small>
+        <label>{transferText("Havayolunun bildirdiği en kısa aktarma (dk, isteğe bağlı)", "Airline minimum connection time (min, optional)", "Koha minimale sipas linjës (min, opsionale)", "Timp minim indicat de companie (min, opțional)")}
+          <input type="number" name="connectionMinimum" inputMode="numeric" min="1" max="1440" value={connectionMinimum} onChange={event => setConnectionMinimum(event.target.value)} />
+        </label>
         <label className="journey-toggle"><span>{copy("Bagajı yeniden vereceğim", "I must recheck baggage")}</span><input type="checkbox" checked={checkedBag} onChange={(event) => setCheckedBag(event.target.checked)} /></label>
         <label className="journey-toggle"><span>{copy("Biletlerim ayrı rezervasyonlarda", "My flights are on separate bookings")}</span><input type="checkbox" checked={separateTickets} onChange={event => setSeparateTickets(event.target.checked)} /></label>
         <label className="journey-toggle"><span>{copy("Terminal değiştireceğim", "I must change terminals")}</span><input type="checkbox" checked={terminalChange} onChange={event => setTerminalChange(event.target.checked)} /></label>
@@ -263,6 +271,10 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
         {validTiming && <div className={`transfer-result ${transferLevel}`}>
           <span><Icon name={transferLevel === "risk" ? "alert" : "clock"} size={24} /></span>
           <div>{transferAirport && <small>{transferAirport.iata} · {transferAirport.city}</small>}
+            {margin !== null && <strong>{margin < 0
+              ? transferText("Girdiğin asgari süreye göre eksik (dk)", "Short of your minimum (min)", "Mungojnë për minimumin tënd (min)", "Sub minimul introdus (min)")
+              : transferText("Girdiğin asgari sürenin üzerinde (dk)", "Beyond your minimum (min)", "Mbi minimumin tënd (min)", "Peste minimul introdus (min)")} · {Math.abs(margin)}</strong>}
+            <small>{transferText("Planlama için uyarı eşiği (dk)", "Planning warning threshold (min)", "Pragu paralajmërues për planifikim (min)", "Prag de avertizare pentru planificare (min)")} · {Math.max(planningBuffer, minimum ?? 0)}</small>
             <h3>{transfer === 0 ? transferText("Aktarma süren kalmadı", "No connection time left", "Nuk ka mbetur kohë për tranzitin", "Nu mai ai timp de transfer") : transferLevel === "risk" ? copy("Aktarma riski yüksek", "High connection risk") : copy("Aktarma koşullarını doğrula", "Confirm your connection requirements")}</h3>
             <p>{transferLevel === "risk" ? copy("Terminal değişimi, güvenlik ve bagaj için süre yetmeyebilir. Havayoluyla görüş.", "There may not be enough time for terminals, security and baggage. Contact the airline.") : copy("Bu kontrol listesi havalimanının minimum aktarma süresini hesaplamaz. Bilet, terminal, bagaj ve pasaport koşullarını havayolunla doğrula.", "This checklist does not calculate the airport’s minimum connection time. Confirm ticket, terminal, baggage and immigration requirements with your airline.")}</p>
           </div>

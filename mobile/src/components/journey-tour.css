@@ -147,6 +147,9 @@
 }
 .jt-inner,.jt-feature {grid-template-columns:minmax(0,1fr)}
 .jt-feature {display:grid;gap:10px;padding-bottom:10px}
+.jt-trace summary {cursor:pointer;min-height:44px;line-height:1.35;padding:11px 0;font-weight:700;color:var(--mj-blue)}
+.jt-trace[open] small {display:block;margin-bottom:8px}
+.jt-trace .jt-choice {width:100%}
 .jt-feature h3 {font-weight:800;font-size:23px;line-height:1.17;letter-spacing:-.04em;margin:0;color:var(--mj-ink)}
 .jt-feature small {font-size:13px;color:var(--mj-muted);line-height:1.4}
 .jt-feature label {display:grid;gap:5px;font-size:14px;font-weight:660}

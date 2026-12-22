@@ -33,3 +33,15 @@ export function convertedExpense(title: string, amount: string, source: string, 
   const receipt = `${title.trim()} · ${input} ${source} × ${price} ${base}${stamp}`;
   return { title: receipt, amount: (Number(converted) / 100).toFixed(2), tooLong: receipt.length > 120 };
 }
+
+// Match add_shared_trip_expense: split integer cents after conversion, in UUID order.
+export function expenseSharePreview(amount: string, participantIds: string[]) {
+  const input = amount.trim().replace(",", ".");
+  if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(input) || !participantIds.length) return null;
+  const cents = Math.round(Number(input) * 100);
+  if (cents < 1 || cents > 10_000_000_000) return null;
+  const ids = [...new Set(participantIds)].sort();
+  const remainder = cents % ids.length;
+  const each = Math.floor(cents / ids.length);
+  return { remainder, shares: ids.map((userId, i) => ({ userId, amount: (each + Number(i < remainder)) / 100 })) };
+}

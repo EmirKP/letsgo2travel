@@ -42,7 +42,8 @@
   font-weight: 400;
   border-radius: 12px;
 }
-.tp-planner .tp-group summary { display: list-item; font-weight: 700; padding: 14px 0; cursor: pointer; }
+.tp-planner :is(.tp-group,.tp-letter-extra) summary { display: list-item; font-weight: 700; padding: 14px 0; cursor: pointer; }
+.tp-letter-extra .tp-field + .tp-field { margin-block-start: 12px; }
 .tp-planner .tp-group .date-time-field { margin: 14px 0; }
 .tp-planner .tp-events { margin: 0; list-style: none; padding: 4px 14px; background: var(--theme-soft, #729ce814); border-radius: 15px; }
 .tp-events li { display: grid; gap: 3px; padding: 10px 0; font-size: .93rem; overflow-wrap: anywhere; }

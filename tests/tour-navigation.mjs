@@ -7,6 +7,22 @@ import ts from 'typescript';
 const require=createRequire(import.meta.url);
 require('ts-node').register({transpileOnly:true,moduleTypes:{'**':'cjs'},compilerOptions:{module:'CommonJS',moduleResolution:'node'}});
 const {awayFromPath,movement,routeSignal}=require('../mobile/src/lib/tourNavigation.ts');
+const {appendFix,traceFile,frameReport,MAX_SAMPLES}=require('../mobile/src/lib/walkTrace.ts');
+test('Walk recording drops noise, splits gaps, caps samples and exports no user or time data',()=>{
+  const fixes=[],point={latitude:41.011137,longitude:29.006945};
+  assert.equal(appendFix(fixes,point,65,1),false);
+  assert.equal(appendFix(fixes,point,12,1),true);
+  assert.equal(appendFix(fixes,point,10,11001),false);
+  assert.equal(appendFix(fixes,{...point,latitude:41.01135},10,15001),true);
+  assert.equal(appendFix(fixes,{...point,latitude:41.0116},8,92001),true);
+  const file=traceFile(fixes);
+  assert.equal(file.match(/<trkseg>/g).length,2);
+  assert.equal(file.match(/<trkpt /g).length,3);
+  assert.doesNotMatch(file,/41\.011137|92001|<time>|owner/i);
+  assert.equal(appendFix(new Array(MAX_SAMPLES),point,10,99999),false);
+  assert.equal(frameReport([]),null);
+  assert.deepEqual(frameReport([0,10,20,30,100]),{fps:40,p95:70,slow:1});
+});
 const {partyCipher,newPartyCode,partyExpiry,partyName}=require('../mobile/src/lib/journeyParty.ts');
 
 

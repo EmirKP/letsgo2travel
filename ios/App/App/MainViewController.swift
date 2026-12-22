@@ -39,7 +39,7 @@ class MainViewController: CAPBridgeViewController {
 }
 
 
-// Only movie bytes or a fixed-size story PNG are accepted. The WebView cannot select a file or
+// Only bounded, typed exports are accepted. The WebView cannot select a file or
 // destination, and the system share sheet always requires an explicit choice.
 @objc(JourneyMoviePlugin)
 public final class JourneyMoviePlugin: CAPPlugin, CAPBridgedPlugin {
@@ -48,6 +48,7 @@ public final class JourneyMoviePlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "share", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareStory", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "shareWalk", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareCalendar", returnType: CAPPluginReturnPromise)
     ]
 
@@ -57,6 +58,29 @@ public final class JourneyMoviePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func shareStory(_ call: CAPPluginCall) {
         send(call, story: true)
+    }
+
+    @objc func shareWalk(_ call: CAPPluginCall) {
+        guard let rows = call.getString("rows"), !rows.isEmpty, rows.utf8.count <= 42000 else {
+            call.reject("Invalid track")
+            return
+        }
+        let points = rows.components(separatedBy: "\n")
+        guard points.count <= 1800 else { call.reject("Track too long"); return }
+        var xml = #"<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="LetsGo2Travel" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>"#
+        for (index, point) in points.enumerated() {
+            let parts = point.components(separatedBy: ",")
+            guard parts.count == 3, parts[0] == "1" || parts[0] == "0",
+                  let lat = Double(parts[1]), let lon = Double(parts[2]),
+                  abs(lat) <= 90, abs(lon) <= 180 else {
+                call.reject("Invalid track point")
+                return
+            }
+            if index > 0 && parts[0] == "1" { xml += "</trkseg><trkseg>" }
+            xml += String(format: "<trkpt lat=\"%.4f\" lon=\"%.4f\"/>", locale: Locale(identifier: "en_US_POSIX"), lat, lon)
+        }
+        xml += "</trkseg></trk></gpx>"
+        shareFile(call, data: Data(xml.utf8), ext: "gpx")
     }
 
     @objc func shareCalendar(_ call: CAPPluginCall) {

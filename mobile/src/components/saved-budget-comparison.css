@@ -1,0 +1,12 @@
+.saved-budget-comparison {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.saved-budget-comparison :is(p, h2, dl, dd, .cockpit-budget-total) { margin: 0; }
+.saved-budget-comparison .cockpit-budget-total { font-size: clamp(20px, 6vw, 28px); }
+.saved-budget-comparison dl { display: grid; gap: 8px; padding-block: 8px; }
+.saved-budget-comparison dl > div { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
+.saved-budget-comparison dd { font-weight: 650; }
+.saved-budget-comparison small { display: block; font-size: 13px; line-height: 1.4; }

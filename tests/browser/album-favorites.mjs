@@ -33,7 +33,8 @@ const { outputFiles } = await build({
         return {codes:items.map(i=>i.alpha3),pending:!!pending,unavailable,other:other.items.map(i=>i.alpha3)};
       }
     };
-    createRoot(document.getElementById('root')).render(<I18nProvider><PrivateAlbum owner={owner}/></I18nProvider>);
+    const journeys = [{id:'p',title:'Paris',startDate:'2026-12-01'},{id:'r',title:'Roma',startDate:null}];
+    createRoot(document.getElementById('root')).render(<I18nProvider><PrivateAlbum owner={owner} journeys={journeys}/></I18nProvider>);
   `},
 });
 const script = outputFiles.find(f=>f.path.endsWith('.js')).text;
@@ -118,6 +119,33 @@ for (const engine of ['chromium','webkit']) test(engine + ' · isolated mobile s
       assert.equal(await page.locator('.mt-private-grid button').count(),0);
       assert.ok(await page.locator('.mt-private-header button').isEnabled());
     } finally { await page.close(); }
+  });
+  await t.test('A local copy belongs to one selected trip across relaunch, reassignment and deletion',async()=>{
+    const page=await open();
+    const select=page.locator('.mt-private select').first();
+    const tiles=page.locator('.mt-private-grid button');
+    await select.selectOption('p');
+    await page.locator('.mt-private-header button:enabled').waitFor();
+    await page.locator('.mt-private input').evaluate(node=>{
+      const data=new DataTransfer(),canvas=document.createElement('canvas');
+      const bytes=Uint8Array.from(atob(canvas.toDataURL('image/jpeg').split(',')[1]),c=>c.charCodeAt(0));
+      data.items.add(new File([bytes],'test.jpg',{type:'image/jpeg'}));
+      node.files=data.files; node.dispatchEvent(new Event('change',{bubbles:true}));
+    });
+    await tiles.first().click();
+    await page.locator('[role=dialog] select').selectOption('r');
+    await tiles.first().waitFor({state:'detached'});
+    await page.close();
+    const second=await open();
+    assert.equal(await second.locator('.mt-private-grid button').count(),1);
+    await second.locator('.mt-private select').selectOption('r');
+    await second.locator('.mt-private-header button:enabled').waitFor();
+    assert.equal(await second.locator('.mt-private-clear').count(),0);
+    await second.locator('.mt-private-grid button').click();
+    await second.locator('[role=dialog] .mt-private-delete').click();
+    await second.locator('[role=alertdialog] .mt-private-delete').click();
+    await second.locator('.mt-private-grid button').waitFor({state:'detached'});
+    await second.close();
   });
   for (const [locale,access] of Object.entries(messages)) await t.test(locale + ' · unavailable selection, HEIC retry, copy removal and original bytes',async()=>{
     const page = await open(locale), picker = page.locator('#picker'), input = page.locator('.mt-private input');

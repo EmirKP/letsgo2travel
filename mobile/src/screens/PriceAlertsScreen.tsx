@@ -30,6 +30,7 @@ type AlertForm = {
   origin: AirportOption | null;
   destination: AirportOption | null;
   departureDate: string;
+  returnDate: string;
   targetPrice: string;
   notifyEmail: boolean;
   notifyPush: boolean;
@@ -39,6 +40,7 @@ const EMPTY_FORM: AlertForm = {
   origin: null,
   destination: null,
   departureDate: "",
+  returnDate: "",
   targetPrice: "",
   notifyEmail: true,
   notifyPush: false,
@@ -113,16 +115,21 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<AlertForm>(EMPTY_FORM);
   const [days, setDays] = useState(1);
+  const [supportsReturnDates, setSupportsReturnDates] = useState(false);
+  const singleReturn = !!form.returnDate && !supportsReturnDates;
   const [confirmed, setConfirmed] = useState("");
   const [history, setHistory] = useState<PriceHistory>({});
   const [historyTemporary, setHistoryTemporary] = useState(false);
   const historyCache = useRef<PriceHistory | null>(null);
   const ownerSession = useRef(0);
-  const datePlan = alertWindow(alerts, form.origin?.iata || "", form.destination?.iata || "", form.departureDate, days);
-  const approval = JSON.stringify([user?.id, form.origin?.iata, form.destination?.iata, form.targetPrice, form.notifyEmail, form.notifyPush, days, datePlan.pending]);
+  const firstDate = form.returnDate || form.departureDate;
+  const fixedDeparture = form.returnDate ? form.departureDate : "";
+  const invalidReturn = !!form.returnDate && (!fixedDeparture || firstDate < fixedDeparture || firstDate > localIsoDate(730));
+  const datePlan = alertWindow(alerts, form.origin?.iata || "", form.destination?.iata || "", firstDate, days, fixedDeparture);
+  const approval = JSON.stringify([user?.id, form.origin?.iata, form.destination?.iata, form.targetPrice, form.notifyEmail, form.notifyPush, days, fixedDeparture, firstDate, datePlan.pending]);
   const limitExceeded = datePlan.pending.length > datePlan.available;
   const outOfRange = datePlan.dates.some(date => date > localIsoDate(730));
-  const blocked = days > 1 && Boolean(loadError || outOfRange || limitExceeded || !datePlan.pending.length);
+  const blocked = invalidReturn || (days > 1 && Boolean(singleReturn || loadError || outOfRange || limitExceeded || !datePlan.pending.length));
   const storeHistory = useCallback((next: PriceHistory) => {
     if (!user?.id) return;
     historyCache.current = next;
@@ -163,6 +170,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
     if (!user || !accessToken) {
+      setSupportsReturnDates(false);
       setAlerts([]);
       setLoadError("");
       setActionError("");
@@ -172,7 +180,9 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
     setLoading(true);
     setLoadError("");
     try {
-      const next = await listAlerts(accessToken);
+      const next = await listAlerts(accessToken, supported => {
+        if (generation === loadGeneration.current) setSupportsReturnDates(supported);
+      });
       if (generation !== loadGeneration.current) return;
       const visible = next.filter((alert) => !deletedIds.current.has(alert.id));
       setLoadedFor(user.id);
@@ -276,7 +286,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
     if (blocked || (days > 1 && confirmed !== approval)) return;
     if (!beginMutation("create")) return;
     const session = ownerSession.current;
-    const dates = days > 1 ? datePlan.pending : [form.departureDate];
+    const dates = days > 1 ? datePlan.pending : [firstDate];
     setConfirmed("");
     try {
       const result = await createAlert({
@@ -284,14 +294,17 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
         originLabel: form.origin!.city || form.origin!.name,
         destinationCode: form.destination!.iata,
         destinationLabel: form.destination!.city || form.destination!.name,
-        ...(dates.length > 1 ? { departureDates: dates } : { departureDate: dates[0] }),
+        ...(fixedDeparture
+          ? { departureDate: fixedDeparture, ...(dates.length > 1 ? { returnDates: dates } : { returnDate: dates[0] }) }
+          : dates.length > 1 ? { departureDates: dates } : { departureDate: dates[0] }),
         targetPrice: form.targetPrice ? Number(form.targetPrice) : null,
         notifyEmail: form.notifyEmail,
         notifyPush: form.notifyPush,
       }, accessToken);
       if (session !== ownerSession.current) return;
-      if (!result.success || (dates.length > 1 && (!Array.isArray(result.createdDates)
-        || result.createdDates.length !== dates.length || dates.some((date, index) => result.createdDates?.[index] !== date)))) {
+      const received = fixedDeparture ? result.createdReturnDates : result.createdDates;
+      if (!result.success || (dates.length > 1 && (!Array.isArray(received)
+        || received.length !== dates.length || dates.some((date, index) => received[index] !== date)))) {
         throw Error("Unconfirmed price alert dates");
       }
       setForm(EMPTY_FORM);
@@ -313,7 +326,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
         if (session !== ownerSession.current) return;
         if (!latest) setActionError(failure);
         else {
-          const refreshed = alertWindow(latest, form.origin!.iata, form.destination!.iata, form.departureDate, days);
+          const refreshed = alertWindow(latest, form.origin!.iata, form.destination!.iata, firstDate, days, fixedDeparture);
           const missing = dates.filter(date => refreshed.pending.includes(date));
           if (refreshed.pending.length === 0) {
             setFormOpen(false);
@@ -489,11 +502,21 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
           setForm({ ...form, departureDate: next });
           if (requested && requested !== next) onNotice(copy("Geçmiş bir gidiş tarihi seçilemez.", "A past departure date cannot be selected."));
         }} />
+        <DateTimeField type="date" label={label("Dönüş tarihi (isteğe bağlı)", "Return date (optional)", "Data e kthimit (opsionale)", "Data întoarcerii (opțional)")}
+          min={form.departureDate || localIsoDate(0)} max={localIsoDate(730)} value={form.returnDate}
+          onChange={returnDate => { if (returnDate && !supportsReturnDates) setDays(1); setConfirmed(""); setForm({ ...form, returnDate }); }} />
+        {form.returnDate && <button type="button" className="secondary-wide" onClick={() => { setConfirmed(""); setForm({ ...form, returnDate: "" }); }}>
+          {label("Dönüşü kaldır", "Remove return date", "Hiq datën e kthimit", "Elimină data întoarcerii")}
+        </button>}
+        {invalidReturn && <small role="alert">{label("Gidişi seç ve dönüş tarihini kontrol et.", "Choose departure and check the return date.", "Zgjidh nisjen dhe kontrollo datën e kthimit.", "Alege plecarea și verifică data întoarcerii.")}</small>}
         <label>{copy("Hedef fiyat (TL, isteğe bağlı)", "Target price (TRY, optional)")}<input type="number" min={1} step={1} inputMode="numeric" value={form.targetPrice} onChange={(event) => setForm({ ...form, targetPrice: event.target.value })} placeholder={copy("Boşsa %5 düşüşte haber verilir", "Leave empty for a 5% drop alert")} /></label>
       </div>
       <fieldset className="alert-window">
-        <legend>{label("Takip edilecek tarihler", "Dates to track", "Datat për t’u ndjekur", "Date de urmărit")}</legend>
-        <div style={{flexWrap:"wrap"}}>{[1, 2, 3, 5, 7].map(n => <button key={n} type="button" aria-pressed={n === days} onClick={() => { setDays(n); setConfirmed(""); setActionError(""); }}>
+        <legend>{form.returnDate
+          ? label("Takip edilecek dönüş tarihleri", "Return dates to track", "Datat e kthimit për t’u ndjekur", "Date de întoarcere de urmărit")
+          : label("Takip edilecek tarihler", "Dates to track", "Datat për t’u ndjekur", "Date de urmărit")}</legend>
+        {singleReturn && <small>{label("Şu anda tek dönüş günü seçebilirsin.", "One return day is currently available.", "Tani mund të zgjedhësh një ditë kthimi.", "Momentan poți selecta o zi de întoarcere.")}</small>}
+        <div style={{flexWrap:"wrap"}}>{(singleReturn ? [1] : [1, 2, 3, 5, 7]).map(n => <button key={n} type="button" aria-pressed={n === days} onClick={() => { setDays(n); setConfirmed(""); setActionError(""); }}>
           {n === 1 ? label("Tek gün", "One day", "Një ditë", "O zi") : n + " " + label("gün", "days", "ditë", "zile")}
         </button>)}</div>
         {days > 1 && <div aria-live="polite" className="alert-window-preview">
@@ -556,6 +579,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
               <span className="saved-icon alert-card-artwork"><TravelToolArtwork kind="alerts" size={56} /></span>
               <div>
                 <small>{expired ? copy("SÜRESİ DOLDU", "EXPIRED", "KA SKADUAR") : alert.is_active === false ? copy("DURAKLATILDI", "PAUSED") : alert.status === "triggered" ? copy("HEDEF YAKALANDI", "TARGET REACHED") : copy("TAKİPTE", "TRACKING")} · {formatDate(alert.departure_date, dateLocale)} {copy("gidiş", "departure")}</small>
+                {alert.return_date && <small>{formatDate(alert.return_date, dateLocale)} {label("dönüş", "return", "kthim", "întoarcere")}</small>}
                 <strong>{alert.origin_label || alert.origin_code} ({alert.origin_code}) → {alert.destination_label || alert.destination_code} ({alert.destination_code})</strong>
               </div>
               <button type="button" disabled={Boolean(busy)} onClick={() => void removeAlert(alert)} aria-label={copy("Alarmı sil", "Delete alert")}><Icon name="trash" size={18} /></button>
@@ -578,6 +602,12 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
                   {graph.map((p, index) => <circle key={points[index].at} cx={p.x} cy={p.y} r="3" fill="currentColor" />)}
                 </svg>}
               {!!points.length && <>
+                {points.length > 1 && <p>
+                  {label("En düşük", "Lowest", "Më i ulëti", "Minim")} {fare(Math.min(...points.map(point => point.price)))}
+                  {" · "}{label("İlk kontrole göre", "Since first check", "Nga kontrolli i parë", "De la prima verificare")}{" "}
+                  {new Intl.NumberFormat(dateLocale, { style: "percent", signDisplay: "exceptZero", maximumFractionDigits: 1 })
+                    .format(points[points.length - 1].price / points[0].price - 1)}
+                </p>}
                 <ol>{points.map(point => <li key={point.at}>
                   <time dateTime={new Date(point.at).toISOString()}>{formatDateTime(new Date(point.at).toISOString(), dateLocale)}</time>
                   <strong>{fare(point.price)}</strong>

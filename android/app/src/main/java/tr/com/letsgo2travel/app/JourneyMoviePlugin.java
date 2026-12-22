@@ -24,6 +24,28 @@ public class JourneyMoviePlugin extends Plugin {
         sendMedia(call, true);
     }
     @PluginMethod
+    public void shareWalk(PluginCall call) {
+        String rows = call.getString("rows");
+        if (rows == null || rows.isEmpty() || rows.length() > 42000) { call.reject("Invalid track"); return; }
+        String[] points = rows.split("\n", -1);
+        if (points.length > 1800) { call.reject("Track too long"); return; }
+        StringBuilder xml = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?><gpx version=\"1.1\" creator=\"LetsGo2Travel\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><trkseg>");
+        try {
+            for (int i = 0; i < points.length; i++) {
+                String[] parts = points[i].split(",", -1);
+                if (parts.length != 3 || !(parts[0].equals("0") || parts[0].equals("1"))) throw new IllegalArgumentException();
+                double lat = Double.parseDouble(parts[1]), lon = Double.parseDouble(parts[2]);
+                if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) throw new IllegalArgumentException();
+                if (i > 0 && parts[0].equals("1")) xml.append("</trkseg><trkseg>");
+                xml.append(String.format(java.util.Locale.ROOT,"<trkpt lat=\"%.4f\" lon=\"%.4f\"/>",lat,lon));
+            }
+        } catch (IllegalArgumentException e) {
+            call.reject("Invalid track point");
+            return;
+        }
+        shareFile(call, xml.append("</trkseg></trk></gpx>").toString().getBytes(StandardCharsets.UTF_8), ".gpx", "application/gpx+xml");
+    }
+    @PluginMethod
     public void shareCalendar(PluginCall call) {
         String value = call.getString("calendar");
         if (value == null || value.length() > 8192 || !value.startsWith("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n")

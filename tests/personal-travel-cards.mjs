@@ -6,6 +6,8 @@ import ts from 'typescript';
 import { realLocaleModule } from './fixtures/real-locale-modules.mjs';
 
 const cardLocales = realLocaleModule('../lib/locale');
+const reservation = {};
+vm.runInNewContext(ts.transpileModule(readFileSync('mobile/src/lib/reservationEmail.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText, {exports:reservation,TextDecoder,atob});
 await Promise.all(['sq','ro'].map(locale => cardLocales.loadLocaleMessages(locale)));
 
 function setup() {
@@ -131,6 +133,7 @@ function editor(locale = 'tr', panel) {
     './Icon': { Icon: 'Icon' },
     './TravelToolArtwork': { TravelToolArtwork: 'TravelToolArtwork' },
     '../lib/personalTravelCards': store.api,
+    '../lib/reservationEmail': reservation,
     '../lib/i18n': { useI18n: () => ({ copy: (...args) => cardLocales.translateCopy(locale, ...args), dateLocale: ({tr:'tr-TR',en:'en-GB',sq:'sq-AL',ro:'ro-RO'})[locale] }) },
     '../lib/localeFormatting': { formatAppDate: (date, locale, options) => { dates++; return new Intl.DateTimeFormat(locale, options).format(date); } },
     './personal-travel-cards.css': {},
@@ -168,6 +171,40 @@ const change = (view, suffix, value) => {
   field.props.onChange({ target: { value } });
 };
 const submit = view => find(view, 'form').props.onSubmit({ preventDefault() {} });
+
+test('Stay import is local, requires review and preserves custom title and trip', async()=>{
+  const h=editor('en');
+  let view=h.render({ownerId:'a',tripId:'rome-may',trips});
+  click(view,'Create my personal card');
+  view=h.render();
+  change(view,'name','Anniversary');
+  view=h.render();
+  const file=find(view,'input',p=>p.type==='file');
+  const bytes=new TextEncoder().encode('Subject: Secret\r\nContent-Type: text/html\r\n\r\n<p>Hotel: Via Roma</p><div>Address: Via Milano 10</div><div>Check-in: 2027-05-03</div><div>Check-out: 2027-05-05</div><p>PIN: 9988</p>');
+  file.props.ref.current={files:[{name:'booking.eml',size:bytes.length,arrayBuffer:async()=>bytes.buffer}]};
+  await find(view,'button',p=>text(p.children)==='Fill draft').props.onClick();
+  view=h.render();
+  assert.match(text(view),/Review the hotel/);
+  assert.equal(h.data.size,0);
+  submit(view);
+  const saved=h.api.readPersonalTravelCards('a').items[0];
+  assert.equal(saved.tripId,'rome-may');assert.equal(saved.title,'Anniversary');
+  assert.equal(saved.hotelName,'Via Roma');assert.equal(saved.address,'Via Milano 10');
+  assert.equal(saved.reservationNote,'Check-in 2027-05-03 · Check-out 2027-05-05');
+  assert.doesNotMatch(JSON.stringify([...h.data]),/9988|Secret|booking.eml/);
+  h.dispose();
+});
+
+test('Only one explicit, unambiguous stay is accepted, in all four languages',()=>{
+  assert.equal(reservation.hotelReservationFields('Hotel: Roma\nCheck-in: 2027-03-08 14:30').checkIn,'2027-03-08');
+  for(const [name,address] of [['Otel adı','Adres'],['Hotel name','Address'],['Emri i hotelit','Adresa'],['Numele hotelului','Adresă']]){
+    const parsed=reservation.hotelReservationFields(name+': Via Roma\n'+address+': Via Milano 10\nCheck-in: 03/04/2026');
+    assert.equal(parsed.hotelName,'Via Roma');assert.equal(parsed.address,'Via Milano 10');assert.equal(parsed.checkIn,'');
+  }
+  for(const source of ['Hotel: A\nHotel: B','Hotel: A\nAddress: someone@example.org','Hotel: A\nCheck-in: 2027-02-30','Hotel: A\nCheck-in: 2027-06-10\nCheck-out: 2027-06-09','Hotel: Rome PIN 4224','Address: Via Roma','Hotel: A\nAddress: 1234 2345 6789 1234','Hotel: '+'a'.repeat(24000)]){
+    assert.equal(reservation.hotelReservationFields(source),null);
+  }
+});
 
 test('A general card can link to an actual trip and change that link without duplicating its notes', () => {
   const h = editor();

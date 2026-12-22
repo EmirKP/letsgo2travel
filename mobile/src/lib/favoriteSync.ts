@@ -30,6 +30,13 @@ async function commit(owner: string, token: string, snapshot?: string[]): Promis
       const updated = await updateUserProfile(owner, { wishlistCountries: ids }, token, original);
       submitting = false;
       if (!updated) return "pending";
+      // A successful HTTP response can still carry a stale representation.
+      // Compare the actual account list, never a locally overlaid guest import.
+      const acknowledged = new Set(reconcileProfileCountries(updated.wishlistCountries, [], false).map(item => item.alpha3));
+      if (edits.some(edit => acknowledged.has(edit.alpha3) !== edit.saved)) {
+        snapshot = undefined;
+        continue;
+      }
       const countries = reconcileProfileCountries(updated.wishlistCountries, getFavoriteDestinations(owner), Boolean(getPendingGuestDataSync(owner)?.profile));
       markFavoriteSettled(owner);
       settleFavoriteEdits(owner, edits, countries);

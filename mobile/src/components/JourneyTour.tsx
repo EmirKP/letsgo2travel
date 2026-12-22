@@ -16,6 +16,8 @@ import JourneyAdapt, { JourneyTip } from './JourneyAdapt';
 import type { EditIntent } from '../lib/journeyRequests';
 import JourneyRecap from './JourneyRecap';
 import { JourneyCompany } from './JourneyCompany';
+import { TourExtras } from './TourExtras';
+declare const __TRIP_REHEARSAL__: boolean;
 import { JourneyLandmarkCard } from './JourneyLandmarkCard';
 import { landmarkById } from './journeyLandmarks';
 import { useJourneyParty } from '../lib/useJourneyParty';
@@ -260,6 +262,10 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
           <Icon name="users" size={16}/>{party.status==='connected'?t('Konum paylaşılıyor','Sharing location','Po ndan vendndodhjen','Partajezi locația')+' · '+(party.points?.length||0)
             :party.status==='joining'?t('Bağlanıyor…','Connecting…','Po lidhet…','Conectare…'):t('Bağlantıyı kontrol et','Check connection','Kontrollo lidhjen','Verifică conexiunea')}<Icon name="chevron" size={14}/>
         </button>}
+        {!restricted&&isNativePlatform()&&<TourExtras key={JSON.stringify([map.ownerId,scope,guide.progress?.startedAt])}
+          t={t} active={active} visible={playback.visible&&!suspended} menu={sheet==='guide'}
+          enabled={gps.enabled} failed={gps.failed} location={gps.location} accuracy={gps.accuracy} toggle={gps.toggle}
+          testing={typeof __TRIP_REHEARSAL__!=='undefined'&&__TRIP_REHEARSAL__}/>}
         {site?<JourneyLandmarkCard key={site.id} site={site} voice={voice} onClose={closeSheet}/>:
         sheet==='recap'?<JourneyRecap journey={journey} ownerId={map.ownerId} day={day} meters={meters} walkedMeters={gps.walkedMeters||0}
           completedIds={completedIds} tripId={tripId} accessToken={accessToken} onClose={closeSheet}/>:

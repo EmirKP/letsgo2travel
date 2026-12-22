@@ -86,6 +86,15 @@ test('Duplicate, private, removable seals and local wonder marks stay bound to t
   assert.throws(()=>seals.updateVisitSeal('owner',first));
   assert.equal(files.get(keys.visitKey('owner')),'broken');
 });
+test('Personal journal achievements count distinct recorded days without leaking entries into the result',()=>{
+  const {goals}=device();
+  const entries=['2026-11-01','2026-12-01','2026-12-01','2026-12-02','2026-12-15','2026-12-30','2026-12-32',''].map(entryDate=>({entryDate,note:'private'}));
+  assert.deepEqual(goals.journalDays(entries,'2026-12-15'),{first:true,month:3});
+  assert.deepEqual(goals.journalDays(entries,'2026-12-01'),{first:true,month:1});
+  assert.deepEqual(goals.journalDays(entries,'2027-01-01'),{first:true,month:0});
+  assert.deepEqual(goals.journalDays(entries,'2026-10-01'),{first:false,month:0});
+  assert.deepEqual(goals.journalDays([],'2026-12-15'),{first:false,month:0});
+});
 test('Local Mondays reset weekly progress and countdown skips cancelled or malformed trips',()=>{
   const {goals,files}=device();
   assert.deepEqual(goals.weeklyGoals(null,new Date(2026,11,20,12)),{city:true,journal:false});

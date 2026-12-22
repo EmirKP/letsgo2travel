@@ -30,3 +30,8 @@ body.keyboard-open .ptc-form textarea {
 }
 @keyframes ptc-enter { from { opacity:.7; transform:translateX(8px) } }
 @keyframes ptc-feedback { from { opacity:.7; transform:translateY(4px) } }
+.ptc-import{min-width:0;background:var(--theme-soft,#e8f2ff);padding:12px;border-radius:14px;font-size:13px;line-height:1.5}
+.ptc-import summary{cursor:pointer;font-weight:700;padding:6px 0}
+.ptc-import label{margin-block:12px;min-width:0}
+.ptc-form .ptc-import input{min-width:0;font-size:13px;text-overflow:ellipsis}
+.ptc-import button{min-height:44px;padding:8px 14px;border:1px solid var(--theme-border,#c1daf5);border-radius:12px;background:var(--theme-surface,white);color:var(--theme-ink,#093459);font-weight:700}

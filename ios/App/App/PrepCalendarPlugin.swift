@@ -82,11 +82,36 @@ public final class PrepCalendarPlugin: CAPPlugin, CAPBridgedPlugin {
             let cal = self.calendar
             let item = call.getString("item") ?? ""
             let event: EKEvent
-            if action == "create" {
-                guard item.isEmpty, let name = call.getString("title"),
+            if action == "create" || action == "restore" {
+                guard (action == "restore" || item.isEmpty), let name = call.getString("title"),
                       !name.isEmpty, name.count < 90, !name.contains("\n") else {
                     call.reject("calendar_invalid")
                     return
+                }
+                if action == "restore" {
+                    // Never replace an inaccessible or edited event. Search the
+                    // original marker again in case a previous reply was lost.
+                    guard (item.isEmpty || store.calendarItem(withIdentifier: item) == nil),
+                          let day = self.day(call.getString("date")),
+                          let lower = cal.date(byAdding: .month, value: -18, to: day),
+                          let upper = cal.date(byAdding: .month, value: 18, to: day) else {
+                        call.reject("calendar_changed")
+                        return
+                    }
+                    let predicate = store.predicateForEvents(withStart: lower, end: upper, calendars: [selected])
+                    let matches = store.events(matching: predicate).filter { $0.url == marker }
+                    if !matches.isEmpty {
+                        guard matches.count == 1, let same = matches.first,
+                              same.isAllDay, !same.hasRecurrenceRules, !same.hasAttendees,
+                              !same.isDetached, same.status != .canceled, let start = same.startDate,
+                              let end = same.endDate, end > start, start == day,
+                              end == cal.date(byAdding: .day, value: 1, to: day) else {
+                            call.reject("calendar_changed")
+                            return
+                        }
+                        call.resolve(["date": self.iso(start), "item": same.calendarItemIdentifier, "alarm": same.hasAlarms])
+                        return
+                    }
                 }
                 event = EKEvent(eventStore: store)
                 event.title = name
@@ -118,10 +143,10 @@ public final class PrepCalendarPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 let day = self.iso(start)
                 if action == "read" {
-                    call.resolve(["date": day, "item": current.calendarItemIdentifier])
+                    call.resolve(["date": day, "item": current.calendarItemIdentifier, "alarm": current.hasAlarms])
                     return
                 }
-                guard (action == "move" || action == "remove"),
+                guard (action == "move" || action == "remove" || action == "alarm"),
                       call.getString("expected") == day else {
                     call.reject("calendar_changed")
                     return
@@ -139,14 +164,23 @@ public final class PrepCalendarPlugin: CAPPlugin, CAPBridgedPlugin {
                     return
                 }
                 guard let start = self.day(call.getString("date")),
+                      action != "alarm" || self.iso(start) == call.getString("expected"),
                       let end = cal.date(byAdding: .day, value: 1, to: start) else {
                     call.reject("calendar_invalid")
                     return
                 }
-                event.startDate = start
-                event.endDate = end
+                if action != "alarm" {
+                    event.startDate = start
+                    event.endDate = end
+                }
+                // Calculate local 09:00 using the calendar, not a fixed number of
+                // elapsed hours from midnight, including daylight-saving days.
+                if action != "move", !event.hasAlarms,
+                   let at = cal.date(bySettingHour: 9, minute: 0, second: 0, of: start) {
+                    event.addAlarm(EKAlarm(relativeOffset: at.timeIntervalSince(start)))
+                }
                 try store.save(event, span: .thisEvent, commit: true)
-                call.resolve(["item": event.calendarItemIdentifier, "date": self.iso(start)])
+                call.resolve(["item": event.calendarItemIdentifier, "date": self.iso(start), "alarm": event.hasAlarms])
             } catch {
                 call.reject("calendar_save_failed")
             }

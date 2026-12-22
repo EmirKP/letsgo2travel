@@ -8,6 +8,7 @@ export const EMPTY_MANUAL_BUDGET: ManualBudget = { target: "", flight: "", visa:
 // All manual amounts use the selected display currency. Add fixed costs once,
 // outside the benchmark uncertainty range and the local contingency percentage.
 function cents(input: string) {
+  if (typeof input !== "string") return null;
   if (input === "") return 0;
   if (!/^\d{1,9}(?:[.,]\d{1,2})?$/.test(input)) return null;
   return Math.round(Number(input.replace(",", ".")) * 100);
@@ -20,17 +21,22 @@ export function budgetComparisonInputs(draft: ManualBudget, people: number) {
   return { target: target > 0 ? target / 100 : null, extras: ((flight + visa) * people + transfer + other) / 100 };
 }
 
-export function cityBudgetInputs(common:ManualBudget, changes: Partial<Omit<ManualBudget,"target">> | undefined, people:number) {
+export function cityBudgetFields(common: ManualBudget, changes?: Partial<Omit<ManualBudget,"target">>) {
   const values={...common};
   for (const key of ["flight","visa","transfer","other"] as const) {
     const value=changes?.[key];
     if (value !== undefined && value !== "") values[key]=value;
   }
-  return budgetComparisonInputs(values,people);
+  return values;
+}
+
+export function cityBudgetInputs(common:ManualBudget, changes: Partial<Omit<ManualBudget,"target">> | undefined, people:number) {
+  return budgetComparisonInputs(cityBudgetFields(common, changes), people);
 }
 
 export function comparisonTotal(estimate: Pick<Estimate, "total" | "totalRange">, rate: number, extras: number) {
-  const total = (amount: number) => Math.round((amount * rate + extras) * 100) / 100;
+  // Round the converted city before adding already rounded manual costs.
+  const total = (amount: number) => (Math.round(amount * rate * 100) + Math.round(extras * 100)) / 100;
   return { amount: total(estimate.total), low: total(estimate.totalRange.low), high: total(estimate.totalRange.high) };
 }
 

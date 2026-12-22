@@ -1,0 +1,18 @@
+.web-budget-save, .web-budget-save label { display: grid; gap: 14px; min-width: 0; }
+.web-budget-save label { gap: 6px; font-weight: 650; }
+.web-budget-save select, .web-budget-save button, .web-budget-save a {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid #dce5ef;
+  background: #f3f7fb;
+  color: #173451;
+}
+.web-budget-save button, .web-budget-save a {
+  text-align: center;
+  background: #065599;
+  color: #fff;
+}
+.web-budget-save button:disabled { background: #e5edf5; color: #465766; cursor: default; }

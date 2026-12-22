@@ -18,7 +18,7 @@ export function workerStatusCopy(status: WorkerSystemStatus) {
   if (status.state === "online") {
     return {
       title: "Otomatik kontrol hizmeti bağlı",
-      detail: "Kontrol hizmetinin bağlantısı güncel. Randevu uygunluğunu her takibin son kontrol sonucundan görebilirsin.",
+      detail: "Bağlantı güncel. Her başvuru merkezinde boş tarih taraması yapılamayabilir. Uygunluğu resmî sayfada doğrula.",
     };
   }
   if (status.state === "degraded") {

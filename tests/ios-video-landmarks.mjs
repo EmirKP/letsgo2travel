@@ -9,7 +9,7 @@ const read = file => readFileSync(file, 'utf8');
 const plugin = read('ios/App/App/TicketImportPlugin.swift');
 const reader = read('mobile/src/components/VideoPlaceReader.tsx');
 const catalogue = 'ios/App/App/Assets.xcassets';
-const ids = ['eiffel', 'ayasofya', 'colosseum', 'pantheon'];
+const ids = ['eiffel', 'ayasofya', 'colosseum', 'pantheon', 'mont-des-arts', 'fishermans-bastion', 'helsinki-cathedral', 'oslo-opera-house'];
 
 test('Vision references exist in the iOS target, match the UI catalogue and have recorded CC0 sources', () => {
   assert.match(read('ios/App/App.xcodeproj/project.pbxproj'), /Assets\.xcassets in Resources/);

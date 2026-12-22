@@ -265,6 +265,22 @@ test("A matching arrival updates the transfer time until manual override and cle
  h.dispose();
 });
 
+test("An airline connection minimum follows changes to arrival time and resets at a different airport", () => {
+ const update={airport:'IST',minutes:10,updatedAt:'2026-12-21T11:00:00Z',actual:false};
+ const {h,tree}=journeyHub({initialTool:"airport",arrivalUpdate:update});
+ const airport=screen=>find(screen,'AirportField',p=>p.label==='Transfer airport');
+ const setMinimum=value=>find(h.render(),'input',p=>p.name==='connectionMinimum').props.onChange({target:{value}});
+ airport(tree).props.onChange({iata:'IST',city:'Istanbul'});
+ setMinimum('100');
+ assert.match(text(h.render()),/Beyond your minimum \(min\) · 10/);
+ assert.match(text(h.render({arrivalUpdate:{...update,minutes:30}})),/Short of your minimum \(min\) · 10.*High connection risk/);
+ setMinimum('1441');
+ assert.match(text(h.render()),/Enter whole minutes/);
+ airport(h.render()).props.onChange({iata:'ATH',city:'Athens'});
+ assert.equal(find(h.render(),'input',p=>p.name==='connectionMinimum').props.value,'');
+ h.dispose();
+});
+
 test("Transfer time responds to arrival delay and extra steps, rejects invalid data and resets on airport change", () => {
  const {h,tree}=journeyHub({initialTool:"airport"});
  const airport=screen=>find(screen,'AirportField',p=>p.label==='Transfer airport');

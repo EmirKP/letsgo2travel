@@ -844,6 +844,22 @@ test('Offline removal survives relaunch, owner changes, stale GET and network lo
   assert.equal(resumed.storage.getFavoriteDestinations('b').length,1);
 });
 
+test('A stale successful profile response cannot acknowledge an offline removal, even after restarting', async () => {
+  const disk = new Map(), ownerId = 'a', france = {alpha3:'FRA',name:'France',createdAt:'2026-12-19'};
+  const stale = {wishlistCountries:['250','276']};
+  const first = exploreHarness('', 'en', {disk,ownerId,local:[france],remote:stale,write:()=>stale});
+  first.storage.toggleFavoriteDestination(france, ownerId, false);
+  assert.equal(await first.sync.flushFavorites(ownerId,'mock'), 'pending');
+  assert.equal(first.storage.readFavoriteEdits(ownerId).length, 1);
+  first.dispose();
+  const second = exploreHarness('', 'en', {disk,ownerId,remote:{wishlistCountries:['250','276','380']},write:(_user,update)=>update});
+  assert.equal(second.favorites.length, 0);
+  assert.deepEqual(Array.from((await second.sync.flushFavorites(ownerId,'mock')).saved).sort(), ['276','380']);
+  assert.equal(second.storage.readFavoriteEdits(ownerId).length, 0);
+  assert.deepEqual(Array.from(second.favorites, c=>c.alpha3).sort(), ['DEU','ITA']);
+  second.dispose();
+});
+
 test('A conflicting device edit is rebased and a late acknowledgement never drops a newer intent', async () => {
   let finish, calls = 0;
   const c={alpha3:'DEU',name:'Germany'};

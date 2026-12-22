@@ -24,12 +24,16 @@ const { outputFiles } = await build({
             window.calls.push(request);
             if (window.hold) await new Promise(resolve=>{window.release=()=>{window.hold=false; resolve()};});
             const {action,date,expected} = request;
+            if (action==='read' && window.missing) return {unavailable:true};
+            if (action==='create') window.alarm=false;
+            if (action==='restore') { window.missing=false; window.day=date; }
+            if (action==='restore'||action==='alarm') window.alarm=true;
             if (action==='move'||action==='remove') {
               if (expected!==window.day) throw Error('calendar_changed');
               if (action==='remove') return {removed:true};
             }
             if (action==='create'||action==='move') window.day=date;
-            return {date:window.day,item:'fixture-event'};
+            return {date:window.day,item:'fixture-event',alarm:window.alarm};
           }
         }
       }
@@ -112,6 +116,19 @@ for (const [engine, timezoneId] of [['webkit','Pacific/Kiritimati'],['chromium',
     assert.deepEqual(calls.map(x=>x.action),['create','read','read','move','move','remove']);
     assert.equal(new Set(calls.map(x=>x.key)).size,1);
     assert.doesNotMatch(JSON.stringify(calls),/fixture-owner|fixture-trip|Private destination/);
+    await tap('Add · Check entry rules');
+    await tap('Add 09:00 alert');
+    await panel.getByText('Calendar alert set').waitFor();
+    await page.evaluate(()=>window.missing=true);
+    await tap('Check calendars');
+    await panel.getByText(/Event missing/).waitFor();
+    assert.equal(await page.evaluate(()=>window.calls.at(-1).action),'read');
+    await tap('Check again and add if missing');
+    await panel.getByText('Calendar alert set').waitFor();
+    const repair=await page.evaluate(()=>window.calls.slice(-4));
+    assert.deepEqual(repair.map(x=>x.action),['create','alarm','read','restore']);
+    assert.equal(new Set(repair.map(x=>x.key)).size,1);
+    assert.equal(repair[0].date,repair[3].date);
     assert.deepEqual(errors,[]);
   });
 }

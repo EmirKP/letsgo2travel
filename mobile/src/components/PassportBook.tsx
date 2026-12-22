@@ -301,7 +301,7 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
       <p className="dp-privacy">{t('Konumun bir kez kontrol edilir. Yalnızca ülke ve tarih bu cihazda saklanır. Lig puanın değişmez.','One location check. Only country and date stay on this device. No league points.','Vendndodhja kontrollohet një herë. Vetëm shteti dhe data ruhen në pajisje. Pa pikë lige.','Locația se verifică o dată. Doar țara și data rămân pe dispozitiv. Fără puncte în ligă.')}</p>
       <button type="button" className="secondary-wide" onClick={edit}>{t('Ziyaret ettiğim ülkeleri düzenle','Edit visited countries','Ndrysho shtetet e vizituara','Editează țările vizitate')}</button>
       <PastVisitPanel ownerId={ownerId} visits={pastVisits}/>
-      <ExplorerGoals ownerId={ownerId} countries={entries}/>
+      <ExplorerGoals key={ownerId ? 'user:'+ownerId : 'guest'} ownerId={ownerId} countries={entries}/>
     </div>
   </Sheet>;
 }

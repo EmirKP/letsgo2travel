@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
-import { addPrivatePhoto, clearPrivateAlbum, deletePrivatePhoto, listPrivatePhotos, readPrivatePhoto } from "../lib/privateAlbum";
+import { addPrivatePhoto, assignPrivatePhoto, clearPrivateAlbum, deletePrivatePhoto, listPrivatePhotos, readPrivatePhoto } from "../lib/privateAlbum";
 import { Icon } from "./Icon";
 import { Sheet } from "./Sheet";
 import "./private-album.css";
 
 const PAGE = 9;
 
-export function PrivateAlbum({ owner }: { owner: string | null }) {
+type AlbumTrip = {id:string;title:string;startDate:string|null};
+export function PrivateAlbum({ owner, journeys=[] }: { owner: string | null; journeys?: readonly AlbumTrip[] }) {
   const {locale} = useI18n();
   const t = (tr:string,en:string,sq:string,ro:string) => ({tr,en,sq,ro})[locale];
   const input = useRef<HTMLInputElement>(null);
@@ -19,16 +20,17 @@ export function PrivateAlbum({ owner }: { owner: string | null }) {
   const [failed,setFailed] = useState<{ total:number; heic:number; inaccessible:number }>();
   const [photo,setPhoto] = useState<{ id:string; image:string }>();
   const [confirm,setConfirm] = useState(false);
+  const [group,setGroup] = useState("");
   const limit = Math.max(PAGE,page?.items.length ?? 0);
 
   const load = useCallback(async (signal:AbortSignal, size:number) => {
     try {
-      const next = await listPrivatePhotos(owner,size);
+      const next = await listPrivatePhotos(owner,size,group);
       if (!signal.aborted) { setPage(next); setProblem(false); }
     } catch {
       if (!signal.aborted) setProblem(true);
     } finally { if (!signal.aborted) setBusy(false); }
-  },[owner]);
+  },[owner,group]);
 
   useEffect(()=>{
     const controller = new AbortController();
@@ -49,7 +51,7 @@ export function PrivateAlbum({ owner }: { owner: string | null }) {
     for (const [index,file] of files.entries()) {
       if (signal.aborted) return;
       setProgress((index+1)+" / "+files.length);
-      try { await addPrivatePhoto(owner,file,signal); }
+      try { await addPrivatePhoto(owner,file,signal,group); }
       catch (error) {
         skipped++;
         if (error instanceof Error && error.message === "heic") heic++;
@@ -90,6 +92,17 @@ export function PrivateAlbum({ owner }: { owner: string | null }) {
   }
 
   const close = () => { setPhoto(undefined); setConfirm(false); };
+  async function assign(journeyId:string) {
+    const signal = active.current?.signal;
+    if (!photo || !signal || signal.aborted || busy) return;
+    setBusy(true);
+    try {
+      await assignPrivatePhoto(owner,photo.id,journeyId,signal);
+      if (!signal.aborted) { close(); await load(signal,limit); }
+    } catch { if (!signal.aborted) { close(); setProblem(true); setBusy(false); } }
+  }
+  const options = journeys.map(j=><option value={j.id} key={j.id}>{j.title}{j.startDate ? " · "+j.startDate : ""}</option>);
+  const tripLabel = t("Gezi albümü","Trip album","Albumi i udhëtimit","Albumul călătoriei");
   const show = (size:number) => {
     const signal = active.current?.signal;
     if (!signal || signal.aborted || busy) return;
@@ -117,6 +130,15 @@ export function PrivateAlbum({ owner }: { owner: string | null }) {
         "The guest album stays on this device. Anyone using it while signed out can see the photos.",
         "Albumi i vizitorit ruhet vetëm në këtë pajisje. Kushdo që e përdor pa hyrë në llogari mund t’i shohë fotot.",
         "Albumul de vizitator rămâne pe acest dispozitiv. Oricine îl folosește fără autentificare poate vedea fotografiile.")}</p>
+    {!!options.length && <label className="mt-private-trip">{tripLabel}
+      <select disabled={busy} value={group} onChange={event=>{
+        setBusy(true); setPage(undefined); setFailed(undefined); setGroup(event.target.value);
+      }}>
+        <option value="">{t("Tüm fotoğraflar","All photos","Të gjitha fotot","Toate fotografiile")}</option>
+        {options}
+      </select>
+    </label>}
+    {group && <small>{t("Yeni fotoğraflar seçili geziye eklenir.","New photos go into the selected trip.","Fotot e reja shtohen në udhëtimin e zgjedhur.","Fotografiile noi se adaugă călătoriei selectate.")}</small>}
     {progress && <p role="status">{t("Ekleniyor","Adding","Po shtohen","Se adaugă")} · {progress}</p>}
     {failed && <p role="alert">{t("Eklenemeyen fotoğraf","Photos not added","Foto të pashtuara","Fotografii neadăugate")} · {failed.total}. {failed.heic > 0 && t(
       "HEIC/HEIF fotoğraflar açılamadı. JPEG olarak dışa aktarıp yeniden seç.",
@@ -139,11 +161,17 @@ export function PrivateAlbum({ owner }: { owner: string | null }) {
           onClick={()=>void openPhoto(id)}><img alt="" width={300} height={300} loading="lazy" decoding="async" src={preview}/></button>)}
       </div>
       {page.more && <button type="button" className="secondary-wide" disabled={busy} onClick={()=>show(limit+PAGE)}>{t("Daha fazla göster","Show more","Shfaq më shumë","Arată mai mult")}</button>}
-      <button className="mt-private-clear" type="button" disabled={busy} aria-haspopup="dialog" onClick={()=>setConfirm(true)}>{clear}</button>
+      {!group && <button className="mt-private-clear" type="button" disabled={busy} aria-haspopup="dialog" onClick={()=>setConfirm(true)}>{clear}</button>}
     </>}
     {(photo || confirm) && <Sheet open className="mt-private-viewer" role={confirm ? "alertdialog":"dialog"}
       title={confirm ? photo ? single : clear : label} onClose={close} dismissible={!busy}>
       {photo && <img src={photo.image} alt={t("Seçtiğin fotoğraf","Selected photo","Fotoja e zgjedhur","Fotografia selectată")}/>}
+      {photo && !confirm && !!options.length && <label className="mt-private-trip">{tripLabel}
+        <select disabled={busy} value={page?.items.find(row=>row.id===photo.id)?.journeyId || ""} onChange={event=>void assign(event.target.value)}>
+          <option value="">{t("Geziye bağlı değil","Unassigned","Pa udhëtim","Fără călătorie")}</option>
+          {options}
+        </select>
+      </label>}
       {confirm ? <>
         <p role="alert">{photo ? t("Yalnızca bu kopya silinecek. Orijinali telefonunda kalır.","Only this copy will be removed. The original stays on your phone.","Fshihet vetëm kjo kopje. Origjinali mbetet në telefon.","Se șterge doar această copie. Originalul rămâne pe telefon.")
           : t("Bu albümdeki tüm kişisel kopyalar silinecek. Orijinal fotoğraflar telefonunda kalır.","All personal copies in this album will be removed. Originals stay on your phone.","Fshihen të gjitha kopjet personale në këtë album. Origjinalet mbeten në telefon.","Se șterg toate copiile personale din album. Originalele rămân pe telefon.")}</p>

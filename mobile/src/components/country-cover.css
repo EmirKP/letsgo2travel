@@ -1,0 +1,21 @@
+.country-cover {
+  isolation:isolate; position:relative; display:flex; flex-direction:column; justify-content:space-between;
+  gap:16px; padding:20px; border-radius:22px; overflow:hidden; color:#fff;
+  background:radial-gradient(ellipse at 85% 0%,#1973bd 0%,transparent 68%),linear-gradient(126deg,#081e40,#0f427a);
+}
+.country-cover::after {
+  content:""; position:absolute; inset:0; z-index:-1;
+  background:linear-gradient(90deg,#031c423b,transparent),linear-gradient(0deg,#071c3eaa,transparent 57%);
+}
+.country-gallery>.country-cover { min-height:clamp(148px,43vw,242px); }
+.country-cover>.country-cover-grid,.country-cover>.country-cover-shape {
+  position:absolute; z-index:-2; inset:6% 3% auto auto; width:51%; height:85%; color:#d5ebff55;
+  fill:#7bc4f855; stroke:#c9eaff; stroke-width:1.4px;
+}
+.country-cover>.country-cover-grid { top:-20%; height:140%; stroke:currentColor; fill:none; stroke-width:.65px; transform:rotate(17deg); }
+.country-cover>span { display:flex; gap:11px; align-items:center; letter-spacing:.13em; font-size:13px; font-weight:750; }
+.country-cover .country-flag { width:40px; height:30px; border-radius:5px; box-shadow:0 0 0 1px #fff7; }
+.country-cover>.country-cover-flight { width:39%; max-width:145px; height:auto; color:#ffde46; }
+.country-cover>strong { color:white; font-size:clamp(19px,5vw,28px); line-height:1.14; letter-spacing:-.02em; overflow-wrap:anywhere; text-shadow:0 1px 5px #01152e; }
+.country-cover.is-backdrop { position:absolute; inset:0; border-radius:0; }
+.country-cover.is-backdrop>.country-cover-shape,.country-cover.is-backdrop>.country-cover-grid { width:85%; right:-12%; }

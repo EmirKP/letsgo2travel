@@ -47,16 +47,19 @@ function PreparationCalendar({ departure, today, trip }: DateProps & {trip?:Trip
   });
   const setDay = (kind: PrepKind, date: string) => edit(old => ({...old, [kind]: date}));
   const [expiry, setExpiry] = useState('');
+  const [appointment, setAppointment] = useState('');
   const [lead, choose] = useState(90);
   const [sending, setSending] = useState(false);
   const pending = useRef(false);
   const [notice, setNotice] = useState<{snapshot:string;ok:boolean} | null>(null);
 
-  const visa = suggestedTasks(departure, today).map(({kind, date}) => ({kind, date:edits[kind] ?? date}));
+  const invalidAppointment = !!appointment && !!departure && (!isCalendarDate(appointment) || appointment < today || appointment > departure);
+  const visa = suggestedTasks(departure, today, invalidAppointment ? '' : appointment).map(({kind, date}) => ({kind, date:edits[kind] ?? date}));
   const tasks = visa.filter(task => task.date);
   const renewal = expiry ? beforeDay(expiry, lead) : edits.renew;
   const invalidRenewal = !!expiry && (!renewal || renewal < today);
-  const invalidVisa = tasks.some(task => task.date > departure || task.date < today);
+  const invalidVisa = invalidAppointment || tasks.some(task => task.date > departure || task.date < today
+    || (!!appointment && (task.kind === 'check' || task.kind === 'prepare') && task.date > appointment));
   if (renewal && !invalidRenewal) tasks.push({kind:'renew', date:renewal});
   const snapshot = JSON.stringify([tasks, departure, expiry, lead]);
   const disabled = !tasks.length || invalidVisa || invalidRenewal || sending;
@@ -79,16 +82,24 @@ function PreparationCalendar({ departure, today, trip }: DateProps & {trip?:Trip
         'Modifică datele propuse sau șterge data ca să omiți sarcina. Verifică termenele oficiale la autoritatea emitentă.')}</p>
       {visa.map(({kind,date}) => <DateTimeField key={kind} type="date" value={date} min={today} max={departure}
         label={taskName(kind, locale)} onChange={value => edit(old => ({...old,[kind]:value}))}/>)}
+      <DateTimeField type="date" value={appointment} min={today} max={departure} onChange={setAppointment}
+        label={t('Başvuru randevun (isteğe bağlı)', 'Application appointment (optional)', 'Takimi i aplikimit (opsional)', 'Programare pentru depunere (opțional)')}/>
+      {appointment && <>
+        <p>{t('İlk iki görevi randevuna göre öneriyoruz. Düzenlediğin günler korunur.', 'The first two suggestions use your appointment. Edited dates are kept.', 'Dy sugjerimet e para varen nga takimi. Datat e ndryshuara ruhen.', 'Primele două sugestii țin cont de programare. Datele editate se păstrează.')}</p>
+        <button type="button" className="secondary-wide" onClick={() => setAppointment('')}>{t('Randevu gününü temizle', 'Clear appointment date', 'Fshi datën e takimit', 'Șterge data programării')}</button>
+      </>}
       <button type="button" className="secondary-wide" onClick={() => edit(old => ({renew:old.renew}))}>
         {t('Önerilen günlere dön', 'Restore suggested dates', 'Rikthe datat e sugjeruara', 'Restabilește datele propuse')}
       </button>
     </details> : <p>{t('Vize hazırlık takvimi için bir gidiş tarihi seç.', 'Choose a departure date for your visa checklist.',
       'Zgjidh datën e nisjes për listën e vizës.', 'Alege data plecării pentru lista de pregătire a vizei.')}</p>}
-    {invalidVisa && <p role="alert">{t('Görevleri bugün ve gidiş tarihi arasına taşı.', 'Choose dates between today and departure.',
+    {invalidVisa && appointment && <p role="alert">{t('Randevu bugün ile gidiş arasında olmalı. İlk iki görevi randevudan sonraya bırakma.', 'Choose an appointment between today and departure. Keep the first two tasks on or before it.', 'Zgjidh takimin nga sot deri në nisje. Dy detyrat e para duhet të jenë jo më vonë se takimi.', 'Alege o programare între azi și plecare. Primele două sarcini trebuie planificate cel târziu în ziua programării.')}</p>}
+    {invalidVisa && !appointment && <p role="alert">{t('Görevleri bugün ve gidiş tarihi arasına taşı.', 'Choose dates between today and departure.',
       'Vendos datat nga sot deri në nisje.', 'Alege date între azi și plecare.')}</p>}
     <DateTimeField type="date" value={expiry} min={today} onChange={setExpiry}
       label={t('Pasaportun son geçerlilik tarihi', 'Passport expiry date', 'Skadimi i pasaportës', 'Data expirării pașaportului')}/>
     {expiry && <>
+      {departure && expiry <= departure && <p role="alert">{t('Pasaportun en geç gidiş gününde sona eriyor. Yenileme ve giriş koşullarını kontrol et.', 'Your passport expires on or before departure. Check renewal and entry requirements.', 'Pasaporta skadon në nisje ose më herët. Kontrollo rinovimin dhe kushtet e hyrjes.', 'Pașaportul expiră cel târziu în ziua plecării. Verifică reînnoirea și cerințele de intrare.')}</p>}
       <label className="tp-field">
         {t('Yenilemeyi hatırlat', 'Renewal reminder', 'Kujtesë për rinovim', 'Memento pentru reînnoire')}
         <select value={lead} onChange={event => choose(Number(event.target.value))}>
@@ -131,11 +142,12 @@ function IntentDraft({ departure, today }: DateProps) {
   const [end,setEnd] = useState('');
   const [place,setPlace] = useState('');
   const [reason,setReason] = useState('');
+  const [details, setDetails] = useState({stay:'', funding:'', returnPlan:''});
   const [draft,setDraft] = useState<{text:string;inputs:string} | null>(null);
   const [status,setStatus] = useState('');
   const text = useRef<HTMLTextAreaElement>(null);
-  const generated = travelIntent(place,reason,departure,end,locale);
-  const inputs = JSON.stringify([place,reason,departure,end,locale]);
+  const generated = travelIntent(place,reason,departure,end,locale,details);
+  const inputs = JSON.stringify([place,reason,departure,end,locale,details]);
   const copyDraft = async () => {
     if (!draft || !draft.text.trim()) return;
     if (await copySupportText(draft.text)) {
@@ -155,6 +167,17 @@ function IntentDraft({ departure, today }: DateProps) {
     <label className="tp-field">{t('Seyahat amacın','Purpose of travel','Qëllimi i udhëtimit','Scopul călătoriei')}
       <textarea autoComplete="off" maxLength={500} rows={3} value={reason} onChange={event => setReason(event.target.value)}/>
     </label>
+    <details className="tp-letter-extra">
+      <summary>{t('Ek bilgiler (isteğe bağlı)', 'More details (optional)', 'Hollësi (opsionale)', 'Detalii suplimentare (opțional)')}</summary>
+      {([
+        ['stay', t('Güzergâh ve konaklama', 'Itinerary and accommodation', 'Itinerari dhe akomodimi', 'Itinerar și cazare')],
+        ['funding', t('Masrafları karşılama planın', 'How you will cover expenses', 'Si do t’i mbulosh shpenzimet', 'Cum vei acoperi cheltuielile')],
+        ['returnPlan', t('Dönüş planın', 'Return plans', 'Planet e kthimit', 'Planuri de întoarcere')],
+      ] as const).map(([field,label]) => <label key={field} className="tp-field">{label}
+        <textarea autoComplete="off" spellCheck={false} rows={2} maxLength={500} value={details[field]}
+          onChange={event => setDetails({...details, [field]:event.target.value})}/>
+      </label>)}
+    </details>
     <p>{t('Bu bir taslaktır. Yalnızca doğru bilgileri kullan ve resmî talimatları kontrol et. Belge numarası yazma.',
       'This is a draft. Use accurate information and check official instructions. Do not include document numbers.',
       'Ky është një draft. Përdor të dhëna të sakta dhe kontrollo udhëzimet zyrtare. Mos shkruaj numra dokumentesh.',

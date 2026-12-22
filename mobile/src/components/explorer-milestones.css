@@ -9,6 +9,8 @@
   display: flex; gap: 8px; align-items: center; line-height: 1.4;
 }
 .ec-goals b { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.ec-goals .ec-personal span+span { margin-block: 6px; }
+.ec-goals .ec-personal small { color: var(--theme-muted); line-height: 1.4; }
 .ec-goals progress { display: block; width: 100%; height: 10px; accent-color: #1674fc; margin-top: 8px; }
 .ec-goals form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ec-goals form label { flex: auto; flex-wrap: wrap; }

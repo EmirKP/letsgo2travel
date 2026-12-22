@@ -119,7 +119,15 @@ test('Account challenges, opt-in badges, revocation, RLS and deduplicated league
     const next=await challenge(owner);
     await assert.rejects(rpc(owner,'verify','DEU',next),/too_many/);
     await db.exec("update visit_challenges set last_success=now()-interval '20 minutes'");
+    // Ignore this response as if the connection dropped after COMMIT. A
+    // fresh session must find one German stamp and exactly one 10-point gain.
     await rpc(owner,'verify','DEU',next);
+    assert.deepEqual((await rpc(owner,'list')).data.map(row=>row.code).sort(),['BEL','DEU']);
+    await assert.rejects(rpc(owner,'verify','DEU',next),/expired/);
+    await db.exec("update visit_challenges set issued_at=now()-interval '5 seconds'");
+    const retry=await rpc(owner,'verify','DEU',await challenge(owner));
+    assert.equal(retry.created,false);
+    assert.equal(retry.data.filter(row=>row.code==='DEU').length,1);
     assert.deepEqual(await score(),[20]);
     await db.exec(`set role authenticated;set test.uid='${guest}';`);
     assert.deepEqual(await q('select country_code from verified_visits'),[]);

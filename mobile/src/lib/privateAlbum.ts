@@ -6,9 +6,9 @@ import { prepareImage } from "./travelPhoto";
 const dbName = "l2t-private-album-v1";
 const scope = (owner: string | null) => owner ? "user:" + owner : "guest";
 const failure = () => new Error("album-storage");
-export type PrivateThumbnail = { id: string; preview: string };
+export type PrivateThumbnail = { id: string; preview: string; journeyId?: string };
 
-function data<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>, signal?: AbortSignal) {
+function data<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => { readonly result:T }, signal?: AbortSignal) {
   return new Promise<T>((resolve, reject) => {
     const open = indexedDB.open(dbName, 1);
     let abandoned = false;
@@ -35,10 +35,25 @@ function data<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => ID
   });
 }
 
-export async function listPrivatePhotos(owner: string | null, limit: number) {
+export async function listPrivatePhotos(owner: string | null, limit: number, journeyId = "") {
   const key = [scope(owner),"preview"];
   const range = IDBKeyRange.bound(key,[...key,[]]);
-  const rows = await data("readonly", store=>store.getAll(range,limit+1)) as PrivateThumbnail[];
+  const rows = await data<PrivateThumbnail[]>("readonly", store=>{
+    if (!journeyId) return store.getAll(range,limit+1);
+    // Filter the relationship keys only. Decode thumbnails for this page,
+    // never the full-size images or other trips' previews.
+    const group = [scope(owner),"journey",journeyId];
+    const selected = store.getAllKeys(IDBKeyRange.bound(group,[...group,[]]),limit+1);
+    const result: PrivateThumbnail[] = [];
+    selected.onsuccess = () => {
+      for (const key of selected.result) {
+        if (!Array.isArray(key)) continue;
+        const row = store.get([scope(owner),"preview",key[3]]);
+        row.onsuccess = () => { if (row.result?.journeyId === journeyId) result.push(row.result); };
+      }
+    };
+    return { result };
+  });
   return { items:rows.slice(0,limit), more:rows.length > limit };
 }
 
@@ -48,7 +63,7 @@ export async function readPrivatePhoto(owner: string | null, id: string) {
   return image;
 }
 
-export async function addPrivatePhoto(owner: string | null, file: File, signal: AbortSignal) {
+export async function addPrivatePhoto(owner: string | null, file: File, signal: AbortSignal, journeyId = "") {
   // Reuse the app's local JPEG re-encoder. The thumbnail is derived only
   // from the clean copy, so the original never enters the gallery store.
   if (signal.aborted) throw failure();
@@ -89,12 +104,32 @@ export async function addPrivatePhoto(owner: string | null, file: File, signal: 
   const id = (Number.MAX_SAFE_INTEGER - Date.now()).toString() + "-" + createId();
   await data("readwrite", store => {
     store.add(photo,[scope(owner),"photo",id]);
-    return store.add({ id, preview },[scope(owner),"preview",id]);
+    if (journeyId) store.add(true,[scope(owner),"journey",journeyId,id]);
+    return store.add({ id, preview, journeyId },[scope(owner),"preview",id]);
+  },signal);
+}
+
+export async function assignPrivatePhoto(owner: string | null, id: string, journeyId:string, signal:AbortSignal) {
+  await data("readwrite",store=>{
+    const key = [scope(owner),"preview",id];
+    const read = store.get(key);
+    read.onsuccess = () => {
+      const row = read.result as PrivateThumbnail | undefined;
+      if (!row) { store.transaction.abort(); return; }
+      if (row.journeyId) store.delete([scope(owner),"journey",row.journeyId,id]);
+      if (journeyId) store.put(true,[scope(owner),"journey",journeyId,id]);
+      store.put({ ...row, journeyId },key);
+    };
+    return read;
   },signal);
 }
 
 export async function deletePrivatePhoto(owner: string | null, id: string) {
   await data("readwrite", store => {
+    const row = store.get([scope(owner),"preview",id]);
+    row.onsuccess = () => {
+      if (row.result?.journeyId) store.delete([scope(owner),"journey",row.result.journeyId,id]);
+    };
     store.delete([scope(owner),"photo",id]);
     return store.delete([scope(owner),"preview",id]);
   });

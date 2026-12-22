@@ -9,7 +9,8 @@ const require = createRequire(import.meta.url);
 require('ts-node').register({ transpileOnly: true, compilerOptions: { module: 'CommonJS', moduleResolution: 'node', resolveJsonModule: true, esModuleInterop: true } });
 const zones = require('../lib/zoned-time.ts');
 const budgetMath = require('../lib/country-intelligence/trip-budget.ts');
-const budgets = load('mobile/src/lib/budgetCockpitIntent.ts', { '../../../lib/country-intelligence/trip-budget': budgetMath, '../../../lib/country-intelligence/city-benchmarks': require('../lib/country-intelligence/city-benchmarks.ts'), '../../../lib/country-intelligence/personal-budget': require('../lib/country-intelligence/personal-budget.ts') });
+const comparison = load('mobile/src/lib/budgetComparison.ts', {'../../../lib/country-intelligence/personal-budget.ts':require('../lib/country-intelligence/personal-budget.ts')});
+const budgets = load('mobile/src/lib/budgetCockpitIntent.ts', { './budgetComparison': comparison, '../../../lib/country-intelligence/trip-budget': budgetMath, '../../../lib/country-intelligence/city-benchmarks': require('../lib/country-intelligence/city-benchmarks.ts'), '../../../lib/country-intelligence/personal-budget': require('../lib/country-intelligence/personal-budget.ts') });
 const mapJourney = load('mobile/src/lib/mapJourney.ts', { '../../../lib/travel-assistant/places': require('../lib/travel-assistant/places.ts'), './id': load('mobile/src/lib/id.ts', {}) });
 const routeValidator = load('mobile/src/lib/routeCockpitIntent.ts', { './mapJourney': mapJourney });
 const data = load('lib/cockpit/web-data.ts', { '../../mobile/src/lib/routeCockpitIntent': routeValidator, '../../mobile/src/lib/budgetCockpitIntent': budgets, '../airport-time-zones': require('../lib/airport-time-zones.ts'), '../zoned-time': zones });
@@ -60,6 +61,7 @@ const text = tree => Array.isArray(tree) ? tree.map(text).join('') : typeof tree
 const find = (tree, type, predicate = () => true) => nodes(tree).find(node => node.type === type && predicate(node.props));
 const shared = { 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, '@/lib/cockpit/web-data': data,
   'qrcode.react': { QRCodeSVG: 'QR' },
+  '../../../mobile/src/components/SavedBudgetComparison': {SavedBudgetComparison:'SavedBudgetComparison'},
   './web-journey': journeyData, './CockpitAttachmentEditor': { default: 'AttachmentEditor' }, './web-edit': webEdit, '@/app/components/cockpit/web-edit': webEdit,
   '../../../mobile/src/lib/cockpitEdit': mobileEdit, '../../../mobile/src/lib/cockpitForm': mobileForm,
   '../../../mobile/src/data/iso3166.json': { default: require('../mobile/src/data/iso3166.json') }, './CockpitAirportField': { default: 'AirportField' } };
@@ -179,6 +181,62 @@ test('Saved route selector reads owned cloud plans and retains the chosen altern
   assert.equal(choices[1].intent.dates, undefined, 'Attaching never rewrites the source route');
   assert.throws(() => journeyData.attachmentForTrip(choices[1].intent, { ...trip(), endDate: trip().startDate }), /daha uzun/);
   assert.throws(() => journeyData.attachmentForTrip({ ...choices[1].intent, ownerId: 'owner-b' }, trip()), /hesap/);
+});
+
+test('Web comparison requires an explicit trip and save, warns before replacement and catches truncated replies', async () => {
+  const personal=require('../lib/country-intelligence/personal-budget.ts');
+  const rows=require('../lib/country-intelligence/city-benchmarks.ts').CITY_BENCHMARKS.slice(0,2);
+  const proposal=budgets.createComparisonBudgetIntent(rows.map(row=>({row,label:row.city.tr,nights:1})),
+    {...comparison.EMPTY_MANUAL_BUDGET,flight:'300.05',transfer:'50.01'},personal.DEFAULT_PERSONAL_BUDGET,'GBP',null,owner);
+  for(const omit of [false,true]){
+    const f=signedIn(clientFixture());
+    f.client.auth.onAuthStateChange=()=>({data:{subscription:{unsubscribe(){}}}});
+    const parent=hooks(),calc=hooks(),dialog=hooks();
+    let current=parent;
+    const entry=load('app/components/BudgetCalculatorWeb.tsx',{
+      ...shared,react:new Proxy({},{get:(_,name)=>current.react[name]}),
+      'next/link':{default:'Link'},'@/lib/supabase-client':{supabase:f.client},
+      './cockpit/web-journey':journeyData,'../../mobile/src/screens/CostsScreen':{CostsScreen:'CostsScreen'},
+      '../../mobile/src/components/SavedBudgetComparison':{SavedBudgetComparison:'Summary'},
+      '../../mobile/src/components/Sheet':{Sheet:'Sheet'},'../../mobile/src/lib/i18n':{useI18n:()=>({locale:'en'})},
+      '../../mobile/src/lib/budgetTripContext':{budgetTripContext:()=>({differs:true})},
+    });
+    parent.start(entry.default,{});await tick();
+    const calculator=parent.render();
+    assert.equal(calculator.props.ownerId,owner);
+    current=calc;
+    const costs=find(calc.start(calculator.type,calculator.props),'CostsScreen');
+    costs.props.onPrepareCockpitBudget(proposal);
+    const modal=nodes(calc.render()).find(n=>n.type?.name==='SaveBudget');
+    current=dialog;
+    dialog.start(modal.type,modal.props);await tick();
+    assert.equal(f.calls[0].table,'trips');
+    f.pending[0].resolve({data:[row()]});await tick();
+    assert.equal(find(dialog.render(),'button').props.disabled,true);
+    find(dialog.render(),'select').props.onChange({target:{value:trip().id}});
+    dialog.render();await tick();
+    assert.equal(f.calls[1].table,'trip_journey_details');
+    assert.equal(find(dialog.render(),'button').props.disabled,true);
+    f.pending[1].resolve({data:snapshot()});await tick();
+    const review=dialog.render();
+    assert.match(text(review),/saved budget will be replaced/);
+    assert.equal(find(review,'Summary').props.budget.comparison.amount,proposal.comparison.amount);
+    const submit=find(review,'button').props.onClick;
+    submit();submit();await tick();
+    assert.equal(f.calls.length,3);
+    assert.deepEqual(Object.keys(f.calls[2].update),['budget_snapshot']);
+    const returned=plain(f.calls[2].update.budget_snapshot);
+    if (omit) delete returned.comparison;
+    f.pending[2].resolve({data:{...snapshot(),budget_snapshot:returned}});await tick();
+    assert.match(text(dialog.render()),omit?/Cannot confirm/:/Budget added/);
+    if(!omit){
+      const journey=data.parseWebJourney({...snapshot(),budget_snapshot:returned},trip());
+      const view=load('app/components/cockpit/CockpitJourney.tsx',{...shared,react:{},'@/lib/supabase-client':{supabase:f.client}}).JourneyContent({journey,trip:trip()});
+      assert.equal(find(view,'SavedBudgetComparison').props.budget.comparison.amount,proposal.comparison.amount);
+      assert.doesNotMatch(text(view),/Uçuş ve şehirler arası ulaşım dahil değildir/);
+    }
+    for(const h of [parent,calc,dialog])h.dispose();
+  }
 });
 
 test('Journey writes use exact independent revision CAS and patch only the selected attachment', async () => {

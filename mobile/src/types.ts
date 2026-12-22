@@ -166,6 +166,9 @@ export type FlightAlert = {
   destination_code: string;
   destination_label: string;
   departure_date: string;
+  return_date?: string | null;
+  trip_type?: string;
+  currency?: string;
   target_price?: number | null;
   threshold_percent?: number | null;
   base_price?: number | null;

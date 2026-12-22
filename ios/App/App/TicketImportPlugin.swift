@@ -250,7 +250,7 @@ public class TicketImportPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
 // Only use the four bundled, rights-cleared references. The feature prints
 // are scoped to one import. Neither frames nor descriptors leave this file.
 private struct VideoLandmarkMatcher {
-    private static let ids = ["eiffel", "ayasofya", "colosseum", "pantheon"]
+    private static let ids = ["eiffel", "ayasofya", "colosseum", "pantheon", "mont-des-arts", "fishermans-bastion", "helsinki-cathedral", "oslo-opera-house"]
     private let imageForID: (String) -> CGImage?
     private var references: [VNFeaturePrintObservation] = []
     private var separation: [Float] = []

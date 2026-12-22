@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createRouteCockpitIntent, validateRouteCockpitIntent, type RouteCockpitIntent } from "../../../mobile/src/lib/routeCockpitIntent";
-import { validateBudgetCockpitIntent, type BudgetCockpitIntent } from "../../../mobile/src/lib/budgetCockpitIntent";
+import { savedBudgetMatches, validateBudgetCockpitIntent, type BudgetCockpitIntent } from "../../../mobile/src/lib/budgetCockpitIntent";
 import { parseWebJourney, WEB_JOURNEY_FIELDS, WebTripConflict, type WebJourney } from "../../../lib/cockpit/web-data";
 import type { PlannerInput, RoutePlan } from "../../../mobile/src/types";
 import type { Trip } from "./types";
@@ -63,5 +63,7 @@ export async function saveWebJourney(client: SupabaseClient, trip: Trip, intent:
   if (error && (["40001", "40P01"].includes(error.code) || !previous && error.code === "23505")) throw new WebTripConflict();
   if (error) throw new Error("Seyahate eklenemedi. Seçimin duruyor; yeniden deneyebilirsin.");
   if (!data) throw new WebTripConflict();
-  return parseWebJourney(data, trip);
+  const saved = parseWebJourney(data, trip);
+  if (snapshot.kind === "city-budget" && snapshot.comparison && !savedBudgetMatches(snapshot, saved.budget)) throw new WebTripConflict();
+  return saved;
 }

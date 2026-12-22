@@ -33,12 +33,14 @@ function hookHost() {
   return {react,render(fn){for(let i=0;i<20;i++){cursor=0;dirty=false;effects=[];tree=fn();effects.forEach(e=>e());if(!dirty)return tree;}throw Error('Render loop');},dispose(){slots.forEach(s=>s?.cleanup?.());}};
 }
 const fixture = overrides => ({id:'a1',origin_code:'IST',destination_code:'LHR',origin_label:'Istanbul',destination_label:'London',departure_date:'2099-01-01',created_at:'2026-10-01',is_active:true,status:'active',notify_email:true,notify_push:false,...overrides});
-function harness(storage) {
+function harness(storage, supportsReturnDates = false) {
   const host=hookHost(), requests=[], notices=[], timers=new Map(); let timerId=0;
   const call=(kind,...args)=>{const task=deferred();requests.push({kind,args,...task});return task.promise;};
   const copy=(_,en)=>en;
   class ApiError extends Error {}
   const api={ApiError,requestJson:async()=>({data:{price_alert_email:true,price_alert_push:false,comments:true,replies:true,follows:true}}),listAlerts:token=>call('list',token),deleteAlert:(...a)=>call('delete',...a),restoreAlert:(...a)=>call('restore',...a),updateAlert:(...a)=>call('patch',...a),createAlert:(...a)=>call('create',...a)};
+  const listAlerts=api.listAlerts;
+  api.listAlerts=(token,supported)=>{supported?.(supportsReturnDates);return listAlerts(token);};
   const {PriceAlertsScreen}=load('mobile/src/screens/PriceAlertsScreen.tsx',{
     '../lib/alertWindow':load('mobile/src/lib/alertWindow.ts',{'./dates':load('mobile/src/lib/dates.ts',{})},{localStorage:storage}),
     react:{...host.react, lazy:()=> 'FlightFareMap', Suspense:'Suspense'},'react/jsx-runtime':{jsx,jsxs:jsx},
@@ -56,6 +58,49 @@ async function ready(overrides) {const h=harness();h.requests[0].resolve([fixtur
 const dates = load("mobile/src/lib/dates.ts",{});
 const tracking = load("mobile/src/lib/alertWindow.ts",{"./dates":dates});
 const day = n => dates.localIsoDate(14 + n);
+
+test('Web alerts require explicit date approval and never fall back to an arbitrary single return',async()=>{
+  const host=hookHost(),requests=[];
+  const client=load('app/components/FiyatAlarmClient.tsx',{
+    react:host.react,'react/jsx-runtime':{jsx,jsxs:jsx},
+    '../../mobile/src/lib/alertWindow':tracking,
+    './AirportAutocomplete':{default:'AirportAutocomplete'},
+    '@/lib/supabase-client':{supabase:{auth:{getSession:async()=>({data:{session:{access_token:'fixture',user:{email:'a@example.test'}}}})}}},
+  },{fetch:async(_,options)=>{
+    const payload=JSON.parse(options.body);requests.push(payload);
+    return {ok:true,json:async()=>({success:true,createdDates:payload.returnDates})};
+  }}).default;
+  const render=()=>host.render(client);
+  render();await tick();
+  button(render(),'İstanbul → Roma').props.onClick();
+  const set=(node,value)=>node.props.onChange({target:{value}});
+  const field=i=>nodes(render()).filter(n=>n.props?.type==='date')[i];
+  set(field(0),day(1));set(field(1),day(5));
+  set(nodes(render()).find(n=>n.type==='select'),'3');
+  const send=()=>nodes(render()).find(n=>n.type==='form').props.onSubmit({preventDefault(){}});
+  await send();assert.equal(requests.length,0);
+  nodes(render()).find(n=>n.props?.name==='confirmDates').props.onChange({target:{checked:true}});
+  await Promise.all([send(),send()]);
+  assert.equal(requests.length,1);assert.equal(requests[0].departureDate,day(1));
+  assert.equal(requests[0].returnDate,undefined);
+  assert.deepEqual(requests[0].returnDates,[day(5),day(6),day(7)]);
+  assert.match(text(render()),/Kayıt doğrulanamadı/);
+  host.dispose();
+});
+
+test('A provider response cannot attach an unrelated or invalid fare to a return alert',async()=>{
+  let ticket;
+  const {fetchCheapestPrice}=load('lib/travelpayouts.ts',{},{
+    URL,process:{env:{TRAVELPAYOUTS_TOKEN:'fixture'}},
+    fetch:async()=>({ok:true,json:async()=>({success:true,data:[ticket]})}),
+  });
+  const request={origin:'IST',destination:'LHR',departDate:day(0),returnDate:day(4)};
+  const good={depart_date:day(0),return_date:day(4),value:2800};
+  for(const override of [{value:-1},{return_date:null},{return_date:day(5)},{depart_date:day(1)}]){
+    ticket={...good,...override};assert.equal(await fetchCheapestPrice(request),null);
+  }
+  ticket=good;assert.equal((await fetchCheapestPrice(request)).price,2800);
+});
 
 test('Native HTTP sends a bearer token and exactly one date field so old servers cannot create part of a range', async () => {
   const requests = [];
@@ -84,6 +129,14 @@ test('Native HTTP sends a bearer token and exactly one date field so old servers
   assert.equal(Object.hasOwn(requests[0].data,'departureDate'),false);
   assert.equal(Object.hasOwn(requests[1].data,'departureDates'),false);
   assert.equal(requests[1].data.departureDate,day(1));
+  await createAlert({...input,departureDate:day(1),returnDates:[day(3),day(4)]},'fixture');
+  assert.equal(requests[2].data.tripType,'round_trip');
+  assert.equal(Object.hasOwn(requests[2].data,'returnDate'),false);
+  assert.equal(requests[2].data.departureDate,day(1));
+  assert.deepEqual([...requests[2].data.returnDates],[day(3),day(4)]);
+  await createAlert({...input,departureDate:day(1),returnDate:day(3)},'fixture');
+  assert.equal(requests[3].data.tripType,'round_trip');
+  assert.equal(requests[3].data.returnDate,day(3));
 });
 
 test('Fare map accepts only recorded checks for current trips and excludes errors, cleared history, expired and unsupported input', () => {
@@ -151,6 +204,43 @@ function submit(h) {
   void nodes(h.tree).find(n=>n.type==='form').props.onSubmit({preventDefault(){}});
   h.render();
 }
+
+test('Flexible returns require fresh consent and recover from a lost response using the exact travel pairs',async()=>{
+  const existing=fixture({departure_date:day(0),return_date:day(5),trip_type:'round_trip'});
+  const h=harness(undefined,true);h.requests[0].resolve([existing]);await h.settle();
+  try {
+    flexibleForm(h);
+    authorize(h);
+    nodes(h.tree).filter(n=>n.type==='DateTimeField')[1].props.onChange(day(4));h.render();
+    submit(h);assert.equal(h.requests.length,1);
+    assert.match(text(h.tree),/Return dates to track/);
+    authorize(h);submit(h);
+    const sent=h.requests.at(-1).args[0];
+    assert.equal(sent.departureDate,day(0));
+    assert.deepEqual([...sent.returnDates],[day(4),day(6)]);
+    assert.equal(sent.departureDates,undefined);
+    h.requests.at(-1).reject(Error('offline'));await h.settle();
+    h.requests.at(-1).resolve([existing,fixture({id:'a2',departure_date:day(0),return_date:day(4)}),
+      fixture({id:'a3',departure_date:day(1),return_date:day(6)})]);await h.settle();
+    authorize(h);submit(h);
+    assert.equal(h.requests.at(-1).args[0].returnDate,day(6));
+    assert.equal(h.requests.at(-1).args[0].departureDate,day(0));
+  } finally {h.dispose();}
+});
+
+test('Legacy APIs get a single round trip even if the user previously chose several departures',async()=>{
+  const h=await ready({departure_date:day(7)});
+  try {
+    flexibleForm(h);
+    nodes(h.tree).filter(n=>n.type==='DateTimeField')[1].props.onChange(day(4));h.render();
+    assert.doesNotMatch(text(h.tree),/3 days/);
+    submit(h);
+    const sent=h.requests.at(-1).args[0];
+    assert.equal(sent.returnDates,undefined);
+    assert.equal(sent.departureDate,day(0));
+    assert.equal(sent.returnDate,day(4));
+  } finally {h.dispose();}
+});
 
 test('Flexible dates skip notified or retrying alerts and release expired slots',()=>{
   const active = ['active','paused','triggered','error'].map((status,i)=>fixture({status,departure_date:day(i)}));

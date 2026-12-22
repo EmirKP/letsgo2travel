@@ -55,6 +55,10 @@ export async function fetchCheapestPrice(params: {
     // API returns { success: true, data: [ { value: 2500, trip_class: 0, ... } ] }
     if (data.success && data.data && data.data.length > 0) {
       const bestTicket = data.data[0];
+      // A cached fare for a neighbouring day or a one-way ticket is not proof
+      // of the selected round-trip price. Never trigger a return alert with it.
+      if (params.returnDate && (bestTicket.depart_date !== params.departDate || bestTicket.return_date !== params.returnDate)) return null;
+      if (!Number.isFinite(bestTicket.value) || bestTicket.value <= 0) return null;
       return {
         price: bestTicket.value,
         currency: params.currency || "TRY",

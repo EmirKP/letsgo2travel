@@ -166,8 +166,12 @@ export function dayBudget(trip:CockpitTrip,day:string,workspace?:TripCollaborati
     return {kind:'group' as const,currency:target.currency,limit:Math.round(target.targetAmount*100/days),spent};
   }
   const b=details?.budget;
-  if(b&&details.ownerId===trip.userId&&details.tripId===trip.id&&b.displayTotal!=null&&b.displayTotal>0&&!budgetTripContext(b,trip).differs){
-    return {kind:'estimate' as const,currency:b.displayCurrency,limit:Math.round(b.displayTotal*100/days),spent:0};
+  // The legacy display total covers only the base city. The saved comparison
+  // includes the actual night split and extras in the same display currency.
+  const amount=b?.comparison ? b.comparison.amount : b?.displayTotal;
+  if(b&&details.ownerId===trip.userId&&details.tripId===trip.id&&amount!=null&&Number.isFinite(amount)&&amount>0
+    &&(!b.comparison||b.comparison.currency===b.displayCurrency)&&!budgetTripContext(b,trip).differs){
+    return {kind:'estimate' as const,currency:b.displayCurrency,limit:Math.round(amount*100/days),spent:0};
   }
 }
 

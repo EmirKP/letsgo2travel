@@ -83,21 +83,21 @@ export function ReleaseNotesSheet({ open, onClose }: { open: boolean; onClose: (
   const [preview, setPreview] = useState(false);
   const t = (tr: string, en: string, sq: string, ro: string) => locale === "ro" ? ro : copy(tr, en, sq);
   const changes = [
-    ["passport", t("Şehre özel damgalar","City stamps","Vula të qyteteve","Ștampile de oraș"),
-      t("Dijital pasaportunda İstanbul’dan Kişinev’e şehirlerin simgelerini keşfet.",
-        "Discover landmarks from Istanbul to Chișinău in your digital passport.",
-        "Zbulo simbolet e qyteteve nga Stambolli në Chișinău në pasaportën tënde.",
-        "Descoperă simboluri de la Istanbul la Chișinău în pașaportul digital.")],
-    ["globe", t("Kaşif Kartın","Your explorer card","Karta jote e eksploruesit","Cardul tău de explorator"),
-      t("Şehirlerini ve kıtalarını gör. Kartını paylaşırken hangi bilgilerin görüneceğini seç.",
-        "See your cities and continents. Choose which details to include when sharing your card.",
-        "Shih qytetet dhe kontinentet e tua. Zgjidh çfarë të tregosh kur ndan kartën.",
-        "Vezi orașele și continentele. Alege ce informații să apară când distribui cardul.")],
-    ["map", t("Geçmiş gezilerin","Past trips","Udhëtimet e kaluara","Călătorii anterioare"),
-      t("Geçmiş gezilerine şehir ve tarih ekle. Elle eklediğin ziyaretler bu cihazda kalır ve lig puanı kazandırmaz.",
-        "Add a city and date to past trips. Manual visits stay on this device and earn no league points.",
-        "Shto qytetin dhe datën për udhëtimet e kaluara. Vizitat manuale qëndrojnë në këtë pajisje dhe nuk japin pikë në ligë.",
-        "Adaugă orașul și data călătoriilor trecute. Vizitele introduse manual rămân pe acest dispozitiv și nu aduc puncte în ligă.")],
+    ["passport", t("Koleksiyonlarım","My collections","Koleksionet e mia","Colecțiile mele"),
+      t("Pasaportunda kendi ülke gruplarını oluştur. Anılarında fotoğrafları gezilerine göre ayır.",
+        "Group countries in your passport and organise your photos by trip in Memories.",
+        "Grupo vendet në pasaportë dhe rendit fotot sipas udhëtimeve te Kujtimet.",
+        "Grupează țările în pașaport și organizează fotografiile pe călătorii în Amintiri.")],
+    ["globe", t("Gezi bütçesi","Trip budget","Buxheti i udhëtimit","Bugetul călătoriei"),
+      t("Uçuşu ve ek giderleri hesaba kat. Karşılaştırdığın bütçeyi gezine kaydet.",
+        "Include flights and extras, then save the compared budget to your trip.",
+        "Përfshi fluturimet dhe shpenzimet shtesë dhe ruaj buxhetin e krahasuar në udhëtim.",
+        "Include zborurile și costurile suplimentare și salvează bugetul comparat în călătorie.")],
+    ["map", t("Birlikte planla","Plan together","Planifikoni së bashku","Planificați împreună"),
+      t("Ortak rotada farklı alanlara yapılan düzenlemeleri tek taslakta kontrol edip kaydet.",
+        "Review and save changes to different fields of your shared route in one draft.",
+        "Kontrolloni dhe ruani ndryshimet në fusha të ndryshme të itinerarit në një draft.",
+        "Verifică și salvează într-o singură ciornă schimbările din câmpuri diferite ale rutei comune.")],
   ] as const;
   return <Sheet open={open} title={t(`Sürüm ${config.appVersion}`, `Version ${config.appVersion}`, `Versioni ${config.appVersion}`, `Versiunea ${config.appVersion}`)} onClose={onClose} size="large" className="trip-news">
     <section className="release-content" aria-labelledby={headingId} tabIndex={0}>

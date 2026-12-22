@@ -5,7 +5,8 @@ import type { BudgetCurrency } from "../../../lib/country-intelligence/trip-budg
 import { budgetCityLabel } from "../data/budgetCityLabels";
 import { useI18n } from "../lib/i18n";
 import type { PersonalBudgetPreferences } from "../lib/personalBudgetPreferences";
-import { EMPTY_MANUAL_BUDGET, allocateNights, budgetComparisonInputs, cityBudgetInputs, closestCities, comparisonTotal, splitTripEstimate, type ManualBudget } from "../lib/budgetComparison";
+import { EMPTY_MANUAL_BUDGET, allocateNights, budgetComparisonInputs, cityBudgetFields, closestCities, comparisonTotal, splitTripEstimate, type ManualBudget } from "../lib/budgetComparison";
+import { createComparisonBudgetIntent, type BudgetCockpitIntent, type BudgetSelection } from "../lib/budgetCockpitIntent";
 import "./budget-comparison.css";
 
 const CountryBudgetComparison = lazy(() => import("./CountryBudgetComparison"));
@@ -15,14 +16,18 @@ type Props = {
   currency: BudgetCurrency;
   rate: number;
   initialCity?: string;
+  ownerId?: string | null;
+  quote: Parameters<typeof createComparisonBudgetIntent>[4];
+  onPrepareCockpitBudget?: (intent: BudgetCockpitIntent) => void;
 };
 
 type SplitCity = { id:string; label:string; row:typeof CITY_BENCHMARKS[number] };
 
-function NightDistribution({ options, first, second, nights, preferences, extras, rate, money, target, difference }: {
+function NightDistribution({ options, first, second, nights, preferences, extras, rate, money, target, difference, onPrepare }: {
   options: SplitCity[]; first: SplitCity; second: SplitCity; nights: number;
   preferences: PersonalBudgetPreferences; extras: number; rate: number;
   money: Intl.NumberFormat; target: number | null; difference: (value:number)=>string;
+  onPrepare?: (selection: BudgetSelection[], amount: number) => void;
 }) {
   const { locale } = useI18n();
   const t = (tr:string, en:string, sq:string, ro:string) => ({tr,en,sq,ro})[locale];
@@ -83,6 +88,10 @@ function NightDistribution({ options, first, second, nights, preferences, extras
             "Lipsesc costuri de activități sau taxi. Verifică preferințele pentru total.",
           )}</p>}
       </div>
+      {quote && onPrepare && <button className="bc-save" type="button" onClick={() => onPrepare(
+        allocation.map(({ nights }, index) => ({ row: cities[index].row, label: cities[index].label, nights })), quote.amount)}>
+        {t("Gece dağılımıyla seyahate ekle", "Add trip with nightly breakdown", "Shto udhëtimin me ndarjen e netëve", "Adaugă în călătorie cu împărțirea nopților")}
+      </button>}
       <p>{t(
         "Geçiş günü varılan şehirde sayılır. Ortak giderler bir kez eklenir. Şehre özel fiyatlar yalnız karşılaştırma içindir. Şehirler arası yol ücretini ortak transfere ekle.",
         "Travel days count at the destination. Shared extras count once. City overrides apply only to comparisons. Include intercity fares in the shared transfer.",
@@ -93,11 +102,12 @@ function NightDistribution({ options, first, second, nights, preferences, extras
   </details>;
 }
 
-export function BudgetComparison({ preferences, currency, rate, initialCity }: Props) {
+export function BudgetComparison({ preferences, currency, rate, initialCity, ownerId, quote, onPrepareCockpitBudget }: Props) {
   const { locale } = useI18n();
   const t = (tr: string, en: string, sq: string, ro: string) => ({ tr, en, sq, ro })[locale];
   const [open, setOpen] = useState(false);
   const [showCountries, setShowCountries] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   // Keep session-only drafts separate per currency, including the offline GBP fallback.
   const [drafts, setDrafts] = useState<Partial<Record<BudgetCurrency, ManualBudget>>>({});
   const [chosen, setChosen] = useState<[string, string]>(["", ""]);
@@ -105,6 +115,12 @@ export function BudgetComparison({ preferences, currency, rate, initialCity }: P
   const draft = drafts[currency] ?? EMPTY_MANUAL_BUDGET;
   const people = Number(preferences.adults) + Number(preferences.children);
   const inputs = budgetComparisonInputs(draft, people);
+  const prepare = (stays: BudgetSelection[], manual: ManualBudget, amount: number) => {
+    const intent = createComparisonBudgetIntent(stays, manual, preferences, currency, quote, ownerId || null);
+    if (!intent || intent.comparison.amount !== amount) { setSaveFailed(true); return; }
+    setSaveFailed(false);
+    onPrepareCockpitBudget?.(intent);
+  };
   const money = useMemo(() => new Intl.NumberFormat(locale, { style: "currency", currency, maximumFractionDigits: 2, minimumFractionDigits: 0 }), [currency, locale]);
   const options = useMemo(() => open ? CITY_BENCHMARKS.flatMap(row => {
     const budget = personalTripBudget(row, preferences);
@@ -112,8 +128,9 @@ export function BudgetComparison({ preferences, currency, rate, initialCity }: P
   }).sort((a, b) => a.label.localeCompare(b.label, locale)) : [], [preferences, open, locale]);
   const cities = inputs ? options.map(city => {
     const key=currency+"-"+city.id;
-    const local=cityBudgetInputs(draft,overrides[key],people);
-    return {...city,key,local,...comparisonTotal(city.budget,rate,local?.extras ?? 0)};
+    const manual = cityBudgetFields(draft, overrides[key]);
+    const local = budgetComparisonInputs(manual, people);
+    return {...city,key,local,manual,...comparisonTotal(city.budget,rate,local?.extras ?? 0)};
   }) : [];
   const first = cities.find(city => city.id === (chosen[0] || initialCity)) ?? cities[0];
   const second = cities.find(city => city.id === chosen[1] && city.id !== first?.id) ?? cities.find(city => city.id !== first?.id);
@@ -181,11 +198,17 @@ export function BudgetComparison({ preferences, currency, rate, initialCity }: P
                   onChange={e=>{const value=e.currentTarget.value;setOverrides(old=>({...old,[city.key]:{...old[city.key],[key]:value}}));}}/>
               </label>)}
             </details>
+            {onPrepareCockpitBudget && city.local && !city.partial && <button className="bc-save" type="button"
+              onClick={() => prepare([{ row: city.row, label: city.label, nights: city.budget.nights }], city.manual, city.amount)}>
+              {city.label} · {t("Seyahate ekle", "Add to trip", "Shto në udhëtim", "Adaugă în călătorie")}
+            </button>}
           </div>)}
         </div>
         <NightDistribution key={first.id+"-"+second.id+"-"+first.budget.nights}
           options={options} first={first} second={second} nights={first.budget.nights}
-          preferences={preferences} extras={inputs.extras} rate={rate} money={money} target={inputs.target} difference={difference}/>
+          preferences={preferences} extras={inputs.extras} rate={rate} money={money} target={inputs.target} difference={difference}
+          onPrepare={onPrepareCockpitBudget && ((stays, amount) => prepare(stays, draft, amount))}/>
+        {saveFailed && <p role="alert">{t("Tutar doğrulanamadı. Kuru ve giderleri kontrol edip tekrar dene.", "Check the exchange rate and costs, then try again.", "Kontrollo kursin dhe shpenzimet, pastaj provo sërish.", "Verifică rata de schimb și costurile, apoi încearcă din nou.")}</p>}
         <p>{t("Tahminler canlı teklif değildir. Boş bıraktığın tutarlar eklenmez.", "Estimates are not live offers. Empty fields are excluded.", "Vlerësimet nuk janë oferta aktuale. Fushat bosh nuk përfshihen.", "Estimările nu sunt oferte în timp real. Câmpurile goale sunt excluse.")}</p>
       </>}
     </div>}

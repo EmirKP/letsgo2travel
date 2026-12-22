@@ -5,12 +5,14 @@ type PricePoint = { at: number; price: number };
 type Series = { currency: string; clearedThrough: number; points: PricePoint[] };
 export type PriceHistory = Record<string, Series>;
 
-export function alertWindow(alerts: FlightAlert[], origin: string, destination: string, start: string, days: number) {
+export function alertWindow(alerts: FlightAlert[], origin: string, destination: string, start: string, days: number, fixedDeparture = "") {
   // Keep the same duplicate and quota rules as POST /api/flight-alerts.
   const today = localIsoDate();
   const counted = alerts.filter(item => item.departure_date >= today
     && (item.status === "active" || item.status === "paused" || item.status === "triggered" || item.status === "error"));
-  const taken = new Set(counted.filter(item => item.origin_code === origin && item.destination_code === destination).map(item => item.departure_date));
+  const taken = new Set(counted.filter(item => item.origin_code === origin && item.destination_code === destination
+    && (fixedDeparture ? item.departure_date === fixedDeparture && !!item.return_date : !item.return_date))
+    .map(item => fixedDeparture ? item.return_date! : item.departure_date));
   const dates: string[] = [];
   if (isCalendarDate(start) && [1, 2, 3, 5, 7].includes(days)) {
     const date = new Date(start + "T12:00:00Z");
@@ -76,7 +78,7 @@ export function observePrices(previous: PriceHistory, alerts: FlightAlert[], now
 }
 
 export type FareCheck = {
-  id: string; from: string; to: string; date: string;
+  id: string; from: string; to: string; date: string; returnDate?: string;
   price: number; currency: string; at: number;
 };
 
@@ -96,7 +98,9 @@ export function fareChecks(alerts: FlightAlert[], history: PriceHistory, today: 
     if (!check || !series || series.currency !== currency || series.clearedThrough >= check.at) continue;
     const last = series.points?.at(-1);
     if (last?.at !== check.at || last.price !== check.price) continue;
-    rows.push({ id, from, to, date, price: check.price, currency, at: check.at });
+    const returnDate = alert.return_date;
+    if ((alert.trip_type === "round_trip" && !returnDate) || (returnDate && (!isCalendarDate(returnDate) || returnDate < date))) continue;
+    rows.push({ id, from, to, date, ...(returnDate ? { returnDate } : {}), price: check.price, currency, at: check.at });
   }
   return rows.sort((a,b) => a.date.localeCompare(b.date) || a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
 }

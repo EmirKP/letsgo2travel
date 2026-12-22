@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { formatAppDate } from '../lib/localeFormatting';
 import { taskName, type PrepTask } from '../lib/travelPrep';
-import { calendarChange, calendarChoices, createLinkedTask, loadLinks, storeLink, syncTask,
+import { calendarChange, calendarChoices, createLinkedTask, loadLinks, restoreLinkedTask, storeLink, syncTask,
   type CalendarChoice, type CalendarScope, type Link, type PrepKind } from '../lib/prepCalendarSync';
 
 type Props = {
@@ -23,6 +23,7 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
   const [choices,setChoices] = useState<CalendarChoice[]>([]);
   const [calendar,select] = useState('');
   const [remote,setRemote] = useState<Record<string,string>>({});
+  const [alarms,setAlarms] = useState<Record<string,boolean | undefined>>({});
   const [busy,setBusy] = useState(false);
   const [failed,setFailed] = useState(false);
   const [confirm,setConfirm] = useState('');
@@ -69,13 +70,15 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
     setChoices(options);
     if (!options.some(c => c.id===calendar)) select('');
     const dates: Record<string,string> = {};
+    const reminders: Record<string,boolean | undefined> = {};
     for (const link of loadLinks(scope)) {
       if (!alive.current) return;
       if (!options.some(c=>c.id===link.calendar)) { dates[link.key]=''; continue; }
       const event = await syncTask(scope,link,'read');
       dates[link.key] = event?.date ?? '';
+      reminders[link.key] = event?.alarm;
     }
-    if (alive.current) setRemote(dates);
+    if (alive.current) { setRemote(dates); setAlarms(reminders); }
   });
 
   const change = (link:Link, action:'move'|'accept'|'remove'|'unlink', date:string) => run(async()=>{
@@ -86,7 +89,10 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
     const appDay = tasks.find(task=>task.kind===link.kind)?.date;
     const result = await syncTask(scope,link,action,remote[link.key],date);
     if (!alive.current) return;
-    if (result) setRemote(old=>({...old,[link.key]:result.date}));
+    if (result) {
+      setRemote(old=>({...old,[link.key]:result.date}));
+      setAlarms(old=>({...old,[link.key]:result.alarm}));
+    }
     // The date picker stays editable while Calendar is working. Keep the
     // confirmed calendar day, but never replace or clear a newer local edit.
     if (latestTasks.current.find(task=>task.kind===link.kind)?.date !== appDay) return;
@@ -95,10 +101,21 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
   });
 
   const add = (task:PrepTask) => run(async()=>{
-    await createLinkedTask(scope,calendar,task,locale);
+    const result = await createLinkedTask(scope,calendar,task,locale);
     if (!alive.current) return;
     const linked = loadLinks(scope).find(row=>row.kind===task.kind);
-    if (linked) setRemote(old=>({...old,[linked.key]:task.date}));
+    if (linked) {
+      setRemote(old=>({...old,[linked.key]:task.date}));
+      setAlarms(old=>({...old,[linked.key]:result.alarm}));
+    }
+  });
+
+  const repair = (link:Link, restore:boolean) => run(async()=>{
+    const reply = restore ? await restoreLinkedTask(scope, link, locale)
+      : await syncTask(scope, link, 'alarm', link.date, link.date);
+    if (!alive.current || !reply) return;
+    setRemote(old=>({...old,[link.key]:reply.date}));
+    setAlarms(old=>({...old,[link.key]:reply.alarm}));
   });
 
   const available = tasks.filter(task=>!links.some(row=>row.kind===task.kind));
@@ -106,6 +123,10 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
     <summary>{t('Apple Takvim ile eşitle','Sync with Apple Calendar','Sinkronizo me Apple Calendar','Sincronizează cu Apple Calendar')}</summary>
     <div className="tp-body tp-sync">
       <strong>{scope.title}</strong>
+      <p>{t('Yeni etkinliklere görev günü saat 09.00 için uyarı eklenir. Bildirimleri Takvim ayarlarında kontrol et.',
+        'New events request an alert at 09:00 on the task day. Check Calendar notification settings.',
+        'Ngjarjet e reja kërkojnë njoftim në 09:00 ditën e detyrës. Kontrollo njoftimet e kalendarit.',
+        'Evenimentele noi solicită o alertă la 09:00 în ziua sarcinii. Verifică notificările din Calendar.')}</p>
       <p>{t('Tarihleri iki yönde kontrol etmek için iOS tam takvim erişimi ister. Yalnız seçtiğin görevler bağlanır. Görev adları ve günleri seçtiğin takvimde görünür. Seyahat tarihin değişmez.',
         'iOS needs full calendar access to check dates both ways. Only selected tasks are linked. Their titles and days are visible in your chosen calendar. Trip dates stay unchanged.',
         'iOS kërkon qasje të plotë për të krahasuar datat. Lidhen vetëm detyrat e përzgjedhura. Kalendari tregon emrin dhe ditën. Datat e udhëtimit nuk ndryshojnë.',
@@ -141,7 +162,16 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
             <p>LetsGo2Travel · {format(app)}</p>
             {outside && <p>{calendarTitle} · {format(outside)}</p>}
             {outside==='' && <p role="alert">{t('Etkinlik bulunamadı veya erişilemiyor. Otomatik eklenmeyecek.',
-              'Event missing or unavailable. It will not be recreated.', 'Ngjarja mungon ose nuk është e arritshme. Nuk do të rikrijohet.', 'Eveniment lipsă sau inaccesibil. Nu va fi recreat.')}</p>}
+              'Event missing or unavailable. It will not be recreated automatically.', 'Ngjarja mungon ose nuk është e arritshme. Nuk do të rikrijohet automatikisht.', 'Eveniment lipsă sau inaccesibil. Nu va fi recreat automat.')}</p>}
+            {outside==='' && calendarTitle && app===link.date && <button type="button" className="secondary-wide" disabled={busy||invalid}
+              onClick={()=>void repair(link,true)}>
+              {t('Tekrar kontrol et ve eksikse ekle','Check again and add if missing','Kontrollo sërish dhe shto nëse mungon','Verifică din nou și adaugă dacă lipsește')}
+            </button>}
+            {outside && alarms[link.key]===true && <small>{t('Takvimde uyarı var','Calendar alert set','Njoftimi u vendos në kalendar','Alertă setată în calendar')}</small>}
+            {outside && alarms[link.key]===false && state==='same' && link.date===app && <button type="button" className="secondary-wide"
+              disabled={busy||invalid} onClick={()=>void repair(link,false)}>
+              {t('09.00 uyarısı ekle','Add 09:00 alert','Shto njoftim në 09:00','Adaugă alertă la 09:00')}
+            </button>}
             {state==='same' && link.date===app && <p role="status">{t('Güncel','Up to date','Përditësuar','La zi')}</p>}
             {state==='conflict' && <p role="alert">{t('İki taraf da değişti. Tarihi seç.','Both changed. Choose a date.','Të dyja ndryshuan. Zgjidh datën.','Ambele s-au schimbat. Alege data.')}</p>}
             {outside && (app!==outside || link.date!==app) && <div className="tp-body">

@@ -116,6 +116,7 @@ function fixture(options = {}) {
     '../lib/journeyMapRequest': {usesOpenJourneyMap:()=>!!options.android},
     '../lib/journeyProgress':{resumeJourneyDay:()=>1},
     './JourneyTour':load('mobile/src/components/JourneyTour.tsx',{
+      './TourExtras':{TourExtras:'TourExtras'},
       './useJourneyDayStrip': dayStrip,
       './JourneyAdapt':{__esModule:true,default:'JourneyAdapt'},'./JourneyRecap':{__esModule:true,default:'JourneyRecap'},
       './JourneyCompany':{JourneyCompany:'JourneyCompany'},'./JourneyLandmarkCard':{JourneyLandmarkCard:'JourneyLandmarkCard'},
@@ -954,6 +955,71 @@ test('Returning to setup aborts walking and discovery batches and never starts h
     assert.ok(app.calls.route.every(([,signal])=>signal.aborted));
     assert.equal(app.map,undefined);assert.doesNotMatch(text(app.tree),/Obsolete hidden shop/);
   }finally{app.dispose();}
+});
+
+test('Route suggestions are reversible previews, measure only on request and reuse the compared walk', async()=>{
+  const plan = journey();
+  const reversed = model.reorderJourneyStop(plan,model.journeyDayStops(plan,1)[0].id,1);
+  const app = fixture({initialJourney:reversed,route:stops=>Promise.resolve(route(stops,stops[0].name==='Museum B'?540:300))});
+  const first = () => app.map.stops.find(place=>place.day===1 && place.order===1).name;
+  try {
+    await tick(); app.render();
+    app.click('Improve route');
+    assert.match(text(app.tree),/Current · Museum B → Museum A/);
+    assert.match(text(app.tree),/Suggested · Museum A → Museum B/);
+    assert.equal(first(),'Museum B');
+    app.click('Close preview');
+    assert.equal(app.calls.route.length,1);
+    assert.equal(first(),'Museum B');
+    app.click('Improve route');
+    app.click('Compare walking time');
+    await tick();app.render();
+    assert.match(text(app.tree),/Walk vs\. previous order · -4 min/);
+    assert.equal(first(),'Museum B');
+    app.click('Apply new order');
+    await tick();app.render();
+    assert.equal(first(),'Museum A');
+    assert.equal(app.calls.route.length,2);
+    app.click('Undo last change');
+    assert.equal(first(),'Museum B');
+  } finally {app.dispose();}
+});
+
+test('The measured alternative cannot be applied if it makes a reservation unreachable', async()=>{
+  let plan = journey();
+  for(const stop of model.journeyDayStops(plan,1)) plan = model.updateJourneyStop(plan,stop.id,{durationMinutes:30});
+  plan = model.reorderJourneyStop(plan,model.journeyDayStops(plan,1)[0].id,1);
+  plan = model.addJourneyStop(plan,place(4,'Booking'),1);
+  plan = model.updateJourneyStop(plan,model.journeyDayStops(plan,1).at(-1).id,{fixedTime:'10:30'});
+  const app = fixture({initialJourney:plan,route:async stops=>route(stops,stops[0].name==='Museum B'?60:2400)});
+  try {
+    await tick();app.render();
+    app.click('Improve route');app.click('Compare walking time');
+    await tick();app.render();
+    assert.match(text(app.tree),/The new order creates a time conflict/);
+    assert.equal(button(app.tree,'Apply new order'),undefined);
+    assert.equal(app.map.stops.find(place=>place.day===1 && place.order===1).name,'Museum B');
+  } finally {app.dispose();}
+});
+
+test('An obsolete comparison cannot change another day or present a different provider as savings',async()=>{
+  for(const switched of [true,false]) {
+    const plan = journey();
+    const reversed = model.reorderJourneyStop(plan,model.journeyDayStops(plan,1)[0].id,1);
+    const pending=deferred();
+    const app = fixture({initialJourney:reversed,route:stops=>stops[0].name==='Museum B'?Promise.resolve(route(stops,540)):pending.promise});
+    try {
+      await tick(); app.render();
+      app.click('Improve route');app.click('Compare walking time');
+      if (switched) app.click('Day 2');
+      const [stops, signal]=app.calls.route[1];
+      pending.resolve({...route(stops,120),sourceUrl:'https://maps.apple.com/'});
+      await tick();app.render();
+      assert.doesNotMatch(text(app.tree),/Walk vs\. previous order/);
+      if (switched) {assert.equal(signal.aborted,true);assert.equal(button(app.tree,'Apply new order'),undefined);}
+      else assert.match(text(app.tree),/Walking time difference unknown/);
+    } finally {app.dispose();}
+  }
 });
 
 test('Walking changes compare only the same provider and same stops, clear on undo and never trigger additional routes', async()=>{

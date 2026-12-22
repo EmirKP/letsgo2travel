@@ -15,7 +15,7 @@ export type Link = {
   date: string;
 };
 type Stored = Link & { trip: string };
-export type LinkedTask = { item: string; date: string };
+export type LinkedTask = { item: string; date: string; alarm?: boolean };
 
 function links(owner: string): Stored[] {
   if (!owner) throw Error('account-required');
@@ -67,8 +67,9 @@ export async function calendarChoices(): Promise<CalendarChoice[]> {
 }
 
 export async function syncTask(scope: CalendarScope, link: Link,
-  action: 'read' | 'move' | 'remove' | 'accept', expected = '', date = '') {
+  action: 'read' | 'move' | 'remove' | 'accept' | 'alarm', expected = '', date = '') {
   validate(scope, link, link.kind);
+  if (action === 'alarm' && (!link.item || !isCalendarDate(expected) || expected !== date)) throw Error('calendar-changed');
   const reply = await plugin('PrepCalendar')?.task({
     action: action === 'accept' ? 'read' : action, calendar: link.calendar, key: link.key,
     item: link.item, original: link.date, date, expected,
@@ -79,11 +80,24 @@ export async function syncTask(scope: CalendarScope, link: Link,
     return null;
   }
   if (!reply?.item || !isCalendarDate(reply.date) || action === 'remove' ||
-    (action === 'accept' && reply.date !== expected) || (action === 'move' && reply.date !== date)) throw Error('calendar-changed');
+    (action === 'accept' && reply.date !== expected) || (action === 'move' && reply.date !== date) ||
+    (action === 'alarm' && (reply.date !== expected || reply.item !== link.item || !reply.alarm))) throw Error('calendar-changed');
   const next = { ...link, item: reply.item, date: action === 'read' ? link.date : reply.date };
   if (next.item !== link.item || next.date !== link.date) storeLink(scope, link, next);
   // Even an unchanged read can replace a draft after the user removed the link.
   else validate(scope, link, link.kind);
+  return reply;
+}
+
+// Explicit user action only. Keep the same marker even after a lost response.
+export async function restoreLinkedTask(scope: CalendarScope, link: Link, locale: AppLocale) {
+  validate(scope, link, link.kind);
+  const reply = await plugin('PrepCalendar')?.task({
+    action:'restore', calendar:link.calendar, key:link.key, item:link.item,
+    date:link.date, title:taskName(link.kind,locale),
+  }) as LinkedTask | undefined;
+  if (!reply?.item || reply.date !== link.date) throw Error('calendar-changed');
+  storeLink(scope, link, { ...link, item:reply.item });
   return reply;
 }
 
@@ -107,4 +121,5 @@ export async function createLinkedTask(scope: CalendarScope, calendar: string, t
   }
   if (!reply?.item || reply.date !== task.date) throw Error('calendar-failed');
   storeLink(scope, pending, {...pending, item:reply.item});
+  return reply;
 }

@@ -6,6 +6,7 @@ type Selection = {
   origin: string;
   destination: string;
   dates: string[];
+  returns?: (string | null)[];
 };
 
 // The scanner keeps following triggered and retryable alerts. Paused alerts
@@ -13,7 +14,7 @@ type Selection = {
 export async function alertSlotConflict(db: SupabaseClient, selection: Selection, createdIds: string[] = []) {
   const { email, today, origin, destination, dates } = selection;
   const { data, error } = await db.from("flight_price_alerts")
-    .select("id,origin_code,destination_code,departure_date")
+    .select("id,origin_code,destination_code,departure_date,return_date")
     .eq("email", email)
     .is("cancelled_at", null)
     .gte("departure_date", today)
@@ -25,7 +26,7 @@ export async function alertSlotConflict(db: SupabaseClient, selection: Selection
     return { error: "Bu e-posta adresi için en fazla 10 aktif alarm oluşturabilirsiniz.", status: 409 };
   }
   if (existing.some(row => row.origin_code === origin && row.destination_code === destination
-    && dates.includes(row.departure_date))) {
+    && dates.some((date, i) => date === row.departure_date && (selection.returns?.[i] ?? null) === (row.return_date ?? null)))) {
     return { error: "Bu rota ve tarih için zaten aktif bir alarmınız var.", status: 409 };
   }
   return null;

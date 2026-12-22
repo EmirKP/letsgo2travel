@@ -56,8 +56,9 @@ export default function FlightFareMap({ checks }: { checks: FareCheck[] }) {
   const selected = rows.find(row => row.id === selection) || rows[0];
   const amount = new Intl.NumberFormat(dateLocale, { maximumFractionDigits: 2 });
   const fare = (row: FareCheck) => amount.format(row.price) + ' ' + row.currency;
-  const departure = (row: FareCheck) => formatAppDate(new Date(row.date + 'T12:00:00Z'), dateLocale,
+  const day = (date: string) => formatAppDate(new Date(date + 'T12:00:00Z'), dateLocale,
     { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const departure = (row: FareCheck) => day(row.date) + (row.returnDate ? ' → ' + day(row.returnDate) : '');
   const route = (row: FareCheck) => row.from + ' → ' + row.to;
   return <details className="flight-fare-map" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>

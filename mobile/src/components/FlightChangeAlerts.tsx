@@ -14,6 +14,12 @@ const checkLabel = {
   tr: "Uçuş bildirimlerini kontrol et", en: "Check flight alerts",
   sq: "Kontrollo njoftimet e fluturimit", ro: "Verifică alertele de zbor",
 };
+const statusLabel = {
+  tr: { on: "Bildirim tercihi açık.", off: "Bildirim tercihi kapalı.", unavailable: "Arka plan kontrolü şu anda kullanılamıyor.", delivery: "Bildirim teslimi doğrulanmadı." },
+  en: { on: "Alert preference on.", off: "Alert preference off.", unavailable: "Background checks are currently unavailable.", delivery: "Notification delivery is unconfirmed." },
+  sq: { on: "Njoftimet janë aktivizuar.", off: "Njoftimet janë çaktivizuar.", unavailable: "Kontrollet në sfond nuk janë të disponueshme tani.", delivery: "Dorëzimi i njoftimeve nuk është konfirmuar." },
+  ro: { on: "Preferința pentru alerte este activată.", off: "Preferința pentru alerte este dezactivată.", unavailable: "Verificările în fundal nu sunt disponibile acum.", delivery: "Livrarea notificărilor nu este confirmată." },
+};
 
 export default function FlightChangeAlerts({ tripId, accessToken }: { tripId: string; accessToken: string }) {
   const { locale } = useI18n();
@@ -21,6 +27,7 @@ export default function FlightChangeAlerts({ tripId, accessToken }: { tripId: st
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const session = useRef<AbortController | null>(null);
+  const pending = useRef<AbortSignal | null>(null);
   const copy = messages[locale];
   useEffect(() => {
     if (!isIOSNative()) return;
@@ -35,17 +42,21 @@ export default function FlightChangeAlerts({ tripId, accessToken }: { tripId: st
     return () => controller.abort();
   }, [tripId, accessToken]);
 
-  if (!state || (state !== "unknown" && !state.enabled && !state.available)) return null;
-  async function toggle() {
+  if (!state) return null;
+  const status = statusLabel[locale];
+  const readOnly = state === "unknown" || (!state.enabled && !state.available);
+  async function toggle(check = false) {
     const signal = session.current?.signal;
-    if (!signal || signal.aborted || saving || !state) return;
+    if (!signal || signal.aborted || pending.current === signal || saving || !state) return;
+    pending.current = signal;
     setSaving(true);
     setFailed(false);
     try {
-      const next = await preference(tripId, accessToken, signal, state === "unknown" ? undefined : !state.enabled);
+      const next = await preference(tripId, accessToken, signal, check || readOnly ? undefined : !state.enabled);
       if (!signal.aborted) setState(next);
     } catch {
       if (signal.aborted || state === "unknown") return;
+      if (check || readOnly) { setState("unknown"); return; }
       // A lost write response can mean the server already changed consent.
       // Only read it back. Never retry a preference change automatically.
       try {
@@ -58,13 +69,20 @@ export default function FlightChangeAlerts({ tripId, accessToken }: { tripId: st
         if (!signal.aborted) setState("unknown");
       }
     } finally {
+      if (pending.current === signal) pending.current = null;
       if (!signal.aborted) setSaving(false);
     }
   }
   return <div>
-    {state !== "unknown" && <p className="form-hint">{copy.info}</p>}
-    <button type="button" className="secondary-wide" disabled={saving} aria-busy={saving} onClick={toggle}>
-      {state === "unknown" ? checkLabel[locale] : state.enabled ? copy.off : copy.on}
+    {state !== "unknown" && <p role="status" className="form-hint">
+      <strong>{state.enabled ? status.on : status.off}</strong>{" "}
+      {state.available ? copy.info : status.unavailable} {state.enabled && status.delivery}
+    </p>}
+    {!readOnly && <button type="button" className="secondary-wide" disabled={saving} aria-busy={saving} onClick={() => toggle()}>
+      {state.enabled ? copy.off : copy.on}
+    </button>}
+    <button type="button" className="secondary-wide" disabled={saving} aria-busy={saving} onClick={() => toggle(true)}>
+      {checkLabel[locale]}
     </button>
     {(failed || (state === "unknown" && !saving)) && <p role="alert" className="form-hint">{copy.failed}</p>}
   </div>;

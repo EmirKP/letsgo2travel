@@ -60,6 +60,22 @@
 .bc-duo strong, .bc-subtotal {color: var(--budget-blue); font-weight: 750; font-size: 16px;}
 .bc-duo {padding-top: 12px; border-top: 1px solid var(--budget-line);}
 .bc-comparison :focus-visible {outline: 2px solid var(--budget-blue); outline-offset: 2px;}
+.bc-comparison .bc-save {
+  min-height: 44px;
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--budget-line);
+  border-radius: 12px;
+  background: var(--budget-soft);
+  color: var(--budget-blue);
+  font: inherit;
+  font-weight: 650;
+  font-size: 14px;
+  line-height: 1.35;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.bc-split .bc-save { margin-bottom: 10px; }
 .bc-split {min-width:0; overflow-wrap:anywhere; padding:0 12px; border-radius:14px; border:1px solid var(--budget-line);}
 .bc-split summary {padding:14px 0;}
 .bc-split[open] {padding-bottom:12px;}

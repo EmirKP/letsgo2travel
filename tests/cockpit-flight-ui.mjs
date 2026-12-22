@@ -115,6 +115,31 @@ test('Lost flight preference replies never leave a stale enable action or silent
   host.dispose();
 });
 
+test('Unavailable flight checks can be refreshed without opting in, and an old preference can still be revoked',async()=>{
+  const host=hookHost(), calls=[];
+  let enabled=false;
+  const component=load('mobile/src/components/FlightChangeAlerts.tsx',{
+    react:host.react, 'react/jsx-runtime':jsxRuntime,
+    '../lib/i18n':{useI18n:()=>({locale:'en'})},'../lib/capacitor':{isIOSNative:()=>true},
+    '../lib/api':{requestJson:async(_,options)=>{
+      calls.push(options.body.enabled);
+      return {protocol:3,enabled:options.body.enabled??enabled,available:false};
+    }},
+  }).default;
+  host.start(component,{tripId:'fixture',accessToken:'session'});await tick();
+  const action=()=>find(host.render(),'button');
+  assert.match(text(host.render()),/Background checks are currently unavailable/);
+  assert.match(text(action()),/Check flight alerts/);
+  enabled=true;
+  const refresh=action().props.onClick;
+  await Promise.all([refresh(),refresh()]);
+  assert.match(text(host.render()),/delivery is unconfirmed/);
+  assert.match(text(action()),/Turn off/);
+  await action().props.onClick();
+  assert.deepEqual(calls,[undefined,undefined,false]);
+  host.dispose();
+});
+
 test('Flight change permission is private to the selected trip, explicit, revocable and iOS only',async()=>{
   for(const ios of [true,false]){
     const host=hookHost(), calls=[];

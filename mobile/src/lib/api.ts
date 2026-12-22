@@ -249,12 +249,14 @@ export type CreateAlertInput = {
   targetPrice?: number | null;
   notifyEmail: boolean;
   notifyPush: boolean;
-} & ({ departureDate: string; departureDates?: never } | { departureDates: string[]; departureDate?: never });
+} & ({ departureDate: string; departureDates?: never; returnDate?: string; returnDates?: string[] }
+  | { departureDates: string[]; departureDate?: never; returnDate?: never; returnDates?: never });
 
 export type AlertMutationResponse = {
   success: boolean;
   id?: string;
   createdDates?: string[];
+  createdReturnDates?: string[];
   message: string;
   warning?: string;
   warnings?: string[];
@@ -262,10 +264,11 @@ export type AlertMutationResponse = {
   emailConfirmation?: boolean | null;
 };
 
-export async function listAlerts(accessToken: string) {
-  const result = await requestJson<{ data: FlightAlert[] }>("/api/flight-alerts", {
+export async function listAlerts(accessToken: string, onReturnDates?: (supported: boolean) => void) {
+  const result = await requestJson<{ data: FlightAlert[]; supportsReturnDates?: boolean }>("/api/flight-alerts", {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
+  onReturnDates?.(result.supportsReturnDates === true);
   // Older servers returned soft-deleted rows. Keep them hidden during a
   // staggered mobile/API rollout as well.
   return Array.isArray(result.data) ? result.data.filter((alert) => alert.status !== "cancelled") : [];
@@ -283,8 +286,9 @@ export async function createAlert(input: CreateAlertInput, accessToken: string) 
       // Never send a fallback single date for a range. Old servers must
       // reject this request instead of silently saving the first day only.
       ...(input.departureDates ? { departureDates: input.departureDates } : { departureDate: input.departureDate }),
+      ...(input.returnDates ? { returnDates: input.returnDates } : input.returnDate ? { returnDate: input.returnDate } : {}),
       targetPrice: input.targetPrice || null,
-      tripType: "one_way",
+      tripType: input.returnDates || input.returnDate ? "round_trip" : "one_way",
       adults: 1,
       cabinClass: "economy",
       notifyEmail: input.notifyEmail,

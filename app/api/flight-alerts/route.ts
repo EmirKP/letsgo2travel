@@ -98,19 +98,26 @@ export async function POST(request: Request) {
     // One explicit, authenticated selection counts as one attempt. Legacy
     // clients and guests still submit a single date. Gaps can occur when
     // some days in the selected week are already active or paused.
-    const batch = body.departureDates !== undefined;
+    const returnBatch = body.returnDates !== undefined;
+    const batch = returnBatch || body.departureDates !== undefined;
     if (batch && !requestUser.user) {
       return NextResponse.json({ error: "Birden fazla tarih için giriş yapman gerekiyor." }, { status: 401 });
     }
-    const dates: string[] = batch ? body.departureDates : [String(departureDate || "").trim()];
+    // Vary only one direction per request. Round-trip batches omit returnDate
+    // so older servers must reject instead of saving an arbitrary first date.
+    const dates: string[] = returnBatch ? body.returnDates : batch ? body.departureDates : [String(departureDate || "").trim()];
     if (!Array.isArray(dates) || dates.length > 7 || dates.length < (batch ? 2 : 1)
-      || (batch && (departureDate !== undefined || tripType !== "one_way" || returnDate != null))
+      || (returnBatch && (body.departureDates !== undefined || returnDate !== undefined || tripType !== "round_trip"
+        || typeof departureDate !== "string" || !validTravelDate(departureDate) || departureDate > dates[0]))
+      || (batch && !returnBatch && (departureDate !== undefined || tripType !== "one_way" || returnDate != null))
       || dates.some((date, i) => typeof date !== "string" || !validTravelDate(date) || (i > 0 && date <= dates[i - 1]))
       || Date.parse(dates[dates.length - 1]) - Date.parse(dates[0]) > 6 * 86400000) {
-      return NextResponse.json({ error: "Geçerli gidiş tarihleri seç." }, { status: 400 });
+      return NextResponse.json({ error: "Geçerli seyahat tarihleri seç." }, { status: 400 });
     }
     const normalizedTripType = tripType === "round_trip" ? "round_trip" : "one_way";
-    const normalizedReturnDate = normalizedTripType === "round_trip" && returnDate ? String(returnDate).trim() : "";
+    const normalizedReturnDate = returnBatch ? dates[0] : normalizedTripType === "round_trip" && returnDate ? String(returnDate).trim() : "";
+    const departures = returnBatch ? dates.map(() => departureDate as string) : dates;
+    const returns = dates.map(date => returnBatch ? date : normalizedReturnDate || null);
     const normalizedAdults = Number(adults ?? 1);
     const normalizedChildren = Number(children ?? 0);
     const normalizedInfants = Number(infants ?? 0);
@@ -138,7 +145,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Kalkış ve varış havalimanı kodları geçersiz." }, { status: 400 });
     }
     if ((normalizedReturnDate && !validTravelDate(normalizedReturnDate))
-      || (normalizedTripType === "round_trip" && (!normalizedReturnDate || normalizedReturnDate < dates[0]))) {
+      || (normalizedTripType === "round_trip" && (!normalizedReturnDate || normalizedReturnDate < departures[0]))) {
       return NextResponse.json({ error: "Seyahat tarihleri geçersiz." }, { status: 400 });
     }
     // Saat dilimi guvenli karsilastirma: "bugun" KULLANICININ istemciden
@@ -151,7 +158,7 @@ export async function POST(request: Request) {
     const clientTimeZone = sanitizeTimeZone(body.timeZone);
     const today = todayIsoInTimeZone(clientTimeZone);
     const maxDeparture = isoDateAfterDays(730, clientTimeZone);
-    if (dates[0] < today || dates[dates.length - 1] > maxDeparture) {
+    if (departures[0] < today || dates[dates.length - 1] > maxDeparture || normalizedReturnDate > maxDeparture) {
       return NextResponse.json({ error: "Kalkış tarihi bugünden itibaren iki yıl içinde olmalıdır." }, { status: 400 });
     }
     if (!Number.isInteger(normalizedAdults) || normalizedAdults < 1 || normalizedAdults > 9
@@ -165,7 +172,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Kabin veya fiyat eşiği geçersiz." }, { status: 400 });
     }
 
-    const selection = { email: normalizedEmail, today, origin: normalizedOrigin, destination: normalizedDestination, dates };
+    const selection = { email: normalizedEmail, today, origin: normalizedOrigin, destination: normalizedDestination, dates: departures, returns };
     const conflict = await alertSlotConflict(supabase, selection);
     if (conflict) return NextResponse.json({ error: conflict.error }, { status: conflict.status });
 
@@ -176,7 +183,7 @@ export async function POST(request: Request) {
     const tokens = dates.map(() => createAlertToken());
     const manageTokenExpiresAt = tokenExpiresInOneYear();
 
-    const rows = dates.map((date, i) => ({
+    const rows = departures.map((date, i) => ({
       user_id: userId,
       email: normalizedEmail,
       origin_code: normalizedOrigin,
@@ -184,7 +191,7 @@ export async function POST(request: Request) {
       destination_code: normalizedDestination,
       destination_label: normalizedDestinationLabel,
       departure_date: date,
-      return_date: normalizedReturnDate || null,
+      return_date: returns[i],
       trip_type: normalizedTripType,
       adults: normalizedAdults,
       children: normalizedChildren,
@@ -207,19 +214,21 @@ export async function POST(request: Request) {
     // A single INSERT, not one request per date. Map each confirmation
     // token by date; the database need not return rows in input order.
     const { data, error } = await supabase.from("flight_price_alerts")
-      .insert(batch ? rows : rows[0]).select("id,departure_date");
+      .insert(batch ? rows : rows[0]).select("id,departure_date,return_date");
 
     if (error || !data?.length) {
       if (error?.code === "23505") return NextResponse.json({ error: "Bu tarih zaten kayıtlı." }, { status: 409 });
       return NextResponse.json({ error: "Alarm kaydedilemedi." }, { status: 500 });
     }
-    data.sort((a, b) => a.departure_date.localeCompare(b.departure_date));
+    data.sort((a, b) => a.departure_date.localeCompare(b.departure_date)
+      || (a.return_date || "").localeCompare(b.return_date || ""));
     const ids = data.map(row => row.id);
     const rollback = async () => {
       const result = await supabase.from("flight_price_alerts").delete().eq("email", normalizedEmail).in("id", ids);
       return result.error ? NextResponse.json({ error: "Kayıt durumu belirsiz. Alarm listesini yenile." }, { status: 503 }) : null;
     };
-    if (data.length !== dates.length || data.some((row, index) => row.departure_date !== dates[index])) {
+    if (data.length !== dates.length || data.some((row, index) => row.departure_date !== departures[index]
+      || (row.return_date ?? null) !== returns[index])) {
       return (await rollback()) ?? NextResponse.json({ error: "Kayıt tarihleri doğrulanamadı." }, { status: 503 });
     }
     // A concurrent request may have used the same dates or remaining slots
@@ -233,8 +242,9 @@ export async function POST(request: Request) {
     // Push-only kullaniciya alarm olusturma e-postasi GONDERILMEZ.
     let confirmationMailOk: boolean | null = null;
     if (effectiveEmail) {
-      const confirmations = dates.map((date, index) => ({
+      const confirmations = departures.map((date, index) => ({
         departureDate: date,
+        returnDate: returns[index],
         unsubscribeLink: makeUnsubscribeLink(ids[index], tokens[index]),
       }));
       const language = request.headers.get("accept-language");
@@ -294,7 +304,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       success: true,
       id: ids[0],
-      ...(batch ? { createdDates: dates } : {}),
+      ...(returnBatch ? { createdReturnDates: dates } : batch ? { createdDates: dates } : {}),
       channels: { email: effectiveEmail, push: effectivePush },
       emailConfirmation: confirmationMailOk,
       message,
@@ -347,5 +357,5 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  return NextResponse.json({ data }, { headers: { "Cache-Control": "no-store, max-age=0" } });
+  return NextResponse.json({ data, supportsReturnDates: true }, { headers: { "Cache-Control": "no-store, max-age=0" } });
 }

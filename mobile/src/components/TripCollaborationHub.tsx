@@ -23,7 +23,7 @@ import { activeTripContextFromTrip, clearActiveTripContext, writeActiveTripConte
 import { readSharedTripInvite, sharedInviteCountdown, sharedInviteMonotonicNow, sharedInviteSeconds, sharedTripCopy, type SharedTripInvite } from "../lib/sharedTripInviteClient";
 import { createId } from "../lib/id";
 import { CURRENCIES } from "../../../lib/travel-assistant/money";
-import { convertedExpense, preparationDetails, readPreparation, type PreparationKind } from "../lib/sharedTripTools";
+import { convertedExpense, expenseSharePreview, preparationDetails, readPreparation, type PreparationKind } from "../lib/sharedTripTools";
 import { SharedItinerary } from "./SharedItinerary";
 import { Icon } from "./Icon";
 import { TravelToolArtwork } from "./TravelToolArtwork";
@@ -430,6 +430,7 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
   const conversion = converting && quoteMatches
     ? convertedExpense(expenseTitle, expenseAmount, currency, base, quote.rate, quote.date)
     : null;
+  const split = expenseSharePreview(converting ? conversion?.amount ?? "" : expenseAmount, participantIds);
   const chooseCurrency = async (source: string) => {
     const request = ++quoteRequest.current;
     const pair = `${source}:${base}`;
@@ -447,7 +448,7 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
   };
   const addExpense = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!workspace || !participantIds.length || !isCalendarDate(expenseDate) || expenseDate > localIsoDate()) return;
+    if (!workspace || !split || !isCalendarDate(expenseDate) || expenseDate > localIsoDate()) return;
     if (expenseTitle.trim().length < 2 || (converting && (!conversion || conversion.tooLong))) return;
     const body = { action:"add_expense", tripId:workspace.trip.id, title:conversion?.title ?? expenseTitle, amount:conversion?.amount ?? expenseAmount, spentAt:expenseDate, paidBy, participantIds, currency:base };
     const signature = JSON.stringify(body);
@@ -640,7 +641,13 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
             </section>}
             <label>{copy("Kim ödedi?", "Who paid?")}<select value={paidBy} onChange={(event) => setPaidBy(event.target.value)}>{workspace.members.map((member) => <option key={member.userId} value={member.userId}>{member.name}</option>)}</select></label>
             <fieldset><legend>{copy("Kimler arasında bölünsün?", "Split between whom?")}</legend>{workspace.members.map((member) => <label key={member.userId}><input type="checkbox" checked={participantIds.includes(member.userId)} onChange={(event) => setParticipantIds((current) => event.target.checked ? [...new Set([...current, member.userId])] : current.filter((id) => id !== member.userId))} /> <span>{member.name}</span></label>)}</fieldset>
-            <button type="submit" disabled={Boolean(busy) || (converting && (!conversion || conversion.tooLong)) || expenseTitle.trim().length < 2 || (!Number.isFinite(Number(expenseAmount)) || Number(expenseAmount) <= 0) || !participantIds.length || !isCalendarDate(expenseDate) || expenseDate > localIsoDate()}><Icon name="plus" size={17} /> {copy("Eşit böl ve ekle", "Split equally and add")}</button>
+            {!!split?.remainder && <div className="trip-fx" role="status">
+              <strong>{label("Yuvarlama sonrası kişi payları", "Shares after rounding", "Pjesët pas rrumbullakimit", "Sumele după rotunjire")}</strong>
+              {split.shares.map(share => <span key={share.userId}>
+                {workspace.members.find(member => member.userId === share.userId)?.name} · {moneyText(share.amount,base,locale)}
+              </span>)}
+            </div>}
+            <button type="submit" disabled={Boolean(busy) || !split || (converting && (!conversion || conversion.tooLong)) || expenseTitle.trim().length < 2 || !isCalendarDate(expenseDate) || expenseDate > localIsoDate()}><Icon name="plus" size={17} /> {copy("Eşit böl ve ekle", "Split equally and add")}</button>
           </form>}
 
           <div className="trip-expense-list"><h3>{copy("Masraflar", "Expenses")}</h3>{workspace.expenses.map((expense) => <article key={expense.id}>

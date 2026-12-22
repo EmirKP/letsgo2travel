@@ -3,10 +3,12 @@ import { useI18n } from '../lib/i18n';
 import { passportSummary } from '../lib/memoryPassport';
 import { tripCountdown } from '../lib/explorerGoals';
 import { alpha2FromAlpha3 } from '../data/countryIso';
+import { COUNTRY_LIST } from '../data/countries';
 import { cityDirectory } from '../data/cityDestinations';
 import { countryPhotos } from '../data/countryGalleryPhotos';
 import { Icon } from './Icon';
 import { CityPhotoCredits } from './CityPhotoCredits';
+import { CountryCover } from './CountryCover';
 import type { TravelVerification } from '../types';
 import type { VisitProof } from '../lib/useVisitProof';
 import type { PastVisit } from '../lib/pastVisits';
@@ -16,14 +18,19 @@ import './digital-passport.css';
 const PassportBook = lazy(() => import('./PassportBook'));
 
 export function ExplorerLandscape({codes}:{codes:string[]}) {
-  const {locale,copy}=useI18n();
+  const {locale,copy,countryName}=useI18n();
+  const [failed,setFailed]=useState<string[]>([]);
   const photos=useMemo(()=>{
     const directory=cityDirectory(locale,true);
     return codes.flatMap(code=>{
-      const item=countryPhotos(directory,alpha2FromAlpha3(code),locale)[0];
-      return item?[item]:[];
+      const countryCode=alpha2FromAlpha3(code);
+      if (!countryCode) return [];
+      const item=countryPhotos(directory,countryCode,locale).find(row=>!failed.includes(row.photo));
+      if (item) return [item];
+      const country=countryName(code,COUNTRY_LIST.find(row=>row.alpha3===code)?.name||code);
+      return [{code,countryCode,name:country,country,photo:''}];
     });
-  },[codes,locale]);
+  },[codes,locale,countryName,failed]);
   const surface=useRef<HTMLDivElement>(null);
   const [at,setAt]=useState(0);
   const [pause,setPause]=useState(false);
@@ -47,7 +54,9 @@ export function ExplorerLandscape({codes}:{codes:string[]}) {
   if(!photo)return null;
   const label=locale==='ro'?'Pauză fotografii':copy('Fotoğrafları duraklat','Pause photos','Ndalo fotot');
   return <><div ref={surface} className="exp-landscape" aria-hidden="true">
-    <img key={photo.photo} src={photo.photo} alt="" decoding="async"/>
+    {photo.photo ? <img key={photo.photo} src={photo.photo} alt="" decoding="async"
+      onError={()=>setFailed(previous=>[...previous,photo.photo])}/> :
+      <CountryCover code={photo.countryCode} country={photo.country} backdrop/>}
   </div><div className="exp-photo-line">
     <span>{photo.country}</span>
     <CityPhotoCredits destinations={photos} compact/>

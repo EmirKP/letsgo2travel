@@ -24,12 +24,15 @@ export function beforeDay(day: string, days: number) {
 
 // Spacing suggestions for a personal checklist. These are never deadlines,
 // processing estimates, or passport validity rules for a specific country.
-export function suggestedTasks(departure: string, today: string): PrepTask[] {
+export function suggestedTasks(departure: string, today: string, appointment = ''): PrepTask[] {
   if (!isCalendarDate(departure) || !isCalendarDate(today) || departure < today) return [];
+  if (appointment && (!isCalendarDate(appointment) || appointment < today || appointment > departure)) return [];
+  const target = appointment || departure;
+  const prepDays = Math.round((Date.parse(target) - Date.parse(today)) / 86400000);
   const days = Math.round((Date.parse(departure) - Date.parse(today)) / 86400000);
   return [
-    { kind: 'check', date: beforeDay(departure, Math.min(days, 30)) },
-    { kind: 'prepare', date: beforeDay(departure, Math.min(Math.floor(days / 2), 14)) },
+    { kind: 'check', date: beforeDay(target, Math.min(prepDays, 30)) },
+    { kind: 'prepare', date: beforeDay(target, Math.min(Math.floor(prepDays / 2), 14)) },
     { kind: 'review', date: beforeDay(departure, Math.min(Math.floor(days / 4), 3)) },
   ];
 }
@@ -72,8 +75,10 @@ export async function exportPrepCalendar(tasks: readonly PrepTask[], locale: App
   return true;
 }
 
-export function travelIntent(destination: string, purpose: string, start: string, end: string, locale: AppLocale) {
+type IntentDetails = { stay?: string; funding?: string; returnPlan?: string };
+export function travelIntent(destination: string, purpose: string, start: string, end: string, locale: AppLocale, details: IntentDetails = {}) {
   const place = destination.trim(), reason = purpose.trim();
+  const stay = details.stay?.trim(), funding = details.funding?.trim(), returnPlan = details.returnPlan?.trim();
   if (!place || !reason || !isCalendarDate(start) || !isCalendarDate(end) || end < start) return '';
   const format = createAppDateFormatter(DATE_LOCALES[locale], { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
   const period = format(new Date(start + 'T12:00:00Z')) + ' – ' + format(new Date(end + 'T12:00:00Z'));
@@ -81,29 +86,29 @@ export function travelIntent(destination: string, purpose: string, start: string
     tr: [
       'Sayın Yetkili,', 'Konu — Vize başvurum için seyahat niyetim',
       period + ' tarihleri arasında ' + place + ' için bir seyahat planlıyorum. Seyahat amacım aşağıda yer almaktadır.',
-      reason, 'Seyahat planım ve konaklama bilgilerim\n[Güzergâh ve kalacağım yerler]',
-      'Masrafların karşılanması\n[Finansman planım]', 'Dönüş planım\n[Dönüş yolculuğum ve gerçek planlarım]',
+      reason, 'Seyahat planım ve konaklama bilgilerim\n' + (stay || '[Güzergâh ve kalacağım yerler]'),
+      'Masrafların karşılanması\n' + (funding || '[Finansman planım]'), 'Dönüş planım\n' + (returnPlan || '[Dönüş yolculuğum ve gerçek planlarım]'),
       'Başvurumu değerlendirmenizi rica ederim.\nSaygılarımla,\n[Ad soyad]',
     ],
     en: [
       'Dear Visa Officer,', 'Subject — Statement of travel intent',
       'I am planning a visit to ' + place + ' (' + period + '). The purpose of my trip is as follows.',
-      reason, 'Itinerary and accommodation\n[Where I plan to go and stay]',
-      'Travel expenses\n[How I plan to cover costs]', 'Return plans\n[My return journey and commitments]',
+      reason, 'Itinerary and accommodation\n' + (stay || '[Where I plan to go and stay]'),
+      'Travel expenses\n' + (funding || '[How I plan to cover costs]'), 'Return plans\n' + (returnPlan || '[My return journey and commitments]'),
       'Thank you for considering my application.\nYours faithfully,\n[Full name]',
     ],
     sq: [
       'I nderuar zyrtar i vizave,', 'Lënda — Qëllimi i udhëtimit',
       'Planifikoj të vizitoj ' + place + ' (' + period + '). Qëllimi i udhëtimit tim është si vijon.',
-      reason, 'Itinerari dhe akomodimi\n[Vendet ku planifikoj të shkoj dhe të qëndroj]',
-      'Shpenzimet\n[Si do t’i mbuloj shpenzimet]', 'Kthimi\n[Udhëtimi i kthimit dhe planet e mia]',
+      reason, 'Itinerari dhe akomodimi\n' + (stay || '[Vendet ku planifikoj të shkoj dhe të qëndroj]'),
+      'Shpenzimet\n' + (funding || '[Si do t’i mbuloj shpenzimet]'), 'Kthimi\n' + (returnPlan || '[Udhëtimi i kthimit dhe planet e mia]'),
       'Ju falënderoj për shqyrtimin e aplikimit tim.\nMe respekt,\n[Emri dhe mbiemri]',
     ],
     ro: [
       'Stimată doamnă, stimate domn,', 'Subiect — Scrisoare de intenție pentru viză',
       'Plănuiesc o vizită în ' + place + ' (' + period + '). Scopul călătoriei mele este următorul.',
-      reason, 'Itinerar și cazare\n[Locurile pe care le voi vizita și unde voi sta]',
-      'Cheltuieli\n[Cum voi acoperi costurile]', 'Întoarcere\n[Călătoria de întoarcere și planurile mele]',
+      reason, 'Itinerar și cazare\n' + (stay || '[Locurile pe care le voi vizita și unde voi sta]'),
+      'Cheltuieli\n' + (funding || '[Cum voi acoperi costurile]'), 'Întoarcere\n' + (returnPlan || '[Călătoria de întoarcere și planurile mele]'),
       'Vă mulțumesc pentru analizarea cererii mele.\nCu stimă,\n[Nume și prenume]',
     ],
   })[locale].join('\n\n');

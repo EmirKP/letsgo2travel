@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { CityPhotoCredits } from './CityPhotoCredits';
+import { CountryCover } from './CountryCover';
 import { Icon } from './Icon';
 import { cityDirectory, cityImageSizes } from '../data/cityDestinations';
 import { countryPhotos, gallerySlides, type GalleryCity as Slide } from '../data/countryGalleryPhotos';
@@ -66,7 +67,9 @@ export function CountryGallery({ cities, country, countryCode, showCredits = fal
     return () => window.clearTimeout(timer);
   }, [current, playing, photos.length]);
 
-  if (!photos.length) return null;
+  if (!photos.length) return <div className="country-gallery">
+    <CountryCover code={countryCode} country={country}/>
+  </div>;
   const move = (step: number) => {
     setPaused(true);
     setIndex((current + step + photos.length) % photos.length);

@@ -50,7 +50,7 @@ export default function TravelMemories({ownerId,visited,onEdit}:Props){
       <button type="button" aria-pressed={map} onClick={()=>setMap(true)}><Icon name="map" size={18}/>{t('Haritam','My map','Harta ime','Harta mea')}</button>
     </div>
     {map?<World passport={passport} onEdit={onEdit} walks={walks} journeys={result.items} ownerId={ownerId}/>:<>
-      <PrivateAlbum key={ownerId ? 'user:'+ownerId : 'guest'} owner={ownerId ?? null}/>
+      <PrivateAlbum key={ownerId ? 'user:'+ownerId : 'guest'} owner={ownerId ?? null} journeys={result.items}/>
       {result.partial&&<p role="status">{t('Bazı kayıtların okunamadı. Kayıtların korundu.','Some records could not be read. Your data is intact.','Disa të dhëna nuk u lexuan. Të dhënat e tua u ruajtën.','Unele înregistrări nu au putut fi citite. Datele sunt intacte.')}</p>}
       {!selected?<div className="mt-empty">
         <Icon name="camera" size={34}/>

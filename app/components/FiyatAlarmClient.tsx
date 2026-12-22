@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { alertWindow } from "../../mobile/src/lib/alertWindow";
 import { supabase } from "@/lib/supabase-client";
 import AirportAutocomplete, { type AirportOption } from "./AirportAutocomplete";
 
@@ -39,6 +40,7 @@ export default function FiyatAlarmClient() {
   const [form, setForm] = useState({
     email: "",
     departureDate: defaultDepartureDate(),
+    returnDate: "",
     targetPrice: "",
   });
   const [origin, setOrigin] = useState<AirportOption | null>(IST);
@@ -50,9 +52,22 @@ export default function FiyatAlarmClient() {
   const [notifyEmail, setNotifyEmail] = useState(true);
   const [notifyPush, setNotifyPush] = useState(false);
   const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [locale, setLocale] = useState<"tr" | "en" | "sq" | "ro">("tr");
+  const t = (tr: string, en: string, sq: string, ro: string) => ({tr, en, sq, ro})[locale];
+  const [days, setDays] = useState(1);
+  const [confirmed, setConfirmed] = useState("");
+  const pending = useRef(false);
+  const { dates } = alertWindow([], "", "", form.returnDate || form.departureDate, days);
+  const invalid = dates.length !== days || dates.some(date => date < form.departureDate || date > localIsoDate(730));
+  const approval = JSON.stringify([origin?.iata, destination?.iata, form, days, notifyEmail, notifyPush]);
+  const unapproved = days > 1 && (!sessionToken || confirmed !== approval);
 
   useEffect(() => {
     let active = true;
+    try {
+      const saved = localStorage.getItem("l2t-language-v1");
+      if (saved === "en" || saved === "sq" || saved === "ro") setLocale(saved);
+    } catch { /* This page defaults to Turkish without local preferences. */ }
     void supabase.auth.getSession().then(({ data }) => {
       if (!active) return;
       setSessionToken(data.session?.access_token || null);
@@ -70,6 +85,7 @@ export default function FiyatAlarmClient() {
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (pending.current || status === "success" || invalid || unapproved) return;
     if (!origin || !destination) {
       setStatus("error");
       setMessage("Kalkış ve varış havalimanlarını listeden seçmelisin.");
@@ -100,6 +116,8 @@ export default function FiyatAlarmClient() {
       setMessage("E-posta bildirimi için e-posta adresini yazmalısın.");
       return;
     }
+    pending.current = true;
+    setConfirmed("");
     setStatus("loading");
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -113,9 +131,11 @@ export default function FiyatAlarmClient() {
           originLabel: origin ? (origin.city || origin.name) : "",
           destinationCode: destination?.iata,
           destinationLabel: destination ? (destination.city || destination.name) : "",
-          departureDate: form.departureDate,
+          ...(form.returnDate
+            ? { departureDate: form.departureDate, ...(days > 1 ? { returnDates: dates } : { returnDate: form.returnDate }) }
+            : days > 1 ? { departureDates: dates } : { departureDate: form.departureDate }),
           targetPrice: form.targetPrice ? Number(form.targetPrice) : null,
-          tripType: "one_way",
+          tripType: form.returnDate ? "round_trip" : "one_way",
           adults: 1,
           cabinClass: "economy",
           notifyEmail,
@@ -124,10 +144,13 @@ export default function FiyatAlarmClient() {
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         }),
       });
-      const data = (await res.json()) as { message?: string; error?: string };
+      const data = (await res.json()) as { success?: boolean; message?: string; error?: string; createdDates?: string[]; createdReturnDates?: string[] };
       if (res.ok) {
+        const received = form.returnDate ? data.createdReturnDates : data.createdDates;
+        if (!data.success || (days > 1 && (!Array.isArray(received) || received.length !== days || dates.some((date, index) => received[index] !== date)))) throw Error("Unconfirmed dates");
         setStatus("success");
-        setMessage(data.message || "Fiyat alarmın kuruldu. Onay maili gönderildi.");
+        setMessage(data.message || "Fiyat alarmın kuruldu.");
+        setDays(1);
         setForm((f) => ({ ...f, email: "", targetPrice: "" }));
       } else {
         setStatus("error");
@@ -135,7 +158,9 @@ export default function FiyatAlarmClient() {
       }
     } catch {
       setStatus("error");
-      setMessage("Bağlantı hatası. Lütfen tekrar dene.");
+      setMessage(t("Kayıt doğrulanamadı. Tekrar denemeden önce alarmlarını kontrol et.", "Could not confirm. Check your alerts before retrying.", "Nuk u konfirmua. Kontrollo njoftimet para se të riprovosh.", "Înregistrarea nu a fost confirmată. Verifică alertele înainte de a reîncerca."));
+    } finally {
+      pending.current = false;
     }
   }
 
@@ -163,7 +188,7 @@ export default function FiyatAlarmClient() {
           </div>
         </div>
 
-        <form onSubmit={submit} className="l2t-alarm-form">
+        <form onSubmit={submit} className="l2t-alarm-form" inert={status === "loading"}>
           <div className="l2t-alarm-route-stack">
             <AirportAutocomplete
               label="Nereden (kalkış)"
@@ -209,6 +234,23 @@ export default function FiyatAlarmClient() {
             />
           </label>
 
+          <label className="l2t-alarm-field">
+            <span>{t("Dönüş tarihi (isteğe bağlı)", "Return date (optional)", "Data e kthimit (opsionale)", "Data întoarcerii (opțional)")}</span>
+            <input type="date" min={form.departureDate} max={localIsoDate(730)} value={form.returnDate} onChange={e => {
+              const returnDate = e.target.value;
+              setForm(f => ({ ...f, returnDate }));
+              setConfirmed("");
+            }} />
+          </label>
+          {sessionToken ? <label className="l2t-alarm-field">
+            <span>{form.returnDate
+              ? t("Takip edilecek dönüş günleri", "Return days to track", "Ditët e kthimit për ndjekje", "Zile de întoarcere urmărite")
+              : t("Takip edilecek gidiş günleri", "Departure days to track", "Ditët e nisjes për ndjekje", "Zile de plecare urmărite")}</span>
+            <select style={{height:46, borderRadius:9, border:"1px solid var(--l2t-border)", paddingInline:12, background:"white", color:"var(--l2t-ink)"}} value={days} onChange={e => { setDays(Number(e.target.value)); setConfirmed(""); }}>
+              {[1,2,3,5,7].map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label> : <small>{t("Birden fazla günü takip etmek için giriş yap.", "Sign in to track multiple dates.", "Hyr për të ndjekur disa data.", "Conectează-te pentru a urmări mai multe date.")}</small>}
+          {invalid && <small role="alert">{t("Gidiş, dönüş ve iki yıllık tarih sınırını kontrol et.", "Check the dates and the two-year limit.", "Kontrollo datat dhe kufirin dyvjeçar.", "Verifică datele și limita de doi ani.")}</small>}
           <label className="l2t-alarm-field">
             <span>Hedef fiyat (TL) — boş bırakırsan %5 düşüşte haber veririz</span>
             <input
@@ -263,6 +305,13 @@ export default function FiyatAlarmClient() {
             </div>
           </fieldset>
 
+          {days > 1 && !invalid && <label className="l2t-alarm-channel-head">
+            <input type="checkbox" name="confirmDates" checked={confirmed === approval} onChange={e => setConfirmed(e.target.checked ? approval : "")} />
+            <span>
+              <strong>{t("Her tarih için ayrı alarm kur", "Create one alert per date", "Krijo një njoftim për çdo datë", "Creează câte o alertă pe dată")}</strong>
+              <small>{dates.join(" · ")}</small>
+            </span>
+          </label>}
           {status === "success" ? (
             <div className="l2t-alarm-success" role="status">
               <p>✓ {message}</p>
@@ -272,7 +321,7 @@ export default function FiyatAlarmClient() {
               </div>
             </div>
           ) : (
-            <button type="submit" className="l2t-btn l2t-btn-wide" disabled={status === "loading"}>
+            <button type="submit" className="l2t-btn l2t-btn-wide" disabled={status === "loading" || invalid || unapproved}>
               {status === "loading" ? "Kaydediliyor..." : "🔔 Alarm kur"}
             </button>
           )}

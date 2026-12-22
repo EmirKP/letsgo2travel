@@ -15,6 +15,7 @@ import type { JourneyGuideRequest } from "../lib/journeyGuideIntent";
 import { Sheet } from "./Sheet";
 import { LazyOverlay } from "./LazyOverlay";
 import { budgetTripContext } from "../lib/budgetTripContext";
+import { SavedBudgetComparison } from "./SavedBudgetComparison";
 import "./cockpit-journey-details.css";
 import "./map-journey-planner.css";
 
@@ -201,7 +202,8 @@ export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTri
     <TodayTripProgram accessToken={accessToken} loading={loading} trip={selectedTrip} details={details} dailyPlan={displayRoute?.dailyPlan} ready={ready} requestedTripId={todayTripId} onHandled={onTodayHandled}/>
     {validIntent && <div className="cockpit-import-card">
       <span className="cockpit-section-label"><Icon name={validIntent.kind === "saved-route" ? "route" : "wallet"} size={18}/>{copy("KOKPİTE EKLE", "ADD TO COCKPIT", "SHTO NË KABINË")}</span>
-      <h2>{validIntent.kind === "saved-route" ? validIntent.route.mapJourney?.city === validIntent.route.name ? validIntent.route.name : <RouteTranslation text={validIntent.route.name} accessToken={accessToken}/> : validIntent.city}</h2>
+      {validIntent.kind === "city-budget" && validIntent.comparison ? <SavedBudgetComparison budget={validIntent} locale={locale} review/> :
+        <h2>{validIntent.kind === "saved-route" ? validIntent.route.mapJourney?.city === validIntent.route.name ? validIntent.route.name : <RouteTranslation text={validIntent.route.name} accessToken={accessToken}/> : validIntent.city}</h2>}
       <p>{validIntent.kind === "saved-route"
         ? copy("Seçtiğin rotanın bir kopyası seyahatinde saklanır. İlk rota silinse de programın kalır.", "A copy of your selected route is saved with the trip, even if the original is removed.", "Një kopje e itinerarit ruhet me udhëtimin, edhe nëse origjinali fshihet.")
         : copy("Gün, kişi, kaynak fiyatı ve kullanılan kurla birlikte tahmin kaydedilir. Bu bir harcama kaydı değildir.", "The estimate keeps its days, travellers, source prices and exchange rate. It is not an expense.", "Vlerësimi ruan ditët, personat, çmimet burimore dhe kursin. Nuk është shpenzim i kryer.")}</p>
@@ -222,13 +224,17 @@ export function CockpitJourneySection({ ownerId, accessToken, trips, selectedTri
           </div>
         </Sheet>
       : itinerary}
-    {budget && <article className="cockpit-attached-budget"><span className="cockpit-section-label"><Icon name="wallet" size={18}/>{copy("BÜTÇE TAHMİNİN", "YOUR BUDGET ESTIMATE", "VLERËSIMI I BUXHETIT")}</span><h2>{budget.city}</h2>
+    {budget && <article className="cockpit-attached-budget"><span className="cockpit-section-label"><Icon name="wallet" size={18}/>{copy("BÜTÇE TAHMİNİN", "YOUR BUDGET ESTIMATE", "VLERËSIMI I BUXHETIT")}</span>
+      {budget.comparison ? <SavedBudgetComparison budget={budget} locale={locale}/> : <><h2>{budget.city}</h2>
       <strong className="cockpit-budget-total">{personalEstimate ? `${budgetMoney(personalEstimate.totalRange.low)} – ${budgetMoney(personalEstimate.totalRange.high)}` : budgetMoney(budget.estimate.total)}</strong>
       <p>{budget.estimate.days} {copy("gün", "days", "ditë")} · {budget.estimate.people} {copy("kişi", "travellers", "persona")} · {budget.estimate.nights} {copy("gece", "nights", "netë")}</p>
+      </>}
       {savedBudgetMismatch && <p className="cockpit-budget-context-note" role="status">{copy('Bu tahminin şehri, tarihleri veya süresi seyahatinden farklı. Tutarlar ilk kaydedilen koşullara aittir.', 'This estimate has a different destination, dates or duration from your trip. Amounts retain their original conditions.', 'Ky vlerësim ka destinacion, data ose kohëzgjatje të ndryshme nga udhëtimi. Shumat ruajnë kushtet fillestare.')}</p>}
+      {!budget.comparison && <>
       {budget.displayCurrency !== "GBP" && budgetRate === null && <p role="status">{copy("Kayıtlı kur bulunamadığı için tüm tutarlar GBP olarak gösteriliyor.", "The saved exchange rate is unavailable, so all amounts are shown in GBP.", "Kursi i ruajtur mungon, ndaj të gjitha shumat shfaqen në GBP.")}</p>}
       <dl><div><dt>{copy("Konaklama", "Accommodation", "Akomodimi")}</dt><dd>{budgetMoney(budget.estimate.hotel)}</dd></div><div><dt>{personalEstimate ? copy("Yeme içme (tüm öğünler)", "Food (all meals)", "Ushqimi (të gjitha vaktet)") : copy("Akşam yemeği", "Dinner", "Darka")}</dt><dd>{budgetMoney(budget.estimate.meals)}</dd></div><div><dt>{personalEstimate ? copy("Şehir içi ulaşım", "Local transport", "Transporti lokal") : copy("Toplu taşıma", "Public transport", "Transporti publik")}</dt><dd>{budgetMoney(budget.estimate.travel)}</dd></div>{personalEstimate && <><div><dt>{copy("Aktiviteler", "Activities", "Aktivitetet")}</dt><dd>{personalEstimate.activities === null ? copy("Bütçe belirtilmedi", "Allowance not set", "Buxheti nuk është caktuar") : budgetMoney(personalEstimate.activities)}</dd></div><div><dt>{copy("Beklenmedik gider payı", "Contingency", "Shpenzime të paparashikuara")}</dt><dd>{budgetMoney(personalEstimate.contingency)}</dd></div></>}</dl>
       <p>{personalEstimate ? personalEstimate.partial ? copy("Aktivite veya ulaşım fiyatları eksik olduğu için tahmin kısmi. Uçuşlar dahil değildir.", "The estimate is partial because some activity or transport costs are missing. Flights are excluded.", "Vlerësimi është i pjesshëm sepse mungojnë disa kosto aktivitetesh ose transporti. Fluturimet përjashtohen.") : copy("Planlama aralığıdır; uçuşlar dahil değildir.", "A planning range; flights are excluded.", "Interval planifikimi; fluturimet përjashtohen.") : copy("Kısmi tahmin; uçuş ve diğer harcamalar dahil değildir.", "Partial estimate; flights and other expenses are excluded.", "Vlerësim i pjesshëm; fluturimet dhe shpenzimet e tjera nuk përfshihen.")} {copy("Kaynak fiyat ayı", "Source price month", "Muaji i çmimeve burimore")}: {budget.sourceMonth}.{budgetCurrency !== "GBP" && budget.exchangeRate && <> {copy("Kur tarihi", "Exchange date", "Data e kursit")}: {budget.exchangeRate.date}.</>}</p>
+      </>}
     </article>}
     {mapNotice && !mapCopy && <p role="status">{mapNotice}</p>}
     {mapCopy && mapCopy.ownerId === ownerId && mapCopy.tripId === tripId && <LazyOverlay loadingClassName="cockpit-map-pending" title={copy("Haritalı plan", "Map itinerary", "Plani në hartë")} loadingMessage={copy("Harita açılıyor…", "Opening map…", "Po hapet harta…")} onClose={() => setMapCopy(null)}><Sheet open size="large" className="mj-sheet" title={copy("Haritalı plan", "Map itinerary", "Plani në hartë")} onClose={() => setMapCopy(null)}><MapJourneyPlanner onOpenAccount={onOpenAccount} onClose={() => setMapCopy(null)} ownerId={ownerId} accessToken={accessToken} initialJourney={mapCopy.journey} initialDay={mapCopy.initialDay} initialDayRequestId={mapCopy.dayRequestId} tripId={tripId} onUpdateTrip={updateMap} onNotice={setMapNotice}/></Sheet></LazyOverlay>}
