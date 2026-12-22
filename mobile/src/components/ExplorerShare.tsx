@@ -1,24 +1,32 @@
 import { useEffect, useRef, useState } from 'react';
+import { COUNTRY_LIST } from '../data/countries';
 import { useI18n } from '../lib/i18n';
 import { cardArtwork, privateCard, type CardPrivacy } from '../lib/explorerCollection';
 import { drawExplorerArtwork } from '../lib/explorerArtwork';
 import { shareStory } from '../lib/travelStory';
 import type { ExplorerHighlightsProps } from './ExplorerHighlights';
 import { Icon } from './Icon';
+import { CountryFlag } from './CountryFlag';
+
+const names = new Map(COUNTRY_LIST.map(country => [country.alpha3, country.name]));
 
 export default function ExplorerShare({ collection, totals, handle, level, singleStamp }: ExplorerHighlightsProps & { singleStamp?: boolean }) {
-  const { copy, locale } = useI18n();
+  const { copy, locale, countryName } = useI18n();
   const t = (tr: string, en: string, sq: string, ro: string) => locale === 'ro' ? ro : copy(tr, en, sq);
   const [privacy, setPrivacy] = useState<CardPrivacy>(privateCard);
+  const [slots, setSlots] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [previewError, setPreviewError] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const sending = useRef(false);
-  const art = cardArtwork(totals, handle, collection.countries, privacy);
+  // Pin the explicitly reviewed countries. A background sync must not replace
+  // a removed country with an unrelated stamp in an open sharing preview.
+  const selected = slots.flatMap(code => collection.countries.find(row => row.code === code) ?? []);
+  const art = cardArtwork(totals, handle, singleStamp ? collection.countries : selected, privacy);
   const rendering = JSON.stringify([art, level, locale]);
   const currentPreview = useRef('');
-  const hasDates = collection.countries.slice(0, 3).some(country => country.date);
+  const hasDates = (singleStamp ? collection.countries : selected).some(country => country.date);
   const summary = [
     level, art.handle,
     totals.countries===1 ? t('1 ülke','1 country','1 shtet','1 țară') :
@@ -66,11 +74,35 @@ export default function ExplorerShare({ collection, totals, handle, level, singl
       <legend>{t('Kartımda göster', 'Show on my card', 'Shfaq në kartën time', 'Arată pe cardul meu')}</legend>
       {handle && <label><input type="checkbox" checked={privacy.handle}
         onChange={e => setPrivacy({ ...privacy, handle: e.target.checked })}/>{handle}</label>}
-      {totals.countries > 0 && <label><input type="checkbox" checked={privacy.countries}
-        onChange={e => setPrivacy({ ...privacy, countries: e.target.checked, dates: false })}/>
+      {collection.countries.length > 0 && <label><input type="checkbox" checked={privacy.countries}
+        onChange={e => {
+          setSlots(e.target.checked ? collection.countries.slice(0, 3).map(row => row.code) : []);
+          setPrivacy({ ...privacy, countries: e.target.checked, dates: false });
+        }}/>
         {singleStamp ? t('Bu damganın ülkesi', 'Country of this stamp', 'Shteti i kësaj vule', 'Țara acestei ștampile') :
           t('Pasaportumdan ülkeler', 'Countries from my passport', 'Shtete nga pasaporta ime', 'Țări din pașaportul meu')}
       </label>}
+      {privacy.countries && !singleStamp && collection.countries.length > 1 &&
+        <div className="ec-picks" role="group" aria-label={t('En fazla üç ülke','Up to three countries','Deri në tre shtete','Cel mult trei țări')}>
+          {slots.map((code, index) => {
+            const shown = selected.some(row => row.code === code) ? code : '';
+            return <div className="ec-pick" key={index}>
+              {shown ? <><CountryFlag code={shown}/><strong>{shown}</strong></> : <Icon name="plus" size={18}/>}
+              <Icon name="chevron" size={13}/>
+              <select value={shown} aria-label={t('Ülke','Country','Shtet','Țară')+' '+(index + 1)}
+                onChange={event => {
+                  const next = event.target.value;
+                  setSlots(slots.map((current,i) => i === index ? next : current));
+                  setPrivacy({ ...privacy, dates: false });
+                }}>
+                <option value="">{t('Gösterme','Hide','Fshih','Ascunde')}</option>
+                {collection.countries.map(row => <option key={row.code} value={row.code} disabled={row.code !== shown && slots.includes(row.code)}>
+                  {countryName(row.code,names.get(row.code) || row.code)} · {row.code}
+                </option>)}
+              </select>
+            </div>;
+          })}
+        </div>}
       {privacy.countries && hasDates && <label><input type="checkbox" checked={privacy.dates}
         onChange={e => setPrivacy({ ...privacy, dates: e.target.checked })}/>
         {t('Damga tarihleri', 'Stamp dates', 'Datat e vulave', 'Datele ștampilelor')}

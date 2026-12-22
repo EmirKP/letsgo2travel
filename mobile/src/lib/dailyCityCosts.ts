@@ -29,6 +29,14 @@ const reports: readonly CityDay[] = [
     updated:"2026-11-26", source:"https://www.budgetyourtrip.com/greece/athens/" },
   { code:"RO", id:"RO-bucharest", city:{ tr:"Bükreş", en:"Bucharest" }, local:840, currency:"RON", usd:176,
     updated:"2026-10-30", source:"https://www.budgetyourtrip.com/romania/bucharest/" },
+  { code:"BA", id:"BA-sarajevo", city:{ tr:"Saraybosna", en:"Sarajevo" }, local:170, currency:"BAM", usd:94,
+    updated:"2026-12-06", source:"https://www.budgetyourtrip.com/bosnia-and-herzegowina/sarajevo" },
+  { code:"RS", id:"RS-belgrade", city:{ tr:"Belgrad", en:"Belgrade" }, local:5617, currency:"RSD", usd:52,
+    updated:"2026-11-26", source:"https://www.budgetyourtrip.com/serbia/belgrade/" },
+  { code:"HU", id:"HU-budapest", city:{ tr:"Budapeşte", en:"Budapest" }, local:40590, currency:"HUF", usd:119,
+    updated:"2026-12-03", source:"https://www.budgetyourtrip.com/hungary/budapest/" },
+  { code:"CZ", id:"CZ-prague", city:{ tr:"Prag", en:"Prague" }, local:3044, currency:"CZK", usd:135,
+    updated:"2026-11-24", source:"https://www.budgetyourtrip.com/czech-republic/prague" },
 ];
 
 export function dailyCityCosts(code: string) {

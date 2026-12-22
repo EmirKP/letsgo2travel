@@ -39,3 +39,8 @@
     from { opacity: .55; transform: translateY(4px); }
   }
 }
+.tsp-panel .tsp-address {
+  display:flex; align-items:flex-start; gap:6px; margin:0;
+  font-size:14px; line-height:1.45; overflow-wrap:anywhere; color:var(--theme-muted,#52677e);
+}
+.tsp-address svg { flex:none; margin-top:3px; }

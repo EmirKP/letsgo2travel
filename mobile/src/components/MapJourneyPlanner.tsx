@@ -106,6 +106,9 @@ type PanelPosition = {
   top:number; tab:'plan'|'discover'; day:number|null;
   place?:string; edit?:boolean; offset?:number; original?:MapJourney;
 };
+function sidewaysSwipe(start:{x:number;y:number},event:PanelPointerEvent){
+  return Math.abs(start.x-event.clientX)>Math.max(8,Math.abs(start.y-event.clientY));
+}
 // A fast swipe on a handle can start a browser fling which eats the next
 // button tap. Listen only on the active handle, never on the scroll body.
 function guardPanelSwipe(handle:HTMLElement, startY:number){
@@ -243,11 +246,24 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   const saving = useRef(false);
   const workspace = useRef<HTMLDivElement>(null);
   const panelScroll = useRef<HTMLDivElement>(null);
+  // A mode switch replaces the focused button. Continue keyboard navigation
+  // in the new panel, without moving focus on initial loads.
+  const transferPanelFocus=useRef(false);
+  function rememberPanelFocus(){
+    transferPanelFocus.current=!!workspace.current?.querySelector('button:focus');
+  }
+  useLayoutEffect(()=>{
+    if(!transferPanelFocus.current)return;
+    transferPanelFocus.current=false;
+    const selector=showTour?'.jt-handle':'.mj-panel-tabs button[aria-pressed=true]';
+    workspace.current?.querySelector<HTMLButtonElement>(selector)?.focus({preventScroll:true});
+  },[showTour]);
   const returnToList = useRef<PanelPosition|null>(null);
   const previousTab = useRef<PanelPosition|null>(null);
   const restorePanel = useRef<PanelPosition|null>(null);
   const drag = useRef<{
-    panel:HTMLElement; pointer:number; y:number; lastY:number; peak:number; limit:number; live:number; painted:number; frame:number; max:number; interrupted:boolean;
+    panel:HTMLElement; pointer:number; x:number; y:number; lastY:number; peak:number; limit:number; live:number; painted:number; frame:number; max:number; interrupted:boolean;
+    sideways?:boolean;
     releaseTouch?:()=>void;
   }|null>(null);
   const suppressRowTap = useRef(false);
@@ -322,12 +338,17 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     const target=(e.target as Element).closest('button')??e.currentTarget;
     target.setPointerCapture(e.pointerId);
     const releaseTouch=e.pointerType==='touch'?guardPanelSwipe(e.currentTarget,e.clientY):undefined;
-    drag.current={panel,pointer:e.pointerId,y:e.clientY,lastY:e.clientY,peak:height,live:height,painted:height,limit:workspace.current?.clientHeight||600,frame:0,max:0,interrupted:!!interrupted,releaseTouch};
+    drag.current={panel,pointer:e.pointerId,x:e.clientX,y:e.clientY,lastY:e.clientY,peak:height,live:height,painted:height,limit:workspace.current?.clientHeight||600,frame:0,max:0,interrupted:!!interrupted,releaseTouch};
   }
   function resizePanel(e:PanelPointerEvent<HTMLDivElement>){
     const d=drag.current;
     if(!d || d.pointer!==e.pointerId)return;
-    if(!d.max && !d.frame && Math.abs(d.y-e.clientY)<4)return;
+    // Lock the initial direction before requesting a layer. A horizontal
+    // swipe across the tabs must not become a click or a vertical resize.
+    if(!d.max && !d.frame){
+      if(sidewaysSwipe(d,e))d.sideways=true;
+      if(d.sideways||Math.abs(d.y-e.clientY)<4)return;
+    }
     // Discard travel past either edge. Reversing direction must move the
     // sheet immediately, even when several samples arrive before paint.
     d.live=Math.min(d.max||Infinity,Math.max(88,d.live+d.lastY-e.clientY));
@@ -356,7 +377,9 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     if(d.frame)cancelAnimationFrame(d.frame);
     clearPanelLayer(d.panel);
     if(e.type==='pointerup'){
-      if(!d.max && Math.abs(e.clientY-d.y)<4){
+      if(d.sideways||(!d.max&&!d.frame&&sidewaysSwipe(d,e))){
+        suppressRowTap.current=true;
+      }else if(!d.max && Math.abs(e.clientY-d.y)<4){
         if(e.currentTarget.classList.contains('mj-drag')){
           changePanelHeight(panelHeight?0:62,d.painted);
           return;
@@ -850,6 +873,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     labels:{map:copy('Program ve çevredeki mekânlar haritası','Itinerary and nearby places map','Harta e programit dhe vendeve përreth'),zoomIn:copy('Yakınlaş','Zoom in','Zmadho'),zoomOut:copy('Uzaklaş','Zoom out','Zvogëlo'),tilesUnavailable:copy('Harita yüklenemedi. Aşağıdaki listeyi kullanabilirsin.','Map unavailable. Use the list below.','Harta nuk u ngarkua. Përdor listën më poshtë.'),retryTiles:copy('Haritayı tekrar yükle','Retry map','Provo hartën sërish'),stop:(order,day,name)=>`${dayName(day)}, ${order}: ${name}`,place:name=>name,cluster:count=>copy(`${count} mekânı göster`,`Show ${count} places`,`Shfaq ${count} vende`)},
   };
   function returnToTour(){
+    rememberPanelFocus();
     request.current?.abort();operation.current++;setBusy(false);setError('');setNotice('');
     setSelectedId(null);setTab('plan');setActiveDay(activeDay??1);setPresentation('ready');
   }
@@ -872,7 +896,11 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
           restricted:useOpenMap&&stops.some(s=>s.place.id.startsWith('apple/')),meters:walkingMeters,minutes,source:walkingSource,saving:saveBusy,saved:!dirty,
           message:error||notice,withPhoto,onExit:onClose?()=>guard(onClose):undefined,onSave:()=>void save(),onRetry:()=>setRouteRetry(v=>v+1),
           onDay:day=>{setActiveDay(day);setPresentation('ready');setSelectedId(null);},
-          onEdit:placeId=>{setPresentation('editor');setTab('plan');setPanelHeight(58);if(placeId)selectPlace(placeId,activeDay);},
+          onEdit:placeId=>{
+            if(!placeId)rememberPanelFocus();
+            setPresentation('editor');setTab('plan');setPanelHeight(58);
+            if(placeId)selectPlace(placeId,activeDay);
+          },
         }}}/>
       {closePrompt}
     </div>;

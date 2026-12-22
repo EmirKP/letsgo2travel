@@ -6,10 +6,12 @@ import ts from 'typescript';
 import * as geo from 'd3-geo';
 const require=createRequire(import.meta.url);
 function device(){
+  const stats = { polygons:0, loads:0 };
   const files=new Map(),cache=new Map();
   const storage={getItem:k=>files.get(k)??null,setItem:(k,v)=>files.set(k,v),removeItem:k=>files.delete(k)};
   const fixtures={
-    'd3-geo':geo,
+    'd3-geo':{...geo,geoContains:(shape,point)=>{ stats.polygons++; return geo.geoContains(shape,point); }},
+    '../data/locationBounds.json':{default:require('../mobile/src/data/locationBounds.json')},
     '../data/locationCountries.json':{default:require('../mobile/src/data/locationCountries.json')},
     '../data/visitCoasts.json':{default:require('../mobile/src/data/visitCoasts.json')},
     '../data/countryIso':{alpha3FromAlpha2:id=>require('../mobile/src/data/iso3166.json').find(c=>c.alpha2===id)?.alpha3||''},
@@ -17,6 +19,7 @@ function device(){
     './travelJournal':{readJournal:()=>({entries:[{entryDate:'2026-12-21'}]})},
   };
   function load(id){
+    if(id==='../data/locationCountries.json')stats.loads++;
     if(Object.hasOwn(fixtures,id))return fixtures[id];
     if(cache.has(id))return cache.get(id);
     const js=ts.transpileModule(readFileSync('mobile/src/lib/'+id+'.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
@@ -24,8 +27,23 @@ function device(){
     new Function('exports','require','localStorage',js)(result,load,storage);
     return result;
   }
-  return {seals:load('./visitSeal'),goals:load('./explorerGoals'),keys:load('./guestPassportKeys'),files};
+  return {seals:load('./visitSeal'),goals:load('./explorerGoals'),keys:load('./guestPassportKeys'),files,stats};
 }
+test('On-device stamps skip polygons outside all boxes, reject water in boxes and retain date-line and edge checks',async t=>{
+  const now=Date.now(), checks=[];
+  const find=async(latitude,longitude)=>{
+    const {seals,stats}=device();
+    const result=await seals.resolveVisit({coords:{latitude,longitude,accuracy:20},timestamp:now},now);
+    checks.push({...stats,code:result?.code??null});
+  };
+  // French overseas territories make the box span (0,0), a point in the sea.
+  for(const point of [[-30,-130],[0,0],[50.85,4.35],[48.8566,2.3522],[39.93,32.85],[40.76,-111.89],[-37.78,175.28],[55.75,37.62]])await find(...point);
+  t.diagnostic(JSON.stringify(checks));
+  assert.deepEqual(checks.map(row=>row.code),[null,null,'BEL','FRA','TUR','USA','NZL','RUS']);
+  assert.deepEqual(checks[0],{polygons:0,loads:0,code:null});
+  assert.deepEqual(checks[1],{polygons:1,loads:1,code:null});
+  for(const row of checks.slice(2))assert.ok(row.polygons>=17 && row.polygons<=30);
+});
 test('One-off visit requires a fresh, precise, inland position and stores no device location',async()=>{
   const {seals}=device(),now=Date.now();
   const find=(latitude,longitude,accuracy=20,timestamp=now)=>seals.resolveVisit({coords:{latitude,longitude,accuracy},timestamp},now);

@@ -32,6 +32,7 @@ function loader(globals = {}, imports = {}) {
   vm.runInNewContext(`(function(require,module,exports){${compiled}\n})`, { Intl, Date, ...globals }, { filename: absolute })(name => {
    if (name === 'react' && absolute.endsWith('HomeScreen.tsx')) return { ...imports.react, memo: component => component, useLayoutEffect: imports.react.useEffect };
    if (Object.hasOwn(imports, name)) return imports[name];
+   if (name === '../lib/native' && absolute.endsWith('HomeScreen.tsx')) return {openExternal: async () => { throw Error('Unexpected external navigation in Home fixture'); }};
    if (name === '../hooks/useTravelDay') return {useTravelDay:()=>null};
    if (name === '../lib/offlineTrips') return {cacheTripList:()=>true,readOfflineTrips:()=>[],forgetOfflineTrip:()=>{}};
    if (name === '../components/TravelDay') return {TravelDay:'TravelDay'};

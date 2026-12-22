@@ -16,7 +16,7 @@ test('Dated daily reports compare matching units without filling a missing trip 
   assert.deepEqual([turkey.min,turkey.max],[78,145]);
   assert.equal(dailyCityCosts('ZZ'),null);
   assert.equal(countryTripCosts('TR',7,DEFAULT_PERSONAL_BUDGET,1,0).prices,null);
-  for(const code of ['TR','IT','FR','GR','RO']){
+  for(const code of ['TR','IT','FR','GR','RO','BA','RS','HU','CZ']){
     const report=dailyCityCosts(code);
     assert.ok(climate[code]);
     if(code!=='TR')assert.equal(report.min,report.max);
@@ -26,6 +26,23 @@ test('Dated daily reports compare matching units without filling a missing trip 
       assert.ok(row.local>0 && row.usd>0);
     }
   }
+});
+
+test('Daily figures use the city and date of the report, never a national average or a hotel price',()=>{
+  for(const [code,id,local,currency,usd,updated] of [
+    ['BA','BA-sarajevo',170,'BAM',94,'2026-12-06'],
+    ['RS','RS-belgrade',5617,'RSD',52,'2026-11-26'],
+    ['HU','HU-budapest',40590,'HUF',119,'2026-12-03'],
+    ['CZ','CZ-prague',3044,'CZK',135,'2026-11-24'],
+  ]){
+    const report=dailyCityCosts(code);
+    const row=report.cities.find(city=>city.id===id);
+    assert.deepEqual([row.local,row.currency,row.usd,row.updated],[local,currency,usd,updated]);
+    assert.equal(new URL(row.source).pathname.split('/').filter(Boolean).at(-1),id.slice(3));
+    assert.ok(CITY_BENCHMARKS.some(city=>city.id===id && city.code===code));
+  }
+  assert.equal(dailyCityCosts('AL'),null,'Tirana lacks a comparable city report');
+  assert.ok(CITY_BENCHMARKS.some(city=>city.id==='AL-tirana'),'Keep the independent weekend basket');
 });
 
 test('Country comparisons use 12 matched climate months and preserve unreported countries as gaps',()=>{

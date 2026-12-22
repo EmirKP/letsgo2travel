@@ -1,9 +1,12 @@
 import { plugin } from './capacitor';
-import { readSharedPlace, suggestedPlaceName } from './socialPlaceImport';
+import { readSharedPlace, suggestedPlaceName, type SharedPlace } from './socialPlaceImport';
+
+// Same window as the native iOS and Android inboxes. Only the link expires.
+export const LINK_LIFETIME = 30 * 86_400_000;
 
 export type IncomingPlace = {
   id: string;
-  platform: 'Instagram' | 'TikTok' | 'Web';
+  platform: SharedPlace['platform'] | 'Web';
   createdAt: number;
   caption: string;
   suggestion: string;
@@ -16,7 +19,7 @@ export function incomingPlace(value: unknown): IncomingPlace | null {
   const { id, url, text, createdAt } = value as Record<string, unknown>;
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(id)
     || typeof text !== 'string' || typeof createdAt !== 'number' || !Number.isFinite(createdAt)
-    || createdAt < 1 || createdAt > 8.64e15 || typeof url !== 'string'
+    || createdAt < 1 || createdAt > 8.64e15 - LINK_LIFETIME || typeof url !== 'string'
     || url.length > 8192 || !/^https?:\/\/[^/\s\\]/i.test(url) || /[\s\\\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(url)) return null;
   let link: URL;
   try { link = new URL(url); } catch { return null; }
@@ -26,7 +29,7 @@ export function incomingPlace(value: unknown): IncomingPlace | null {
   return {
     id, createdAt, caption,
     platform: known?.platform || 'Web',
-    suggestion: known?.suggestion || suggestedPlaceName(caption),
+    suggestion: suggestedPlaceName(caption) || known?.suggestion || '',
   };
 }
 

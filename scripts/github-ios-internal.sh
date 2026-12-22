@@ -20,16 +20,16 @@ with zipfile.ZipFile(sys.argv[1]) as ipa:
         ("Payload/App.app/PlugIns/FlightActivityWidget.appex/", "tr.com.letsgo2travel.app.FlightActivityWidget")
     ]:
         info = plistlib.loads(ipa.read(path+"Info.plist"))
-        if (info["CFBundleIdentifier"] != bundle or info["CFBundleVersion"] != "142"
+        if (info["CFBundleIdentifier"] != bundle or info["CFBundleVersion"] != "143"
                 or info["CFBundleShortVersionString"] != "1.4.4"
                 or not ipa.read(path+"_CodeSignature/CodeResources") or not ipa.read(path+"embedded.mobileprovision")):
-            raise SystemExit("Wrong or unsigned 1.4.4 (142) target")
+            raise SystemExit("Wrong or unsigned 1.4.4 (143) target")
 PY
 latest="$(app-store-connect get-latest-testflight-build-number 6798807237 --platform IOS --log-stream stderr --no-color)"
-[[ "$latest" =~ ^[1-9][0-9]{0,8}$ && "$latest" -lt 142 ]] || { echo 'Apple build number is unavailable or already used.' >&2; exit 1; }
+[[ "$latest" =~ ^[1-9][0-9]{0,8}$ && "$latest" -lt 143 ]] || { echo 'Apple build number is unavailable or already used.' >&2; exit 1; }
 # The internal group already receives all builds. No review, invitation or metadata changes.
 app-store-connect publish --path "${ipas[0]}"
-export LETSGO_EXPECTED_TESTFLIGHT_BUILD_NUM=142
+export LETSGO_EXPECTED_TESTFLIGHT_BUILD_NUM=143
 verify="$PWD/scripts/verify-testflight-current.py"
 for attempt in {1..20}; do
   # The verifier deliberately creates (and never overwrites) its JSON report.

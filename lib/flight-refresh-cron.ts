@@ -95,8 +95,23 @@ export async function runFlightRefreshCron(supabase: SupabaseClient, settings: S
         const value = await rpc("claim_flight_native_delivery", { p_trip_id: job.trip_id, p_lease_id: job.lease_id, p_generation: latest.generation, p_token_id: token.id, p_claim_id: claim });
         if (typeof value !== "string" || !value) { summary.skipped++; return; }
         let result = { ok: false, shouldDisableToken: false };
-        try { result = await boundedWait(send(value, payload), AbortSignal.timeout(11000)); } catch { /* retry remains leased/deduplicated */ }
-        await rpc("settle_flight_native_delivery", { p_trip_id: job.trip_id, p_token_id: token.id, p_claim_id: claim, p_sent: result.ok, p_disable: result.shouldDisableToken });
+        try {
+          // A withdrawal can invalidate the lease while the claim response is
+          // in transit. Recheck this specific device and observation before send.
+          const current = await read();
+          const sendingAt = clock();
+          if (!current || current.generation !== latest.generation || current.terminal !== latest.terminal
+            || !current.tokens.some(item => item.id === token.id)
+            || (!latest.terminal && !(Date.parse(p!.freshUntil!) > sendingAt && Date.parse(latest.expiresAt!) > sendingAt))) {
+            summary.skipped++;
+            return;
+          }
+          if (sendingAt > deadline - 12000) { summary.deferred++; return; }
+          result = await boundedWait(send(value, payload), AbortSignal.timeout(11000));
+        } catch { /* a failed recheck or transport must never count as sent */ }
+        finally {
+          await rpc("settle_flight_native_delivery", { p_trip_id: job.trip_id, p_token_id: token.id, p_claim_id: claim, p_sent: result.ok, p_disable: result.shouldDisableToken });
+        }
         if (result.ok) { summary.sent++; if (latest.terminal) summary.ended++; } else summary.failed++;
       };
       const tokens = latest.tokens.slice(0, 10);

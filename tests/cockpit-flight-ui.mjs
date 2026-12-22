@@ -1086,6 +1086,65 @@ test('Opted-in HTML extraction ignores document metadata, URLs and invisible con
   await assert.rejects(reservation.readReservationText(new File(['<p>Flight: TK100</p>'],'wrong.pdf'),true));
 });
 
+test('Ticket rows keep local AM/PM clocks distinct, ignoring unrelated issue dates and references', () => {
+  const result=tickets.parseTicketText('Flight: TK123\nPNR: ABC-DEF\nBooking date: 2027-05-11\nDeparture: 12 May 2027 9:15 PM  Arrival: 13 May 2027 12:05 AM');
+  assert.equal(result.fields.departureTime,'21:15');
+  assert.equal(result.fields.arrivalTime,'00:05');
+  assert.equal(result.fields.departureDate,'2027-05-12');
+  assert.equal(result.fields.arrivalDate,'2027-05-13');
+  assert.equal(result.fields.flightPnr,'ABC-DEF');
+  assert.equal(result.fields.originIata,'');
+  assert.equal(result.fields.destinationIata,'');
+  assert.equal(tickets.parseTicketText('Departure: 12:10 p.m.\nArrival: 1:20 p.m.').fields.arrivalTime,'13:20');
+  assert.equal(tickets.parseTicketText('Departure: 23:45 PM').fields.departureTime,'');
+  assert.equal(tickets.parseTicketText('Flight: TK123\nTicket issued: 2027-05-11').fields.departureDate,'');
+  assert.equal(tickets.parseTicketText('PNR:\nFlight: TK981').fields.flightPnr,'');
+  assert.equal(tickets.parseTicketText('From:\nPNR: TK981').fields.originIata,'');
+  assert.equal(tickets.parseTicketText('Departure: 09:00  Arrival: 13:45').fields.arrivalTime,'13:45');
+});
+test('Paired airport labels in one row are read together and connections are never shortened to a direct flight', () => {
+  for (const row of ['From: IST  To: OTP','Nereden: IST | Nereye: OTP','Nga: IST Destinacioni: OTP','Origin: IST Destinație: OTP']) {
+    const {fields}=tickets.parseTicketText(row);
+    assert.equal(fields.originIata,'IST');
+    assert.equal(fields.destinationIata,'OTP');
+  }
+  const {fields,ambiguous}=tickets.parseTicketText('IST → OTP → LHR');
+  for (const key of ['originIata','destinationIata']) {
+    assert.equal(fields[key],'');
+    assert.ok(ambiguous.includes(key));
+  }
+});
+
+const returnTicket = 'PNR: SAFE42\nFlight: TK1985\nIST → LHR\nDeparture: 15 May 2027 09:30\nArrival: 15 May 2027 11:20\nFlight: TK1986\nLHR → IST\nDeparture: 21 May 2027 09:30\nArrival: 21 May 2027 03:45 PM';
+test('A round trip offers separate flights, keeping only reliable fields from each section', () => {
+  const options=tickets.parseTicketItinerary(returnTicket,[7],true);
+  assert.equal(options.length,2);
+  const [outbound,inbound]=options;
+  assert.deepEqual({...outbound.fields},{flightNumber:'TK1985',departureDate:'2027-05-15',departureTime:'09:30',arrivalDate:'2027-05-15',arrivalTime:'11:20',flightPnr:'SAFE42',originIata:'IST',destinationIata:'LHR'});
+  assert.equal(inbound.fields.flightNumber,'TK1986');
+  assert.equal(inbound.fields.departureDate,'');
+  assert.ok(inbound.ambiguous.includes('departureDate'));
+  assert.equal(inbound.fields.arrivalTime,'15:45');
+  assert.equal(inbound.fields.originIata,'LHR');
+  assert.equal(inbound.fields.destinationIata,'IST');
+  assert.equal(inbound.fields.flightPnr,'SAFE42');
+  const separate=tickets.parseTicketItinerary(returnTicket.replace('PNR: SAFE42','').replace('Flight: TK1986','PNR: FIRST2\nFlight: TK1986'));
+  assert.equal(separate[0].fields.flightPnr,'FIRST2');
+  assert.equal(separate[1].fields.flightPnr,'');
+  assert.equal(tickets.parseTicketItinerary(returnTicket,[0],true)[1].fields.flightPnr,'');
+  const confused=tickets.parseTicketItinerary(returnTicket.replace('SAFE42','C0DE42'),[],true);
+  assert.ok(confused.every(leg=>leg.ambiguous.includes('flightPnr') && !leg.fields.flightPnr));
+  for (const title of ['Uçuş No.', 'Flight Number', 'Fluturimi', 'Numărul zborului']) {
+    const legs=tickets.parseTicketItinerary(returnTicket.replaceAll('Flight: ',title+'\r\n'));
+    assert.equal(legs.length,2);
+    assert.equal(legs[1].fields.flightNumber,'TK1986');
+  }
+  assert.equal(tickets.parseTicketItinerary('Flight: TK981\nFlight: PC281').length,1);
+  const mixed=tickets.parseTicketText('Flight: TK981\nDeparture: 18 May 2027 09:00\nFlight: PC281\nArrival: 19 May 2027 19:00');
+  assert.equal(mixed.fields.departureDate,'');
+  assert.equal(mixed.fields.arrivalDate,'');
+});
+
 function ticketHarness(platform = 'web') {
   const host = hookHost(), reads = [], confirms = [];
   const bridge = { pickAndRead: options => { const wait = deferred(); reads.push({ options, ...wait }); return wait.promise; } };
@@ -1099,6 +1158,30 @@ function ticketHarness(platform = 'web') {
   button(host.render(), 'Fill from my ticket').props.onClick(); host.render();
   return { host, reads, confirms };
 }
+test('A flight choice is required before review and changing it never mixes edits or stale dates',async()=>{
+  const h=ticketHarness('ios');
+  try {
+    button(h.host.render(),'Choose photo').props.onClick();
+    h.reads[0].resolve({text:returnTicket});
+    await tick();
+    const select=code=>find(h.host.render(),'button',p=>text(p.children).includes(code)).props.onClick();
+    assert.match(text(h.host.render()),/Choose the flight to import/);
+    assert.doesNotMatch(text(h.host.render()),/SAFE42/);
+    assert.equal(button(h.host.render(),'Confirm and use these details'),undefined);
+    select('TK1985');
+    find(h.host.render(),'input',p=>p.value==='SAFE42').props.onChange({target:{value:'EDIT42'}});
+    button(h.host.render(),'Choose another flight').props.onClick();
+    select('TK1986');
+    assert.equal(h.confirms.length,0);
+    button(h.host.render(),'Confirm and use these details').props.onClick();
+    assert.deepEqual({...h.confirms[0].value},{flightNumber:'TK1986',originIata:'LHR',destinationIata:'IST',flightPnr:'SAFE42',departureDate:'2027-05-21',arrivalDate:'2027-05-21',departureTime:'09:30',arrivalTime:'15:45'});
+    h.confirms[0].resolve(); await tick();
+    button(h.host.render(),'Fill from my ticket').props.onClick();
+    assert.doesNotMatch(text(h.host.render()),/TK1985|TK1986|SAFE42/);
+    assert.ok(find(h.host.render(),'textarea'));
+  } finally { h.host.dispose(); }
+});
+
 test('iOS PDF text with labels split over lines and HTML-only email both stop at editable review',async()=>{
   const h=ticketHarness('ios');
   try {
@@ -1115,6 +1198,62 @@ test('iOS PDF text with labels split over lines and HTML-only email both stop at
     assert.equal(find(h.host.render(),'input',p=>p.value==='TEST42'),undefined);
     assert.equal(h.confirms.length,0);
   } finally {h.host.dispose();}
+});
+
+test('Vision flags only fields that depend on uncertain lines and does not turn the PNR or arrival into a flight', () => {
+  const { fields, ambiguous } = tickets.parseTicketText(
+    'Uçuş\nPC 3663\nSAW\n→\nOTP\nKalkış\n27 Kasım 2027 09:30\nVarış: 27 Kasım 2027 10:00\nPNR: TK1234', [4, 6, 8]);
+  assert.equal(fields.flightNumber, 'PC3663');
+  assert.equal(fields.arrivalTime, '10:00');
+  assert.equal(fields.arrivalDate, '2027-11-27');
+  for (const key of ['originIata', 'destinationIata', 'departureDate', 'departureTime', 'flightPnr']) {
+    assert.equal(fields[key], '');
+    assert.ok(ambiguous.includes(key), key);
+  }
+  const clean = tickets.parseTicketText('SAW\n→\nOTP\nArrival: 27 Nov 2027\nPNR: TK1234');
+  assert.equal(clean.fields.originIata, 'SAW');
+  assert.equal(clean.fields.destinationIata, 'OTP');
+  assert.equal(clean.fields.flightNumber, '');
+  assert.equal(clean.fields.departureDate, '');
+  assert.equal(clean.fields.arrivalDate, '2027-11-27');
+  assert.deepEqual([...tickets.parseTicketText('Departure: 03/04/2027').ambiguous], ['departureDate']);
+  assert.equal(tickets.parseTicketText('Flight: TK234\nFlight: PC234', [1]).fields.flightNumber, '');
+  assert.equal(tickets.parseTicketText('Flight: TK234\nFlight: TK234', [1]).fields.flightNumber, 'TK234');
+});
+
+test('Selected image flags editable blanks and waits for explicit confirmation without sending OCR text or weak values', async () => {
+  const h = ticketHarness('ios');
+  try {
+    button(h.host.render(), 'Choose photo').props.onClick();
+    h.reads[0].resolve({text: 'Flight: TK123\nFrom\nIST\nTo\nLHR\nDeparture: 04/05/2027\nPNR: PRIVATE', uncertainLines: [0,4,6]});
+    await tick();
+    const view = h.host.render();
+    assert.match(text(view), /Flight number · Check/);
+    assert.match(text(view), /Arrival code · 3 letters on ticket · Check/);
+    assert.match(text(view), /PNR · Check/);
+    assert.ok(find(view,'DateTimeField',p=>p.label==='Departure date · Check' && !p.value));
+    assert.equal(h.confirms.length,0);
+    assert.equal(find(view,'input',p=>p.value==='PRIVATE'), undefined);
+    find(view,'input',p=>p.maxLength===8).props.onChange({target:{value:'tk321'}});
+    assert.doesNotMatch(text(h.host.render()),/Flight number · Check/);
+    button(h.host.render(), 'Confirm and use these details').props.onClick();
+    assert.equal(h.confirms.length,1);
+    assert.deepEqual({...h.confirms[0].value}, {...tickets.EMPTY_TICKET, originIata:'IST',flightNumber:'TK321'});
+    h.confirms[0].resolve(); await tick();
+  } finally { h.host.dispose(); }
+});
+
+test('Scanned labels with ambiguous codes stay editable without rewriting supplied references or guessing IATA', () => {
+  const sample = 'Flight: PC3663\nFrom: SAVU\nTo: OTP\nDeparture: 27 Nov 2027 09:30\nArrivaı: 27 Nov 2027 10:30\nPNR: DEM042';
+  const {fields, ambiguous} = tickets.parseTicketText(sample, [], true);
+  assert.equal(fields.arrivalTime,'10:30');
+  assert.equal(fields.destinationIata,'OTP');
+  assert.equal(fields.originIata,'');
+  assert.equal(fields.flightPnr,'');
+  assert.ok(ambiguous.includes('originIata'));
+  assert.ok(ambiguous.includes('flightPnr'));
+  assert.equal(tickets.parseTicketText(sample).fields.flightPnr,'DEM042');
+  assert.equal(tickets.parseTicketText('PNR: QA764X', [], true).fields.flightPnr,'QA764X');
 });
 
 test('Reading a chosen file clears the file field, shows review only and discards late results after close',async()=>{

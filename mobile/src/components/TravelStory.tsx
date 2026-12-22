@@ -17,11 +17,11 @@ export default function TravelStory({source,primary=false}:Props){
     </button>
     {open&&<Sheet open title={t('Hikâye önizlemesi','Story preview','Parapamje e historisë','Previzualizare poveste')}
       size="large" onClose={()=>setOpen(false)}>
-      <Preview key={JSON.stringify([locale,source])} source={source}/>
+      <StoryPreview key={JSON.stringify([locale,source])} source={source}/>
     </Sheet>}
   </>;
 }
-function Preview({source}:Props){
+export function StoryPreview({source}:Props){
   const {copy,locale}=useI18n();
   const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
   const [busy,setBusy]=useState(false);

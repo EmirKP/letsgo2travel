@@ -94,6 +94,55 @@ test('A revoked lease or signed-out device during reservation stops the paid loo
   }
 });
 
+test('Flight delivery rechecks the lease, session and generation after a token claim returns',async t=>{
+  const provider=t.mock.method(globalThis,'fetch',async()=>{throw new Error('unexpected provider call');});
+  for (const scenario of ['active','revoked','re-enabled','signed-out','superseded']) await t.test(scenario,async()=>{
+    const h=await fixture();
+    try {
+      await h.db.exec(sql('20261221110000_flight_change_alerts.sql'));
+      const set=enabled=>h.db.query('select public.flight_change_alert_preference($1,$2,$3)',[owner,h.trip.id,enabled]);
+      await set(true);
+      const now=Date.now(),iso=ms=>new Date(now+ms).toISOString();
+      const update=async changed=>{
+        const progress={phase:'upcoming',status:'Boarding',sourceUpdatedAt:iso(changed?0:-60000),freshUntil:iso(840000),
+          departureGate:changed?'B33':'A12',departure:{},arrival:{}};
+        const data={departureAt:iso(changed?2400000:1800000),arrivalAt:iso(7200000),progress};
+        await h.db.query('update public.trip_flight_provider_data set data=data || $1::jsonb where trip_id=$2',[JSON.stringify(data),h.trip.id]);
+      };
+      await update(false);
+      const sent=[];
+      let claims=0;
+      const rpc=(name,args)=>({abortSignal:async()=>{
+        if(name==='claim_flight_change_refresh_batch') return {data:(await h.db.query('select * from public.claim_flight_change_refresh_batch($1)',[args.p_limit])).rows};
+        assert.ok(['read_flight_native_refresh','claim_flight_native_delivery','settle_flight_native_delivery','release_flight_native_refresh'].includes(name));
+        const params=Object.keys(args).map((key,i)=>key+'=> $'+(i+1)).join(',');
+        const data=(await h.db.query('select public.'+name+'('+params+') as result',Object.values(args))).rows[0].result;
+        // The database has committed the claim, but the response is still in transit.
+        if(name==='claim_flight_native_delivery'&&data) {
+          claims++;
+          if(scenario==='revoked'||scenario==='re-enabled') await set(false);
+          if(scenario==='re-enabled') await set(true);
+          if(scenario==='signed-out') await h.db.query('update public.live_activity_installation_sessions set active=false where installation_id=$1',[h.installation]);
+          if(scenario==='superseded') await update(false);
+        }
+        return {data,error:null};
+      }});
+      const refresh=async()=>{await update(true);return {status:200,body:{cached:false}};};
+      const send=async(_,payload)=>{sent.push(payload);return {ok:true,shouldDisableToken:false};};
+      const result=await runFlightRefreshCron({rpc},{mode:'commercial',nativeDisplayAllowed:true,limit:1},send,{refresh});
+      assert.equal(claims,1);
+      assert.equal(provider.mock.callCount(),0);
+      assert.equal(sent.length,scenario==='active'?1:0);
+      assert.equal(result.failed,0);
+      assert.equal(result.skipped,scenario==='active'?0:1);
+      if(scenario==='active') assert.match(sent[0].alert.body,/gate changed.*time changed/);
+      const delivery=(await h.db.query('select claim_id,sent_generation from public.flight_native_refresh_deliveries')).rows[0];
+      assert.equal(delivery.claim_id,null);
+      assert.equal(Number(delivery.sent_generation)>0,scenario==='active');
+    } finally {await h.db.close();}
+  });
+});
+
 test('Background queue is private; leases bound parallel batches and only current owner sessions receive tokens',async()=>{
   const h=await fixture();try {
     for(const actor of ['anon','authenticated']) {

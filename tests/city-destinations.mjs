@@ -63,9 +63,18 @@ test('Country galleries stay in-country, preserve the first photo and expose eac
         if(p.code.endsWith('-cover'))assert.equal(catalog.cityImageSizes(p,'gallery').srcSet,undefined);
       }
       if(['AE','MO','ID','TH','HK','MY','SA'].includes(countryCode))assert.ok(photos.length>=3,countryCode);
+      if(countryCode==='JP')assert.ok(photos.length>=3 && photos.some(p=>p.code==='JP-tokyo'));
+      if(['BA','AL','RS','TR'].includes(countryCode)){
+        assert.equal(photos.length,5,countryCode);
+        assert.equal(photos.filter(p=>p.code.startsWith(countryCode+'-')).length,2,countryCode);
+      }
+      for(const p of photos.filter(p=>p.code.startsWith(countryCode+'-'))){
+        assert.equal(catalog.cityImageSizes(p,'gallery').srcSet,undefined);
+        assert.ok(statSync(p.photo).size<250_000,'Secondary slides should remain small');
+      }
       total+=photos.length;
     }
-    assert.ok(total>=158);
+    assert.ok(total>=167);
     assert.deepEqual(plain(countryPhotos(cities,'ZZ',locale)),[]);
     assert.deepEqual(plain(gallerySlides([{code:'FCO',photo:'missing.webp'}])),[]);
   }

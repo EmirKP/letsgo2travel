@@ -588,14 +588,15 @@ export default function App() {
     navigate("trips");
     setScrollPositions(previous => ({...previous, trips: 0}));
   }, [navigate]);
-  const openSavedRoutes = useCallback(() => {
+  const openSavedSection = useCallback((section: "routes" | "places") => {
     setOpenTransfer(false);
     setJourneyToolRequest(null);
-    setSavedSection("routes");
+    setSavedSection(section);
     setSavedSectionRequest(value => value + 1);
     navigate("trips");
     setScrollPositions(previous => ({...previous, trips: 0}));
   }, [navigate]);
+  const openSavedRoutes = useCallback(() => openSavedSection("routes"), [openSavedSection]);
   const openNearbyEvents = useCallback((context: EventSearchContext) => {
     setEventSearchContext(previous => ({context, id: (previous?.id || 0) + 1}));
     navigate("events");
@@ -1598,6 +1599,7 @@ export default function App() {
     {isNativePlatform() && !auth.loading && !auth.recoveryPending && <TravelShareEntry key={authUiKey} ownerId={ownerId}
       visible={!interactionBlocked && (activeView === "home" || activeView === "trips")}
       onCreate={() => openNavigationView("route")} onNotice={showNotice}
+      onOpenPlaces={() => { setSavedRouteId(''); openSavedSection("places"); }}
       onOpenSaved={id => { setSavedRouteId(id); openSavedRoutes(); }}/>}
     <PullRefreshIndicator ref={pullIndicator} refreshing={activeView === 'home' && refreshing}/>
     <div className="back-drag-rail" aria-hidden="true"><span><Icon name="chevron" size={21}/></span></div>

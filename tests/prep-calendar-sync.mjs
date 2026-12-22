@@ -51,6 +51,17 @@ test('Only confirmed task labels cross the bridge and a link belongs to exactly 
   clearDevicePassport(scope.owner);
   assert.deepEqual(loadLinks(scope),[]);
 });
+test('A revoked calendar before a native write allows an explicit retry after restoring access',async t=>{
+  const {bridge,calls}=fixture(t);
+  const create=bridge.task;
+  bridge.task=async()=>{throw Error('calendar_unavailable')};
+  await assert.rejects(createLinkedTask(scope,'home',task,'tr'),/calendar_unavailable/);
+  assert.deepEqual(loadLinks(scope),[]);
+  bridge.task=create;
+  await createLinkedTask(scope,'home',task,'tr');
+  assert.equal(calls.length,1);
+  assert.equal(loadLinks(scope).length,1);
+});
 test('Interrupted creation can only recover by marker and never re-inserts after missing or stale access',async t=>{
   const {bridge}=fixture(t);
   bridge.task=async()=>{throw Error('reply-lost')};
@@ -91,5 +102,17 @@ test('Unlink during an in-flight response cannot restore a removed link',async t
   const [link]=loadLinks(scope);
   bridge.task=async()=>{storeLink(scope,link,null);return {date:'2027-03-30',item:link.item}};
   await assert.rejects(syncTask(scope,link,'accept','2027-03-30'),/stale-link/);
+  assert.deepEqual(loadLinks(scope),[]);
+});
+test('An unchanged reply cannot apply a calendar date after the owner cleared the link',async t=>{
+  const {bridge}=fixture(t);
+  await createLinkedTask(scope,'home',task,'en');
+  const [link]=loadLinks(scope);
+  bridge.task=async request=>{
+    assert.equal(request.action,'read');
+    clearDevicePassport(scope.owner);
+    return {date:link.date,item:link.item};
+  };
+  await assert.rejects(syncTask(scope,link,'accept',link.date),/stale-link/);
   assert.deepEqual(loadLinks(scope),[]);
 });

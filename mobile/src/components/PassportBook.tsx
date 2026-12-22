@@ -12,8 +12,9 @@ import { prepareStampSound, strikeStamp } from '../lib/stampFeedback';
 import { ExplorerGoals } from './ExplorerGoals';
 import { collectedCities } from '../lib/explorerCollection';
 import type { PastVisit } from '../lib/pastVisits';
-import type { ExplorerHighlightsProps } from './ExplorerHighlights';
+import { ExplorerStamps, type ExplorerHighlightsProps } from './ExplorerHighlights';
 import { PastVisitPanel } from './PastVisitPanel';
+import { PassportFinder } from './PassportFinder';
 import { StampActions } from './StampActions';
 import { CountryFlag } from './CountryFlag';
 import { Icon } from './Icon';
@@ -69,6 +70,9 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
   const pages=Math.max(1,Math.ceil(entries.length/4)+Math.ceil(cities.length/4));
   const [requested,go]=useState(0);
   const book=useRef<HTMLDivElement>(null);
+  const searchButton=useRef<HTMLButtonElement>(null);
+  const [finding,find]=useState(false);
+  const [match,highlight]=useState<{key:string;name:string}|null>(null);
   const [back,reverse]=useState(false);
   const [pending,setPending]=useState(false);
   const [notice,say]=useState('');
@@ -108,10 +112,12 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
   const touch=useRef<{x:number;y:number}|null>(null);
   const turn=(to:number)=>{
     const target=Math.min(pages,Math.max(0,to));
+    find(false);highlight(null);
     if(target!==page&&book.current?.contains(document.activeElement))book.current.focus({preventScroll:true});
     reverse(target<page);go(target);askRemove(false);select(null);play(false);say('');
   };
   const openStamp=(item:Selection,animate:boolean,target=page)=>{
+    find(false);highlight(null);
     reverse(target<page);go(target);askRemove(false);select(item);say('');
     play(animate&&!document.hidden&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     if(animate) {
@@ -178,10 +184,23 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
   const section=(index:number)=>index>Math.ceil(entries.length/4)&&cities.length?cityTitle:countryTitle;
   const pageTitle=section(page);
   const pageLabel=(index:number)=>index?section(index)+' · '+index+' / '+pages:coverTitle;
+  const finderOpen=finding&&pages>1;
+  const showTop=()=>{
+    const body=book.current?.closest('.sheet-body');
+    if(body)body.scrollTop=0;
+  };
   return <Sheet open title={title} size="large" className="dp-sheet" onClose={close}>
     <div className="dp-reader" onClickCapture={()=>{
       if(audible&&audio.current?.state!=='running')audio.current=prepareStampSound(audio.current);
     }}>
+      {finderOpen&&<PassportFinder rows={[
+        ...entries.map((code,index)=>({key:'country:'+code,code,name:name(code),section:countryTitle,page:1+Math.floor(index/4),keywords:code})),
+        ...cities.map((city,index)=>({key:'city:'+city.key,code:city.manual?city.code:'',name:city.city,section:cityTitle,
+          page:1+Math.ceil(entries.length/4)+Math.floor(index/4),keywords:city.manual?city.code+' '+name(city.code):city.key})),
+      ]} close={()=>{find(false);searchButton.current?.focus()}} choose={row=>{
+        turn(row.page);highlight({key:row.key,name:row.name});
+        showTop();book.current?.focus({preventScroll:true});
+      }}/>}
       <div ref={book} className="dp-book" tabIndex={0} role="group" aria-label={title}
         onKeyDown={e=>{
           if(e.metaKey||e.ctrlKey||e.altKey)return;
@@ -200,7 +219,7 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
         </button>:<div key={page} className={'dp-paper'+(back?' dp-back':'')}>
           <div className="dp-folio"><strong>{pageTitle}</strong>
             {celebrating?<button type="button" className="dp-skip" onClick={stopPress}>{t('Atla','Skip','Kalo','Sari peste')}</button>:
-              <span>LG2T &nbsp; / &nbsp; {String(page).padStart(2,'0')}</span>}
+              <span>{String(page).padStart(2,'0')}&nbsp;/&nbsp;{String(pages).padStart(2,'0')}</span>}
           </div>
           {entries.length+cities.length===0?<div className="dp-empty"><Emblem/><p>{t('Bir ülke ekle veya bir gezi gününü tamamla.','Add a country or complete a travel day.','Shto një shtet ose përfundo një ditë udhëtimi.','Adaugă o țară sau încheie o zi de călătorie.')}</p></div>:
           <div className="dp-seals">
@@ -208,6 +227,7 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
               const proof=proofs.find(row=>row.code===code);
               const stamp=proof||seals?.find(s=>s.code===code);
               const active=award?.code===code;
+              const found=match?.key==='country:'+code||undefined;
               const pressing=active&&celebrating;
               const badge=proof?verified:confirmed.has(code)?t('Onaylı ziyaret','Approved visit','Vizitë e miratuar','Vizită aprobată'):stamp?local:t('Elle eklendi','Added manually','Shtuar manualisht','Adăugată manual');
               const face=<><span className="dp-mark" onAnimationStart={event=>{
@@ -216,18 +236,18 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
                 <CountryEngraving code={code}/>
                 <strong>{name(code)}</strong><small>{badge}</small>{stamp&&<time dateTime={stamp.date}>{format(new Date(stamp.date+'T12:00:00Z'))}</time>}</>;
               return stamp?<button key={code} type="button" className="dp-stamp dp-gps" data-awarded={active}
-                data-pressing={pressing} aria-pressed={active}
+                data-pressing={pressing} aria-pressed={active} aria-current={found}
                 onClick={()=>{
-                  go(page);askRemove(false);play(false);say('');
+                  go(page);askRemove(false);play(false);say('');highlight(null);
                   select(active?null:{code,source:proof?'proof':'local'});
                 }}>
                 {face}{pressing&&<StampPress/>}
-              </button>:<div key={code} className="dp-stamp">{face}</div>;
+              </button>:<div key={code} className="dp-stamp" aria-current={found}>{face}</div>;
             }):cities.slice(cityPage*4,cityPage*4+4).map(city=>city.manual?
-              <div key={city.key} className="dp-stamp dp-manual-city"><CountryFlag code={city.code}/>
+              <div key={city.key} className="dp-stamp dp-manual-city" aria-current={match?.key==='city:'+city.key||undefined}><CountryFlag code={city.code}/>
                 <strong>{city.city}</strong><small>{t('Elle eklendi','Added manually','U shtua me dorë','Adăugat manual')}</small>
                 <time dateTime={city.date}>{format(new Date(city.date+'T12:00:00Z'))}</time>
-              </div>:<CitySeal key={city.key} stamp={city}/>)}
+              </div>:<CitySeal key={city.key} stamp={city} current={match?.key==='city:'+city.key||undefined}/>)}
           </div>}
           <div className="dp-imprint">LETSGO2TRAVEL &nbsp; ✦ &nbsp; {t('Anı defteri','Travel journal','Ditar udhëtimi','Jurnal de călătorie')}</div>
         </div>}
@@ -235,7 +255,7 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
       <nav className="dp-nav" aria-label={title}>
         <button type="button" disabled={page===0} aria-label={t('Geri','Previous','Prapa','Înapoi')} onClick={()=>turn(page-1)}><Icon name="back"/></button>
         <div className="dp-page-picker">
-          <span aria-live="polite" aria-atomic="true">{pageLabel(page)}</span>
+          <span aria-live="polite" aria-atomic="true">{match&&<span className="sr-only">{match.name} · </span>}{pageLabel(page)}</span>
           {pages>1&&<>
             <Icon name="chevron" size={16}/>
             <select aria-label={t('Sayfaya git','Go to page','Shko te faqja','Mergi la pagina')} value={page}
@@ -245,7 +265,11 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
           </>}
         </div>
         <button type="button" disabled={page===pages} aria-label={t('İleri','Next','Para','Înainte')} onClick={()=>turn(page+1)}><Icon name="chevron"/></button>
+        {pages>1&&<button ref={searchButton} type="button" aria-expanded={finderOpen}
+          aria-label={t('Damga bul','Find a stamp','Gjej një vulë','Caută o ștampilă')}
+          onClick={()=>{find(!finderOpen);if(!finderOpen)showTop()}}><Icon name="search" size={19}/></button>}
       </nav>
+      {page===0&&card&&<ExplorerStamps collection={card.collection}/>}
       <div role="status">{selected&&!award?'':notice||(award&&isProof?t('Ziyaretin doğrulandı!','Visit verified!','Vizita u verifikua!','Vizită verificată!'):!seals&&storageError)}</div>
       {award&&<div className="dp-award">
         <div className="dp-award-heading">

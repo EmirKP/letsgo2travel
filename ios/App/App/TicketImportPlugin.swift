@@ -1,3 +1,4 @@
+import AVFoundation
 import Capacitor
 import Foundation
 import ImageIO
@@ -7,21 +8,31 @@ import UniformTypeIdentifiers
 import UIKit
 import Vision
 
-/// Reads only a user-selected ticket on device. No upload, clipboard access,
-/// analytics, raw-text logging, or persistent document copy.
+/// Reads one user-selected file on device. Ticket text is reviewed in the app.
+/// The video path returns only potential place labels, never frames or audio.
 @objc(TicketImportPlugin)
 public class TicketImportPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate, PHPickerViewControllerDelegate {
     public let identifier = "TicketImportPlugin"
     public let jsName = "TicketImport"
     public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "pickAndRead", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "pickAndRead", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pickVideoPlaces", returnType: CAPPluginReturnPromise)
     ]
     private var pendingCall: CAPPluginCall?
+    private weak var videoPicker: PHPickerViewController?
     private let maxFileBytes = 20 * 1024 * 1024
     private let maxCharacters = 24_000
     private let maxPages = 6
 
     @objc func pickAndRead(_ call: CAPPluginCall) {
+        presentPicker(call, video: false)
+    }
+
+    @objc func pickVideoPlaces(_ call: CAPPluginCall) {
+        presentPicker(call, video: true)
+    }
+
+    private func presentPicker(_ call: CAPPluginCall, video: Bool) {
         DispatchQueue.main.async {
             guard self.pendingCall == nil, let presenter = self.bridge?.viewController,
                   presenter.presentedViewController == nil else {
@@ -29,12 +40,14 @@ public class TicketImportPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
                 return
             }
             self.pendingCall = call
-            if call.getString("source") == "photos" {
-                // The system picker grants access to the selected photo only.
+            if video || call.getString("source") == "photos" {
+                // The system picker grants access to the selected item only.
                 var configuration = PHPickerConfiguration()
-                configuration.filter = .images
+                configuration.filter = video ? .videos : .images
+                if video { configuration.preferredAssetRepresentationMode = .current }
                 configuration.selectionLimit = 1
                 let picker = PHPickerViewController(configuration: configuration)
+                self.videoPicker = video ? picker : nil
                 picker.delegate = self
                 presenter.present(picker, animated: true)
             } else {
@@ -60,20 +73,30 @@ public class TicketImportPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
     }
 
     public func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        let video = picker === videoPicker
+        videoPicker = nil
         picker.dismiss(animated: true)
         guard let provider = results.first?.itemProvider else { finish(text: "", cancelled: true); return }
-        guard let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true }) else {
+        let kind: UTType = video ? .movie : .image
+        guard let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: kind) == true }) else {
             fail("ticket_unsupported"); return
         }
         provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
-            guard let url else { self.fail("ticket_unreadable"); return }
-            // This URL is valid only during this callback: finish the read here.
-            self.read(url)
+            guard let url, url.isFileURL else { self.fail("ticket_unreadable"); return }
+            // The provider's temporary URL is valid only during this callback.
+            // Do not copy the file or dispatch the read beyond its lifetime.
+            if video { self.readVideo(url) } else { self.read(url) }
         }
+    }
+
+    private struct Line {
+        let text: String
+        let uncertain: Bool
     }
 
     private func read(_ url: URL) {
         do {
+            guard url.isFileURL else { fail("ticket_unsupported"); return }
             let resources = try url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey, .isRegularFileKey])
             guard resources.isRegularFile == true,
                   let byteCount = resources.fileSize, byteCount > 0, byteCount <= maxFileBytes else {
@@ -83,23 +106,33 @@ public class TicketImportPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
                 guard let document = PDFDocument(url: url), !document.isLocked, document.pageCount > 0 else {
                     fail("ticket_unreadable"); return
                 }
-                var parts: [String] = []
+                var parts: [Line] = []
                 var clipped = document.pageCount > maxPages
+                var scanned = false
                 var count = 0
                 for index in 0..<min(document.pageCount, maxPages) {
-                    guard let page = document.page(at: index) else { continue }
-                    let pageText: String = try autoreleasepool {
-                        let embedded = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                        if embedded.count >= 20 { return embedded }
-                        // A scanned PDF has no text layer. OCR a bounded thumbnail.
-                        guard let image = page.thumbnail(of: CGSize(width: 1800, height: 1800), for: .mediaBox).cgImage else { return "" }
-                        return try recognize(image)
+                    guard let page = document.page(at: index) else { clipped = true; continue }
+                    let lines: [Line] = autoreleasepool {
+                        let embedded = String((page.string ?? "").prefix(maxCharacters + 1))
+                        let extracted = embedded.components(separatedBy: .newlines).map { Line(text: $0, uncertain: false) }
+                        // A scan may have a selectable logo, document title or footer only.
+                        // Prefer selectable text for tickets with a flight or route in it.
+                        let hasTicket = embedded.range(of: #"\b(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s*\d{1,4}[A-Z]?\b|\b[A-Z]{3}\s*(?:→|->|–|—|-)\s*[A-Z]{3}\b"#,
+                                                       options: .regularExpression) != nil
+                        if hasTicket { return extracted }
+                        guard let image = page.thumbnail(of: CGSize(width: 1800, height: 1800), for: .mediaBox).cgImage,
+                              let scan = try? recognize(image), !scan.isEmpty else {
+                            clipped = true
+                            return extracted
+                        }
+                        scanned = true
+                        return scan
                     }
-                    parts.append(String(pageText.prefix(maxCharacters - count)))
-                    count += pageText.count
+                    parts.append(contentsOf: lines)
+                    count += lines.reduce(0) { $0 + $1.text.count + 1 }
                     if count >= maxCharacters { clipped = true; break }
                 }
-                finish(text: String(parts.joined(separator: "\n").prefix(maxCharacters)), truncated: clipped)
+                finishTicket(parts, scanned: scanned, truncated: clipped)
             } else {
                 guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                       let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -108,28 +141,96 @@ public class TicketImportPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
                         kCGImageSourceThumbnailMaxPixelSize: 2400,
                         kCGImageSourceShouldCacheImmediately: true
                       ] as CFDictionary) else { fail("ticket_unsupported"); return }
-                let text = try recognize(image)
-                finish(text: String(text.prefix(maxCharacters)), truncated: text.count > maxCharacters)
+                finishTicket(try recognize(image), scanned: true)
             }
         } catch { fail("ticket_unreadable") }
     }
 
-    private func recognize(_ image: CGImage) throws -> String {
+    private func recognize(_ image: CGImage) throws -> [Line] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false // Avoid rewriting flight/airport codes.
         let supported = try request.supportedRecognitionLanguages()
-        request.recognitionLanguages = ["en-US", "tr-TR", "de-DE", "fr-FR"].filter { supported.contains($0) }
+        request.recognitionLanguages = ["en-US", "tr-TR", "ro-RO", "sq-AL", "de-DE", "fr-FR"].filter { supported.contains($0) }
         if #available(iOS 16.0, *) { request.automaticallyDetectsLanguage = true }
         try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        return (request.results ?? []).compactMap { observation in
+            guard let best = observation.topCandidates(1).first else { return nil }
+            let text = best.string.components(separatedBy: .newlines).joined(separator: " ")
+            // A review threshold, not a probability of a correct flight or place.
+            return Line(text: text, uncertain: best.confidence < 0.8)
+        }
     }
 
-    private func finish(text: String, cancelled: Bool = false, truncated: Bool = false) {
+    private func finishTicket(_ lines: [Line], scanned: Bool, truncated: Bool = false) {
+        let text = lines.map(\.text).joined(separator: "\n")
+        let uncertain = lines.indices.filter { lines[$0].uncertain }
+        finish(text: String(text.prefix(maxCharacters)), scanned: scanned, truncated: truncated || text.count > maxCharacters,
+               uncertainLines: uncertain)
+    }
+
+    private func readVideo(_ url: URL) {
+        // NSItemProvider calls us on its background queue. Synchronous frame reads
+        // keep this iOS 15 path within the temporary file's lifetime.
+        guard !Thread.isMainThread,
+              ["mov", "mp4", "m4v"].contains(url.pathExtension.lowercased()),
+              let info = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+              info.isRegularFile == true, let bytes = info.fileSize, bytes > 0 else {
+            fail("video_unreadable"); return
+        }
+        guard bytes <= 150_000_000 else { fail("video_limit"); return }
+        let asset = AVURLAsset(url: url, options: [
+            AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
+        ])
+        let duration = asset.duration.seconds
+        guard duration.isFinite, duration > 0 else { fail("video_unreadable"); return }
+        guard duration <= 180 else { fail("video_limit"); return }
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1200, height: 1200)
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.2, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
+        let samples = min(8, Int(ceil(duration)))
+        let deadline = Date().addingTimeInterval(12)
+        var frames = 0
+        var labels: [String] = []
+        for index in 0..<samples {
+            if Date() > deadline ||
+                ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue { break }
+            autoreleasepool {
+                let seconds = duration * (Double(index) + 0.5) / Double(samples)
+                let time = CMTime(seconds: seconds, preferredTimescale: 600)
+                guard let frame = try? generator.copyCGImage(at: time, actualTime: nil),
+                      let lines = try? recognize(frame) else { return }
+                frames += 1
+                for line in lines where !line.uncertain && labels.count < 32 {
+                    let value = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if isPlaceLabel(value) && !labels.contains(value) { labels.append(value) }
+                }
+            }
+        }
+        guard frames > 0 else { fail("video_unreadable"); return }
+        resolve(["labels": labels])
+    }
+
+    private func isPlaceLabel(_ value: String) -> Bool {
+        guard (3...100).contains(value.count),
+              value.range(of: #"[@#/\\;|]|\d{5}|\b(?:https?|www|tel|email|whatsapp|instagram|tiktok|sms|telegram|dm)\b"#,
+                          options: [.regularExpression, .caseInsensitive]) == nil else { return false }
+        let marker = #"^(?:📍|(?:konum|mek[aâ]n|adres|location|place|address|vendi|vendndodhja|adresa|loca[țt]ie|locul)\s*[:：])"#
+        let landmark = #"\b(?:kulesi|meydanı|çeşmesi|müzesi|sarayı|camii|museum|tower|palace|cafe|park|restaurant|muzeu|kulla|sheshi|muzeul|turnul|piața)\b"#
+        return value.range(of: marker + "|" + landmark, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private func finish(text: String, cancelled: Bool = false, scanned: Bool = false, truncated: Bool = false, uncertainLines: [Int] = []) {
+        resolve(["text": text, "cancelled": cancelled, "scanned": scanned, "truncated": truncated, "uncertainLines": uncertainLines])
+    }
+
+    private func resolve(_ result: [String: Any]) {
         DispatchQueue.main.async {
             let call = self.pendingCall
             self.pendingCall = nil
-            call?.resolve(["text": text, "cancelled": cancelled, "truncated": truncated])
+            call?.resolve(result)
         }
     }
 

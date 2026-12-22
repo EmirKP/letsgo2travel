@@ -14,7 +14,6 @@ import type { ExplorerHighlightsProps } from './ExplorerHighlights';
 import './digital-passport.css';
 
 const PassportBook = lazy(() => import('./PassportBook'));
-const TravelStory = lazy(() => import('./TravelStory'));
 
 export function ExplorerLandscape({codes}:{codes:string[]}) {
   const {locale,copy}=useI18n();
@@ -67,20 +66,16 @@ export function PassportEntry({ownerId,codes,collectedCodes=codes,verification,a
   const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
   const [open,setOpen]=useState(false);
   const summary=useMemo(()=>passportSummary(collectedCodes),[collectedCodes]);
-  // Private stamps contribute to the collection, never to the shared story.
   const profile=useMemo(()=>passportSummary(codes),[codes]);
   const upcoming=tripCountdown(ownerId);
   const title=t('Dijital pasaportum','My digital passport','Pasaporta ime digjitale','Pașaportul meu digital');
   return <div className="dp-entry">
     <button type="button" className="dp-entry-link" aria-haspopup="dialog" onClick={()=>setOpen(true)}>
-      <span className="dp-mini" aria-hidden="true"><Icon name="globe" size={28}/><i>LG2T</i></span>
+      <span className="dp-mini" aria-hidden="true"><Icon name="globe" size={20}/><Icon name="plane" size={11}/></span>
       <span><strong>{title}</strong><small>{summary.codes.length} / {summary.total} {t('ülke ve bölge','countries and territories','vende dhe territore','țări și teritorii')} · {summary.ratio.toLocaleString(dateLocale,{style:'percent',maximumFractionDigits:1})}</small></span>
       <Icon name="chevron" size={18}/>
     </button>
     {upcoming&&<p className="dp-departure"><Icon name="plane" size={17}/>{upcoming.destination} · {upcoming.days===0?t('Bugün','Today','Sot','Azi'):t(`${upcoming.days} gün kaldı`,`${upcoming.days} ${upcoming.days===1?'day':'days'} left`,`Edhe ${upcoming.days} ditë`,`${upcoming.days} ${upcoming.days===1?'zi':'zile'}`)}</p>}
-    {profile.codes.length>0&&<div className="dp-story">
-      <Suspense fallback={null}><TravelStory source={{kind:'world',codes:profile.codes}}/></Suspense>
-    </div>}
     {open&&<Suspense fallback={<p role="status">{title}…</p>}><PassportBook key={ownerId||'guest'} title={title} ownerId={ownerId} codes={profile.codes} approved={approved} verification={verification}
       pastVisits={pastVisits} card={card} add={add} edit={()=>{setOpen(false);edit()}} close={()=>setOpen(false)}/></Suspense>}
   </div>;

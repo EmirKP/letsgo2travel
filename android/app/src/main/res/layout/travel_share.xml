@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content">
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="22dp">
+        <TextView
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/app_name" android:textSize="16sp" android:textStyle="bold"
+            android:textColor="@color/shareBrand" />
+        <TextView
+            android:id="@+id/share_host" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="10dp" android:textSize="22sp" android:textStyle="bold"
+            android:textColor="?android:attr/textColorPrimary" />
+        <TextView
+            android:id="@+id/share_info" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="10dp" android:text="@string/share_info" android:textSize="15sp"
+            android:accessibilityLiveRegion="polite" />
+        <EditText
+            android:id="@+id/share_caption" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" android:minHeight="52dp" android:textSize="16sp"
+            android:inputType="textCapSentences|textMultiLine|textNoSuggestions" android:maxLines="3"
+            android:hint="@string/share_caption" android:maxLength="240" />
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/share_save" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" android:minHeight="52dp" android:text="@string/share_save"
+            android:textAllCaps="false" android:textSize="16sp" android:textStyle="bold"
+            android:textColor="#101B2D" android:backgroundTint="#FFDD26"
+            android:filterTouchesWhenObscured="true" android:enabled="false" />
+        <Button
+            android:id="@+id/share_cancel" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@android:string/cancel" android:textAllCaps="false" android:textSize="16sp"
+            android:textColor="?android:attr/textColorPrimary" style="?android:attr/borderlessButtonStyle" />
+    </LinearLayout>
+</ScrollView>

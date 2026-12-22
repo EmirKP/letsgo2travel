@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_info">Bağlantı ve açıklama bu cihazda 30 gün saklanır. Mekânı uygulamadaki “Paylaşılan yerler” bölümünden kontrol edebilirsin.</string>
+    <string name="share_caption">Mekân ve şehir (isteğe bağlı)</string>
+    <string name="share_save">Bağlantıyı kaydet</string>
+    <string name="share_bind">Önce LetsGo2Travel uygulamasını aç, sonra bağlantıyı tekrar paylaş.</string>
+    <string name="share_invalid">Tek bir web bağlantısı paylaş.</string>
+    <string name="share_full">Listen dolu. Önce “Paylaşılan yerler” bölümünden bir bağlantıyı kaldır.</string>
+    <string name="share_error">Kaydedilemedi. Uygulamada hesabını kontrol edip tekrar dene.</string>
+    <string name="share_saved">Bağlantı “Paylaşılan yerler” listesine kaydedildi.</string>
+    <string name="share_duplicate">Bu bağlantı zaten “Paylaşılan yerler” listesinde.</string>
+</resources>

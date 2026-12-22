@@ -94,6 +94,10 @@ function fixture(options = {}) {
   const fixtureModule = { exports: {} };
   const source = ts.transpileModule(readFileSync('mobile/src/components/NativeJourneyMap.tsx', 'utf8'), { fileName: 'NativeJourneyMap.tsx', compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   vm.runInNewContext(`(function(require,module,exports){${source}\n})`, { window, document,
+    JSON: { parse: JSON.parse, stringify(value, ...rest) {
+      if (value?.dragging && value.frame && value.contentInsets) options.onDragEncode?.();
+      return JSON.stringify(value, ...rest);
+    } },
     ResizeObserver: class { constructor(callback) { this.callback = callback; this.elements = new Set(); observers.push(this); } observe(value) { this.elements.add(value); } unobserve(value) { this.elements.delete(value); } disconnect() { this.disconnected = true; this.elements.clear(); } },
     MutationObserver: class { constructor(callback) {this.callback=callback;mutations.push(this);} observe(target,options){this.target=target;this.options=options;} disconnect(){this.disconnected=true;} },
   })(name => {
@@ -203,7 +207,8 @@ test('The very first moving edge reaches native MapKit without waiting for a sec
 });
 
 test('A translating mobile editor sends the edge in the same frame, remeasuring only after invalidation', async () => {
-  const h=fixture({editorLayout:true}),app=h.mount();
+  let encodes=0;
+  const h=fixture({editorLayout:true,onDragEncode:()=>encodes++}),app=h.mount();
   await h.flush();
   let offset=180, reads=0;
   h.panel.style={getPropertyValue:name=>name==='--mj-drag-y'?offset+'px':''};
@@ -211,6 +216,7 @@ test('A translating mobile editor sends the edge in the same frame, remeasuring 
   h.panel.classes.add('is-dragging');
   h.mutations[0].callback();await h.flush();
   const initialReads=reads;
+  const initialEncodes=encodes;
   for (offset=170;offset>=0;offset-=10) {
     h.mutations[0].callback([{target:h.panel,attributeName:'style'}]);
     // Let the bridge drain without advancing another animation frame.
@@ -220,6 +226,7 @@ test('A translating mobile editor sends the edge in the same frame, remeasuring 
     assert.ok(!('movingEdge' in h.calls.at(-1).payload));
   }
   assert.equal(reads,initialReads);
+  assert.equal(encodes,initialEncodes,'changing only the panel height should not re-encode the layout');
   offset=40;
   h.window.visualViewport.offsetTop=7;
   h.window.visualViewport.emit('resize');await h.flush();

@@ -477,6 +477,32 @@ async function completedDayFixture(){
   return {app,calls};
 }
 
+test('The tour grip opens the itinerary only for a tap, keyboard activation or a deliberate upward swipe',async()=>{
+  const {app}=await completedDayFixture();
+  try {
+    const grip=find(app.tree,'button',p=>p.className==='jt-handle').props;
+    let captures=0;
+    const start={pointerId:2,isPrimary:true,button:0,clientX:100,clientY:400,currentTarget:{setPointerCapture(){captures++;}}};
+    for(const [dx,dy] of [[0,45],[82,-2],[95,-44],[0,-16]]) {
+      grip.onPointerDown(start);
+      grip.onPointerUp({...start,clientX:start.clientX+dx,clientY:start.clientY+dy});
+      grip.onClick({detail:1});app.render();
+      assert.ok(app.map.tour,'the synthetic click after a swipe cannot open Edit');
+    }
+    grip.onPointerDown({...start,button:2});
+    grip.onPointerDown({...start,isPrimary:false});
+    assert.equal(captures,4,'secondary contacts do not take over the grip');
+    grip.onPointerDown(start);
+    grip.onPointerUp({...start,pointerId:4,clientY:170});app.render();
+    assert.ok(app.map.tour,'another finger cannot release the original pointer');
+    grip.onLostPointerCapture(start);
+    grip.onPointerUp({...start,clientY:120});app.render();
+    assert.ok(app.map.tour,'interrupted gestures cannot trigger a stale edit');
+    grip.onClick({detail:0});app.render();
+    assert.ok(button(app.tree,'Expand or collapse itinerary panel'));
+  }finally{app.dispose();}
+});
+
 test('A second tap at the same point cannot check off the next stop or restart a just-finished day',async()=>{
   const {app,calls}=await completedDayFixture();
   try{
@@ -1506,6 +1532,28 @@ test('A native text drag cannot steal the itinerary grip, tab or Back gesture', 
     }
     assert.equal(find(app.tree,'div',p=>p.className==='mj-panel-scroll').props.onDragStart,undefined);
   } finally {app.dispose();}
+});
+
+test('A sideways swipe on the itinerary grip or tab cannot toggle the dock or activate the other tab',()=>{
+  const app=fixture({initialJourney:journey()});
+  try {
+    const panel={getBoundingClientRect:()=>({height:95}),classList:{remove(){}},style:{removeProperty(){}}};
+    for(const name of ['mj-drag','mj-panel-tabs']){
+      const bar=find(app.tree,'div',p=>p.className===name).props;
+      const row={parentElement:panel,classList:{contains:key=>key===name},setPointerCapture(){}};
+      const start={currentTarget:row,target:{closest:()=>null},pointerId:5,isPrimary:true,button:0,clientX:225,clientY:700};
+      bar.onPointerDown(start);
+      bar.onPointerMove({...start,clientX:150});
+      bar.onPointerUp({...start,clientX:136,type:'pointerup'});app.render();
+      assert.equal(button(app.tree,'Expand or collapse itinerary panel').props['aria-expanded'],false);
+      if(name==='mj-panel-tabs'){
+        let prevented=false;
+        bar.onClickCapture({detail:1,preventDefault(){prevented=true;},stopPropagation(){}});
+        assert.equal(prevented,true);
+        bar.onClickCapture({detail:0});
+      }
+    }
+  }finally{app.dispose();}
 });
 
 test('Only an active single-finger panel drag consumes native touch movement',()=>{

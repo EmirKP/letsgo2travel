@@ -1,5 +1,12 @@
 // Bundled Romanian interface and editorial copy.
 export const RO_MESSAGES: Record<string, string> = {
+  "Choose the flight to import": "Alege zborul de importat",
+  "Choose another flight": "Alege alt zbor",
+  "Search places, addresses or notes": "Caută locuri, adrese sau note",
+  "Loading routes…": "Se încarcă traseele…",
+  "Add to route": "Adaugă la traseu",
+  "Check": "Verifică",
+  "Unclear or conflicting fields are blank. Check the marked details on your ticket.": "Am lăsat necompletate câmpurile incerte sau contradictorii. Verifică pe bilet datele marcate.",
   "Your account deletion request was received, but album copies, personal travel cards, route drafts and country-group follows on this device could not be cleared completely. Other accounts and guest records were unchanged.": "Am primit cererea de ștergere. Copiile din album, cardurile de călătorie, schițele de trasee și grupurile de țări urmărite nu au putut fi șterse complet de pe dispozitiv. Celelalte conturi și datele vizitatorilor au rămas neschimbate.",
   "This account's album copies, personal cards, route drafts and country-group follows were cleared from this device.": "Copiile din album, cardurile personale, schițele de trasee și grupurile de țări urmărite de acest cont au fost șterse de pe acest dispozitiv.",
   "Once your request is accepted, this account's album copies, personal travel cards, route drafts and country-group follows are also immediately deleted from this device. Original photos, other accounts and guest records are kept.": "După acceptarea cererii, copiile din album, cardurile de călătorie, schițele de trasee și grupurile de țări urmărite de acest cont se șterg imediat și de pe dispozitiv. Fotografiile originale, celelalte conturi și datele vizitatorilor se păstrează.",

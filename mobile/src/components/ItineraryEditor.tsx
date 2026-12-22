@@ -33,6 +33,7 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<"read" | "write" | "conflict" | "access" | null>(null);
   const activeRead = useRef<AbortController | null>(null);
+  const activeRefresh = useRef<(() => void) | null>(null);
   const writing = useRef(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -41,7 +42,8 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
   }, []);
 
   const refresh = useCallback(async () => {
-    if (document.visibilityState !== "visible" || navigator.onLine === false || activeRead.current || writing.current) return;
+    if (document.visibilityState !== "visible" || activeRead.current || writing.current) return;
+    if (navigator.onLine === false) { setProblem(current => current || "read"); return; }
     const read = new AbortController();
     activeRead.current = read;
     try {
@@ -62,12 +64,19 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
     }
   }, [trip.id, request]);
   useEffect(() => {
-    if (!open || !active) return;
+    if (!open || !active) {
+      // Retain only the local draft. Reopening must confirm current access and
+      // the latest revision before showing a teammate's stops or edit controls.
+      setRoute(null);
+      return;
+    }
+    activeRefresh.current = () => void refresh();
     void refresh();
     const timer = window.setInterval(refresh, 8000);
     window.addEventListener("online", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
+      activeRefresh.current = null;
       window.clearInterval(timer);
       window.removeEventListener("online", refresh);
       document.removeEventListener("visibilitychange", refresh);
@@ -76,7 +85,7 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
   }, [open, active, refresh]);
 
   const newerRoute = !!(draft && route && route.revision > draft.revision);
-  const conflict = draft && (draft.revision !== route?.revision || problem === "conflict");
+  const conflict = draft && route && (draft.revision !== route.revision || problem === "conflict");
   const latestStop = newerRoute && draft?.id ? route?.stops.find(stop => stop.id === draft.id) : undefined;
 
   function continueDraft() {
@@ -94,7 +103,8 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
     setProblem(null);
   }
   const write = async (stops: Stop[]) => {
-    if (!route || writing.current || conflict || route.role === "viewer") return;
+    const startedIn = activeRefresh.current;
+    if (!startedIn || !route || writing.current || conflict || route.role === "viewer") return;
     writing.current = true;
     activeRead.current?.abort(); activeRead.current = null;
     setSaving(true); setProblem(null);
@@ -104,7 +114,10 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
         method: "POST",
         body: { tripId: trip.id, action: route.revision ? "replace" : "create", revision: route.revision, stops },
       });
-      if (mounted.current) { setRoute(data); setDraft(null); }
+      if (mounted.current) {
+        if (activeRefresh.current === startedIn) setRoute(data);
+        setDraft(null);
+      }
     } catch (error) {
       if (!mounted.current) return;
       const status = statusOf(error);
@@ -113,7 +126,12 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
       setProblem(status === 409 ? "conflict" : reload ? "access" : "write");
     } finally {
       writing.current = false;
-      if (mounted.current) { setSaving(false); if (reload) void refresh(); }
+      if (mounted.current) {
+        setSaving(false);
+        // A save can outlive a tab change. A newly reopened panel skipped its
+        // initial read while the save was pending, so recheck its access now.
+        if (reload || activeRefresh.current !== startedIn) activeRefresh.current?.();
+      }
     }
   };
 

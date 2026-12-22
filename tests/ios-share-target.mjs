@@ -7,9 +7,11 @@ const read = p => readFileSync('ios/App/'+p, 'utf8');
 const project = read('App.xcodeproj/project.pbxproj');
 const info = name => plist.parse(read(name+'/Info.plist'));
 
-test('LG2T is embedded as an iOS sharing destination for text and one web link',()=>{
+test('LetsGo2Travel is embedded as an iOS sharing destination for text and one web link',()=>{
   const ext=info('TravelShare');
-  assert.equal(ext.CFBundleDisplayName,'LG2T');
+  assert.equal(ext.CFBundleDisplayName,'LetsGo2Travel');
+  assert.equal(ext.CFBundleDisplayName,info('App').CFBundleDisplayName);
+  assert.doesNotMatch(read('TravelShare/ShareViewController.swift'),/lg2t/i);
   assert.equal(ext.NSExtension.NSExtensionPointIdentifier,'com.apple.share-services');
   assert.equal(ext.NSExtension.NSExtensionPrincipalClass,'$(PRODUCT_MODULE_NAME).ShareViewController');
   assert.deepEqual(ext.NSExtension.NSExtensionAttributes.NSExtensionActivationRule,

@@ -186,7 +186,7 @@ test('Real currency photos and plug examples are scoped to the current fact and 
 test('Optional coin and socket photos follow the selected country and display their credit',()=>{
   const h=harness({country:'JP',now:Date.parse('2026-12-21T12:00:00Z')});
   try {
-    for (const [country,code,credit] of [['JP','JPY','Tokyoship'],['RO','RON','Awmcphee'],['CZ','CZK','Zubozrout'],['HU','HUF','Magyar']]) {
+    for (const [country,code,credit] of [['JP','JPY','Tokyoship'],['RO','RON','Awmcphee'],['CZ','CZK','Zubozrout'],['HU','HUF','Magyar'],['CH','CHF','Zigorio'],['PL','PLN','Reinhard Saczewski']]) {
       h.render({country});
       h.click(h.fact('Currency'));
       assert.equal(byClass(h.tree(),'country-fact-example'),undefined);
@@ -194,9 +194,13 @@ test('Optional coin and socket photos follow the selected country and display th
       assert.equal(find(h.tree(),'img').props.alt,'Currency · '+code);
       assert.ok(text(byClass(h.tree(),'country-fact-example')).includes(credit));
     }
+    h.render({country:'GB'});
+    h.click(h.fact('Currency'));
+    assert.match(text(byClass(h.tree(),'country-sterling')),/100 pence.*50p \+ 50p = £1/);
     for (const [country,type] of [['IT','L'],['US','A'],['AU','I'],['CH','J']]) {
       h.render({country});
       h.click(h.fact('Plugs & power'));
+      assert.equal(byClass(h.tree(),'country-sterling'),undefined);
       assert.ok(h.label('View real photo · '+type),country+' '+type+' '+text(h.tree()).slice(-360));
       h.click(h.label('View real photo · '+type));
       assert.equal(find(h.tree(),'img').props.alt,'Plugs & power · '+type);

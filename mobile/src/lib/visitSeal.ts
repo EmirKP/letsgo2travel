@@ -20,9 +20,18 @@ export async function resolveVisit(position: GeolocationPosition, now = Date.now
     const code = alpha3FromAlpha2(coast);
     return code ? { code, date } : null;
   }
+  // This index is generated in the same order from the bundled polygons.
+  // Use it only to exclude distant features. Never grant a stamp from a box.
+  const bounds = (await import('../data/locationBounds.json')).default;
+  const candidates = bounds.flatMap(({bounds:[[west,south],[east,north]]}, index) => {
+    if (latitude < south || latitude > north) return [];
+    const within = west <= east ? longitude >= west && longitude <= east : longitude >= west || longitude <= east;
+    return within ? [index] : [];
+  });
+  if (!candidates.length) return null;
   const features = (await import('../data/locationCountries.json')).default;
   const center: [number, number] = [longitude, latitude];
-  const matches = features.filter(f => geoContains(f, center));
+  const matches = candidates.map(index => features[index]).filter(f => geoContains(f, center));
   if (matches.length !== 1) return null;
   const country = matches[0];
   const code = alpha3FromAlpha2(country.properties.code);

@@ -2,7 +2,7 @@ import { normalizeSearchText } from './searchText';
 import type { JourneyPlace } from './mapJourney';
 import type { MapAreaResult } from './travelMapClient';
 
-export type SharedPlace = { platform: 'Instagram' | 'TikTok'; suggestion: string };
+export type SharedPlace = { platform: 'Instagram' | 'TikTok' | 'Apple Maps' | 'Google Maps'; suggestion: string };
 
 // Only the reviewed place name may be sent to the existing map search.
 // Exclude URLs, handles, phone numbers and IDs, even when typed into the name field.
@@ -19,6 +19,26 @@ function linkInfo(raw: string): SharedPlace | null {
   let url: URL;
   try { url = new URL(raw); } catch { return null; }
   const path = url.pathname;
+  // Only use the visible place label. Never interpret a coordinate, tracking
+  // parameter, route origin or redirect destination as a point to add.
+  const hint = (key: string) => {
+    const values = url.searchParams.getAll(key);
+    return values.length === 1 ? placeSearchText(values[0]) : '';
+  };
+  if (url.hostname === 'maps.apple.com' && /^\/(?:place|maps)?\/?$/.test(path)) {
+    return {platform:'Apple Maps', suggestion:hint(url.searchParams.has('name') ? 'name' : 'q')};
+  }
+  if (url.hostname === 'maps.app.goo.gl' && /^\/[\w-]+\/?$/.test(path))
+    return {platform:'Google Maps', suggestion:''};
+  if (['www.google.com','google.com','maps.google.com'].includes(url.hostname)) {
+    if (/^\/maps(?:\/search)?\/?$/.test(path) || (url.hostname === 'maps.google.com' && path === '/'))
+      return {platform:'Google Maps', suggestion:hint(url.searchParams.has('query') ? 'query' : 'q')};
+    const venue = path.match(/^\/maps\/place\/([^/]+)/);
+    if (venue) {
+      try { return {platform:'Google Maps', suggestion:placeSearchText(decodeURIComponent(venue[1].replaceAll('+',' ')))}; }
+      catch { return null; }
+    }
+  }
   if (['instagram.com', 'www.instagram.com', 'm.instagram.com'].includes(url.hostname)) {
     const location = path.match(/^\/explore\/locations\/\d+\/([^/]+)\/?$/i);
     if (location) {
@@ -37,22 +57,51 @@ function linkInfo(raw: string): SharedPlace | null {
   return null;
 }
 
+function trimLink(raw: string) {
+  let link = raw.replace(/[.,;!?]+$/, '');
+  if (!link.endsWith(')')) return link;
+  const unmatched = (link.match(/\)/g)?.length ?? 0) - (link.match(/\(/g)?.length ?? 0);
+  if (unmatched > 0) link = link.slice(0, -Math.min(unmatched, link.match(/\)+$/)![0].length));
+  return link;
+}
+
 // Never resolve a redirect or fetch a social post. Return no URL, raw caption or tracking data.
 export function readSharedPlace(input: string, known: readonly JourneyPlace[] = []): SharedPlace | null {
   if (input.length > 4096) return null;
   const urls = input.match(/https?:\/\/[^\s<>"“”]+/gi);
   if (urls?.length !== 1) return null;
-  const info = linkInfo(urls[0].replace(/[).,;!?]+$/, ''));
+  const info = linkInfo(trimLink(urls[0]));
   if (!info || info.suggestion) return info;
   const caption = input.replace(urls[0], '').trim();
   return { ...info, suggestion: suggestedPlaceName(caption, known) };
 }
 
+function labelMatches(caption: string) {
+  return [...caption.matchAll(/(?:📍\uFE0F?|(?:^|\s)(?:konum|mek[aâ]n|adres|location|place|address|vendi|vendndodhja|adresa|loca[țt]ie|locul)\s*[:：])[ \t]*([^\r\n📍#|;]+)/giu)];
+}
+
+function labelName(text: string) {
+  return placeSearchText(text.replace(/\s+@.*/, '').trim().replace(/,+$/, ''));
+}
+
+// A post can mention several stops. These are choices, never search requests.
+export function placeLabels(text: string): string[] {
+  if (text.length > 4096) return [];
+  const caption = text.replace(/https?:\/\/[^\s<>"“”]+/gi, raw => linkInfo(trimLink(raw)) ? '' : raw);
+  const labels = new Map<string,string>();
+  for (const match of labelMatches(caption)) {
+    const name = labelName(match[1]);
+    const key = normalizeSearchText(name);
+    if (name && !labels.has(key)) labels.set(key, name);
+  }
+  return [...labels.values()];
+}
+
 export function suggestedPlaceName(caption: string, known: readonly JourneyPlace[] = []): string {
   let suggestion = '';
-  const labels = [...caption.matchAll(/(?:📍\uFE0F?|(?:^|\s)(?:konum|mek[aâ]n|adres|location|place|address|vendi|vendndodhja|adresa|loca[țt]ie|locul)\s*[:：])\s*([^\r\n📍#|;]+)/giu)];
-  if (labels.length === 1) suggestion = placeSearchText(labels[0][1].replace(/\s+@.*/, ''));
-  if (labels.length || !caption) return suggestion;
+  const labels = labelMatches(caption);
+  if (labels.length === 1) return labelName(labels[0][1]);
+  if (labels.length || !caption) return '';
 
   // Don't forward prose. Suggest a locally recognised name, or a short named venue.
   const words = ' ' + normalizeSearchText(caption).replace(/[^\p{L}\p{N}]+/gu, ' ') + ' ';

@@ -3,9 +3,9 @@ import { requestJson } from "../lib/api";
 import { DateTimeField } from "./DateTimeField";
 import { ItineraryEditor, type ItineraryProps, type RouteRequest } from "./ItineraryEditor";
 
-export function SharedItinerary({ accessToken, ...props }: ItineraryProps & { accessToken: string }) {
+export function SharedItinerary({ accessToken, ...props }: ItineraryProps & { accessToken: string; active?: boolean }) {
   const request = useCallback<RouteRequest>((path, options) => requestJson(path, {
-    ...options, headers: { Authorization: "Bearer " + accessToken },
+    ...options, cache: "no-store", headers: { Authorization: "Bearer " + accessToken },
   }), [accessToken]);
   return <ItineraryEditor {...props} request={request} DateField={DateTimeField}/>;
 }

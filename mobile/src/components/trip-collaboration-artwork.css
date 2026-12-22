@@ -83,6 +83,7 @@
 .trip-workspace .trip-workspace-tabs { grid-template-columns: repeat(4, minmax(0,1fr)); }
 .trip-workspace .trip-workspace-tabs button { flex-direction: column; min-height: 58px; font-size: 12px; overflow-wrap: anywhere; }
 .trip-preparations label,.trip-fx label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; }
+.trip-workspace[hidden], .trip-workspace-section[hidden] { display: none; }
 .shared-itinerary { display: grid; gap: 10px; min-width: 0; }
 .shared-itinerary h4 { margin: 6px 0; font-size: 14px; color: var(--theme-muted,#526176); }
 .shared-route-stop,.shared-route-meta { display: flex; align-items: center; gap: 4px; justify-content: space-between; }

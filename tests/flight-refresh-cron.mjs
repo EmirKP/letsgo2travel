@@ -26,12 +26,16 @@ function fixture() {
     calls.rpc.push({name,args});
     let data;
     if(name==='claim_flight_change_refresh_batch') data=state.jobs;
-    else if(name==='read_flight_native_refresh') data=state.read++===0?state.before:state.after;
+    else if(name==='read_flight_native_refresh') {
+      state.read++;
+      data=state.read===1?state.before:state.read===2?state.after:state.recheck();
+    }
     else if(name==='claim_flight_native_delivery') data=state.claim;
     else if(name==='settle_flight_native_delivery'||name==='release_flight_native_refresh') data=true;
     else throw new Error(name);
     return {data,error:null};
   }})};
+  state.recheck=()=>state.after;
   const refresh=async(...args)=>{calls.refresh.push(args);return {status:state.refreshStatus,body:{cached:false}};};
   const send=async(...args)=>{calls.send.push(args);return state.transport;};
   const run=(settings=flightLookupSettings(env),options={})=>runFlightRefreshCron(db,settings,send,{refresh,clock:()=>clock,...options});
@@ -74,6 +78,22 @@ test('Old source, revoked native rights, changed owner, quota failure and stale 
     if(kind==='quota') h.state.refreshStatus=429;
     if(kind==='claim') h.state.claim=null;
     await h.run();assert.equal(h.calls.send.length,0,kind);assert.equal(h.calls.rpc.at(-1).name,'release_flight_native_refresh');
+  }
+});
+
+test('A late device removal, expired status or unavailable final check releases the claim without sending',async()=>{
+  for(const kind of ['device','expired','unavailable','deadline']) {
+    const h=fixture();
+    if(kind==='device') h.state.recheck=()=>({...h.state.after,tokens:[{id:'OTHER_DEVICE'}]});
+    if(kind==='unavailable') h.state.recheck=()=>{throw new Error('temporary read failure');};
+    if(kind==='expired') h.state.after.flight.progress.freshUntil=new Date(clock+1000).toISOString();
+    const result=await h.run(undefined,{clock:()=>clock+(h.state.read>=3?(kind==='deadline'?34000:1500):0)});
+    assert.equal(h.calls.send.length,0,kind);
+    assert.equal(result[kind==='unavailable'?'failed':kind==='deadline'?'deferred':'skipped'],1,kind);
+    const settled=h.calls.rpc.find(c=>c.name==='settle_flight_native_delivery');
+    assert.equal(settled.args.p_sent,false);
+    assert.equal(settled.args.p_disable,false);
+    assert.equal(h.calls.rpc.at(-1).name,'release_flight_native_refresh');
   }
 });
 

@@ -81,8 +81,10 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
   const incomingInvite = useRef<string | undefined>(undefined);
   const [selectedTripId, setSelectedTripId] = useState("");
   const [workspace, setWorkspace] = useState<TripCollaborationWorkspace | null>(null);
+  const [workspaceRetry, setWorkspaceRetry] = useState(false);
   const [tab, setTab] = useState<CollaborationTab>("team");
   const [busy, setBusy] = useState("");
+  const workspaceHidden = workspaceRetry || busy === "workspace";
   const [shareInvite, setShareInvite] = useState<SharedTripInvite | null>(null);
   const [inviteEnabled, setInviteEnabled] = useState(false);
   const [inviteLoading, setInviteLoading] = useState(false);
@@ -159,6 +161,7 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
 
   const loadWorkspace = useCallback(async (tripId: string) => {
     const request = ++workspaceRequest.current;
+    setWorkspaceRetry(false);
     setBusy("workspace");
     setError("");
     try {
@@ -172,7 +175,11 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
     } catch (requestError) {
       if (!mounted.current || request !== workspaceRequest.current) return;
       setError(errorText(requestError, copy("Ortak seyahat açılmadı.", "The shared trip could not be opened.")));
-      setWorkspace(null);
+      // A transient outage must not unmount an unsaved route. Keep the
+      // workspace hidden until retry succeeds, and discard it on denial.
+      const status = (requestError as { status?: number } | null)?.status;
+      if (status === 0 || (status && status >= 500)) setWorkspaceRetry(true);
+      else setWorkspace(null);
     } finally {
       if (mounted.current && request === workspaceRequest.current) setBusy("");
     }
@@ -324,7 +331,7 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
   };
 
   useEffect(() => {
-    if (!inviteEnabled || !workspace || workspace.myRole !== "owner") return;
+    if (!inviteEnabled || workspaceHidden || !workspace || workspace.myRole !== "owner") return;
     const sync = () => {
       if (document.visibilityState === "hidden") return;
       const now = { wall: Date.now(), monotonic: sharedInviteMonotonicNow() };
@@ -337,7 +344,7 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
     const interval = window.setInterval(sync, 1000);
     document.addEventListener("visibilitychange", resume);
     return () => { window.clearInterval(interval); document.removeEventListener("visibilitychange", resume); };
-  }, [inviteEnabled, inviteError, requestInvite, shareInvite, workspace]);
+  }, [inviteEnabled, inviteError, requestInvite, shareInvite, workspace, workspaceHidden]);
 
   const copyInvite = async () => {
     if (!shareInvite || shareInvite.tripId !== selectedRef.current || !sharedInviteSeconds(shareInvite)) return;
@@ -488,7 +495,8 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
 
     <Sheet open={Boolean(selectedTripId)} title={copy("Ortak seyahat", "Shared trip")} size="large" onClose={closeWorkspace}>
       {error && <div className="trip-collaboration-error" role="alert"><Icon name="alert" size={18} /><span>{error}</span></div>}
-      {!workspace && error ? <button className="secondary-wide" type="button" onClick={() => void loadWorkspace(selectedTripId)}>{copy("Yeniden dene", "Retry")}</button> : !workspace || busy === "workspace" ? <div className="trip-workspace-loading"><span className="button-loader dark" /><p>{copy("Çalışma alanı hazırlanıyor…", "Preparing workspace…")}</p></div> : <div className="trip-workspace">
+      {workspaceRetry || (!workspace && error) ? <button className="secondary-wide" type="button" onClick={() => void loadWorkspace(selectedTripId)}>{copy("Yeniden dene", "Retry")}</button> : (!workspace || busy === "workspace") && <div className="trip-workspace-loading"><span className="button-loader dark" /><p>{copy("Çalışma alanı hazırlanıyor…", "Preparing workspace…")}</p></div>}
+      {workspace && <div className="trip-workspace" hidden={workspaceHidden}>
         <header className="trip-workspace-hero">
           <span className="trip-collaboration-artwork"><TravelToolArtwork kind="community" size={56} /></span>
           <div><small>{copy("ORTAK SEYAHAT", "SHARED TRIP")}</small><h3>{workspace.trip.title}</h3><p>{dateText(workspace.trip.startDate, locale)} – {dateText(workspace.trip.endDate, locale)} · {workspace.members.length} {copy("kişi", "people")}</p></div>
@@ -513,7 +521,7 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
           <button type="button" role="tab" aria-selected={tab === "budget"} className={tab === "budget" ? "active" : ""} onClick={() => setTab("budget")}><Icon name="wallet" size={17} /> {copy("Bütçe", "Budget")}</button>
         </div>
 
-        {tab === "team" && <section className="trip-workspace-section">
+        <section className="trip-workspace-section" hidden={tab !== "team"}>
           <div className="trip-workspace-title"><div><small>{copy("KATILIMCILAR", "PARTICIPANTS")}</small><h3>{copy("Kim ne yapabilir?", "Who can do what?")}</h3></div></div>
           <p className="trip-workspace-note">{copy("Düzenleyiciler öneri, bütçe ve masraf ekler. İzleyiciler planı görür ve oy kullanır.", "Editors add suggestions, budgets and expenses. Viewers can see the plan and vote.")}</p>
           <div className="trip-member-list">{workspace.members.map((member) => <article key={member.userId}>
@@ -526,9 +534,9 @@ export function TripCollaborationHub({ accessToken, userId, refreshKey, initialI
               <button type="button" className="trip-member-remove" disabled={Boolean(busy)} aria-label={copy("Katılımcıyı çıkar", "Remove participant")} onClick={() => window.confirm(copy(`${member.name} ortak seyahatten çıkarılsın mı?`, `Remove ${member.name} from the shared trip?`, `Të hiqet ${member.name} nga udhëtimi i përbashkët?`)) && void mutate(`remove-${member.userId}`, { action: "remove_member", tripId: workspace.trip.id, userId: member.userId })}><Icon name="close" size={16} /></button>
             </> : <em>{copy(ROLE_LABELS[member.role].tr, ROLE_LABELS[member.role].en, ROLE_LABELS[member.role].sq)}</em>}
           </article>)}</div>
-          {workspace.itineraryAvailable && <SharedItinerary key={userId + workspace.trip.id} accessToken={accessToken} trip={workspace.trip} label={label} dateText={day => dateText(day, locale)} />}
+          {workspace.itineraryAvailable && <SharedItinerary key={userId + workspace.trip.id} active={tab === "team" && !workspaceHidden} accessToken={accessToken} trip={workspace.trip} label={label} dateText={day => dateText(day, locale)} />}
           {workspace.myRole !== "owner" && <button type="button" className="danger-wide" disabled={Boolean(busy)} onClick={leaveWorkspace}>{sharedTripCopy(locale, "leave")}</button>}
-        </section>}
+        </section>
 
         {tab === "list" && <section className="trip-workspace-section trip-preparations">
           <div className="trip-workspace-title">

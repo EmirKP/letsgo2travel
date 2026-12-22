@@ -60,6 +60,21 @@ test('Two goal cards require two confirmations, and either user can end the sess
     const packets=await page.evaluate(()=>window.packets);
     assert.ok(packets.length>=4);
     assert.ok(packets.every(p=>Object.keys(p).join()==='body' && !p.body.includes(code)));
+    // When a suspended tab wakes after the deadline, a click can beat the
+    // throttled timer. Reject late consent synchronously, even in that window.
+    await a.locator('button').first().click();
+    const lateCode=await a.locator('input[readonly]').inputValue();
+    await b.locator('input').fill(lateCode);
+    await b.locator('button').last().click();
+    const consent=a.locator('.goal-actions button').first().filter({hasText:/onaylıyorum|Agree/});
+    await consent.waitFor();
+    await consent.evaluate(button=>{
+      const now=Date.now();
+      Date.now=()=>now+610000;
+      button.click();
+    });
+    await a.locator('select').waitFor({timeout:750});
+    assert.equal(await a.getByText(/^(Arkadaşım|Friend) · /).count(),0);
     assert.deepEqual(errors,[]);
   });
 });

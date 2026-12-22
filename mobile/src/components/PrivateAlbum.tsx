@@ -16,7 +16,7 @@ export function PrivateAlbum({ owner }: { owner: string | null }) {
   const [problem,setProblem] = useState(false);
   const [busy,setBusy] = useState(true);
   const [progress,setProgress] = useState("");
-  const [failed,setFailed] = useState<{ total:number; heic:number }>();
+  const [failed,setFailed] = useState<{ total:number; heic:number; inaccessible:number }>();
   const [photo,setPhoto] = useState<{ id:string; image:string }>();
   const [confirm,setConfirm] = useState(false);
   const limit = Math.max(PAGE,page?.items.length ?? 0);
@@ -44,6 +44,7 @@ export function PrivateAlbum({ owner }: { owner: string | null }) {
     setFailed(undefined);
     let skipped = 0;
     let heic = 0;
+    let inaccessible = 0;
     // Decode one image at a time to keep peak phone memory bounded.
     for (const [index,file] of files.entries()) {
       if (signal.aborted) return;
@@ -52,11 +53,12 @@ export function PrivateAlbum({ owner }: { owner: string | null }) {
       catch (error) {
         skipped++;
         if (error instanceof Error && error.message === "heic") heic++;
+        if (error instanceof Error && error.message === "album-access") inaccessible++;
       }
     }
     if (signal.aborted) return;
     setProgress("");
-    if (skipped) setFailed({ total:skipped, heic });
+    if (skipped) setFailed({ total:skipped, heic, inaccessible });
     await load(signal,limit);
   }
 
@@ -120,7 +122,11 @@ export function PrivateAlbum({ owner }: { owner: string | null }) {
       "HEIC/HEIF fotoğraflar açılamadı. JPEG olarak dışa aktarıp yeniden seç.",
       "HEIC/HEIF photos could not be opened. Export them as JPEG and select them again.",
       "Fotot HEIC/HEIF nuk u hapën. Eksportoji si JPEG dhe zgjidhi përsëri.",
-      "Fotografiile HEIC/HEIF nu au putut fi deschise. Exportă-le ca JPEG și selectează-le din nou.")} {failed.total > failed.heic && t(
+      "Fotografiile HEIC/HEIF nu au putut fi deschise. Exportă-le ca JPEG și selectează-le din nou.")} {failed.inaccessible > 0 && t(
+      "Seçili fotoğraflara erişilemedi. Galeriden yeniden seç.",
+      "Could not access the selected photos. Select them again from your library.",
+      "Fotot e zgjedhura nuk janë të qasshme. Zgjidhi përsëri nga galeria.",
+      "Fotografiile selectate nu au putut fi accesate. Alege-le din nou din galerie.")} {failed.total > failed.heic + failed.inaccessible && t(
       "Boş alanı kontrol et veya 12 MB altında bir JPEG seç.",
       "Check storage or choose a JPEG under 12 MB.",
       "Kontrollo hapësirën ose zgjidh një JPEG nën 12 MB.",

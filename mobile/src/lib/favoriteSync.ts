@@ -16,8 +16,10 @@ async function commit(owner: string, token: string, snapshot?: string[]): Promis
   if (getPendingGuestDataSync(owner)?.profile) return "pending";
   for (let attempt = 0; attempt < 2; attempt++) {
     let submitting = false;
+    let fetched: string[] | undefined;
     try {
-      const original = snapshot ?? (await getUserProfile(owner, token))?.wishlistCountries;
+      if (!snapshot) fetched = (await getUserProfile(owner, token))?.wishlistCountries;
+      const original = snapshot ?? fetched;
       if (!original) return "pending";
       // Never replace other countries with a cached list after an offline edit.
       const base = reconcileProfileCountries(original, [], false);
@@ -39,8 +41,15 @@ async function commit(owner: string, token: string, snapshot?: string[]): Promis
       // failures keep the desired state durable until a retry is possible.
       if (!submitting || code === "network" || code === "not_authenticated" ||
           code === "service_unavailable" || code === "not_configured") return "pending";
+      // A previous PATCH may have succeeded despite a lost response. On a
+      // refused retry, use this attempt's GET, never an older screen snapshot.
+      if (getPendingGuestDataSync(owner)?.profile) return "pending";
+      const confirmed = fetched && reconcileProfileCountries(fetched, [], false);
       markFavoriteSettled(owner);
-      settleFavoriteEdits(owner, edits);
+      settleFavoriteEdits(owner, edits, confirmed);
+      if (fetched && confirmed && edits.every(edit => confirmed.some(item => item.alpha3 === edit.alpha3) === edit.saved)) {
+        return { saved: fetched };
+      }
       return "rejected";
     }
   }

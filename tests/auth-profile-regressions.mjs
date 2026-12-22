@@ -126,6 +126,11 @@ test('Profile opens directly at the explorer card while account and real prefere
   let view=h.render({onOpenAccount:()=>actions.push('account')});
   const content=[view.props.children].flat(Infinity).filter(child=>child&&typeof child==='object');
   assert.equal(content[0].props.className,'explorer-card');
+  assert.equal(content[1].props.className,'profile-hero','The passport no longer takes a second card above the account');
+  for(const part of ['PassportEntry','ExplorerHighlights']){
+    assert.equal(nodes(content[0]).filter(node=>node.type===part).length,1);
+    assert.equal(nodes(view).filter(node=>node.type===part).length,1);
+  }
   assert.equal(nodes(view).some(node=>node.props?.className==='profile-top-bar'),false,'The duplicate Profile/Settings shortcut row is removed');
   const heading=nodes(view).find(node=>node.props?.id==='profile-settings-heading');
   assert.equal(heading.type,'h2');assert.equal(text(heading),'Preferences & privacy');assert.equal(heading.props.tabIndex,-1,'The retained preferences heading remains programmatically focusable');
@@ -365,7 +370,8 @@ test('Explorer card and passport share one deduplicated collection without persi
   h.storage.set('a:stamps',[{key:'paris',city:'Paris',date:'2026-11-22'}]);
   await tick();
   const view=h.render();
-  const {totals,collection}=nodes(view).find(n=>n.type==='ExplorerHighlights').props;
+  const {totals,collection,storyCodes}=nodes(view).find(n=>n.type==='ExplorerHighlights').props;
+  assert.deepEqual(Array.from(storyCodes),['TUR'],'Private stamps must never be added to the world story');
   assert.deepEqual({...totals},{countries:4,cities:1,continents:4,stamps:4,routes:0,favourites:0,verified:2});
   assert.match(text(view),/2 verified countries · 20 league points/);
   assert.deepEqual(Array.from(nodes(view).find(n=>n.type==='PassportEntry').props.collectedCodes),['FRA','USA','EGY','TUR']);

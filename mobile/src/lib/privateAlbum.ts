@@ -52,7 +52,23 @@ export async function addPrivatePhoto(owner: string | null, file: File, signal: 
   // Reuse the app's local JPEG re-encoder. The thumbnail is derived only
   // from the clean copy, so the original never enters the gallery store.
   if (signal.aborted) throw failure();
-  const photo = await prepareImage(file);
+  if (!file.size) throw new Error("album-access");
+  const photo = await prepareImage(file).catch(async error => {
+    // Image.decode() also reports an encoding error for an inaccessible
+    // selection. Probe one byte only on failure, without accessing the library.
+    if (!signal.aborted) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          file.slice(0,1).arrayBuffer(),
+          new Promise<void>(resolve => { timer = setTimeout(resolve,1000); }),
+        ]);
+      }
+      catch { throw new Error("album-access"); }
+      finally { clearTimeout(timer); }
+    }
+    throw error;
+  });
   if (signal.aborted || !photo.startsWith("data:image/jpeg;base64,")) throw failure();
   const image = new Image();
   image.src = photo;

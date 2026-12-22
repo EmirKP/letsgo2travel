@@ -12,6 +12,13 @@
 .country-gallery-frame img.is-active { opacity:1; }
 .country-gallery-frame img[data-city="LHR"] { object-position:right center; }
 .country-gallery-frame img[data-city="IST"] { object-position:72% 60%; }
+.country-gallery-frame img[data-city="JP-tokyo"],
+.country-gallery-frame img[data-city="BA-latin-bridge"] { object-position:center 95%; }
+.country-gallery-frame img[data-city="TR-galata"],
+.country-gallery-frame img[data-city="RS-novi-sad"] { object-position:center 65%; }
+@media (min-width:600px) {
+  .country-gallery-frame img[data-city="JP-tokyo"] { object-position:center 52%; }
+}
 .country-gallery-frame img[data-city="BKK"], .country-gallery-frame img[data-city="KUL"] { object-position:center 10%; }
 .country-gallery-frame::before {
   content:""; position:absolute; inset:0; z-index:-1;

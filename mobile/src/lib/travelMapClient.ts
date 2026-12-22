@@ -32,8 +32,8 @@ export async function findMapPlaces(center:Coordinates,category='all',query='',s
   if(!result.data||!Array.isArray(result.data.places))throw new Error('invalid_map_data');
   return {...result.data,places:result.data.places.filter(p=>coordinates(p)&&validJourneyPlaceSource(p.id,p.sourceUrl)).slice(0,250)};
 }
-export async function searchMapAreas(query:string,center:Coordinates,locale:string,signal?:AbortSignal,openMap=false){
-  const params=new URLSearchParams({q:query,lat:String(center.latitude),lon:String(center.longitude),lang:locale});
+export async function searchMapAreas(query:string,center:Coordinates | undefined,locale:string,signal?:AbortSignal,openMap=false){
+  const params=new URLSearchParams({q:query,...(center?{lat:String(center.latitude),lon:String(center.longitude)}:{}),lang:locale});
   if(openMap)params.set('openMap','1');
   const result=await json<{data:MapAreaResult[]}>(`/api/maps/search?${params}`,signal);
   return Array.isArray(result.data)?result.data.flatMap(p=>{

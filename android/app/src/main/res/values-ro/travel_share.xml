@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_info">Linkul și descrierea rămân pe acest dispozitiv 30 de zile. Verifică locul în secțiunea Locuri distribuite din aplicație.</string>
+    <string name="share_caption">Loc și oraș (opțional)</string>
+    <string name="share_save">Salvează linkul</string>
+    <string name="share_bind">Deschide întâi LetsGo2Travel și distribuie din nou linkul.</string>
+    <string name="share_invalid">Distribuie un singur link web.</string>
+    <string name="share_full">Lista este plină. Elimină un link din Locuri distribuite.</string>
+    <string name="share_error">Nu s-a salvat. Verifică-ți contul în aplicație și încearcă din nou.</string>
+    <string name="share_saved">Salvat în Locuri distribuite din LetsGo2Travel.</string>
+    <string name="share_duplicate">Linkul este deja salvat în Locuri distribuite.</string>
+</resources>

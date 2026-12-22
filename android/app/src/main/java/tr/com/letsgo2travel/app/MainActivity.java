@@ -31,6 +31,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(JourneyMoviePlugin.class);
         registerPlugin(JourneyPdfPlugin.class);
         registerPlugin(AndroidDeviceStoragePlugin.class);
+        registerPlugin(TravelSharePlugin.class);
         super.onCreate(savedInstanceState);
 
         boolean isDebuggable =

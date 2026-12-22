@@ -226,18 +226,18 @@ function stampGlyph(key:string){
 
 const stampDateOptions = {day:'numeric',month:'short',year:'numeric',timeZone:'UTC'} as const;
 
-function StampFace({stamp,format}:{stamp:CityStamp;format:(date:Date)=>string}){
+function StampFace({stamp,format,current}:{stamp:CityStamp;format:(date:Date)=>string;current?:boolean}){
   const date=format(new Date(stamp.date+'T12:00:00Z'));
-  return <div className="l2t-stamp">
+  return <div className="l2t-stamp" aria-current={current}>
     <svg viewBox="0 0 48 40" aria-hidden="true" stroke="currentColor" fill="none" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={stampGlyph(stamp.key)}/></svg>
     <strong>{stamp.city}</strong><time dateTime={stamp.date}>{date}</time>
   </div>;
 }
 
-export function CitySeal({stamp}:{stamp:CityStamp}){
+export function CitySeal({stamp,current}:{stamp:CityStamp;current?:boolean}){
   const {dateLocale}=useI18n();
   const format=useMemo(()=>createAppDateFormatter(dateLocale,stampDateOptions),[dateLocale]);
-  return <StampFace stamp={stamp} format={format}/>;
+  return <StampFace stamp={stamp} format={format} current={current}/>;
 }
 
 export function JourneyStampCollection({ownerId}:{ownerId?:string|null}){

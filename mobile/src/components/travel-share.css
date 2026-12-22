@@ -5,6 +5,7 @@
   --mj-line: var(--theme-border, #cedaed);
   --mj-muted: var(--theme-muted, #53647c);
   --mj-tint: var(--theme-soft, #eef5ff);
+  --mj-blue: var(--theme-blue, #075ddd);
   color: var(--mj-ink);
 }
 .share-places .share-form, .share-places .share-form label {
@@ -12,6 +13,13 @@
   overflow-wrap: anywhere; text-align: start;
 }
 .share-places .share-form label { gap: 6px; font-weight: 650; }
+.share-places .share-form .share-keep {
+  display:flex; gap:10px; align-items:center; min-height:44px;
+  font-size:14px; line-height:1.4; cursor:pointer;
+}
+.share-keep input[type="checkbox"] {
+  appearance:auto; width:21px; height:21px; margin:0; flex:none; accent-color:#075ddd;
+}
 .share-places .share-form p { color: var(--mj-muted); margin: 0; line-height: 1.47; font-size: 14px; }
 .share-places .share-form select {
   width: 100%; max-width: 100%; min-width: 0; min-height: 48px;

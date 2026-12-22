@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { formatAppDate } from '../lib/localeFormatting';
 import { taskName, type PrepTask } from '../lib/travelPrep';
@@ -28,6 +28,8 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
   const [confirm,setConfirm] = useState('');
   const running = useRef(false);
   const alive = useRef(true);
+  const latestTasks = useRef(tasks);
+  useLayoutEffect(() => { latestTasks.current = tasks; }, [tasks]);
   useEffect(() => {
     alive.current = true;
     return () => { alive.current = false; };
@@ -42,7 +44,9 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
     try {
       await operation();
     } catch {
-      if (alive.current) { setFailed(true); setRemote({}); }
+      // Permission may have been revoked since the previous successful check.
+      // Don't retain calendar names or offer writes until access is rechecked.
+      if (alive.current) { setFailed(true); setRemote({}); setChoices([]); select(''); }
     } finally {
       if (alive.current) {
         try { setLinks(loadLinks(scope)); } catch { setFailed(true); }
@@ -72,12 +76,15 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
       storeLink(scope, link, null);
       return;
     }
+    const appDay = tasks.find(task=>task.kind===link.kind)?.date;
     const result = await syncTask(scope,link,action,remote[link.key],date);
     if (!alive.current) return;
-    if (result) {
-      setRemote(old=>({...old,[link.key]:result.date}));
-      onDay(link.kind,result.date);
-    } else if (action==='remove') onDay(link.kind,'');
+    if (result) setRemote(old=>({...old,[link.key]:result.date}));
+    // The date picker stays editable while Calendar is working. Keep the
+    // confirmed calendar day, but never replace or clear a newer local edit.
+    if (latestTasks.current.find(task=>task.kind===link.kind)?.date !== appDay) return;
+    if (result) onDay(link.kind,result.date);
+    else if (action==='remove') onDay(link.kind,'');
   });
 
   const add = (task:PrepTask) => run(async()=>{
@@ -124,7 +131,7 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
           const calendarTitle = choices.find(c=>c.id===link.calendar)?.title;
           return <li key={link.key}>
             <strong>{taskName(link.kind,locale)}</strong>
-            <p>LG2T · {format(app)}</p>
+            <p>LetsGo2Travel · {format(app)}</p>
             {outside && <p>{calendarTitle} · {format(outside)}</p>}
             {outside==='' && <p role="alert">{t('Etkinlik bulunamadı veya erişilemiyor. Otomatik eklenmeyecek.',
               'Event missing or unavailable. It will not be recreated.', 'Ngjarja mungon ose nuk është e arritshme. Nuk do të rikrijohet.', 'Eveniment lipsă sau inaccesibil. Nu va fi recreat.')}</p>}
@@ -137,7 +144,7 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
               </button>
               {app && app!==outside && <button type="button" className="secondary-wide" disabled={busy||invalid}
                 onClick={()=>void change(link,'move',app)}>
-                {t('LG2T tarihini gönder','Use LG2T date','Përdor datën e LG2T','Trimite data LG2T')}
+                {t('Uygulamadaki tarihi gönder','Use app date','Përdor datën e aplikacionit','Trimite data din aplicație')}
               </button>}
             </div>}
             <button type="button" className="text-button" disabled={busy} onClick={()=>void change(link,'unlink','')}>

@@ -11,6 +11,7 @@ const place={id:'node/17',source:'openstreetmap',kind:'place',category:'historic
 
 test('iOS share inbox uses real route persistence and a simulated Capacitor bridge', async t=>{
   const {outputFiles}=await build({
+    loader:{'.png':'dataurl'},
     bundle:true,write:false,jsx:'automatic',outdir:'out',define:{__L2T_CONFIG__:JSON.stringify({apiBaseUrl:origin})},
     stdin:{resolveDir:resolve('mobile'),loader:'tsx',contents:`
       import { createRoot } from 'react-dom/client';
@@ -18,15 +19,18 @@ test('iOS share inbox uses real route persistence and a simulated Capacitor brid
       import { I18nProvider } from './src/lib/i18n';
       import { createMapJourney } from './src/lib/mapJourney';
       import { saveMapJourney, readMapJourneys } from './src/lib/mapJourneyStorage';
-      import { saveTravelPlace } from './src/lib/savedPlaces';
+      import { saveTravelPlace, readSavedPlaces } from './src/lib/savedPlaces';
+      import { TravelSavedPlaces } from './src/components/TravelSavedPlaces';
       import { mapPlaceForReview } from './src/lib/socialPlaceImport';
+      import './src/index.css';
       import './src/App.css';
       import './src/shared-shell.css';
+      import './src/dark-theme.css';
       const root=createRoot(document.getElementById('root'));
       const listener=async ()=>({remove:async()=>{}});
       const payload={id:'reel',text:'📍 Galata Kulesi',url:'https://instagram.com/reel/demo/?secret=private',createdAt:Date.now()};
       window.mapCalls=[];
-      window.shares={a:[payload],b:[]};
+      window.shares={a:[payload],b:[],c:[{...payload,id:'short',url:'https://vm.tiktok.com/demo/'}]};
       window.iosOwner='';
       window.notices=[];
       window.Capacitor={
@@ -34,6 +38,7 @@ test('iOS share inbox uses real route persistence and a simulated Capacitor brid
         Plugins:{
           App:{addListener:listener},
           TravelShare:{
+            addListener:async (name,cb)=>{window.eventName=name;window.receive=cb;return {remove:async()=>{window.receive=null;}};},
             setOwner:async ({owner})=>{window.iosOwner=owner;},
             list:async ({owner})=>{ if (owner!==window.iosOwner) throw Error('wrong owner'); return {items:window.shares[owner]}; },
             remove:async ({owner,id})=>{if (owner!==window.iosOwner) throw Error('wrong owner'); window.shares[owner]=window.shares[owner].filter(item=>item.id!==id);}
@@ -48,9 +53,15 @@ test('iOS share inbox uses real route persistence and a simulated Capacitor brid
       window.saveLocal=(item)=>saveTravelPlace(mapPlaceForReview(item,new Date().toISOString()),'a');
       window.changeRoute=()=>saveMapJourney({...window.state()[0],title:'New title'},'a');
       window.show=(owner)=>root.render(<I18nProvider><div className="app-shell shared-shell editorial-app">
-        <TravelShareEntry key={owner} ownerId={owner} visible onNotice={text=>window.notices.push(text)} onCreate={()=>{}} onOpenSaved={()=>{}}/>
+        <TravelShareEntry key={owner} ownerId={owner} visible
+          onNotice={(text,action)=>{window.notices.push(text);window.action=action;}} onCreate={()=>{}} onOpenSaved={()=>{}}
+          onOpenPlaces={()=>window.showSaved(owner)}/>
       </div></I18nProvider>);
       window.show('a');
+      window.saved=owner=>readSavedPlaces(owner).items;
+      window.showSaved=owner=>root.render(<I18nProvider><TravelSavedPlaces ownerId={owner} hideMap/></I18nProvider>);
+      window.seedLater=()=>saveMapJourney(createMapJourney({city:'İstanbul',center:{latitude:41,longitude:29},dayCount:3,startDate:'2026-12-30'}),'c').journey.id;
+      window.later=()=>readMapJourneys('c').items;
     `},
   });
   const engine=process.env.IMPORT_BROWSER || 'chromium';
@@ -58,7 +69,8 @@ test('iOS share inbox uses real route persistence and a simulated Capacitor brid
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:340,height:740},locale:'tr-TR',reducedMotion:'reduce'});
   page.setDefaultTimeout(6000);
-  const calls=[], errors=[];
+  const calls=[], errors=[], mapResources=[];
+  let allowAndroidPreview=false;
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',async route=>{
     const url=new URL(route.request().url());
@@ -66,6 +78,13 @@ test('iOS share inbox uses real route persistence and a simulated Capacitor brid
     if(url.origin===origin && url.pathname==='/api/maps/search'){
       calls.push(Object.fromEntries(url.searchParams));
       return route.fulfill({json:{data:[place]}});
+    }
+    // Android fetches its own base style when the user opens the map preview.
+    // Simulate an unavailable map without ever permitting real map traffic.
+    if (allowAndroidPreview && route.request().method()==='GET' && url.href ===
+        origin+'/api/maps/resource?url='+encodeURIComponent('https://tiles.openfreemap.org/styles/positron')) {
+      mapResources.push(url.pathname);
+      return route.fulfill({status:503,json:{code:'offline'}});
     }
     errors.push('unexpected request '+url.pathname);return route.abort();
   });
@@ -98,6 +117,12 @@ test('iOS share inbox uses real route persistence and a simulated Capacitor brid
   const id=await page.evaluate(()=>{window.seed('Bursa'); return window.seed('İstanbul');});
   await t.test('map review, no automatic search, no private data sent, cancel without writes',async()=>{
     await entry.click();await routes.selectOption(id);await name.waitFor();
+    await name.fill('Galata Kulesi İstanbul');
+    await routes.selectOption('');
+    assert.equal(await name.inputValue(),'Galata Kulesi İstanbul');
+    await routes.selectOption(id);
+    assert.equal(await name.inputValue(),'Galata Kulesi İstanbul');
+    await name.fill('Galata Kulesi');
     assert.deepEqual(calls,[]);
     await noOverflow();
     await lookup();
@@ -117,6 +142,11 @@ test('iOS share inbox uses real route persistence and a simulated Capacitor brid
     await page.getByRole('alert').waitFor();
     assert.equal(await page.evaluate(()=>window.state()[0].title),'New title');
     assert.equal(await page.evaluate(()=>window.shares.a.length),1);
+    // Review the new title and choose the current route without losing the place.
+    assert.match(await routes.innerText(),/New title/);
+    await routes.selectOption(id);
+    assert.equal(await page.getByRole('alert').count(),0);
+    await button('Rotaya ekle ve kaydet').waitFor();
     await button('Kapat').click();
     await page.evaluate(value=>window.saveLocal(value),place);
     const count=calls.length;
@@ -147,6 +177,173 @@ test('iOS share inbox uses real route persistence and a simulated Capacitor brid
     assert.equal(await button('Rotaya ekle ve kaydet').count(),0);
     await button('Listeden kaldır').click();
     assert.equal(await page.evaluate(()=>window.state()[0].stops.length),1);
+  });
+  await t.test('a route duplicate cannot erase the other labels while keep-link is selected',async()=>{
+    await page.evaluate(()=>{
+      window.shares.a.push({id:'two',url:'https://instagram.com/p/two',text:'📍 Galata Kulesi\n📍 Topkapı Sarayı',createdAt:Date.now()});
+      window.dispatchEvent(new Event('online'));
+    });
+    const before=calls.length;
+    await entry.click();
+    await routes.selectOption(id);
+    await button('Galata Kulesi').click();
+    await page.locator('.mj-import-option').first().click();
+    await page.getByText(/zaten rotanda.*2\. gün.*1 durak/).waitFor();
+    assert.equal(await button('Listeden kaldır').count(),0);
+    await button('Tamam').click();
+    assert.equal(await page.evaluate(()=>window.shares.a.length),1);
+    assert.equal(await page.evaluate(()=>window.state()[0].stops.length),1);
+    assert.equal(calls.length,before);
+  });
+  await t.test('no route or location required, storage failure keeps the link, retry saves a private bookmark',async()=>{
+    await page.context().setOffline(false);
+    await page.evaluate(()=>window.show('c'));
+    await entry.click();
+    await button('Rota oluştur').waitFor();
+    await noOverflow();
+    if(process.env.IMPORT_EVIDENCE)await page.screenshot({animations:'disabled',path:resolve(process.env.IMPORT_EVIDENCE,engine+'-no-route.png')});
+    await lookup();
+    assert.deepEqual(calls.at(-1),{q:place.name,lang:'tr'});
+    assert.deepEqual(await page.evaluate(()=>window.saved('c')),[]);
+    const save=button('Kaydettiklerim’e ekle');
+    await page.evaluate(()=>{
+      window.setItem=Storage.prototype.setItem;
+      Storage.prototype.setItem=()=>{throw Error('unavailable')};
+    });
+    await save.click();
+    await page.getByRole('alert').waitFor();
+    assert.equal(await page.evaluate(()=>window.shares.c.length),1);
+    await page.evaluate(()=>{Storage.prototype.setItem=window.setItem});
+    await save.click();
+    await page.waitForFunction(()=>window.shares.c.length===0);
+    const saved=await page.evaluate(()=>window.saved('c'));
+    assert.equal(saved.length,1);
+    assert.equal(saved[0].place.id,place.id);
+    assert.doesNotMatch(JSON.stringify(saved),/tiktok|https:\/\/vm\.|📍/i);
+    assert.deepEqual(await page.evaluate(()=>window.later()),[]);
+    assert.deepEqual(await page.evaluate(()=>window.saved('b')),[]);
+  });
+  await t.test('from My places choose a route and day offline, leaving the original bookmark intact',async()=>{
+    await page.context().setOffline(true);
+    assert.equal(await page.evaluate(()=>window.action.label),'Yerlerim’de aç');
+    await page.evaluate(()=>{window.seedLater();window.action.onClick()});
+    const choose=button('Rotaya ekle');
+    await choose.click();
+    await routes.last().selectOption('3');
+    assert.match(await routes.last().locator('option:checked').innerText(),/3\. gün.*1 Oca 2027.*0 durak/);
+    await noOverflow();
+    if(process.env.IMPORT_EVIDENCE)await page.screenshot({path:resolve(process.env.IMPORT_EVIDENCE,engine+'-later.png')});
+    await button('Rotaya ekle ve kaydet').click();
+    await page.waitForFunction(()=>window.later()[0].stops.length===1);
+    assert.equal(await page.evaluate(()=>window.later()[0].stops[0].day),3);
+    assert.equal(await page.evaluate(()=>window.saved('c').length),1);
+    await choose.click();
+    await page.getByText(/zaten rotanda/).waitFor();
+    assert.equal(await button('Rotaya ekle ve kaydet').count(),0);
+    await button('Kapat').click();
+  });
+  await t.test('Android foreground share refreshes once and search uses the Android provider',async()=>{
+    await page.context().setOffline(false);
+    await page.evaluate(()=>{window.Capacitor.getPlatform=()=>'android';window.show('b')});
+    await page.waitForFunction(()=>window.eventName==='inboxChanged' && window.iosOwner==='b');
+    await page.evaluate(()=>{
+      window.shares.b.push({id:'web',text:'📍 Galata Kulesi',url:'https://example.org/venue',createdAt:Date.now()});
+      window.receive();
+    });
+    await entry.click();
+    await button('Haritada ara').click();
+    await page.locator('.mj-import-option').first().waitFor();
+    assert.deepEqual(calls.at(-1),{q:place.name,lang:'tr',openMap:'1'});
+    await button('Daha sonra').click();
+    await page.evaluate(()=>window.showSaved('c'));
+    await page.waitForFunction(()=>window.receive===null);
+  });
+  await t.test('a multi-place share survives the first save, then closes without adding the same place twice',async()=>{
+    await page.evaluate(()=>{
+      window.shares.b=[{id:'multi',url:'https://www.instagram.com/p/abc',
+        text:'📍 Galata Kulesi\n📍 Topkapı Sarayı #travel\n📍 @hidden',createdAt:Date.now()}];
+      window.show('b');
+    });
+    await entry.click();
+    await button('Galata Kulesi').click();
+    await noOverflow();
+    if(process.env.IMPORT_EVIDENCE)await page.screenshot({animations:'disabled',path:resolve(process.env.IMPORT_EVIDENCE,engine+'-multi.png')});
+    await button('Haritada ara').click();
+    allowAndroidPreview=true;
+    await page.locator('.mj-import-option').first().click();
+    const keep=page.getByRole('checkbox',{name:'Diğer yerler için bağlantıyı sakla'});
+    assert.equal(await keep.isChecked(),true);
+    await page.getByText('Harita açılamadı.',{exact:true}).waitFor();
+    assert.ok(mapResources.length>0);
+    await button('Kaydettiklerim’e ekle').click();
+    await page.waitForFunction(()=>window.saved('b').length===1);
+    assert.equal(await page.evaluate(()=>window.shares.b.length),1);
+    await entry.click();
+    await button('Galata Kulesi').click();
+    await page.locator('.mj-import-option').first().click();
+    await page.getByText('Bu mekân zaten kayıtlı.').waitFor();
+    await keep.uncheck();
+    await button('Tamam').click();
+    await page.waitForFunction(()=>window.shares.b.length===0);
+    assert.equal(await page.evaluate(()=>window.saved('b').length),1);
+    assert.doesNotMatch(JSON.stringify(calls),/hidden|travel|instagram|private/);
+  });
+  await t.test('a draft only follows its link in the current sheet, without searching or persisting edits', async()=>{
+    const before=calls.length;
+    await page.evaluate(()=>{
+      window.shares.b=[
+        {id:'first',url:'https://maps.apple.com/?q=Galata+Kulesi',text:'',createdAt:Date.now()},
+        {id:'second',url:'https://google.com/maps/place/Museum',text:'',createdAt:Date.now()-60000},
+      ];
+      window.dispatchEvent(new Event('online'));
+    });
+    await entry.click();
+    await routes.waitFor();
+    assert.equal(await name.inputValue(),'Galata Kulesi');
+    await name.fill('Galata Kulesi Beyoğlu');
+    await routes.selectOption('second');
+    assert.equal(await name.inputValue(),'Museum');
+    await name.fill('Museum Berlin');
+    await routes.selectOption('first');
+    assert.equal(await name.inputValue(),'Galata Kulesi Beyoğlu');
+    await page.getByText(/Bağlantının silineceği tarih/).waitFor();
+    await noOverflow();
+    await button('Daha sonra').click();
+    await entry.click();
+    assert.equal(await name.inputValue(),'Galata Kulesi');
+    assert.equal(calls.length,before);
+    await button('Kapat').click();
+  });
+  await t.test('links expire while reviewing, offline, without removing saved places or other drafts',async()=>{
+    const before=calls.length;
+    await page.evaluate(()=>window.showSaved('b'));
+    await entry.waitFor({state:'detached'});
+    await page.clock.install();
+    await page.evaluate(()=>{
+      window.Capacitor.getPlatform=()=>'ios';
+      const cutoff=Date.now()-30*86400000;
+      window.shares.b=[
+        {id:'leaving',url:'https://www.instagram.com/p/test',text:'📍 Galata Kulesi',createdAt:cutoff+60000},
+        {id:'staying',url:'https://vm.tiktok.com/demo/',text:'📍 British Museum',createdAt:Date.now()},
+      ];
+      window.show('b');
+    });
+    await entry.click();
+    await routes.selectOption('staying');
+    await name.fill('British Museum London');
+    await page.clock.fastForward(61000);
+    assert.equal(await routes.count(),0,'The expired Instagram link must disappear in the open sheet');
+    assert.equal(await name.inputValue(),'British Museum London');
+    await page.clock.fastForward(23*86400000);
+    assert.equal(await name.inputValue(),'British Museum London');
+    await page.clock.fastForward(8*86400000);
+    await entry.waitFor({state:'detached'});
+    await name.waitFor({state:'detached'});
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await page.clock.fastForward(200);
+    assert.equal(await entry.count(),0,'An outdated native list cannot resurrect expired links');
+    assert.equal(await page.evaluate(()=>window.saved('b').length),1);
+    assert.equal(calls.length,before);
   });
   assert.deepEqual(errors,[]);
 });

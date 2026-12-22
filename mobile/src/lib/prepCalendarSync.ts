@@ -82,17 +82,29 @@ export async function syncTask(scope: CalendarScope, link: Link,
     (action === 'accept' && reply.date !== expected) || (action === 'move' && reply.date !== date)) throw Error('calendar-changed');
   const next = { ...link, item: reply.item, date: action === 'read' ? link.date : reply.date };
   if (next.item !== link.item || next.date !== link.date) storeLink(scope, link, next);
+  // Even an unchanged read can replace a draft after the user removed the link.
+  else validate(scope, link, link.kind);
   return reply;
 }
 
 export async function createLinkedTask(scope: CalendarScope, calendar: string, task: PrepTask, locale: AppLocale) {
   if (!calendar || !isCalendarDate(task.date)) throw Error('invalid-task');
+  const bridge = plugin('PrepCalendar');
+  if (!bridge?.task) throw Error('calendar_unavailable');
   const key = crypto.randomUUID();
   const pending = {kind:task.kind, date:task.date, item:'', key, calendar};
   // Reserve before calling EventKit. After a lost response only read the exact
   // marker, never issue a second create for this trip/task.
   storeLink(scope, null, pending);
-  const reply = await plugin('PrepCalendar')?.task({action:'create', calendar, key, date:task.date, title:taskName(task.kind, locale)}) as LinkedTask;
+  let reply: LinkedTask;
+  try {
+    reply = await bridge.task({action:'create', calendar, key, date:task.date, title:taskName(task.kind, locale)}) as LinkedTask;
+  } catch (error) {
+    // The native plugin emits this specific error before creating an event.
+    // Keep the reservation on unknown failures, including a lost reply.
+    if ((error as {message?: string})?.message === 'calendar_unavailable') storeLink(scope, pending, null);
+    throw error;
+  }
   if (!reply?.item || reply.date !== task.date) throw Error('calendar-failed');
   storeLink(scope, pending, {...pending, item:reply.item});
 }

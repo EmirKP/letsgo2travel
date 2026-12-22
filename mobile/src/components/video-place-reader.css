@@ -1,0 +1,23 @@
+.video-place-reader summary {
+  color: var(--mj-blue);
+  padding-block: 12px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.video-place-reader button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-block: 8px;
+  padding: 10px;
+  border: 1px solid var(--mj-line);
+  border-radius: 12px;
+  color: var(--mj-ink);
+  background: var(--mj-tint);
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.video-place-reader button:disabled { opacity: .6; }

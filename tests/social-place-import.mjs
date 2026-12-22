@@ -4,7 +4,7 @@ import test from 'node:test';
 
 const require = createRequire(import.meta.url);
 require('ts-node').register({transpileOnly:true,moduleTypes:{'**':'cjs'},compilerOptions:{module:'CommonJS',moduleResolution:'node'}});
-const {readSharedPlace,placeSearchText,mapPlaceForReview} = require('../mobile/src/lib/socialPlaceImport.ts');
+const {readSharedPlace,placeSearchText,mapPlaceForReview,placeLabels} = require('../mobile/src/lib/socialPlaceImport.ts');
 const instagram = 'https://www.instagram.com/reel/Fake9X-1/?igsh=mock-private';
 const tiktok = 'https://www.tiktok.com/@user.name/video/1234567890?_t=mock-private';
 
@@ -34,6 +34,33 @@ test('Place hints stay local, work in four languages and exclude social URLs, ha
   for (const prose of ['Watch this!', '📍One\n📍Two','📍email@example.invalid', 'DM @me', '📍1234567890']) {
     assert.equal(readSharedPlace(prose+' '+instagram).suggestion,'');
   }
+});
+
+test('A post with multiple venue labels lets the traveller choose locally and never picks the first one by default', () => {
+  const text = '📍 Galata Kulesi @demo\n📍 Topkapı Sarayı #istanbul\nKonum: TOPKAPI SARAYI\n📍 @handle\n📍 +90 555 555 55 55\n'+instagram;
+  assert.equal(readSharedPlace(text).suggestion,'');
+  assert.deepEqual(placeLabels(text),['Galata Kulesi','Topkapı Sarayı']);
+  assert.deepEqual(placeLabels('Place: Louvre Museum; Location: Eiffel Tower'),['Louvre Museum','Eiffel Tower']);
+  assert.deepEqual(placeLabels('📍 Cafe One, 📍 Cafe Two'),['Cafe One','Cafe Two']);
+  assert.deepEqual(placeLabels('Locație: Piața Unirii\nVendi: Sheshi Skënderbej'),['Piața Unirii','Sheshi Skënderbej']);
+  assert.deepEqual(placeLabels('📍 A private URL https://example.org?name=secret\n📍 mail@example.org\n📍 12345'),[]);
+  assert.deepEqual(placeLabels('📍 Paris '+instagram),['Paris']);
+});
+
+test('Shared map links only yield a plain reviewed hint from an exact supported host and path', () => {
+  for (const [url,platform,suggestion] of [
+    ['https://maps.apple.com/place?name=Galata%20Kulesi&coordinate=41,28&private=secret','Apple Maps','Galata Kulesi'],
+    ['https://maps.apple.com/?q=Trevi+Fountain&ll=10,20','Apple Maps','Trevi Fountain'],
+    ['https://maps.apple.com/?q=Galeria+(Istanbul)','Apple Maps','Galeria (Istanbul)'],
+    ['(https://maps.apple.com/?q=Galeria+(Istanbul)).','Apple Maps','Galeria (Istanbul)'],
+    ['https://www.google.com/maps/place/Mus%C3%A9e+du+Louvre/@41,28,14z','Google Maps','Musée du Louvre'],
+    ['https://www.google.com/maps/search/?api=1&query=Topkap%C4%B1+Saray%C4%B1','Google Maps','Topkapı Sarayı'],
+    ['https://maps.app.goo.gl/secret','Google Maps',''],
+    ['https://maps.apple.com/?q=41.0587,28.0302','Apple Maps',''],
+    ['https://www.google.com/maps/place/abc%40example.com','Google Maps',''],
+    ['https://maps.apple.com/place?name=One&name=Two','Apple Maps',''],
+  ]) assert.deepEqual(readSharedPlace(url),{platform,suggestion});
+  for (const url of ['https://maps.apple.com.invalid/?q=foo','https://www.google.com/maps/dir/foo/bar','https://google.com/login?query=foo','https://evil.test/maps/place/example','https://maps.apple.com@evil.test/place?name=abc']) assert.equal(readSharedPlace(url),null);
 });
 
 test('Reviewed search rejects URLs, accounts, phone numbers, hidden characters and identifiers', () => {

@@ -19,6 +19,8 @@ import yen from "../assets/country-guide/currency-jpy.webp";
 import koruna from "../assets/country-guide/currency-czk.webp";
 import forint from "../assets/country-guide/currency-huf.webp";
 import leu from "../assets/country-guide/currency-ron.webp";
+import franc from "../assets/country-guide/currency-chf.webp";
+import zloty from "../assets/country-guide/currency-pln.webp";
 import typeA from "../assets/country-guide/socket-a.webp";
 import typeI from "../assets/country-guide/socket-i.webp";
 import typeJ from "../assets/country-guide/socket-j.webp";
@@ -45,6 +47,8 @@ const coins: Partial<Record<string, Example>> = {
   RON: {image:leu, author:"Awmcphee · CC0", source:commons+"Romania_L0.10_2013.jpg"},
   CZK: {image:koruna, author:"Zubozrout", source:commons+"Coins_of_the_Czech_koruna.JPG", licence:"3.0"},
   HUF: {image:forint, author:"Magyar Nemzeti Bank / Дмитрий Никонов", source:commons+"200_forint_2009_obverse.jpg", licence:"3.0"},
+  CHF: {image:franc, author:"Zigorio", source:commons+"Muenzen_Schweiz.jpg", licence:"4.0"},
+  PLN: {image:zloty, author:"Reinhard Saczewski · Münzkabinett Berlin · PDM", source:commons+"Polen-_2010_-_M%C3%BCnzkabinett,_Berlin_-_5524476.jpg"},
 };
 const adapters: Partial<Record<string, Example>> = {
   A: {image:typeA, author:"Martin Lechler", source:commons+"A_plug.jpg", licence:"3.0"},
@@ -271,6 +275,11 @@ function CountryQuickFactsContent({ country, countryLabel, onOpenAll, onOpenMone
             <span>{local("Örnek tutar", "Sample amount", "Shumë shembull", "Sumă exemplu")}<bdi>{sample}</bdi></span>
           </div>;
         })}
+        {/* An original denomination guide, without reproducing Royal Mint artwork. */}
+        {moneyCode === "GBP" && <figure className="country-sterling">
+          <figcaption>{local("1 sterlin 100 penidir", "100 pence make one pound", "100 peni bëjnë një paund", "100 de pence fac o liră sterlină")}</figcaption>
+          <div aria-hidden="true"><span>50p</span> + <span>50p</span> = <strong>£1</strong></div>
+        </figure>}
         {detail.id === "plugs" && power && <>
           <label className="country-fact-zone-select">{local("Cihazının fiş tipi", "Your plug type", "Lloji i spinës", "Tipul ștecărului tău")}
             <select value={myPlug} onChange={event => setMyPlug(event.target.value)}>

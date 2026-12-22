@@ -308,6 +308,7 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
   const collection = useMemo(() => explorerCollection(passportCodes, verifications, verification.seals,
     localStamps(ownerId), readJourneyStamps(ownerId), pastVisits || []), [ownerId, passportCodes, verifications, verification.seals, pastVisits]);
   const totals = cardTotals(collection, routes.length, favorites.length, verificationStatusText ? null : approvedCount);
+  const explorerCard = { collection, totals, handle: cardHandle(profile?.username), level: verificationStatusText ? "" : localizedLevel };
   const visitedPreview = useMemo(() => visited.slice(0, 3).map(item => countryName(item.alpha3, item.name)).join(" · "), [countryName, visited]);
 
   const updatePreference = (key: keyof MobilePreferences, value: boolean) => {
@@ -466,15 +467,15 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
       </div>
       <p className="explorer-verification-note">{verificationStatusText || copy(`${approvedCount} doğrulanmış ülke · ${approvedCount * 10} lig puanı`, `${approvedCount} verified countries · ${approvedCount * 10} league points`, `${approvedCount} shtete të verifikuara · ${approvedCount * 10} pikë lige`)}</p>
       {!verificationStatusText && <div className="explorer-progress"><span><i style={{ transform: `scaleX(${progress / 100})` }} /></span><small>{approvedCount >= 25 ? copy("Dünya Gezgini seviyesindesin", "You are a World Traveller") : copy(`${Math.max(0, 25 - approvedCount)} doğrulanmış ülke sonra Dünya Gezgini`, `${Math.max(0, 25 - approvedCount)} verified countries to World Traveller`, `Edhe ${Math.max(0, 25 - approvedCount)} shtete për Eksplorues të Botës`)}</small></div>}
-      <ExplorerHighlights collection={collection} totals={totals} handle={cardHandle(profile?.username)} level={verificationStatusText ? "" : localizedLevel}/>
+      <PassportEntry ownerId={ownerId} codes={passportCodes} collectedCodes={collection.codes} approved={verifications}
+        verification={verification} edit={()=>setVisitedOpen(true)} pastVisits={pastVisits} card={explorerCard}
+        add={profileBusy || (user && (profileLoading || profileError || !profile)) ? undefined : code=>{
+          const country=COUNTRY_LIST.find(row=>row.alpha3===code);
+          if(country&&!getVisitedCountries(ownerId).some(row=>row.alpha3===code))void toggleCountry(country);
+        }}/>
+      <ExplorerHighlights key={ownerId || 'guest'} {...explorerCard} storyCodes={passportCodes}/>
       <ExplorerLandscape codes={collection.codes}/>
     </section>
-    <PassportEntry ownerId={ownerId} codes={passportCodes} collectedCodes={collection.codes} approved={verifications} verification={verification} edit={()=>setVisitedOpen(true)}
-      pastVisits={pastVisits} card={{collection,totals,handle:cardHandle(profile?.username),level:verificationStatusText ? "" : localizedLevel}}
-      add={profileBusy || (user && (profileLoading || profileError || !profile)) ? undefined : code=>{
-        const country=COUNTRY_LIST.find(row=>row.alpha3===code);
-        if(country&&!getVisitedCountries(ownerId).some(row=>row.alpha3===code))void toggleCountry(country);
-      }}/>
     <section className="profile-hero" ref={identityRef}>
       <div className="profile-identity">
         <ProfilePhoto key={user?.id || "guest"} userId={user?.id} accessToken={accessToken} name={name} onSignIn={onOpenAccount} onNotice={guardedNotice}/>

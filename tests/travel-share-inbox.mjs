@@ -20,6 +20,16 @@ test('iOS inbox turns the supplied caption into an editable hint, never a place 
   }
   assert.equal(incomingPlace({...item,text:'📍 @username'}).suggestion,'');
   assert.equal(incomingPlace({...item,createdAt:Infinity}),null);
+  assert.equal(incomingPlace({...item,createdAt:8.64e15}),null);
+});
+
+test('native map shares expose only the place name and respect a manually edited caption', () => {
+  const url = 'https://maps.apple.com/place?name=Museum&coordinate=41,28&tracking=private';
+  const chosen=incomingPlace({...item,url});
+  assert.equal(chosen.platform, 'Apple Maps');
+  assert.equal(chosen.suggestion,'İzmir Saat Kulesi');
+  assert.equal(incomingPlace({...item,url,text:''}).suggestion,'Museum');
+  assert.doesNotMatch(JSON.stringify(chosen),/private|41,28|maps\.apple/);
 });
 
 test('a delayed account switch cannot expose a previous owner or delete from the new inbox', async t => {

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_info">Your link and caption stay on this device for 30 days. Open Shared places in the app to review the place.</string>
+    <string name="share_caption">Place and city (optional)</string>
+    <string name="share_save">Save link</string>
+    <string name="share_bind">Open LetsGo2Travel once, then share the link again.</string>
+    <string name="share_invalid">Share a single web link.</string>
+    <string name="share_full">Your list is full. Remove a link from Shared places first.</string>
+    <string name="share_error">Not saved. Check your account in the app and try again.</string>
+    <string name="share_saved">Saved to Shared places in LetsGo2Travel.</string>
+    <string name="share_duplicate">This link is already in Shared places.</string>
+</resources>

@@ -1,7 +1,7 @@
 import { lazy, useEffect, useRef, useState } from 'react';
 import { onAccountResume } from '../lib/accountResume';
-import { isIOSNative } from '../lib/capacitor';
-import { readTravelShares, removeTravelShare, type IncomingPlace } from '../lib/travelShare';
+import { addPluginListener, isNativePlatform, nativePlatform } from '../lib/capacitor';
+import { LINK_LIFETIME, readTravelShares, removeTravelShare, type IncomingPlace } from '../lib/travelShare';
 import { useI18n } from '../lib/i18n';
 import type { NoticeAction } from '../lib/notices';
 import { Icon } from './Icon';
@@ -14,12 +14,13 @@ type Props = {
   visible: boolean;
   onCreate: () => void;
   onOpenSaved: (id: string) => void;
+  onOpenPlaces: () => void;
   onNotice: (message: string, action?: NoticeAction) => void;
 };
 
 // Keyed by the resolved auth identity in App. Initializing a user session can
 // briefly look like a guest; never bind the extension until auth has settled.
-export function TravelShareEntry({ ownerId, visible, onCreate, onOpenSaved, onNotice }: Props) {
+export function TravelShareEntry({ ownerId, visible, onCreate, onOpenSaved, onOpenPlaces, onNotice }: Props) {
   const { locale } = useI18n();
   const owner = ownerId || 'guest';
   const [items, setItems] = useState<IncomingPlace[]>([]);
@@ -30,34 +31,66 @@ export function TravelShareEntry({ ownerId, visible, onCreate, onOpenSaved, onNo
   const t = (tr:string, en:string, sq:string, ro:string) => ({tr,en,sq,ro})[locale];
   const title = t('Paylaşılan yerler', 'Shared places', 'Vendet e ndara', 'Locuri distribuite');
   useEffect(() => {
-    if (!isIOSNative()) return;
+    if (!isNativePlatform()) return;
     let alive = true;
     function reload() {
+      if (!alive) return;
       const generation = ++request.current;
       const active = () => alive && generation === request.current;
       void readTravelShares(owner, active).then(next => {
         if (!active()) return;
-        setItems(next);
-        if (!next.length) setOpen(false);
+        const now = Date.now();
+        const live = next.filter(item => item.createdAt + LINK_LIFETIME > now);
+        setItems(live);
+        if (!live.length) setOpen(false);
         setFailed(false);
       }).catch(() => { if (active()) setFailed(true); });
     }
+    // A new Android SEND intent can arrive while the activity is already visible.
+    const inbox = nativePlatform() === 'android' ? addPluginListener('TravelShare', 'inboxChanged', reload) : null;
     reload();
     const stop = onAccountResume(reload);
-    return () => { alive = false; stop(); };
+    return () => {
+      alive = false;
+      stop();
+      void inbox?.then(listener => listener?.remove()).catch(() => undefined);
+    };
   }, [owner, refresh]);
 
+  // Native storage prunes on read. A sheet may stay open past the next
+  // expiration, and the 30-day lifetime exceeds a signed 32-bit timer.
+  useEffect(() => {
+    if (!items.length) return;
+    const expires = Math.min(...items.map(item => item.createdAt)) + LINK_LIFETIME;
+    let timer: number;
+    const schedule = () => {
+      const now = Date.now();
+      if (now < expires) {
+        timer = window.setTimeout(schedule, Math.min(expires - now, 2_147_483_647));
+        return;
+      }
+      const live = items.filter(item => item.createdAt + LINK_LIFETIME > now);
+      setItems(live);
+      if (!live.length) setOpen(false);
+    };
+    timer = window.setTimeout(schedule, Math.min(Math.max(0, expires - Date.now()), 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [items]);
+
   if (!visible || (!items.length && !failed)) return null;
-  function finish(id: string, routeId?: string) {
+  function finish(id: string, routeId?: string, bookmarked = false, keepLink = false) {
     // The place is already saved locally when a route ID is supplied. Even
     // if cleanup fails, another attempt must not append the same stop twice.
-    request.current++;
     setOpen(false);
-    setItems(previous => previous.filter(item => item.id !== id));
+    if (bookmarked) onNotice(t('Mekân kaydedildi.', 'Place saved.', 'Vendi u ruajt.', 'Locul a fost salvat.'),
+      { label: t('Yerlerim’de aç', 'Open My places', 'Hap Vendet e mia', 'Deschide Locurile mele'), onClick: onOpenPlaces });
     if (routeId) onNotice(
       t('Durak bu cihazdaki rotana eklendi.', 'Stop saved to your route on this device.', 'Ndalesa u ruajt në itinerarin në këtë pajisje.', 'Oprirea a fost salvată pe acest dispozitiv.'),
       { label: t('Planlar’da aç', 'Open in Plans', 'Hap te Planet', 'Deschide în Planuri'), onClick: () => onOpenSaved(routeId) },
     );
+    if (keepLink) return;
+    request.current++;
+    setItems(previous => previous.filter(item => item.id !== id));
     void removeTravelShare(owner, id).catch(() => {
       setFailed(true);
       onNotice(t('Paylaşım listeden kaldırılamadı. Yeniden dene.', 'Could not remove the shared link. Retry.', 'Lidhja nuk u hoq. Provo sërish.', 'Linkul nu a fost eliminat. Încearcă din nou.'));

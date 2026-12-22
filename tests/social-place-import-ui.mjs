@@ -72,6 +72,18 @@ test('Social post to place review in four languages, with intercepted synthetic 
       await toggle.click();
       await raw.fill('https://instagram.com.invalid/p/foo');
       assert.equal(await input.count(),0);
+      await raw.fill('https://maps.apple.com/place?name=Topkap%C4%B1+Saray%C4%B1&coordinate=41,28');
+      assert.equal(await input.inputValue(),'Topkapı Sarayı');
+      await raw.fill('https://www.google.com/maps/place/Galata+Kulesi/@41,28,15z');
+      assert.equal(await input.inputValue(),'Galata Kulesi');
+      await raw.fill('📍 Topkapı Sarayı\n📍 Galata Kulesi #city\n📍 @private\n'+instagram);
+      assert.equal(await input.inputValue(),'');
+      const choices=page.locator('.mj-import-labels button');
+      assert.deepEqual(await choices.allTextContents(),['Topkapı Sarayı','Galata Kulesi']);
+      await choices.last().click();
+      assert.equal(await input.inputValue(),'Galata Kulesi');
+      assert.equal(await choices.last().getAttribute('aria-pressed'),'true');
+      assert.equal(calls.length,before);
       await raw.fill(instagram);
       assert.equal(await input.inputValue(),'');
       assert.equal(await submit.isDisabled(),true);
@@ -111,6 +123,9 @@ test('Social post to place review in four languages, with intercepted synthetic 
     await toggle.click();
     const before=calls.length;
     await raw.fill('https://vm.tiktok.com/ShortId/\n📍 Başçarşı');
+    await input.fill('Saraybosna, Bascarsi');
+    assert.equal(await results.count(),1);
+    await input.fill('Başçarşı');
     await results.first().click();
     assert.equal(calls.length,before);
     assert.equal((await picks()).at(-1).name,'Başçarşı');
@@ -134,5 +149,30 @@ test('Social post to place review in four languages, with intercepted synthetic 
     assert.equal(await submit.isEnabled(),true);
     assert.deepEqual(errors,[]);
     assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+  });
+  await t.test('local video selection does not submit, upload or overwrite a link draft',async()=>{
+    const before=calls.length;
+    await page.evaluate(()=>{
+      window.Capacitor={isNativePlatform:()=>true,getPlatform:()=>'ios',
+        Plugins:{TicketImport:{pickVideoPlaces:async()=>({labels:['📍 Galata Kulesi','📍 Topkapı Sarayı','@secret']})}}};
+      window.show('tr',false);
+    });
+    await toggle.click();
+    await raw.fill(instagram);
+    await input.fill('Müze, İstanbul');
+    await page.locator('.video-place-reader summary').click();
+    await page.getByRole('button',{name:'Video seç',exact:true}).click();
+    await page.getByRole('button',{name:'Topkapı Sarayı',exact:true}).click();
+    assert.equal(await input.inputValue(),'Topkapı Sarayı');
+    await input.fill('Topkapı Sarayı İstanbul');
+    assert.equal(calls.length,before);
+    reply=()=>({json:{data:[]}});
+    await submit.click();
+    await page.getByText(/Mekân bulunamadı/).waitFor();
+    assert.deepEqual(calls.at(-1),{q:'Topkapı Sarayı İstanbul',lat:'41',lon:'29',lang:'tr'});
+    await page.getByRole('button',{name:'Paylaşım bağlantısı ve açıklaması'}).click();
+    assert.equal(await raw.inputValue(),instagram);
+    assert.equal(await input.inputValue(),'Müze, İstanbul');
+    assert.deepEqual(errors,[]);
   });
 });

@@ -3,16 +3,18 @@ import type { Coordinates } from '../../../lib/travel-assistant/types';
 import type { AppLocale } from '../lib/locale';
 import type { JourneyPlace } from '../lib/mapJourney';
 import { normalizeSearchText } from '../lib/searchText';
-import { mapPlaceForReview, placeSearchText, readSharedPlace, suggestedPlaceName } from '../lib/socialPlaceImport';
+import { mapPlaceForReview, placeLabels, placeSearchText, readSharedPlace, suggestedPlaceName } from '../lib/socialPlaceImport';
 import type { IncomingPlace } from '../lib/travelShare';
 import { Icon } from './Icon';
+import { VideoPlaceReader } from './VideoPlaceReader';
 import './social-place-import.css';
 
 const labels = {
   tr: {
-    open: 'Instagram veya TikTok’tan yer ekle', share: 'Paylaşım bağlantısı ve açıklaması',
-    hint: 'Gönderi açılmaz. Bağlantıyı ve varsa 📍 ile başlayan yer adını birlikte yapıştır.',
-    bad: 'Tek bir Instagram gönderisi veya TikTok videosunun HTTPS bağlantısını yapıştır.',
+    open: 'Paylaşımdan yer ekle', share: 'Paylaşım bağlantısı ve açıklaması',
+    hint: 'Instagram, TikTok, Apple Maps veya Google Maps bağlantısını varsa 📍 etiketleriyle yapıştır. Bağlantı açılmaz.',
+    bad: 'Instagram, TikTok, Apple Maps veya Google Maps için tek bir HTTPS bağlantısı yapıştır.',
+    choose: 'Paylaşımdaki yerlerden birini seç',
     name: 'Mekân adı ve şehir', missing: 'Bağlantıda yer adı yok. Mekânı aşağıya yaz.',
     privacy: 'Bağlantı cihazda kalır. Aramada yalnızca kontrol ettiğin ad, rota merkezi ve dil kullanılır.',
     invalid: 'Yalnızca mekân adını ve şehri yaz. Bağlantı, kullanıcı adı ve telefon numarasını çıkar.',
@@ -21,9 +23,10 @@ const labels = {
     review: 'Adresini kontrol etmek için bir yer seç. Plana eklemeden önce günü sen belirleyeceksin.',
   },
   en: {
-    open: 'Add a place from Instagram or TikTok', share: 'Post link and caption',
-    hint: 'We don’t open the post. Paste the link and include the 📍 place name if available.',
-    bad: 'Paste one HTTPS link to an Instagram post or TikTok video.',
+    open: 'Add a shared place', share: 'Post link and caption',
+    hint: 'Paste an Instagram, TikTok, Apple Maps or Google Maps link with any 📍 labels. The link stays unopened.',
+    bad: 'Paste one HTTPS link from Instagram, TikTok, Apple Maps or Google Maps.',
+    choose: 'Choose a place from the post',
     name: 'Place name and city', missing: 'No place name in the link. Enter it below.',
     privacy: 'The link stays on your device. Search uses only the reviewed name, route center and language.',
     invalid: 'Enter just the place name and city. Remove links, usernames and phone numbers.',
@@ -32,9 +35,10 @@ const labels = {
     review: 'Select a place to check the address. You’ll choose a day before adding it to your plan.',
   },
   sq: {
-    open: 'Shto një vend nga Instagram ose TikTok', share: 'Lidhja dhe përshkrimi i postimit',
-    hint: 'Postimi nuk hapet. Ngjit lidhjen me emrin e vendit pas 📍 nëse ka.',
-    bad: 'Ngjit një lidhje HTTPS të një postimi në Instagram ose videoje në TikTok.',
+    open: 'Shto një vend të ndarë', share: 'Lidhja dhe përshkrimi i postimit',
+    hint: 'Ngjit lidhjen nga Instagram, TikTok, Apple Maps ose Google Maps me etiketat 📍 nëse ka. Lidhja nuk hapet.',
+    bad: 'Ngjit vetëm një lidhje HTTPS nga Instagram, TikTok, Apple Maps ose Google Maps.',
+    choose: 'Zgjidh një vend nga postimi',
     name: 'Emri i vendit dhe qyteti', missing: 'Lidhja nuk ka emër vendi. Shkruaje më poshtë.',
     privacy: 'Lidhja mbetet në pajisje. Kërkimi përdor vetëm emrin e kontrolluar, qendrën e itinerarit dhe gjuhën.',
     invalid: 'Shkruaj vetëm vendin dhe qytetin. Hiq lidhjet, emrat e përdoruesve dhe numrat e telefonit.',
@@ -43,9 +47,10 @@ const labels = {
     review: 'Zgjidh një vend për të kontrolluar adresën. Zgjidh ditën para se ta shtosh në plan.',
   },
   ro: {
-    open: 'Adaugă un loc de pe Instagram sau TikTok', share: 'Linkul și descrierea postării',
-    hint: 'Postarea nu se deschide. Lipește linkul împreună cu numele locului marcat cu 📍, dacă există.',
-    bad: 'Lipește un singur link HTTPS către o postare Instagram sau un videoclip TikTok.',
+    open: 'Adaugă un loc distribuit', share: 'Linkul și descrierea postării',
+    hint: 'Lipește un link Instagram, TikTok, Apple Maps sau Google Maps cu etichetele 📍, dacă există. Linkul nu se deschide.',
+    bad: 'Lipește un singur link HTTPS din Instagram, TikTok, Apple Maps sau Google Maps.',
+    choose: 'Alege un loc din postare',
     name: 'Numele locului și orașul', missing: 'Linkul nu include numele locului. Scrie-l mai jos.',
     privacy: 'Linkul rămâne pe dispozitiv. Căutarea folosește doar numele verificat, centrul traseului și limba.',
     invalid: 'Scrie doar locul și orașul. Elimină linkurile, numele de utilizator și numerele de telefon.',
@@ -57,7 +62,7 @@ const labels = {
 
 type Props = {
   locale: AppLocale;
-  center: Coordinates;
+  center?: Coordinates;
   openMap: boolean;
   localPlaces: () => JourneyPlace[];
   onPick: (place: JourneyPlace) => void;
@@ -73,25 +78,44 @@ export function SocialPlaceImport(props: Props) {
   </section>;
 }
 
-export function ImportFields({ locale, center, openMap, localPlaces, onPick, incoming }: Props & { incoming?: IncomingPlace }) {
+export function ImportFields({ locale, center, openMap, localPlaces, onPick, incoming, draft, onEdit }: Props & {
+  incoming?: IncomingPlace;
+  draft?: string;
+  onEdit?: (value: string) => void;
+}) {
   const t = labels[locale];
   const [known] = useState(() => localPlaces().filter(place => !openMap || !place.id.startsWith('apple/')));
   const [raw, setRaw] = useState('');
-  const [name, setName] = useState(() => incoming ? incoming.suggestion || suggestedPlaceName(incoming.caption, known) : '');
+  const [videoName, setVideoName] = useState<string | null>(null);
+  const videoSelected = videoName !== null;
+  const [localName, setName] = useState(() => incoming ? incoming.suggestion || suggestedPlaceName(incoming.caption, known) : '');
+  const name = videoName ?? draft ?? localName;
   const [results, setResults] = useState<JourneyPlace[]>([]);
   const [phase, setPhase] = useState<'idle' | 'searching' | 'empty' | 'error'>('idle');
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
 
-  const shared = incoming || readSharedPlace(raw, known);
+  const shared = videoSelected ? { platform: 'Video', suggestion: name } : incoming || readSharedPlace(raw, known);
   const query = shared ? placeSearchText(name) : '';
-  const local = query ? known.filter(place => normalizeSearchText(place.name).includes(normalizeSearchText(query))).slice(0, 4) : [];
+  const candidates = shared && !videoSelected ? placeLabels(incoming?.caption ?? raw) : [];
+  const canChoose = candidates.length > 1 || (candidates.length === 1 && !shared?.suggestion);
+  const terms = normalizeSearchText(query).split(/[\s,]+/).filter(Boolean);
+  const local = terms.length ? known.filter(place => {
+    const text = normalizeSearchText([place.name, place.address].join(' '));
+    return terms.every(term => text.includes(term));
+  }).slice(0, 4) : [];
   const remote = results.filter(place => !local.some(item => item.id === place.id));
   function resetResults() {
     request.current?.abort();
     request.current = null;
     setPhase('idle');
     setResults([]);
+  }
+  function editName(value: string) {
+    resetResults();
+    if (videoSelected) setVideoName(value);
+    else if (onEdit) onEdit(value);
+    else setName(value);
   }
   async function search() {
     if (!query || request.current) return;
@@ -123,7 +147,7 @@ export function ImportFields({ locale, center, openMap, localPlaces, onPick, inc
   );
 
   return <form autoComplete="off" onSubmit={event => { event.preventDefault(); void search(); }}>
-    {!incoming && <label>{t.share}
+    {!incoming && !videoSelected && <label>{t.share}
       <textarea rows={3} maxLength={4096} spellCheck={false} value={raw} onChange={event => {
         const value = event.target.value;
         resetResults();
@@ -131,19 +155,47 @@ export function ImportFields({ locale, center, openMap, localPlaces, onPick, inc
         setName(readSharedPlace(value, known)?.suggestion ?? '');
       }}/>
     </label>}
+    {!incoming && <VideoPlaceReader locale={locale} disabled={phase === 'searching'} onSelect={value => {
+      resetResults();
+      setVideoName(value);
+    }}/>}
+    {videoSelected && <button type="button" className="secondary-wide" onClick={() => {
+      resetResults();
+      setVideoName(null);
+    }}>{t.share}</button>}
     {!shared ? <p role="status">{raw.trim() ? t.bad : t.hint}</p> : <>
-      <p role="status">{shared.platform} · {shared.suggestion || name ? t.privacy : t.missing}</p>
+      <p role="status">{!incoming && shared.platform+' · '}{videoSelected ? {
+        tr:'Seçtiğin adı kontrol et. Aramaya yalnızca ad, rota merkezi ve dil gönderilir.',
+        en:'Check the selected name. Search uses only the name, route center and language.',
+        sq:'Kontrollo emrin. Kërkimi përdor vetëm emrin, qendrën e itinerarit dhe gjuhën.',
+        ro:'Verifică numele ales. Căutarea folosește doar numele, centrul traseului și limba.',
+      }[locale] : shared.suggestion || name || canChoose ? center ? t.privacy : {
+        tr:'Bağlantı cihazda kalır. Yalnızca kontrol ettiğin ad ve dil ile arama yapılır.',
+        en:'The link stays on your device. Only the reviewed name and language are used for search.',
+        sq:'Lidhja mbetet në pajisje. Kërkohet vetëm me emrin e kontrolluar dhe gjuhën.',
+        ro:'Linkul rămâne pe dispozitiv. Se caută doar după numele verificat și limbă.',
+      }[locale] : t.missing}</p>
+      {canChoose && <fieldset className="mj-import-labels">
+        <legend>{t.choose}</legend>
+        {candidates.map(label => <button type="button" key={label} aria-pressed={name === label}
+          onClick={() => editName(label)}>{label}</button>)}
+      </fieldset>}
       <label>{t.name}
         <input type="text" maxLength={80} value={name} spellCheck={false} enterKeyHint="search"
-          aria-invalid={!!name && !query} onChange={event => { resetResults(); setName(event.target.value); }}/>
+          aria-invalid={!!name && !query} onChange={event => editName(event.target.value)}/>
       </label>
       {name && !query && <p role="alert">{t.invalid}</p>}
       <button type="submit" className="mj-primary" disabled={!query || phase === 'searching'}>
         <Icon name="search" size={18}/>{phase === 'searching' ? t.searching : t.search}
       </button>
       {phase === 'error' && <p role="alert">{t.error}</p>}
-      {phase === 'empty' && <p role="status">{t.empty}</p>}
-      {(local.length > 0 || remote.length > 0) && <p role="status">{t.review}</p>}
+      {phase === 'empty' && !local.length && <p role="status">{t.empty}</p>}
+      {(local.length > 0 || remote.length > 0) && <p role="status">{center ? t.review : {
+        tr:'Kaydetmeden önce adresi kontrol etmek için bir yer seç.',
+        en:'Select a place to check the address before saving.',
+        sq:'Zgjidh një vend për të kontrolluar adresën para ruajtjes.',
+        ro:'Alege un loc pentru a verifica adresa înainte de salvare.',
+      }[locale]}</p>}
       {local.length > 0 && <><strong>{t.saved}</strong>{local.map(row)}</>}
       {remote.map(row)}
     </>}

@@ -20,7 +20,7 @@ const nodes = value => !value?.props ? [] : [value, ...[value.props.children].fl
 // Render the list and its first card independently. No provider, storage or real DOM is used.
 function fixture() {
   const items = Array.from({length: 60}, (_, index) => ({
-    place: {id: 'apple/' + index, name: 'Place ' + index, latitude: 0, longitude: 0, category: 'museum', fetchedAt: '2026-12-01T12:00:00.000Z'},
+    place: {id: 'apple/' + index, name: 'Place ' + index, address: index===59 ? 'Beyoğlu, İstanbul' : null, latitude: 0, longitude: 0, category: 'museum', fetchedAt: '2026-12-01T12:00:00.000Z'},
     note: index === 59 ? 'Işık' : '', savedAt: '2026-12-02T12:00:00.000Z',
   }));
   const dayIds = items.slice(-12).reverse().map(item => item.place.id);
@@ -73,6 +73,17 @@ function fixture() {
   };
   app.render(); return app;
 }
+
+test('Saved places find a district, city and words in different fields offline without changing the map result', () => {
+  const app = fixture();
+  for (const q of ['istanbul', 'beyoglu', 'Beyoğlu İstanbul', 'isik place istanbul', 'istanbul, 59']) {
+    app.query(q);
+    assert.deepEqual(app.cards().map(node => node.key), ['apple/59'],q);
+    assert.equal(app.pins().length,1);
+  }
+  app.query('istanbul bursa');
+  assert.equal(app.cards().length,0);
+});
 
 test('Saved place pagination leaves the map, far-away note matches and the full day sequence available offline', () => {
   const app = fixture();

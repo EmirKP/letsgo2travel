@@ -117,6 +117,11 @@
 
 /* The editor has one scroll owner. Keep the live guide's separate panel intact. */
 .mj-map-stage:not(.jt-stage)>.mj-panel { contain:layout paint; box-sizing:border-box }
+/* After release, keep a readable row below the grip and tabs. The live
+   drag still follows the finger down to the compact height. */
+.mj-map-stage:not(.jt-stage)>.mj-panel:where(:not(.is-collapsed,.is-dragging)) {
+  min-height:min(224px,50%);
+}
 @property --mj-drag-y { syntax:'<length>'; inherits:false; initial-value:0px }
 .mj-panel.is-dragging {
   height:86%!important; min-height:88px; box-shadow:none; user-select:none; -webkit-user-select:none;

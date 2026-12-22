@@ -16,6 +16,15 @@ import kualaDistrict from '../assets/city-guide/kuala-business-district.webp';
 import kualaDusk from '../assets/city-guide/kuala-dusk.webp';
 import meccaClock from '../assets/city-guide/mecca-clock.webp';
 import meccaCourtyard from '../assets/city-guide/mecca-courtyard.webp';
+import tokyo from '../assets/city-guide/tokyo-skyline.webp';
+import galata from '../assets/city-guide/istanbul-galata-view.webp';
+import pamukkale from '../assets/city-guide/pamukkale-pools.webp';
+import mostar from '../assets/city-guide/mostar-stari-most.webp';
+import latinBridge from '../assets/city-guide/sarajevo-latin-bridge.webp';
+import noviSad from '../assets/city-guide/novi-sad-dusk.webp';
+import belgrade from '../assets/city-guide/belgrade-sunset.webp';
+import berat from '../assets/city-guide/berat-old-town.webp';
+import ethemBey from '../assets/city-guide/tirana-ethem-bey.webp';
 
 export type GalleryCity=Pick<CityDestination,'code'|'name'|'country'|'countryCode'|'photo'|'photoCredit'>;
 type Credit=NonNullable<GalleryCity['photoCredit']>;
@@ -55,6 +64,39 @@ const order:Partial<Record<string,string[]>>={
   IT:['FCO','VCE','FLR'], GB:['LHR','EDI','CWL','BFS'], ES:['MAD','BCN','SVQ'], FR:['CDG','SXB','LYS','NCE'],
 };
 
+// These slides can depict places outside our routable cities. Keep their own
+// caption and never use another city's airport code or compact photo for them.
+type GuideSlide = Image & { code: string; name: string | Record<AppLocale,string> };
+const guideSlides: Partial<Record<string,GuideSlide[]>> = {
+  JP: [
+    {code:'JP-tokyo',name:{tr:'Tokyo Kulesi',en:'Tokyo Tower',sq:'Kulla e Tokios',ro:'Turnul Tokyo'},
+      ...commons(tokyo,'Tokyo_Tower_at_night_-_DSC00818.JPG','Daderot')},
+  ],
+  TR: [
+    {code:'TR-pamukkale',name:'Pamukkale',
+      ...commons(pamukkale,'Pamukkale_Hierapolis_Travertine_pools.JPG','Pvasiliadis','CC BY-SA 3.0','licenses/by-sa/3.0')},
+    {code:'TR-galata',name:{tr:'Galata’dan İstanbul',en:'Istanbul from Galata',sq:'Stambolli nga Galata',ro:'Istanbul văzut din Galata'},
+      ...commons(galata,'View_of_Istanbul_from_Galata_Tower.jpg','RndmCrs')},
+  ],
+  BA: [
+    {code:'BA-mostar',name:{tr:'Mostar Köprüsü',en:'Old Bridge, Mostar',sq:'Ura e Vjetër, Mostar',ro:'Podul Vechi, Mostar'},
+      ...commons(mostar,'Old_Bridge_in_Mostar_during_sunset.jpg','Duesseljan')},
+    {code:'BA-latin-bridge',name:{tr:'Latin Köprüsü',en:'Latin Bridge',sq:'Ura Latine',ro:'Podul Latin'},
+      ...commons(latinBridge,'Latin_Bridge_in_Sarajevo.jpg','Tumi-1983')},
+  ],
+  RS: [
+    {code:'RS-novi-sad',name:'Novi Sad',
+      ...commons(noviSad,'Novi_Sad_panorama_from_Petrovaradin_Fortress.jpg','NinaZizakic','CC BY-SA 4.0','licenses/by-sa/4.0')},
+    {code:'RS-belgrade',name:{tr:'Belgrad',en:'Belgrade',sq:'Beograd',ro:'Belgrad'},
+      ...commons(belgrade,'Zalazak_sunca_sa_Kalemegdana.jpg','Ivanbuki','CC BY-SA 4.0','licenses/by-sa/4.0')},
+  ],
+  AL: [
+    {code:'AL-berat',name:'Berat',...commons(berat,'0610_Berat.jpg','Rakoon')},
+    {code:'AL-ethem-bey',name:{tr:'Ethem Bey Camii',en:'Et’hem Bey Mosque',sq:'Xhamia e Et’hem Beut',ro:'Moscheea Et’hem Bey'},
+      ...commons(ethemBey,"Mosquée_Et'hem_Bey_-_53341893036.jpg",'Marmontel','CC BY 2.0','licenses/by/2.0')},
+  ],
+};
+
 export function countryPhotos(cities:readonly GalleryCity[],countryCode:string,locale:AppLocale):GalleryCity[]{
   if(!/^[A-Z]{2}$/.test(countryCode))return [];
   const group=[...cities,...supplementalCities(locale)].filter(c=>c.countryCode===countryCode);
@@ -66,7 +108,10 @@ export function countryPhotos(cities:readonly GalleryCity[],countryCode:string,l
     return replacement?[{...city,...replacement,code:city.code+'-cover'}]:[];
   });
   const views=group.flatMap(city=>(more[city.code]||[]).map((image,i)=>({...city,...image,code:city.code+'-view-'+i})));
-  return [...first,...views];
+  const extras=group.length ? (guideSlides[countryCode]||[]).map(slide=>({
+    ...slide,countryCode,country:group[0].country,name:typeof slide.name==='string'?slide.name:slide.name[locale],
+  })) : [];
+  return [...first,...views,...extras];
 }
 
 export function gallerySlides(rows:readonly GalleryCity[],failed:string[]=[]){

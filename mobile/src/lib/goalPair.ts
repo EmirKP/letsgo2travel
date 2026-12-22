@@ -70,55 +70,74 @@ export function goalPair(done:boolean){
 export async function connectGoals(code:string,done:boolean,signal:AbortSignal,
   onView:(view:GoalView)=>void,onApprove:(handler:()=>void)=>void){
   const invite=parseGoalInvite(code);
-  if(!invite||!config.supabaseAnonKey||!config.supabaseUrl.startsWith('https://'))throw Error('unavailable');
+  const offline=()=>navigator.onLine===false;
+  if(!invite||offline()||!config.supabaseAnonKey||!config.supabaseUrl.startsWith('https://'))throw Error('unavailable');
   const [cipher,{RealtimeClient}]=await Promise.all([invitationChannel<Message>(code,'goals'),import('@supabase/realtime-js')]);
   if(signal.aborted)return;
+  if(offline())return onView({state:'unavailable'});
+  if(Date.now()>=invite.until)return onView({state:'closed'});
+  // A delayed timer must not let a late click or message revive an old pair.
+  let seen=0;
+  const shouldClose=()=>offline() || Date.now()>=invite.until || (seen!==0 && Date.now()-seen>12000);
   const conn=new RealtimeClient(config.supabaseUrl.replace(/^https:/,'wss:')+'/realtime/v1',{
     params:{apikey:config.supabaseAnonKey},timeout:10000
   });
   const channel=conn.channel(cipher.topic,{config:{broadcast:{self:false,ack:true}}});
   const pair=goalPair(done);
-  let ended=false, online=false, seen=0;
+  let ended=false, subscribed=false;
   const send=async()=>{
-    if(ended||!online)return;
+    if(ended||!subscribed)return;
+    if(shouldClose())return close();
     try{
       const body=await cipher.seal(pair.message());
+      if(shouldClose())return close();
       if(!ended && (await channel.send({type:'broadcast',event:'goal',payload:{body}}))!=='ok')close(true);
     }catch{close(true);}
   };
-  const hide=()=>{if(document.hidden && pair.view().state!=='waiting')close();};
+  const hide=()=>{if(shouldClose() || (document.hidden && pair.view().state!=='waiting'))close();};
   const abort=()=>close();
+  const disconnected=()=>close(true);
   function close(error=false){
     if(ended)return;
     ended=true;
     window.clearInterval(timer);
+    window.clearTimeout(deadline);
+    window.removeEventListener('offline',disconnected);
     document.removeEventListener('visibilitychange',hide);
     signal.removeEventListener('abort',abort);
     pair.close();
     if(!signal.aborted)onView({state:error?'unavailable':'closed'});
     void (async()=>{
       try{
-        if(online)await channel.send({type:'broadcast',event:'goal',payload:{body:await cipher.seal(pair.message())}});
+        if(subscribed&&!offline())await channel.send({type:'broadcast',event:'goal',payload:{body:await cipher.seal(pair.message())}});
       }finally{await conn.disconnect();}
     })().catch(()=>{});
   }
+  const deadline=window.setTimeout(()=>close(),Math.max(0,invite.until-Date.now()));
   const timer=window.setInterval(()=>{
-    if(Date.now()>=invite.until || (seen && Date.now()-seen>12000))return close();
+    if(shouldClose())return close();
     if(!document.hidden)void send();
   },3000);
   signal.addEventListener('abort',abort,{once:true});
+  window.addEventListener('offline',disconnected);
   document.addEventListener('visibilitychange',hide);
-  onApprove(()=>{if(!ended){pair.approve();onView(pair.view());void send();}});
+  onApprove(()=>{
+    if(ended)return;
+    if(shouldClose()||document.hidden)return close();
+    pair.approve();onView(pair.view());void send();
+  });
   channel.on('broadcast',{event:'goal'},async msg=>{
     const value=await cipher.read(msg.payload?.body);
-    if(ended||signal.aborted||document.hidden||Date.now()>=invite.until||!pair.receive(value))return;
+    if(ended||signal.aborted||document.hidden)return;
+    if(shouldClose())return close();
+    if(!pair.receive(value))return;
     seen=Date.now();
     if(pair.view().state==='closed')return close();
     onView(pair.view());
   }).subscribe(state=>{
     if(ended)return;
-    online=state==='SUBSCRIBED';
-    if(online)void send();
+    subscribed=state==='SUBSCRIBED';
+    if(subscribed)void send();
     else close(true);
   });
 }

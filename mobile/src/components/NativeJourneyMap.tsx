@@ -173,7 +173,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     let previewLayout: ReturnType<typeof measuredLayout> | undefined;
     let previewInsets = '';
     let previewProps: JourneyMapProps | undefined;
-    let dragLayout: { panel: HTMLElement; origin: number; props: JourneyMapProps; layout: ReturnType<typeof measuredLayout> } | undefined;
+    let dragLayout: { panel: HTMLElement; origin: number; props: JourneyMapProps; layout: ReturnType<typeof measuredLayout>; staticKey?: string } | undefined;
     let sentEditor: { props: JourneyMapProps; locale: string; theme: string } | undefined;
     let previousRoutes: JourneyMapProps['routes'], routeKey = '', sentRouteKey = '', lastProgress = -1;
     let previousDay: number | null = null, routes: NonNullable<JourneyMapProps['routes']> = [];
@@ -270,8 +270,13 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         previewLayout = insets ? measurement : undefined;
         previewInsets = insets;
         const { observed: elements, movingEdge: _edge, ...layout } = measurement;
-        observe(elements);
-        const layoutKey = JSON.stringify(layout);
+        // Only height changes between samples of the same mobile drag.
+        // Keep the bridge packet intact but avoid walking the toolbar, masks
+        // and observed elements again just to compare it to the previous one.
+        if (!dragLayout?.staticKey) observe(elements);
+        const layoutKey = dragLayout
+          ? (dragLayout.staticKey ??= JSON.stringify({ ...layout, frame: { ...layout.frame, height: 0 } })) + ':' + layout.frame.height
+          : JSON.stringify(layout);
         const locale = language.current, theme = getThemeSnapshot().resolved;
         const selectedPlaceId = latest.selectedPlaceId ?? null;
         const selectionChanged = selectedPlaceId !== lastSelection;

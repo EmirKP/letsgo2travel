@@ -160,6 +160,7 @@ function loadCityBrowser(host, locale='en') {
 function loadHome(host, { locale = 'en', listCockpitTrips = () => { throw Error('Guest Home must not request account trips'); },useTravelDay=()=>null,readOfflineTrips=()=>[] } = {}) {
   return load('mobile/src/screens/HomeScreen.tsx', {
     ...common(host), ...homeAssets,
+    '../lib/native': { openExternal: async () => { throw Error('Unexpected external navigation in Home fixture'); } },
     react: { ...host.react, memo: component => component, useLayoutEffect: host.react.useEffect },
     '../hooks/useTravelDay': {useTravelDay}, '../components/TravelDay': {TravelDay:'TravelDay'},
     '../lib/offlineTrips': {cacheTripList:()=>true,readOfflineTrips,forgetOfflineTrip:()=>{}},
@@ -179,13 +180,25 @@ function loadHome(host, { locale = 'en', listCockpitTrips = () => { throw Error(
 const guestHomeProps = { user: null, ownerId: null, accessToken: '', onNavigate() {}, onOpenCommunity() {}, onSurprise() {}, onBuildRoute() {}, onNotice() {} };
 function showAllCities(host, view) {
   const group = find(view, 'div', props => props.className === 'rh-city-sort');
-  const [world, all, europe] = nodes(group).filter(node => node.type === 'button');
+  const filters = nodes(group).filter(node => node.type === 'button');
+  assert.equal(filters.length, 2);
+  const [world, all] = filters;
   assert.equal(world.props['aria-pressed'], true);
-  assert.equal(europe.props['aria-pressed'], false);
-  assert.match(text(view), /Euromonitor 2025/);
+  assert.equal(all.props['aria-pressed'], false);
+  assert.doesNotMatch(text(group), /Avrupa|Europe|Evropë|Europa/);
+  assert.doesNotMatch(text(view), /Euromonitor|Eurostat 2025|Uluslararası varışlar|International arrivals|Mbërritje ndërkombëtare|Sosiri internaționale/);
   const chips = find(view, 'nav', props => props.className === 'rh-city-chips');
   assert.deepEqual(nodes(chips).filter(n => n.type === 'article').map(n => n.props['data-home-city-code']),
     ['BKK','HKG','LHR','MFM','IST','DXB','QCA','AYT','CDG','KUL']);
+  const cards = nodes(chips).filter(n => n.type === 'button');
+  assert.equal(cards.length, 10);
+  cards.forEach((card, index) => {
+    const name = text(find(card, 'strong'));
+    assert.ok(name);
+    assert.equal(nodes(card).some(n => n.type === 'small'), false);
+    assert.ok(card.props['aria-label'].startsWith(`${index+1}. ${name} · `));
+    assert.doesNotMatch(card.props['aria-label'], /\d[.,]\d/);
+  });
   all.props.onClick();
   return host.render();
 }

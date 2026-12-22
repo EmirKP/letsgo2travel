@@ -43,9 +43,9 @@ function PassportLesson() {
       </div>
       <div className="rn-spread">
         <div key={step} aria-hidden="true" className={step===1?"rn-cover":"rn-leaf"}>
-          {step===1?<><span>LG2T</span><Icon name="globe" size={42}/><Icon name="plane" size={16}/></>:
-            step===2?<><Icon name="compass" size={36}/><span>LG2T</span></>:
-              <div className="rn-ink"><span>✦ LG2T ✦</span><CountryEngraving code={city}/><b>{city}</b></div>}
+          {step===1?<><span>✦ ✦ ✦</span><Icon name="globe" size={42}/><Icon name="plane" size={16}/></>:
+            step===2?<><Icon name="compass" size={36}/><Icon name="plane" size={16}/></>:
+              <div className="rn-ink"><span>✦ ✦ ✦</span><CountryEngraving code={city}/><b>{city}</b></div>}
         </div>
         <div className="rn-caption">
           <p aria-live="polite" aria-atomic="true">{step===1?

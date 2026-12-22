@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_info">Lidhja dhe përshkrimi ruhen në këtë pajisje 30 ditë. Kontrollo vendin te Vendet e ndara në aplikacion.</string>
+    <string name="share_caption">Vendi dhe qyteti (opsionale)</string>
+    <string name="share_save">Ruaj lidhjen</string>
+    <string name="share_bind">Hap LetsGo2Travel një herë, pastaj ndaj përsëri lidhjen.</string>
+    <string name="share_invalid">Ndaj vetëm një lidhje.</string>
+    <string name="share_full">Lista është plot. Hiq një lidhje nga Vendet e ndara.</string>
+    <string name="share_error">Nuk u ruajt. Kontrollo llogarinë në aplikacion dhe provo sërish.</string>
+    <string name="share_saved">U ruajt te Vendet e ndara në LetsGo2Travel.</string>
+    <string name="share_duplicate">Kjo lidhje është ruajtur tashmë te Vendet e ndara.</string>
+</resources>

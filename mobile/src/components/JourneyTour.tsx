@@ -117,8 +117,13 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
   const openPin=(id?:string)=>{closeSheet();setPin(id);leg.clear();};
   const showDays=!preview&&!active&&journey.dayCount>1;
   const dayStrip=useJourneyDayStrip(day,showDays,locale);
-  const drag=useRef<number|null>(null);
-  const openedByDrag=useRef(false);
+  const drag=useRef<{pointer:number;x:number;y:number}|null>(null);
+  const suppressGripTap=useRef(false);
+  function cancelGrip({pointerId}:{pointerId:number}){
+    if(drag.current?.pointer!==pointerId)return;
+    drag.current=null;
+    suppressGripTap.current=true;
+  }
   const busy=saving||guide.preparing;
   const days=Array.from({length:journey.dayCount},(_,i)=>i+1);
   const visibleDay=dayLabel(day);
@@ -220,10 +225,24 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
         <progress ref={meter} aria-label={visibleDay} max={1} value={playback.progress}/>
       </div>:<>
         {!inPanel&&<button className="jt-handle" disabled={busy} aria-label={t('Programı aç','Open itinerary','Hap programin','Deschide programul')}
-          onClick={e=>{if(!openedByDrag.current||e.detail===0)onEdit();openedByDrag.current=false;}}
-          onPointerDown={e=>{openedByDrag.current=false;drag.current=e.clientY;e.currentTarget.setPointerCapture(e.pointerId);}}
-          onPointerCancel={()=>{drag.current=null;}}
-          onPointerUp={e=>{if(drag.current!==null&&drag.current-e.clientY>28){openedByDrag.current=true;onEdit();}drag.current=null;}}><span/></button>}
+          onClick={e=>{if(!suppressGripTap.current||e.detail===0)onEdit();}}
+          onPointerDown={e=>{
+            if(!e.isPrimary||e.button!==0||drag.current)return;
+            suppressGripTap.current=false;
+            drag.current={pointer:e.pointerId,x:e.clientX,y:e.clientY};
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerCancel={cancelGrip} onLostPointerCapture={cancelGrip}
+          onPointerUp={e=>{
+            const start=drag.current;
+            if(start?.pointer!==e.pointerId)return;
+            drag.current=null;
+            const dx=Math.abs(e.clientX-start.x),up=start.y-e.clientY;
+            // Captured sideways and downward swipes also fire a click in WebKit.
+            // Preserve taps and keyboard activation, but open only on an upward drag.
+            suppressGripTap.current=dx>8||Math.abs(up)>8;
+            if(!busy&&up>28&&up>dx)onEdit();
+          }}><span/></button>}
         <div className="jt-inner"
           onTouchStart={e=>{
             const touch=e.touches[0];

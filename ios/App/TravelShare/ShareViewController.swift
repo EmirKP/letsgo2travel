@@ -39,7 +39,7 @@ final class ShareViewController: UIViewController {
         place.isHidden = true
         place.addTarget(self, action: #selector(endEditing), for: .editingDidEndOnExit)
         var style = UIButton.Configuration.filled()
-        style.title = t("LG2T’ye kaydet", "Save to LG2T", "Ruaje në LG2T", "Salvează în LG2T")
+        style.title = t("Bağlantıyı kaydet", "Save link", "Ruaj lidhjen", "Salvează linkul")
         style.baseBackgroundColor = .systemYellow
         style.baseForegroundColor = UIColor(red: 0.04, green: 0.12, blue: 0.24, alpha: 1)
         style.cornerStyle = .large
@@ -130,14 +130,14 @@ final class ShareViewController: UIViewController {
             DispatchQueue.main.async {
                 guard let self = self, !self.finished else { return }
                 guard let owner = owner else {
-                    self.message(self.t("Önce LG2T’yi bir kez aç.", "Open LG2T once first.", "Hap LG2T një herë.", "Deschide întâi LG2T.")); return
+                    self.message(self.t("Önce LetsGo2Travel uygulamasını bir kez aç.", "Open LetsGo2Travel once first.", "Hap LetsGo2Travel një herë.", "Deschide întâi LetsGo2Travel.")); return
                 }
                 self.pending = (url, owner)
                 self.titleLabel.text = url.host
-                self.explanation.text = self.t("Bağlantı ve açıklama bu cihazda 30 gün saklanır. Rotayı LG2T’de seçersin.",
-                    "Your link and caption stay on this device for 30 days. Choose a route in LG2T.",
-                    "Lidhja dhe përshkrimi ruhen në pajisje për 30 ditë. Zgjidh itinerarin në LG2T.",
-                    "Linkul și descrierea rămân pe dispozitiv 30 de zile. Alege ruta în LG2T.")
+                self.explanation.text = self.t("Bağlantı ve açıklama bu cihazda 30 gün saklanır. Uygulamada mekânı kaydedebilir veya rotana ekleyebilirsin.",
+                    "Your link and caption stay on this device for 30 days. Save the place or add it to a route in the app.",
+                    "Lidhja dhe përshkrimi ruhen në pajisje për 30 ditë. Në aplikacion mund ta ruash vendin ose ta shtosh në një itinerar.",
+                    "Linkul și descrierea rămân pe dispozitiv 30 de zile. În aplicație poți salva locul sau îl poți adăuga la un traseu.")
                 self.originalCaption = String(caption.prefix(240))
                 self.place.text = self.originalCaption
                 self.place.isHidden = false
@@ -175,8 +175,8 @@ final class ShareViewController: UIViewController {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.message(success
-                    ? self.t("Kaydedildi. LG2T’de Paylaşılan yerler’i aç.", "Saved. Open Shared places in LG2T.", "U ruajt. Hap vendet e ndara në LG2T.", "Salvat. Deschide locurile distribuite în LG2T.")
-                    : self.t("Kaydedilemedi. LG2T’de hesabını ve bekleyen yerleri kontrol et.", "Couldn’t save. Check your account and pending places in LG2T.", "Nuk u ruajt. Kontrollo llogarinë dhe vendet në pritje.", "Nu s-a salvat. Verifică contul și locurile în așteptare."))
+                    ? self.t("Kaydedildi. Uygulamada “Paylaşılan yerler” bölümünü aç.", "Saved. Open Shared places in LetsGo2Travel.", "U ruajt. Hap Vendet e ndara në LetsGo2Travel.", "Salvat. Deschide Locuri distribuite în LetsGo2Travel.")
+                    : self.t("Kaydedilemedi. Uygulamada hesabını ve bekleyen yerleri kontrol et.", "Couldn’t save. Check your account and pending places in the app.", "Nuk u ruajt. Kontrollo llogarinë dhe vendet në pritje.", "Nu s-a salvat. Verifică contul și locurile în așteptare."))
             }
         }
     }
