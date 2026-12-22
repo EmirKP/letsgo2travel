@@ -20,7 +20,7 @@ test('only the dedicated branch, repository owner and initial attempt can delive
   assert.match(ios.if, /github\.actor == 'EmirKP'/);
   assert.match(ios.if, /github\.triggering_actor == 'EmirKP'/);
   assert.match(ios.if, /github\.run_attempt == '1'/);
-  assert.equal(ios['runs-on'], 'macos-26');
+  assert.equal(ios['runs-on'], 'macos-26-intel');
   assert.ok(ios.steps.slice(2,6).every(step=>step['timeout-minutes']>0 && step['timeout-minutes']<=15));
   assert.equal(ios.steps[0].with['persist-credentials'],false);
   for (const {uses} of ios.steps) if (uses) assert.match(uses, /^actions\/(checkout|setup-node|setup-python)@[0-9a-f]{40}$/);
