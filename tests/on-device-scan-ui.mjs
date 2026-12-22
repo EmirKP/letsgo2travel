@@ -25,6 +25,7 @@ test('Local OCR review in a mobile browser with simulated iOS and Android picker
       import './src/App.css';
       import './src/shared-shell.css';
       import './src/screens/cockpit-journey.css';
+      import './src/components/map-journey-planner.css';
       import './src/components/social-place-import.css';
       window.ticket = [];
       window.places = [];
@@ -49,10 +50,10 @@ test('Local OCR review in a mobile browser with simulated iOS and Android picker
       function Example() {
         const {locale} = useI18n();
         return <div className="app-shell shared-shell editorial-app">
-          <section className="mj-social-import">
+          <div className="mj-workspace"><section className="mj-social-import">
             <ImportFields locale={locale} center={{latitude:41,longitude:29}} openMap={false}
               localPlaces={()=>[]} onPick={place=>window.places.push(place)}/>
-          </section>
+          </section></div>
           <CockpitTicketImport onConfirm={value=>{window.ticket.push(value);}}/>
         </div>;
       }
@@ -97,6 +98,38 @@ test('Local OCR review in a mobile browser with simulated iOS and Android picker
       await page.evaluate(()=>{window.error='video_limit';});
       await pick.click();
       await group.getByText(/150 MB/).waitFor();
+      // Simulate native visual IDs without OCR. An unknown ID, a repeated
+      // suggestion and unrelated fields must not be rendered or submitted.
+      const eiffel = {tr:'Eyfel Kulesi, Paris', en:'Eiffel Tower, Paris', sq:'Kulla Eifel, Paris', ro:'Turnul Eiffel, Paris'}[locale];
+      await page.evaluate(()=>{window.error='';window.video={labels:[],landmarkIDs:['eiffel','private-id','eiffel','ayasofya'],raw:'EMAIL_SECRET'};});
+      await pick.click();
+      const visual=group.locator('.video-match');
+      await visual.filter({hasText:eiffel}).waitFor();
+      assert.equal(await visual.count(),2);
+      assert.doesNotMatch(await group.innerText(),/EMAIL_SECRET|private-id/);
+      assert.equal(await name.inputValue(),'Topkapı Sarayı');
+      assert.equal(searches.length,0);
+      assert.ok(await group.evaluate(el=>el.scrollWidth<=el.clientWidth));
+      await page.locator('html').evaluate(el=>el.classList.add('dark'));
+      assert.ok(await group.evaluate(el=>el.scrollWidth<=el.clientWidth));
+      if (process.env.TICKET_EVIDENCE) await page.screenshot({animations:'disabled',
+        path:resolve(process.env.TICKET_EVIDENCE,(process.env.IMPORT_BROWSER||'chromium')+'-landmarks-'+locale+'.png')});
+      await page.locator('html').evaluate(el=>el.classList.remove('dark'));
+      await visual.filter({hasText:eiffel}).press('Enter');
+      assert.equal(await name.inputValue(),eiffel);
+      assert.equal(searches.length,0);
+      assert.deepEqual(await page.evaluate(()=>window.places),[]);
+      await page.locator('.mj-social-import form > .secondary-wide').click();
+      assert.equal(await name.inputValue(),'Topkapı Sarayı');
+      await group.locator('summary').click();
+      await page.evaluate(()=>{window.video={cancelled:true,landmarkIDs:['eiffel']};});
+      await pick.click();
+      assert.equal(await visual.count(),0);
+      await page.evaluate(()=>{window.video={labels:['📍 Eiffel Tower'],landmarkIDs:['eiffel','pantheon','colosseum']};});
+      await pick.click();
+      await group.getByRole('button',{name:'Eiffel Tower',exact:true}).waitFor();
+      assert.equal(await visual.count(),2);
+      assert.equal(await visual.filter({hasText:eiffel}).count(),0);
       await page.evaluate(()=>{window.error='';window.video={labels:[
         '📍 Galata Kulesi', 'galata kulesi', 'Location: British Museum', 'Konum: +90 555 123 4567',
         '📍 @private', '📍 https://secret.invalid', '📍 A 📍 B', 'DM me', null, 10, 'a'.repeat(120),
@@ -160,7 +193,7 @@ test('Local OCR review in a mobile browser with simulated iOS and Android picker
       assert.doesNotMatch(await page.evaluate(()=>JSON.stringify(localStorage)),/PRIVATE|TK198|LHR|PC321/);
       await page.evaluate(()=>{
         window.platform='android';
-        window.video={labels:['Location: British Museum','Location: British Museum','Konum: Galata Kulesi','@private']};
+        window.video={labels:['Location: British Museum','Location: British Museum','Konum: Galata Kulesi','@private'],landmarkIDs:['eiffel']};
         window.draw();
       });
       await group.locator('summary').click();

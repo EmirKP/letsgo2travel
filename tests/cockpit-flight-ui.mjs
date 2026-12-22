@@ -79,6 +79,42 @@ function flight() {
 }
 const dates = load('mobile/src/lib/dates.ts', {});
 
+test('Lost flight preference replies never leave a stale enable action or silently repeat a write', async () => {
+  const host = hookHost(), calls = [];
+  let stored = false, readFails = true;
+  const component = load('mobile/src/components/FlightChangeAlerts.tsx', {
+    react: host.react, 'react/jsx-runtime': jsxRuntime,
+    '../lib/i18n': { useI18n: () => ({ locale: 'en' }) },
+    '../lib/capacitor': { isIOSNative: () => true },
+    '../lib/api': { requestJson: async (_, {body}) => {
+      calls.push(body.enabled);
+      if (body.enabled !== undefined) {
+        stored = body.enabled;
+        throw Error('response lost after commit');
+      }
+      if (readFails) throw Error('offline');
+      return { protocol: 3, enabled: stored, available: true };
+    } },
+  }).default;
+  host.start(component, { tripId:'fixture', accessToken:'test' });
+  const action = () => find(host.render(), 'button');
+  await tick();
+  assert.match(text(action()), /Check flight alerts/);
+  readFails = false;
+  await action().props.onClick();
+  assert.match(text(action()), /Notify me/);
+  await action().props.onClick();
+  assert.match(text(action()), /Turn off/);
+  readFails = true;
+  await action().props.onClick();
+  assert.match(text(action()), /Check flight alerts/);
+  readFails = false;
+  await action().props.onClick();
+  assert.match(text(action()), /Notify me/);
+  assert.deepEqual(calls, [undefined, undefined, true, undefined, false, undefined, undefined]);
+  host.dispose();
+});
+
 test('Flight change permission is private to the selected trip, explicit, revocable and iOS only',async()=>{
   for(const ios of [true,false]){
     const host=hookHost(), calls=[];
@@ -326,6 +362,38 @@ test('A failed legacy QR read keeps the exact target for retry and clears it on 
     find(h.host.render(), 'button', props => props['aria-label'] === 'Refresh list').props.onClick();
     assert.equal(h.loadArgs[3][4],undefined);
     reads[3].resolve([trip]); await tick();
+    assert.equal(h.creates.length+h.updates.length+h.deletes.length,0);
+  } finally { h.host.dispose(); }
+});
+
+test('A reconnect during a pending QR load survives the failed offline reply, once and only for the current user', async () => {
+  const reads = [], trip = managedTrip();
+  const h = cockpitHarness([], '', [], () => {
+    const wait = deferred(); reads.push(wait); return wait.promise;
+  });
+  try {
+    reads[0].resolve([]); await tick(); h.host.render();
+    const scan = {tripId: trip.id, open:'legacy', requestId:1};
+    h.host.render({journeyGuideRequest: scan, focusTripId: trip.id});
+    const resume = h.host.resumeAccount;
+    resume(); resume();
+    assert.equal(reads.length, 2, 'No overlapping revalidations');
+    reads[1].reject(Error('Offline reply after reconnect')); await tick();
+    h.host.render();
+    assert.equal(reads.length, 3);
+    assert.equal(h.loadArgs[2][4], trip.id);
+    reads[2].resolve([trip]); await tick();
+    assert.equal(find(h.host.render(), 'CockpitJourneySection').props.selectedTrip.id, trip.id);
+    assert.equal(h.host.resumeAccount, resume, 'Loading transitions cannot cancel a scheduled resume');
+    h.host.render({journeyGuideRequest:null, focusTripId:''});
+    h.host.resumeAccount(); h.host.render();
+    h.host.resumeAccount();
+    h.host.render({user:{id:'test-user-b'},accessToken:'UNIT_TEST_SESSION_B'});
+    reads[3].reject(Error('Previous owner')); await tick(); h.host.render();
+    assert.equal(reads.length,5);
+    assert.equal(h.loadArgs[4][4],undefined);
+    reads[4].resolve([]); await tick(); h.host.render();
+    assert.equal(reads.length,5);
     assert.equal(h.creates.length+h.updates.length+h.deletes.length,0);
   } finally { h.host.dispose(); }
 });

@@ -64,7 +64,10 @@ function harness({ country = 'TR', locale: initialLocale = 'en', assistant = fal
     useRef(initial) { return slot(() => ({ current: initial })); },
     useId() { return slot(() => ({ value: `test-${++id}` })).value; },
     useEffect(callback, deps) { const item = slot(() => ({ deps: null })); if (!item.deps || deps.some((entry, index) => !Object.is(entry, item.deps[index]))) { const cleanup = item.cleanup; item.deps = deps; effects.push(() => { cleanup?.(); item.cleanup = callback(); }); } },
-    lazy(loader) { return loader.toString().match(/require\(['"]\.\/([^'"]+)/)?.[1] || 'LazyTool'; },
+    lazy(loader) {
+      const name = loader.toString().match(/require\(['"]\.\/([^'"]+)/)?.[1];
+      return name === 'CountryQuickFacts' ? CountryQuickFacts : name || 'LazyTool';
+    },
     Suspense: 'Suspense',
   };
   const i18n = { useI18n: () => ({ locale, dateLocale: {tr:'tr-TR',en:'en-GB',sq:'sq-AL',ro:'ro-RO'}[locale], copy: (tr, en, sq) => locale === 'tr' ? tr : locale === 'sq' ? sq || en : en, countryName: (_, name) => name }) };

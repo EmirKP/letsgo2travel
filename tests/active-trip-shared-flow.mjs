@@ -52,10 +52,14 @@ const sourceTrip = (id='trip-a') => ({id,title:'Paris trip',destinationCity:'Par
 test('Shared route only reads while open and visible, sends explicit edits once and preserves drafts on concurrent changes',async()=>{
   const h=hooks(), calls=[],intervals=new Set();
   const document={visibilityState:'visible',addEventListener(){},removeEventListener(){}};
-  const online=new Set(),navigator={onLine:true};
+  const online=new Set(),offline=new Set(),navigator={onLine:true};
+  const listeners = name => {
+    assert.ok(name==='online'||name==='offline');
+    return name==='online'?online:offline;
+  };
   const window={setInterval(fn,ms){assert.equal(ms,8000);intervals.add(fn);return fn;},clearInterval(fn){intervals.delete(fn);},confirm:()=>true,
-    addEventListener(name,fn){assert.equal(name,'online');online.add(fn);},
-    removeEventListener(name,fn){assert.equal(name,'online');online.delete(fn);}};
+    addEventListener(name,fn){listeners(name).add(fn);},
+    removeEventListener(name,fn){listeners(name).delete(fn);}};
   let route={revision:0,role:'owner',stops:[]},rejectWrite=false;
   const requestJson=async(path,opts)=>{
     assert.equal(opts.headers.Authorization,'Bearer fake');calls.push(opts.method||'GET');
@@ -112,9 +116,13 @@ test('Shared route only reads while open and visible, sends explicit edits once 
   assert.deepEqual(route.stops,[other]);
   await click('Cancel');route={...route,role:'viewer',revision:7,stops:[other]};
   navigator.onLine=false;const before=calls.length;await poll();assert.equal(calls.length,before);
+  assert.equal(offline.size,1);[...offline][0]();
+  assert.equal(button(h.render(),'Edit'),undefined);
+  assert.doesNotMatch(text(h.render()),/Eiffel/);
+  assert.equal(calls.length,before);
   navigator.onLine=true;assert.equal(online.size,1);await [...online][0]();assert.equal(calls.length,before+1);
   await poll();view=h.render();assert.match(text(view),/Eiffel/);assert.equal(button(view,'Add stop'),undefined);assert.equal(button(view,'Edit'),undefined);
-  await click('Shared route −');h.render();assert.equal(intervals.size,0);assert.equal(online.size,0);h.close();
+  await click('Shared route −');h.render();assert.equal(intervals.size,0);assert.equal(online.size,0);assert.equal(offline.size,0);h.close();
 });
 function contextFixture() {
   const h=hooks(),d=device();

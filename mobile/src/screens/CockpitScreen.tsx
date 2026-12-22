@@ -313,6 +313,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
   const [editError, setEditError] = useState("");
   const [editConflict, setEditConflict] = useState(false);
   const loadGeneration = useRef(0);
+  const listAttempt = useRef<{ retry?: () => void } | null>(null);
   const pendingCreate = useRef<CockpitSessionSnapshot | null>(null);
   const preparedEvent = useRef<EventTripIntent | null>(null);
   const eventForm = useRef<HTMLFormElement>(null);
@@ -482,6 +483,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
   const load = useCallback(async ({ preserveActionError = false, resumeTripId }: { preserveActionError?: boolean; resumeTripId?: string } = {}) => {
     const generation = ++loadGeneration.current;
     const session = captureSession();
+    listAttempt.current = null;
     if (!session) {
       setTrips([]);
       setSelectedTripId("");
@@ -490,6 +492,8 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       setLoading(false);
       return;
     }
+    const attempt: { retry?: () => void } = {};
+    listAttempt.current = attempt;
     setLoading(true);
     setListError("");
     if (!preserveActionError) setError("");
@@ -507,9 +511,13 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       setSelectedTripId((current) => next.some((trip) => trip.id === current) ? current : next[0]?.id || "");
     } catch (requestError) {
       if (generation === loadGeneration.current && isCurrentSession(session)) {
+        // Reconnection may have beaten the failed response from the offline
+        // request. Retry once, retaining the current account and QR target.
+        if (attempt.retry) { attempt.retry(); return; }
         setListError(getSupabaseDataErrorMessage(requestError, copy("Seyahatlerin yüklenemedi.", "Your trips could not be loaded.")));
       }
     } finally {
+      if (listAttempt.current === attempt) listAttempt.current = null;
       if (generation === loadGeneration.current && isCurrentSession(session)) setLoading(false);
     }
   }, [accessToken, copy, locale, userId, listScanId]);
@@ -519,13 +527,21 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
     return () => { loadGeneration.current += 1; };
   }, [load]);
 
-  useEffect(() => onAccountResume(() => {
+  useEffect(() => {
     // Keep an open editor's snapshot intact; its save uses the existing
-    // conflict check instead of silently replacing the user's draft.
-    if (userId && accessToken && !busy && !loading && !editingTrip && !deleteTarget) {
-      void load({ resumeTripId: resumeTrip.current });
-    }
-  }), [userId, accessToken, busy, loading, editingTrip, deleteTarget, load]);
+    // conflict check instead of silently replacing the user's draft. Keep the
+    // listener stable during loading so it cannot drop a queued online event.
+    if (!userId || !accessToken || busy || editingTrip || deleteTarget) return;
+    const reload = () => void load({ resumeTripId: resumeTrip.current });
+    const unsubscribe = onAccountResume(() => {
+      if (listAttempt.current) listAttempt.current.retry = reload;
+      else reload();
+    });
+    return () => {
+      unsubscribe();
+      if (listAttempt.current?.retry === reload) delete listAttempt.current.retry;
+    };
+  }, [userId, accessToken, busy, editingTrip, deleteTarget, load]);
 
   useEffect(() => {
     if (!focusTripId || scanPending || loadedOwner !== userId) return;

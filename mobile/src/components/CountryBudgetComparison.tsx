@@ -107,6 +107,19 @@ export default memo(function CountryBudgetComparison({preferences, rate, extras,
           : "—"}</td>)}</tr>
       </tbody>}
     </table>
+    {codes.includes("AL") && <details className="bc-split bc-reports" onToggle={e=>e.stopPropagation()}>
+      <summary>{t("Tiran’da uçuş ve konaklama hariç","Tirana excluding flights and accommodation","Tirana pa fluturime dhe akomodim","Tirana fără zboruri și cazare")}</summary>
+      <p>{t(
+        "Tiran’da kişi başı günlük medyan harcama 59 USD. Seyahatlerin ortadaki %50’sinde tutar 39–95 USD arasında. Bu rakamlar şehir ortalamalarına ve gezi bütçene eklenmez.",
+        "Median daily spending in Tirana was USD 59 per person. The middle 50% of trips ranged from USD 39 to 95. These figures are separate from city averages and your trip budget.",
+        "Mediana e shpenzimeve ditore në Tiranë ishte 59 USD për person. Për 50% të udhëtimeve në mes, shpenzimet ishin 39–95 USD. Shifrat nuk përfshihen në mesataret e qyteteve ose në buxhetin tënd.",
+        "Mediana cheltuielilor zilnice în Tirana a fost de 59 USD de persoană. Jumătatea centrală a călătoriilor s-a încadrat între 39 și 95 USD. Sumele nu se includ în mediile orașelor sau în bugetul tău.",
+      )}</p>
+      <button type="button" onClick={()=>void openExternal("https://travel-spend.com/travel-costs/albania/")}>
+        <span>TravelSpend · {t("306 seyahat","306 trips","306 udhëtime","306 călătorii")} · {t("Aralık 2026","December 2026","Dhjetor 2026","Decembrie 2026")}</span>
+        <Icon name="external" size={14}/>
+      </button>
+    </details>}
     {values.some(row=>row.daily) && <details className="bc-split bc-reports" onToggle={e=>e.stopPropagation()}>
       <summary>{t("Şehir fiyatları ve tarihleri","City prices and dates","Çmimet e qyteteve dhe datat","Prețuri pe orașe și date")}</summary>
       <p>{t(

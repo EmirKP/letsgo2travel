@@ -21,3 +21,14 @@
   overflow-wrap: anywhere;
 }
 .video-place-reader button:disabled { opacity: .6; }
+.video-place-reader .video-coverage { margin-top: 6px; }
+.video-place-reader .video-match {
+  border-inline-start: 4px solid var(--mj-blue);
+  text-align: start;
+}
+.video-place-reader .video-match small {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 13px;
+  color: var(--mj-blue);
+}

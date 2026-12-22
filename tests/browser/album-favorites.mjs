@@ -99,6 +99,26 @@ for (const engine of ['chromium','webkit']) test(engine + ' · isolated mobile s
     await page.close();
   });
   const messages = {en:/access.*select/i,tr:/erişilemedi.*yeniden seç/,sq:/Zgjidhi përsëri/,ro:/Alege-le din nou/};
+  await t.test('An unavailable cloud original cannot be mistaken for a codec problem',async()=>{
+    const page=await open();
+    try {
+      await page.evaluate(()=>{
+        const original = File.prototype.slice;
+        File.prototype.slice=function(start,end,...args){
+          if(this.name==='cloud.HEIC' && start===0 && end===1){
+            return {arrayBuffer:()=>new Promise(()=>{})};
+          }
+          return original.call(this,start,end,...args);
+        };
+      });
+      await page.locator('.mt-private input').setInputFiles({name:'cloud.HEIC',mimeType:'image/heic',buffer:Buffer.from('unavailable')});
+      const warning=await page.getByRole('alert').innerText();
+      assert.match(warning,messages.en);
+      assert.doesNotMatch(warning,/HEIC|storage/);
+      assert.equal(await page.locator('.mt-private-grid button').count(),0);
+      assert.ok(await page.locator('.mt-private-header button').isEnabled());
+    } finally { await page.close(); }
+  });
   for (const [locale,access] of Object.entries(messages)) await t.test(locale + ' · unavailable selection, HEIC retry, copy removal and original bytes',async()=>{
     const page = await open(locale), picker = page.locator('#picker'), input = page.locator('.mt-private input');
     const directory = mkdtempSync(join(tmpdir(),'l2t-album-'));

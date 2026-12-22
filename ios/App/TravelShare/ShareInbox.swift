@@ -5,7 +5,7 @@ import CryptoKit
 /// A single small, device-only record per link. Nothing in this group grants
 /// access to the app's session or to any existing private keychain items.
 enum ShareInbox {
-    enum Failure: Error { case unavailable, ownerChanged, invalid, full }
+    enum Failure: Error { case unavailable, ownerChanged, invalid, full, duplicate }
     struct Item: Codable {
         let id: String
         let owner: String
@@ -134,17 +134,48 @@ enum ShareInbox {
         return parts.url
     }
 
-    static func save(_ url: URL, caption: String, owner: String) throws {
+    // The URL and plain-text providers can both refer to one post. Only
+    // collapse known social post formats, never arbitrary URLs or map queries.
+    static func linkIdentity(_ checked: URL) -> String {
+        guard let parts = URLComponents(url: checked, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https", parts.port == nil,
+              let host = parts.host?.lowercased() else { return checked.absoluteString }
+        let path = parts.percentEncodedPath
+        let site: String
+        switch host {
+        case "instagram.com", "www.instagram.com", "m.instagram.com":
+            guard path.range(of: #"^/(reel|tv|p)/[A-Za-z0-9_-]+/?$"#, options: .regularExpression) != nil
+            else { return checked.absoluteString }
+            site = "instagram.com"
+        case "tiktok.com", "www.tiktok.com", "m.tiktok.com":
+            guard path.range(of: #"^/@[A-Za-z0-9_.]+/(photo|video)/[0-9]+/?$"#, options: .regularExpression) != nil
+            else { return checked.absoluteString }
+            site = "tiktok.com"
+        default: return checked.absoluteString
+        }
+        return "https://" + site + (path.hasSuffix("/") ? String(path.dropLast()) : path)
+    }
+
+    static func prepare(_ url: URL, caption: String, owner: String, pending: [Item]) throws -> Item {
         guard let checked = link(url.absoluteString) else { throw Failure.invalid }
-        let pending = try items(for: owner)
-        let value = checked.absoluteString
-        let id = digest(owner + "/" + value)
-        if pending.contains(where: { $0.id == id }) { return }
+        let identity = linkIdentity(checked)
+        let id = digest(owner + "/" + identity)
+        // Older records used the unnormalised URL as their ID. Keep their
+        // original key, caption and expiry intact when detecting a repeat.
+        for existing in pending where existing.owner == owner {
+            if existing.id == id { throw Failure.duplicate }
+            if let saved = link(existing.url), linkIdentity(saved) == identity { throw Failure.duplicate }
+        }
         guard pending.count < 30 else { throw Failure.full }
         let clean = String(caption.prefix(400))
-        let item = Item(id: id, owner: owner, url: value, text: clean, createdAt: now)
+        return Item(id: id, owner: owner, url: checked.absoluteString, text: clean, createdAt: now)
+    }
+
+    static func save(_ url: URL, caption: String, owner: String) throws {
+        let item = try prepare(url, caption: caption, owner: owner, pending: items(for: owner))
         let data = try JSONEncoder().encode(item)
-        guard data.count <= 4096, try current() == owner else { throw Failure.invalid }
-        _ = try insert(query("links", owner + "/" + id), data)
+        guard data.count <= 4096 else { throw Failure.invalid }
+        guard try current() == owner else { throw Failure.ownerChanged }
+        guard try insert(query("links", owner + "/" + item.id), data) else { throw Failure.duplicate }
     }
 }

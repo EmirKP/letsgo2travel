@@ -56,7 +56,7 @@
     "gpt-tokenizer": "3.2.0",
     "html-to-image": "^1.11.13",
     "lucide-react": "^1.18.0",
-    "next": "16.4.3",
+    "next": "16.5.3",
     "qrcode.react": "^4.2.0",
     "react": "19.2.4",
     "react-dom": "19.2.4",
@@ -109,6 +109,11 @@
     "zod": "4.6.6",
     "native-run": {
       "plist": "5.0.1"
-    }
+    },
+    "minimatch@^10": "11.0.21",
+    "semver@^7": "7.8.6",
+    "glob@^13": "14.0.6",
+    "protobufjs@^7": "7.6.6",
+    "semver@^6": "6.3.2"
   }
 }

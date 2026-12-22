@@ -59,10 +59,13 @@ export async function addPrivatePhoto(owner: string | null, file: File, signal: 
     if (!signal.aborted) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await Promise.race([
+        const sample = await Promise.race([
           file.slice(0,1).arrayBuffer(),
-          new Promise<void>(resolve => { timer = setTimeout(resolve,1000); }),
+          new Promise<null>(resolve => { timer = setTimeout(() => resolve(null),1000); }),
         ]);
+        // A cloud-only file may stall or return no data after library access
+        // changed. Re-select it before advising a format conversion.
+        if (sample?.byteLength !== 1) throw new Error("album-access");
       }
       catch { throw new Error("album-access"); }
       finally { clearTimeout(timer); }

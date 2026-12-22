@@ -125,7 +125,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             }
             self.highestGeneration = next.generation
             self.apply(next)
-            call.resolve(["applied": true, "waitForTiles": true, "editorLayout": true, "editorSelection": true, "walkers": true])
+            call.resolve(["applied": true, "waitForTiles": true, "editorLayout": true, "editorSelection": true, "editorEdge": true, "walkers": true])
         }
     }
 
@@ -186,9 +186,19 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
               call.getString("sessionId") == current.sessionId, call.getString("ownerId") == current.ownerId,
               mapNumber(values["generation"]) == Double(current.generation),
               let revision = mapInteger(values["revision"], minimum: 0, maximum: 9007199254740991),
-              revision > current.revision, let layout = JourneyMapLayout(values) else { return nil }
+              revision > current.revision else { return nil }
+        if let edge = values["edgeHeight"] {
+            // A missing sample must resynchronise controls and hit targets.
+            // Never apply an edge to a different layout or outside a drag.
+            guard current.layout.dragging, revision == current.revision + 1,
+                  values["selectedPlaceId"] == nil, values["frame"] == nil,
+                  let height = mapNumber(edge), (0...20000).contains(height) else { return nil }
+            current.layout.frame.height = height
+        } else {
+            guard let layout = JourneyMapLayout(values) else { return nil }
+            current.layout = layout
+        }
         current.revision = revision
-        current.layout = layout
         return current
     }
 
@@ -1187,16 +1197,24 @@ private final class JourneyLandmarkView: MKAnnotationView {
     required init?(coder: NSCoder) { return nil }
 
     func hideScenery() { hideModel(); hideName() }
-    func hideName() { name.isHidden = true; isAccessibilityElement = !graphic.isHidden }
-    func hideModel() { graphic.isHidden = true; requestedAngle = nil }
+    func hideName() {
+        if !name.isHidden { name.isHidden = true }
+        if isAccessibilityElement == graphic.isHidden { isAccessibilityElement = !graphic.isHidden }
+    }
+    func hideModel() {
+        if !graphic.isHidden { graphic.isHidden = true }
+        requestedAngle = nil
+    }
     func showName(frame: CGRect) {
-        name.frame = frame.offsetBy(dx: 1, dy: 1)
-        name.isHidden = false
-        isAccessibilityElement = true
+        let next = frame.offsetBy(dx: 1, dy: 1)
+        if name.frame != next { name.frame = next }
+        if name.isHidden { name.isHidden = false }
+        if !isAccessibilityElement { isAccessibilityElement = true }
     }
     func showModel(_ mesh: Data, frame: CGRect, camera: MKMapCamera, night: Bool, detailed: Bool) {
-        graphic.frame = frame.offsetBy(dx: 1, dy: 1)
-        graphic.isHidden = false
+        let next = frame.offsetBy(dx: 1, dy: 1)
+        if graphic.frame != next { graphic.frame = next }
+        if graphic.isHidden { graphic.isHidden = false }
         requestedAngle = LandmarkAngle(camera, night: night, detailed: detailed)
         renderIfNeeded(mesh)
     }
@@ -1628,7 +1646,7 @@ final class JourneyMapSurface: UIView {
     private var previousOrigin: CGPoint = .zero
     private var previousScale: CGFloat = 0
     private var previousSize: CGSize = .zero
-    var controlBounds: [CGRect] { holes.map { $0.bounds } }
+    private(set) var controlBounds: [CGRect] = []
     func setOcclusions(_ specifications: [JourneyMapOcclusion], origin: CGPoint, scale: CGFloat, viewportSize: CGSize) {
         // The wrapper clips its contents to the sheet edge. A viewport-sized
         // mask can be reused as that edge moves, including overlapping controls.
@@ -1644,6 +1662,7 @@ final class JourneyMapSurface: UIView {
             return UIBezierPath(roundedRect: rect, cornerRadius: CGFloat(hole.radius) * scale)
         }
         holes = paths
+        controlBounds = paths.map { $0.bounds }
         guard !paths.isEmpty else { layer.mask = nil; return }
         let viewport = CGRect(origin: .zero, size: viewportSize)
         let overlap = paths.indices.contains { index in
@@ -1722,7 +1741,8 @@ func mapCoordinate(_ object: [String: Any]?) -> CLLocationCoordinate2D? {
     return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
 }
 struct JourneyMapFrame {
-    let x: Double, y: Double, width: Double, height: Double, viewportWidth: Double
+    let x: Double, y: Double, width: Double, viewportWidth: Double
+    var height: Double
     init?(_ object: [String: Any]?) {
         guard let object = object, let x = mapNumber(object["x"]), let y = mapNumber(object["y"]),
               let width = mapNumber(object["width"]), let height = mapNumber(object["height"]), let viewport = mapNumber(object["viewportWidth"]),
@@ -1841,7 +1861,8 @@ private struct JourneyTour {
 }
 
 private struct JourneyMapLayout {
-    let frame: JourneyMapFrame, occlusions: [JourneyMapOcclusion], insets: JourneyMapInsets
+    var frame: JourneyMapFrame
+    let occlusions: [JourneyMapOcclusion], insets: JourneyMapInsets
     let dragging: Bool, detailVisible: Bool
     init?(_ object: [String: Any]) {
         guard let frame = JourneyMapFrame(object["frame"] as? [String: Any]) else { return nil }

@@ -183,42 +183,6 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
   const globalCities = useMemo(() => cityView === 'world' ? worldArrivals(locale, cities) : [], [cityView, locale, cities]);
   const cityScope = JSON.stringify([ownerId || null, locale, cityView]);
   const cityStrip = useRef<HTMLElement | null>(null);
-  const [carouselPaused, setCarouselPaused] = useState(() => cityStripPositions.has(cityScope));
-  // Stop advancing as soon as the traveller takes control of the strip.
-  useEffect(() => {
-    const row = cityStrip.current;
-    if (carouselPaused || !row?.scrollBy || typeof IntersectionObserver === "undefined") return;
-    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let visible = false;
-    let timer: number | undefined;
-    const schedule = () => {
-      window.clearTimeout(timer);
-      if (!visible || document.hidden || motion.matches) return;
-      timer = window.setTimeout(() => {
-        const first = row.children[0] as HTMLElement | undefined;
-        const second = row.children[1] as HTMLElement | undefined;
-        if (!first || !second || row.scrollLeft + row.clientWidth >= row.scrollWidth - 2) {
-          setCarouselPaused(true);
-          return;
-        }
-        row.scrollBy({ left: second.offsetLeft - first.offsetLeft, behavior: "smooth" });
-        schedule();
-      }, 6500);
-    };
-    const observer = new IntersectionObserver(entries => {
-      visible = entries.some(e => e.isIntersecting && e.intersectionRatio >= .7);
-      schedule();
-    }, { threshold: .7 });
-    observer.observe(row);
-    motion.addEventListener?.("change", schedule);
-    document.addEventListener("visibilitychange", schedule);
-    return () => {
-      observer.disconnect();
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", schedule);
-      motion.removeEventListener?.("change", schedule);
-    };
-  }, [carouselPaused, cityScope]);
   const cityVisibility = useRef<IntersectionObserver | null>(null);
   const bindCityStrip = useCallback((element: HTMLElement | null) => {
     if (cityStrip.current === element) return;
@@ -375,7 +339,6 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
   const canSave = Boolean(onToggleCitySaved);
   const [mapError, setMapError] = useState(false);
   const openWebsite = useCallback(async (url: string) => {
-    setCarouselPaused(true);
     setMapError(false);
     try {
       if (!(await openExternal(url))) setMapError(true);
@@ -405,13 +368,11 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
         onOpen={openFromStrip} onToggle={canSave ? toggleFromStrip : undefined}/>;
     });
   }, [cities, copy, locale, openFromStrip, onPrepareCity, canSave, toggleFromStrip, savedCityCodes, cityView, globalCities, openWebsite, cityLabel]);
-  const pauseCarousel = () => setCarouselPaused(true);
   const chooseCityView = (next: typeof cityView) => {
     if (next === cityView) return;
     lastCityView = { owner: ownerId || null, view: next };
     setCityView(next);
     setMapError(false);
-    setCarouselPaused(true);
   };
 
   return <div className="screen home-screen reference-home">
@@ -468,7 +429,6 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
         </div>
         {mapError && <p className="rh-city-error" role="alert">{cityLabel('Bağlantı açılamadı. Tekrar dene.', 'Could not open the link. Try again.', 'Lidhja nuk u hap. Provo përsëri.', 'Linkul nu s-a deschis. Încearcă din nou.')}</p>}
         <nav key={cityScope} className="rh-city-chips" ref={bindCityStrip} onScroll={event => rememberCityStrip(event.currentTarget, cityScope)}
-          onPointerDown={pauseCarousel} onWheel={pauseCarousel} onFocus={pauseCarousel} onKeyDown={pauseCarousel}
           aria-label={copy("Hızlı keşfet", "Quick discoveries", "Zbulime të shpejta")}>{cityTiles}</nav>
         {cityView === 'world' && <CityPhotoCredits destinations={globalCities} compact/>}
       </section>

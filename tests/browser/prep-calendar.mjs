@@ -95,6 +95,17 @@ for (const [engine, timezoneId] of [['webkit','Pacific/Kiritimati'],['chromium',
     await tap('Cancel');
     assert.equal(await page.evaluate(()=>window.calls.some(x=>x.action==='remove')),false);
     await tap('Remove from both');
+    await input.fill('2031-03-13');
+    assert.equal(await panel.getByRole('button',{name:'Delete both'}).count(),0,
+      'A confirmation for the old date cannot be used after editing it');
+    await input.fill('2031-03-11');
+    assert.equal(await panel.getByRole('button',{name:'Delete both'}).count(),0);
+    await tap('Remove from both');
+    await page.locator('.tp-group summary').last().click();
+    await page.locator('.tp-group summary').last().click();
+    assert.equal(await panel.getByRole('button',{name:'Delete both'}).count(),0,
+      'Reopening the calendar panel should not retain a pending delete');
+    await tap('Remove from both');
     await editDuringReply('Delete both','2031-03-12');
     assert.equal(await panel.locator('li').count(),0);
     const calls = await page.evaluate(()=>window.calls);

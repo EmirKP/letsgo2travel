@@ -18,12 +18,17 @@ const sample = `
   const collection = explorerCollection(codes, [], [], stamps, [], cities);
   const totals = cardTotals(collection, 4, 7, 0);
   const card = {totals, collection, level:'Explorer', handle:'@demo'};
-  createRoot(root).render(<StrictMode><I18nProvider>
+  const fixture = createRoot(root);
+  window.refreshCard = (newHandle = '@demo', date = '2024-01-20') => {
+    const latest = explorerCollection(codes, [], [], [{code:'TUR', date}], [], cities);
+    fixture.render(<StrictMode><I18nProvider>
     <section className="explorer-card">
       <PassportEntry codes={codes} approved={[]} pastVisits={cities} collectedCodes={collection.codes} card={card} edit={()=>{}}/>
-      <ExplorerHighlights {...card} storyCodes={codes}/>
+      <ExplorerHighlights {...card} collection={latest} handle={newHandle} storyCodes={codes}/>
     </section>
-  </I18nProvider></StrictMode>);
+    </I18nProvider></StrictMode>);
+  };
+  window.refreshCard();
 `;
 
 test('Local passport search and opt-in explorer card with real components, '+engine, async t => {
@@ -116,6 +121,19 @@ test('Local passport search and opt-in explorer card with real components, '+eng
     await boxes.nth(1).check();
     await boxes.nth(2).check();
     assert.match(await summary(),/TUR 2024-01-20/);
+    await boxes.nth(0).check();
+    assert.match(await summary(),/@demo/);
+    await page.evaluate(()=>window.refreshCard('@changed','2025-12-25'));
+    await find('.ec-share label').filter({hasText:'@changed'}).waitFor();
+    assert.equal(await boxes.nth(0).isChecked(),false,'A renamed account needs fresh consent');
+    assert.equal(await boxes.nth(2).isChecked(),false,'New dates need fresh consent');
+    assert.match(await summary(),/TUR/);
+    assert.doesNotMatch(await summary(),/@changed|@demo|2024|2025/);
+    await page.evaluate(()=>window.refreshCard());
+    await find('.ec-share label').filter({hasText:'@demo'}).waitFor();
+    assert.equal(await boxes.nth(0).isChecked(),false,'Restoring the old handle cannot restore consent');
+    assert.equal(await boxes.nth(2).isChecked(),false,'Restoring the date cannot restore consent');
+    await boxes.nth(2).check();
     const slots=find('.ec-pick select');
     assert.equal(await slots.count(),3);
     assert.ok(await slots.nth(1).locator('option[value=TUR]').isDisabled());
@@ -131,6 +149,23 @@ test('Local passport search and opt-in explorer card with real components, '+eng
     await boxes.nth(1).uncheck();
     assert.equal(await slots.count(),0);
     await page.waitForFunction(original=>document.querySelector('.ec-share canvas').toDataURL()===original,original);
+    // Exercise the platform handoff with a local receiver. No sharing service
+    // is invoked. Verify the outgoing file, not just the visible canvas.
+    await page.evaluate(()=>{
+      Object.defineProperty(navigator,'canShare',{configurable:true,value:()=>true});
+      Object.defineProperty(navigator,'share',{configurable:true,value:async({files})=>{
+        const file=files[0], reader=new FileReader();
+        reader.onload=()=>{window.received={data:reader.result,count:files.length,type:file.type,name:file.name};};
+        reader.readAsDataURL(file);
+      }});
+    });
+    await find('.ec-share button.primary-wide').click();
+    await page.waitForFunction(()=>window.received);
+    const transfer=await page.evaluate(expected=>{
+      const {data,...info}=window.received;
+      return {...info,identical:data===expected};
+    },original);
+    assert.deepEqual(transfer,{identical:true,count:1,type:'image/png',name:'LetsGo2Travel.png'});
     const modes=find('.ec-story-modes button');
     assert.equal(await modes.count(),2);
     assert.equal(await modes.first().getAttribute('aria-pressed'),'true');
@@ -147,6 +182,33 @@ test('Local passport search and opt-in explorer card with real components, '+eng
     await page.waitForFunction(original=>document.querySelector('.ec-share canvas')?.toDataURL()===original,original);
     await page.keyboard.press('Escape');
     await find('.ec-share-sheet').waitFor({state:'hidden'});
+    if (language==='tr') {
+      await find('.dp-entry-link').click();
+      const stamp=page.getByRole('button',{name:'Konumla damga al',exact:true});
+      await page.evaluate(()=>{
+        window.geoChecks=0;
+        Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
+          getCurrentPosition(ok,fail) {
+            window.geoChecks++;
+            if(window.geoChecks===1)return fail({code:1});
+            ok({timestamp:Date.now(),coords:{latitude:48.8566,longitude:2.3522,accuracy:20}});
+          },
+        }});
+      });
+      const seals=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('l2t:visit-seals:v1:guest')));
+      await stamp.click();
+      await page.getByText(/Konum alınamadı/).waitFor();
+      assert.deepEqual(await seals(),[{code:'TUR',date:'2024-01-20'}]);
+      await stamp.click();
+      await page.getByText(/Yeni bir ülke damgası/).waitFor();
+      const after=await seals();
+      assert.deepEqual(after.map(row=>row.code),['FRA','TUR']);
+      assert.deepEqual(Object.keys(after[0]).sort(),['code','date']);
+      await stamp.click();
+      await page.getByText(/Bu damga zaten sende/).waitFor();
+      assert.deepEqual(await seals(),after);
+      assert.equal(await page.evaluate(()=>window.geoChecks),3);
+    }
     assert.deepEqual(errors,[]);
   });
 });

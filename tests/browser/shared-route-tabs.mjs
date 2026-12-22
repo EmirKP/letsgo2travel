@@ -91,6 +91,27 @@ test('Shared route survives switching tabs, checks concurrent edits and rechecks
   const save = page => page.getByRole('button',{name:'Rotaya kaydet'});
   const panel = editor.locator('.shared-itinerary');
   await title(editor).fill('Editörün taslağı');
+  const visibility = mode => editor.evaluate(value => {
+    Object.defineProperty(document,'visibilityState',{configurable:true, value});
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, mode);
+  await visibility('hidden');
+  pendingRead = Promise.withResolvers();
+  try {
+    const reading = editor.waitForRequest(r => r.url().includes(api+'/itinerary') && r.method()==='GET');
+    await visibility('visible');
+    await reading;
+    assert.equal(await save(editor).count(),0,'Returning from background must confirm access before editing');
+    assert.equal(await panel.locator('.shared-route-stop').count(),0);
+  } finally { pendingRead.resolve(); }
+  assert.equal(await title(editor).inputValue(),'Editörün taslağı');
+  await editor.context().setOffline(true);
+  await panel.getByText('Rota yüklenemedi. Tekrar dene.').waitFor();
+  assert.equal(await save(editor).count(),0);
+  await editor.context().setOffline(false);
+  assert.equal(await title(editor).inputValue(),'Editörün taslağı');
+  assert.equal(writes.length,0);
+  t.diagnostic('Background and offline transitions hide shared data until access is confirmed and preserve local drafts.');
   await tab('Liste');
   assert.equal(await panel.isVisible(),false);
   await title(owner).fill('Louvre • sabah');

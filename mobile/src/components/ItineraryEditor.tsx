@@ -70,16 +70,30 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
       setRoute(null);
       return;
     }
-    activeRefresh.current = () => void refresh();
-    void refresh();
+    const syncAccess = () => {
+      if (document.visibilityState !== "visible" || navigator.onLine === false) {
+        // Returning from another app or an outage must not expose stale
+        // editing rights, even when an old read or save is still in flight.
+        activeRead.current?.abort(); activeRead.current = null;
+        activeRefresh.current = null;
+        setRoute(null);
+        if (navigator.onLine === false) setProblem(current => current || "read");
+        return;
+      }
+      activeRefresh.current ??= () => void refresh();
+      activeRefresh.current();
+    };
+    syncAccess();
     const timer = window.setInterval(refresh, 8000);
-    window.addEventListener("online", refresh);
-    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", syncAccess);
+    window.addEventListener("offline", syncAccess);
+    document.addEventListener("visibilitychange", syncAccess);
     return () => {
       activeRefresh.current = null;
       window.clearInterval(timer);
-      window.removeEventListener("online", refresh);
-      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", syncAccess);
+      window.removeEventListener("offline", syncAccess);
+      document.removeEventListener("visibilitychange", syncAccess);
       activeRead.current?.abort(); activeRead.current = null;
     };
   }, [open, active, refresh]);

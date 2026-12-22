@@ -13,6 +13,29 @@ enum ShareLinkTests {
         let first = try ShareInbox.profile("first")
         let second = try ShareInbox.profile("second")
         precondition(first != second)
+        let share = try ShareInbox.prepare(URL(string: reel + "?igsh=private")!, caption: "📍 Galata", owner: first, pending: [])
+        let alias = URL(string: "https://instagram.com/reel/abc9")!
+        let duplicate = try ShareInbox.prepare(alias, caption: "", owner: first, pending: [])
+        precondition(share.id == duplicate.id && share.url == reel)
+        let other = try ShareInbox.prepare(alias, caption: "", owner: second, pending: [])
+        precondition(other.id != share.id)
+        let legacy = ShareInbox.Item(id: ShareInbox.digest(first + "/" + reel), owner: first, url: reel, text: "Original", createdAt: 123)
+        for saved in [legacy, share] {
+            do {
+                _ = try ShareInbox.prepare(alias, caption: "New caption", owner: first, pending: [saved])
+                preconditionFailure("Must preserve the first copy and report a duplicate")
+            } catch ShareInbox.Failure.duplicate {}
+        }
+        do {
+            _ = try ShareInbox.prepare(URL(string: "https://instagram.com/reel/other")!, caption: "", owner: first, pending: Array(repeating: share, count: 30))
+            preconditionFailure("Must report a full inbox")
+        } catch ShareInbox.Failure.full {}
+        func key(_ raw: String) -> String { ShareInbox.linkIdentity(ShareInbox.link(raw)!) }
+        precondition(key("https://www.tiktok.com/@demo/video/123?x=one") == key("https://m.tiktok.com/@demo/video/123/"))
+        precondition(key("https://www.tiktok.com/@demo/video/123") != key("https://www.tiktok.com/@demo/photo/123"))
+        precondition(key(reel) != key("https://instagram.com/reel/Abc9"))
+        precondition(key("https://maps.apple.com/?q=Rome") != key("https://maps.apple.com/?q=Paris"))
+        precondition(key("https://example.org/p/example") != key("https://example.org/p/example/"))
         print("Share links and account scoping passed")
     }
 }

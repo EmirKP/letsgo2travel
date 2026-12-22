@@ -36,7 +36,7 @@ jobs:
           npm --prefix mobile audit --audit-level=high
       - name: Run release requirements
         run: |
-          node --test tests/github-ios-temporary.mjs tests/ios-share-target.mjs
+          node --test tests/github-ios-temporary.mjs tests/ios-share-target.mjs tests/ios-video-landmarks.mjs
           swiftc ios/App/TravelShare/ShareInbox.swift tests/ios/ShareLinkTests.swift -o "$RUNNER_TEMP/test-share-link"
           "$RUNNER_TEMP/test-share-link"
           npm run test:release

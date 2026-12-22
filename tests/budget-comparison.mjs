@@ -6,6 +6,42 @@ import { CITY_BENCHMARKS } from '../lib/country-intelligence/city-benchmarks.ts'
 import { climateMonth, countryTripCosts } from '../mobile/src/lib/countryBudgetComparison.ts';
 import { dailyCityCosts } from '../mobile/src/lib/dailyCityCosts.ts';
 import climate from '../mobile/src/data/budgetClimate.json' with { type: 'json' };
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import vm from 'node:vm';
+import ts from 'typescript';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+
+test('Tirana spending is a separate sourced note in each language and never a comparable daily rate', () => {
+  const source = readFileSync('mobile/src/components/CountryBudgetComparison.tsx','utf8');
+  const {outputText} = ts.transpileModule(source, {compilerOptions: {
+    target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,
+  }});
+  const dependency = createRequire(new URL('../mobile/src/components/CountryBudgetComparison.tsx',import.meta.url));
+  const local = createRequire(import.meta.url);
+  for (const locale of ['tr','en','sq','ro']) {
+    const mocks = {
+      '../lib/i18n': {useI18n:()=>({locale, countryName:(_,name)=>name, dateLocale:locale})},
+      '../data/countries': {ISO_3166:['IT','FR','AL'].map(alpha2=>({alpha2,name:alpha2}))},
+      '../data/budgetClimate.json': {default:climate},
+      './CountryFlag': {CountryFlag:()=>null}, './Icon': {Icon:()=>null}, '../lib/native': {},
+      './country-budget-comparison.css': {},
+    };
+    const result = {};
+    vm.runInNewContext('(function(require,exports){'+outputText+'\n})',{Intl})(key=>
+      mocks[key] ?? (key.startsWith('.') ? dependency(key+'.ts') : local(key)),result);
+    const render = initialCity => renderToStaticMarkup(createElement(result.default, {
+      initialCity, preferences:DEFAULT_PERSONAL_BUDGET, rate:1, extras:0, money:new Intl.NumberFormat(locale),
+    }));
+    const albania = render('AL-tirana');
+    assert.match(albania,/TravelSpend · 306/);
+    assert.match(albania,/39–95|39 to 95|39 și 95/);
+    assert.doesNotMatch(albania.match(/<table.*?<\/table>/s)[0],/TravelSpend|39–95|39 to 95|39 și 95/);
+    assert.doesNotMatch(render('FR-paris'),/TravelSpend/);
+  }
+  assert.equal(dailyCityCosts('AL'),null);
+});
 
 test('Dated daily reports compare matching units without filling a missing trip budget',()=>{
   const turkey=dailyCityCosts('TR');

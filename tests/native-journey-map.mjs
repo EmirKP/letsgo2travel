@@ -14,6 +14,20 @@ function loadCategory(path, imports = {}) {
 const categories = loadCategory('mobile/src/components/journeyMapCategory.ts', { '../../../lib/travel-assistant/places': loadCategory('lib/travel-assistant/places.ts') });
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('MapKit accepts height deltas only in the matching uninterrupted drag', () => {
+  const native = readFileSync('ios/App/App/AppleJourneyMapPlugin.swift', 'utf8');
+  const edge = native.indexOf('if let edge = values["edgeHeight"]');
+  assert.ok(edge > 0);
+  const scope = native.slice(native.lastIndexOf('guard var current = state',edge),native.indexOf('current.revision = revision',edge));
+  for (const check of ['current.sessionId', 'current.ownerId', 'current.generation', 'current.tour == nil',
+    'current.layout.dragging', 'revision == current.revision + 1', 'values["selectedPlaceId"] == nil',
+    'values["frame"] == nil', '(0...20000).contains(height)', 'current.layout.frame.height = height']) {
+    assert.ok(scope.includes(check),check);
+  }
+  const css = readFileSync('mobile/src/components/map-journey-planner.css', 'utf8');
+  assert.doesNotMatch(css, /\.mj-(?:topbar|day-tabs|area-search)[^{}]*\{[^}]*backdrop-filter:\s*blur/);
+});
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const clone = value => JSON.parse(JSON.stringify(value));
 const nodes = tree => tree && typeof tree === 'object' ? [tree, ...[tree.props?.children].flat(Infinity).flatMap(nodes)] : [];
@@ -61,7 +75,7 @@ function fixture(options = {}) {
       nativeState.progress = payload.progress;
       return { applied: true };
     },
-    async show(payload) { calls.push({ method: 'show', payload: clone(payload) }); if (options.show) await options.show(payload); if (retired.has(payload.sessionId) || payload.generation < highestGeneration) throw Error('Map session ended'); highestGeneration = payload.generation; nativeState = clone(payload); return { applied: true, waitForTiles: options.waitForTiles, editorLayout: options.editorLayout, editorSelection: options.editorSelection, walkers:options.walkers }; },
+    async show(payload) { calls.push({ method: 'show', payload: clone(payload) }); if (options.show) await options.show(payload); if (retired.has(payload.sessionId) || payload.generation < highestGeneration) throw Error('Map session ended'); highestGeneration = payload.generation; nativeState = clone(payload); return { applied: true, waitForTiles: options.waitForTiles, editorLayout: options.editorLayout, editorEdge: options.editorEdge, editorSelection: options.editorSelection, walkers:options.walkers }; },
     async updateWalkers(payload) {
       calls.push({method:'updateWalkers',payload:clone(payload)});
       for (const key of ['sessionId','ownerId','generation']) assert.equal(payload[key],nativeState[key]);
@@ -85,6 +99,14 @@ function fixture(options = {}) {
       for (const key of ['sessionId','ownerId','generation']) assert.equal(payload[key],nativeState[key]);
       assert.ok(payload.revision > nativeState.revision);
       assert.equal(nativeState.tour,undefined);
+      if ('edgeHeight' in payload) {
+        assert.equal(nativeState.dragging, true);
+        assert.equal(payload.revision, nativeState.revision + 1);
+        if (options.rejectEdge) return {applied:false};
+        nativeState.frame.height = payload.edgeHeight;
+        nativeState.revision = payload.revision;
+        return {applied:true};
+      }
       Object.assign(nativeState,clone(payload));
       return { applied: true };
     },
@@ -237,6 +259,36 @@ test('A translating mobile editor sends the edge in the same frame, remeasuring 
   h.mutations[0].callback([{target:h.panel,attributeName:'class'}]);await h.flush();
   assert.equal(h.state.dragging,false);
   app.unmount();await h.flush();
+});
+
+test('A negotiated drag sends only height until a viewport change, release or rejected edge',async()=>{
+  for (const rejectEdge of [false,true]) {
+    const h=fixture({editorLayout:true,editorEdge:true,rejectEdge}), app=h.mount();
+    await h.flush();
+    let offset=180;
+    h.panel.style={getPropertyValue:()=>offset+'px'};
+    h.panel.getBoundingClientRect=()=>({...h.panel.box,top:200+offset,height:600});
+    h.panel.classes.add('is-dragging');
+    h.mutations[0].callback();await h.flush();
+    const initial=h.calls.at(-1).payload;
+    assert.ok(initial.occlusions.length && initial.dragging);
+    for (offset=170;offset>=10;offset-=10) {
+      h.mutations[0].callback([{target:h.panel,attributeName:'style'}]);await tick();
+      assert.equal(h.state.frame.height,200+offset);
+      assert.deepEqual(h.state.occlusions,initial.occlusions);
+      const packet=h.calls.at(-1).payload;
+      if (rejectEdge) assert.ok(packet.frame && packet.occlusions);
+      else assert.deepEqual(Object.keys(packet).sort(),['edgeHeight','generation','ownerId','revision','sessionId']);
+    }
+    assert.equal(h.calls.filter(c=>'edgeHeight' in c.payload).length,rejectEdge?1:17);
+    h.window.visualViewport.offsetTop=5;
+    h.window.visualViewport.emit('resize');await h.flush();
+    assert.equal(h.calls.at(-1).payload.frame.y,-5);
+    h.panel.classes.delete('is-dragging');
+    h.mutations[0].callback([{target:h.panel,attributeName:'class'}]);await h.flush();
+    assert.equal(h.state.dragging,false);
+    app.unmount();await h.flush();
+  }
 });
 
 test('A slow bridge coalesces drag samples without remeasuring until an actual layout change', async () => {

@@ -1,4 +1,5 @@
 import { config } from './config';
+import { addPluginListener } from './capacitor';
 import { localIsoDate } from './dates';
 import { invitationChannel } from './journeyParty';
 
@@ -85,16 +86,18 @@ export async function connectGoals(code:string,done:boolean,signal:AbortSignal,
   const channel=conn.channel(cipher.topic,{config:{broadcast:{self:false,ack:true}}});
   const pair=goalPair(done);
   let ended=false, subscribed=false;
+  let inactive=false, appListener:Awaited<ReturnType<typeof addPluginListener>>=null;
+  const hidden=()=>inactive || document.hidden;
   const send=async()=>{
-    if(ended||!subscribed)return;
+    if(ended||!subscribed||hidden())return;
     if(shouldClose())return close();
     try{
       const body=await cipher.seal(pair.message());
       if(shouldClose())return close();
-      if(!ended && (await channel.send({type:'broadcast',event:'goal',payload:{body}}))!=='ok')close(true);
+      if(!ended && !hidden() && (await channel.send({type:'broadcast',event:'goal',payload:{body}}))!=='ok')close(true);
     }catch{close(true);}
   };
-  const hide=()=>{if(shouldClose() || (document.hidden && pair.view().state!=='waiting'))close();};
+  const hide=()=>{if(shouldClose() || (hidden() && pair.view().state!=='waiting'))close();};
   const abort=()=>close();
   const disconnected=()=>close(true);
   function close(error=false){
@@ -104,6 +107,7 @@ export async function connectGoals(code:string,done:boolean,signal:AbortSignal,
     window.clearTimeout(deadline);
     window.removeEventListener('offline',disconnected);
     document.removeEventListener('visibilitychange',hide);
+    void appListener?.remove().catch(()=>{});
     signal.removeEventListener('abort',abort);
     pair.close();
     if(!signal.aborted)onView({state:error?'unavailable':'closed'});
@@ -116,19 +120,29 @@ export async function connectGoals(code:string,done:boolean,signal:AbortSignal,
   const deadline=window.setTimeout(()=>close(),Math.max(0,invite.until-Date.now()));
   const timer=window.setInterval(()=>{
     if(shouldClose())return close();
-    if(!document.hidden)void send();
+    void send();
   },3000);
   signal.addEventListener('abort',abort,{once:true});
   window.addEventListener('offline',disconnected);
   document.addEventListener('visibilitychange',hide);
+  // Capacitor can signal inactivity before (or instead of) visibilitychange.
+  // Keep a waiting invite so the host can copy the code to a messaging app.
+  void addPluginListener('App','appStateChange',event=>{
+    if(ended)return;
+    inactive=event.isActive===false;
+    hide();
+  }).then(listener=>{
+    if(ended)void listener?.remove().catch(()=>{});
+    else appListener=listener;
+  });
   onApprove(()=>{
     if(ended)return;
-    if(shouldClose()||document.hidden)return close();
+    if(shouldClose()||hidden())return close();
     pair.approve();onView(pair.view());void send();
   });
   channel.on('broadcast',{event:'goal'},async msg=>{
     const value=await cipher.read(msg.payload?.body);
-    if(ended||signal.aborted||document.hidden)return;
+    if(ended||signal.aborted||hidden())return;
     if(shouldClose())return close();
     if(!pair.receive(value))return;
     seen=Date.now();

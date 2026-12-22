@@ -44,7 +44,14 @@ export function TravelShareEntry({ ownerId, visible, onCreate, onOpenSaved, onOp
         setItems(live);
         if (!live.length) setOpen(false);
         setFailed(false);
-      }).catch(() => { if (active()) setFailed(true); });
+      }).catch(() => {
+        if (!active()) return;
+        // Returning from the background can fail the native account check.
+        // Drop the stale preview without touching the device's pending links.
+        setOpen(false);
+        setItems([]);
+        setFailed(true);
+      });
     }
     // A new Android SEND intent can arrive while the activity is already visible.
     const inbox = nativePlatform() === 'android' ? addPluginListener('TravelShare', 'inboxChanged', reload) : null;

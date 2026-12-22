@@ -29,7 +29,14 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
   const running = useRef(false);
   const alive = useRef(true);
   const latestTasks = useRef(tasks);
-  useLayoutEffect(() => { latestTasks.current = tasks; }, [tasks]);
+  useLayoutEffect(() => {
+    // A confirmation only covers the date the user was looking at when
+    // they requested removal. Editing the day requires fresh confirmation.
+    const kind = confirm && links.find(link => link.key === confirm)?.kind;
+    if (kind && latestTasks.current.find(task => task.kind === kind)?.date !==
+      tasks.find(task => task.kind === kind)?.date) setConfirm('');
+    latestTasks.current = tasks;
+  }, [tasks, links, confirm]);
   useEffect(() => {
     alive.current = true;
     return () => { alive.current = false; };
@@ -95,7 +102,7 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
   });
 
   const available = tasks.filter(task=>!links.some(row=>row.kind===task.kind));
-  return <details className="tp-group">
+  return <details className="tp-group" onToggle={event => { if (!event.currentTarget.open) setConfirm(''); }}>
     <summary>{t('Apple Takvim ile eşitle','Sync with Apple Calendar','Sinkronizo me Apple Calendar','Sincronizează cu Apple Calendar')}</summary>
     <div className="tp-body tp-sync">
       <strong>{scope.title}</strong>

@@ -99,6 +99,32 @@ async function share(a,b){
 for(const name of ['chromium','webkit'])test('Independent friend sessions in '+name,async t=>{
   const browser=await engines[name].launch();
   t.after(()=>browser.close());
+  await t.test('native app inactivity closes a shared result even if WebView stays visible',async t=>{
+    const [a,b]=await sessions(browser,t);
+    await b.page.evaluate(()=>{
+      window.Capacitor={isNativePlatform:()=>true,getPlatform:()=>'ios',Plugins:{App:{
+        addListener:async (event,fn)=>{
+          if(event!=='appStateChange')throw Error('Unexpected event');
+          window.appSignal=fn;
+          return {remove:async()=>{window.appSignal=null;}};
+        }
+      }}};
+    });
+    // A host still needs to be able to paste the invitation into another app.
+    await b.card.locator('button').first().click();
+    await b.page.waitForFunction(()=>typeof window.appSignal==='function');
+    const code = await b.card.locator('input[readonly]').inputValue();
+    await b.page.evaluate(()=>window.appSignal({isActive:false}));
+    await b.page.evaluate(()=>window.appSignal({isActive:true}));
+    assert.equal(await b.card.locator('input[readonly]').inputValue(),code);
+    await b.card.locator('button').last().click();
+    await b.idle.waitFor();
+    await share(a,b);
+    await b.page.evaluate(()=>window.appSignal?.({isActive:false}));
+    await Promise.all([a.idle.waitFor({timeout:1500}),b.idle.waitFor({timeout:1500})]);
+    for(const user of [a,b])assert.equal(await user.status.count(),0);
+    assert.equal(await b.page.evaluate(()=>window.appSignal),null);
+  });
   await t.test('no stale status after offline revocation and reconnect',async t=>{
     const [a,b]=await sessions(browser,t);
     await share(a,b);

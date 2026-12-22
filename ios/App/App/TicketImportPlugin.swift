@@ -9,7 +9,7 @@ import UIKit
 import Vision
 
 /// Reads one user-selected file on device. Ticket text is reviewed in the app.
-/// The video path returns only potential place labels, never frames or audio.
+/// Video returns reviewed label candidates and known landmark IDs only.
 @objc(TicketImportPlugin)
 public class TicketImportPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate, PHPickerViewControllerDelegate {
     public let identifier = "TicketImportPlugin"
@@ -191,26 +191,30 @@ public class TicketImportPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
         generator.requestedTimeToleranceBefore = CMTime(seconds: 0.2, preferredTimescale: 600)
         generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
         let samples = min(8, Int(ceil(duration)))
-        let deadline = Date().addingTimeInterval(12)
+        let deadline = ProcessInfo.processInfo.systemUptime + 12
         var frames = 0
         var labels: [String] = []
+        var landmarks = VideoLandmarkMatcher { UIImage(named: "VideoRef-" + $0)?.cgImage }
         for index in 0..<samples {
-            if Date() > deadline ||
+            if ProcessInfo.processInfo.systemUptime >= deadline ||
                 ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue { break }
             autoreleasepool {
                 let seconds = duration * (Double(index) + 0.5) / Double(samples)
                 let time = CMTime(seconds: seconds, preferredTimescale: 600)
-                guard let frame = try? generator.copyCGImage(at: time, actualTime: nil),
-                      let lines = try? recognize(frame) else { return }
+                var actual = CMTime.invalid
+                guard let frame = try? generator.copyCGImage(at: time, actualTime: &actual) else { return }
                 frames += 1
+                // A frame without readable text can still contain a landmark.
+                let lines = (try? recognize(frame)) ?? []
                 for line in lines where !line.uncertain && labels.count < 32 {
                     let value = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     if isPlaceLabel(value) && !labels.contains(value) { labels.append(value) }
                 }
+                landmarks.examine(frame, at: actual.seconds, deadline: deadline)
             }
         }
         guard frames > 0 else { fail("video_unreadable"); return }
-        resolve(["labels": labels])
+        resolve(["labels": labels, "landmarkIDs": landmarks.matches])
     }
 
     private func isPlaceLabel(_ value: String) -> Bool {
@@ -240,5 +244,97 @@ public class TicketImportPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
             self.pendingCall = nil
             call?.reject(code, code)
         }
+    }
+}
+
+// Only use the four bundled, rights-cleared references. The feature prints
+// are scoped to one import. Neither frames nor descriptors leave this file.
+private struct VideoLandmarkMatcher {
+    private static let ids = ["eiffel", "ayasofya", "colosseum", "pantheon"]
+    private let imageForID: (String) -> CGImage?
+    private var references: [VNFeaturePrintObservation] = []
+    private var separation: [Float] = []
+    private var lastTime: Double?
+    private var disabled = false
+    private var votes = LandmarkVotes()
+    var matches: [String] { votes.accepted.map { Self.ids[$0] } }
+
+    init(reference: @escaping (String) -> CGImage?) {
+        imageForID = reference
+    }
+
+    private static func fingerprint(_ image: CGImage) throws -> VNFeaturePrintObservation? {
+        let request = VNGenerateImageFeaturePrintRequest()
+        request.imageCropAndScaleOption = .centerCrop
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        return request.results?.first
+    }
+
+    private static func distance(_ first: VNFeaturePrintObservation, _ second: VNFeaturePrintObservation) throws -> Float {
+        var result: Float = 0
+        try first.computeDistance(&result, to: second)
+        return result
+    }
+
+    private static func canContinue(_ deadline: TimeInterval) -> Bool {
+        let process = ProcessInfo.processInfo
+        return process.systemUptime < deadline && process.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+    }
+
+    private mutating func prepare(_ deadline: TimeInterval) throws -> Bool {
+        // Compute at most one reference between time/temperature checks. Do
+        // not compare against a partial set if any resource is unavailable.
+        for id in Self.ids {
+            guard Self.canContinue(deadline), let image = imageForID(id),
+                  let observation = try Self.fingerprint(image) else { return false }
+            references.append(observation)
+        }
+        for (index, reference) in references.enumerated() {
+            var nearest = Float.infinity
+            for (other, candidate) in references.enumerated() where index != other {
+                nearest = min(nearest, try Self.distance(reference, candidate))
+            }
+            guard nearest.isFinite && nearest > 0 else { return false }
+            separation.append(nearest)
+        }
+        return true
+    }
+
+    mutating func examine(_ frame: CGImage, at time: Double, deadline: TimeInterval) {
+        guard !disabled, time.isFinite, Self.canContinue(deadline) else { return }
+        if let lastTime, time - lastTime < 0.25 { return }
+        lastTime = time
+        do {
+            if references.isEmpty {
+                guard try prepare(deadline) else { disabled = true; return }
+            }
+            guard Self.canContinue(deadline), let observation = try Self.fingerprint(frame) else { return }
+            let distances = try references.map { try Self.distance(observation, $0) }
+            votes.add(distances, separation: separation)
+        } catch {
+            // The independent OCR path remains available if Vision cannot compare.
+            disabled = true
+        }
+    }
+}
+
+// Vision distances depend on the model revision. Use relative distances from
+// the same request revision, not a fixed absolute threshold or a percentage.
+private struct LandmarkVotes {
+    private var counts: [Int: Int] = [:]
+    private(set) var accepted: [Int] = []
+
+    mutating func add(_ distances: [Float], separation: [Float]) {
+        guard distances.count == separation.count, distances.count > 1,
+              distances.allSatisfy({ $0.isFinite && $0 >= 0 }) else { return }
+        let order = distances.indices.sorted { distances[$0] < distances[$1] }
+        let best = order[0]
+        let baseline = min(distances[order[1]], separation[best])
+        guard baseline > 0, baseline.isFinite, !accepted.contains(best) else { return }
+        let ratio = distances[best] / baseline
+        guard ratio < 0.70 else { return }
+        counts[best, default: 0] += 1
+        // Require agreement across frames unless one view is very close.
+        if ratio < 0.32 || counts[best, default: 0] >= 2 { accepted.append(best) }
     }
 }

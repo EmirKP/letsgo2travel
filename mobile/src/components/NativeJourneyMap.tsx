@@ -169,11 +169,11 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     let disposed = false, failed = false, listenersReady = false, nativeShown = false;
     let busy = false, dirty = false, revision = 0, animationFrame = 0, lastState = '';
     let supportsLayout = false, supportsSelection = false, lastLayout = '', lastSelection: string | null = null;
-    let supportsWalkers = false, lastWalkers = '';
+    let supportsWalkers = false, lastWalkers = '', supportsEdge = false;
     let previewLayout: ReturnType<typeof measuredLayout> | undefined;
     let previewInsets = '';
     let previewProps: JourneyMapProps | undefined;
-    let dragLayout: { panel: HTMLElement; origin: number; props: JourneyMapProps; layout: ReturnType<typeof measuredLayout>; staticKey?: string } | undefined;
+    let dragLayout: { panel: HTMLElement; origin: number; props: JourneyMapProps; layout: ReturnType<typeof measuredLayout>; staticKey?: string; acknowledged?: number } | undefined;
     let sentEditor: { props: JourneyMapProps; locale: string; theme: string } | undefined;
     let previousRoutes: JourneyMapProps['routes'], routeKey = '', sentRouteKey = '', lastProgress = -1;
     let previousDay: number | null = null, routes: NonNullable<JourneyMapProps['routes']> = [];
@@ -271,8 +271,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         previewInsets = insets;
         const { observed: elements, movingEdge: _edge, ...layout } = measurement;
         // Only height changes between samples of the same mobile drag.
-        // Keep the bridge packet intact but avoid walking the toolbar, masks
-        // and observed elements again just to compare it to the previous one.
+        // Reuse the static part of the comparison key while the panel moves.
         if (!dragLayout?.staticKey) observe(elements);
         const layoutKey = dragLayout
           ? (dragLayout.staticKey ??= JSON.stringify({ ...layout, frame: { ...layout.frame, height: 0 } })) + ':' + layout.frame.height
@@ -285,9 +284,25 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         // Retain the polyline and stop arrays on both sides of the bridge.
         const syncEditor = async () => {
           if (selectionChanged || layoutKey !== lastLayout) {
-            const packet = { ...identity, revision: ++revision, ...layout };
-            if (selectionChanged) await bridgeDeadline(bridge.updateSelection({ ...packet, selectedPlaceId }));
-            else await bridgeDeadline(bridge.updateLayout(packet));
+            // Only continue a drag after native has confirmed this exact geometry.
+            // A resize / new session / selection always sends a complete layout.
+            const sample = dragLayout;
+            let applied = false;
+            if (supportsEdge && !selectionChanged && sample?.acknowledged === revision) {
+              const result = await bridgeDeadline(bridge.updateLayout({
+                ...identity, revision: ++revision, edgeHeight: layout.frame.height,
+              })) as { applied?: boolean } | undefined;
+              applied = result?.applied === true;
+              if (!applied) supportsEdge = false;
+            }
+            if (!applied) {
+              const packet = { ...identity, revision: ++revision, ...layout };
+              const result = await bridgeDeadline(selectionChanged
+                ? bridge.updateSelection({ ...packet, selectedPlaceId })
+                : bridge.updateLayout(packet)) as { applied?: boolean } | undefined;
+              applied = result?.applied === true;
+            }
+            if (sample && applied) sample.acknowledged = revision;
             lastLayout = layoutKey;
             lastSelection = selectedPlaceId;
           }
@@ -376,8 +391,9 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         const scenery = refreshArea ? tourScenery(area, locale) : undefined;
         const result = await bridgeDeadline(operation.call(bridge, { ...payload, ...layout, ...scenery, selectedPlaceId, routes, progress, revision: ++revision }));
         if (firstShow) {
-          const capabilities = result as { editorLayout?: boolean; editorSelection?: boolean; walkers?:boolean } | undefined;
+          const capabilities = result as { editorLayout?: boolean; editorSelection?: boolean; editorEdge?: boolean; walkers?:boolean } | undefined;
           supportsLayout = !!bridge.updateLayout && capabilities?.editorLayout === true;
+          supportsEdge = supportsLayout && capabilities?.editorEdge === true;
           supportsSelection = !!bridge.updateSelection && capabilities?.editorSelection === true;
           supportsWalkers = !!bridge.updateWalkers && capabilities?.walkers === true;
         }

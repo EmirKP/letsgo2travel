@@ -314,6 +314,36 @@ test('iOS share inbox uses real route persistence and a simulated Capacitor brid
     assert.equal(calls.length,before);
     await button('Kapat').click();
   });
+  await t.test('an unresolved owner on iOS resume locks the open sheet and preserves the original share',async()=>{
+    const before=calls.length;
+    await page.evaluate(()=>{
+      window.Capacitor.getPlatform=()=>'ios';
+      window.show('a');
+    });
+    await page.waitForFunction(()=>window.iosOwner==='a');
+    await page.evaluate(()=>{
+      window.shares.a=[{id:'protected',text:'📍 Galata Kulesi',url:'https://instagram.com/reel/test1/',createdAt:Date.now()}];
+      window.dispatchEvent(new Event('online'));
+    });
+    await entry.click();
+    await name.fill('Private edit');
+    await page.evaluate(()=>{
+      const share=window.Capacitor.Plugins.TravelShare;
+      window.previousList=share.list;
+      share.list=async()=>{ throw Error('Share inbox unavailable for this account'); };
+      window.dispatchEvent(new Event('online'));
+    });
+    await page.waitForFunction(()=>document.querySelector('.travel-share-entry')?.textContent.includes('tekrar yükle'));
+    assert.equal(await page.locator('.share-places').count(),0,'Old content must not survive a failed owner recheck');
+    assert.equal(await page.evaluate(()=>window.shares.a.length),1);
+    await page.evaluate(()=>window.Capacitor.Plugins.TravelShare.list=window.previousList);
+    await entry.click();
+    await page.waitForFunction(()=>document.querySelector('.travel-share-entry strong')?.textContent==='1');
+    await entry.click();
+    assert.equal(await name.inputValue(),'Galata Kulesi');
+    await button('Kapat').click();
+    assert.equal(calls.length,before);
+  });
   await t.test('links expire while reviewing, offline, without removing saved places or other drafts',async()=>{
     const before=calls.length;
     await page.evaluate(()=>window.showSaved('b'));
@@ -329,10 +359,25 @@ test('iOS share inbox uses real route persistence and a simulated Capacitor brid
       window.show('b');
     });
     await entry.click();
+    await routes.selectOption('leaving');
+    await name.fill('Temporary private draft');
     await routes.selectOption('staying');
     await name.fill('British Museum London');
+    await routes.selectOption('leaving');
     await page.clock.fastForward(61000);
     assert.equal(await routes.count(),0,'The expired Instagram link must disappear in the open sheet');
+    assert.equal(await name.inputValue(),'British Museum London');
+    await page.evaluate(()=>{
+      // Native IDs derive from the URL, so a re-share after expiry can reuse an ID.
+      window.shares.b[0]={...window.shares.b[0],text:'📍 Topkapı Sarayı',createdAt:Date.now()};
+      window.dispatchEvent(new Event('online'));
+    });
+    await page.clock.fastForward(200);
+    await routes.waitFor();
+    assert.equal(await name.inputValue(),'British Museum London','A new share cannot replace the current draft');
+    await routes.selectOption('leaving');
+    assert.equal(await name.inputValue(),'Topkapı Sarayı','An expired draft cannot carry over to a fresh share');
+    await routes.selectOption('staying');
     assert.equal(await name.inputValue(),'British Museum London');
     await page.clock.fastForward(23*86400000);
     assert.equal(await name.inputValue(),'British Museum London');

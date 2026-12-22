@@ -111,19 +111,19 @@ final class ShareViewController: UIViewController {
     private func review(_ values: [String]) {
         guard !finished else { return }
         let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-        var urls = Set<URL>()
+        var urls = [String: URL]()
         var caption = ""
         for value in values {
             let matches = detector?.matches(in: value, range: NSRange(value.startIndex..., in: value)) ?? []
             for match in matches {
                 guard let link = match.url, let url = ShareInbox.link(link.absoluteString) else { continue }
-                urls.insert(url)
+                urls[ShareInbox.linkIdentity(url)] = url
             }
             let name = (detector?.stringByReplacingMatches(in: value, range: NSRange(value.startIndex..., in: value), withTemplate: "") ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if !name.isEmpty && (caption.isEmpty || name.contains("📍")) { caption = name }
         }
-        guard urls.count == 1, let url = urls.first else { invalidLink(); return }
+        guard urls.count == 1, let url = urls.values.first else { invalidLink(); return }
         // Bind to the active owner before the save button becomes available.
         worker.async { [weak self] in
             let owner = try? ShareInbox.current()
@@ -169,14 +169,23 @@ final class ShareViewController: UIViewController {
         confirm.isEnabled = false
         dismissButton.isEnabled = false
         worker.async { [weak self] in
-            let success: Bool
-            do { try ShareInbox.save(url, caption: caption, owner: owner); success = true }
-            catch { success = false }
+            let failure: ShareInbox.Failure?
+            do { try ShareInbox.save(url, caption: caption, owner: owner); failure = nil }
+            catch { failure = (error as? ShareInbox.Failure) ?? .unavailable }
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                self.message(success
-                    ? self.t("Kaydedildi. Uygulamada “Paylaşılan yerler” bölümünü aç.", "Saved. Open Shared places in LetsGo2Travel.", "U ruajt. Hap Vendet e ndara në LetsGo2Travel.", "Salvat. Deschide Locuri distribuite în LetsGo2Travel.")
-                    : self.t("Kaydedilemedi. Uygulamada hesabını ve bekleyen yerleri kontrol et.", "Couldn’t save. Check your account and pending places in the app.", "Nuk u ruajt. Kontrollo llogarinë dhe vendet në pritje.", "Nu s-a salvat. Verifică contul și locurile în așteptare."))
+                switch failure {
+                case nil:
+                    self.message(self.t("Kaydedildi. Uygulamada “Paylaşılan yerler” bölümünü aç.", "Saved. Open Shared places in LetsGo2Travel.", "U ruajt. Hap Vendet e ndara në LetsGo2Travel.", "Salvat. Deschide Locuri distribuite în LetsGo2Travel."))
+                case .duplicate:
+                    self.message(self.t("Bağlantı zaten “Paylaşılan yerler” listende. Önceki açıklaman korundu.", "Already in Shared places. Your original caption was kept.", "Lidhja është te Vendet e ndara. Përshkrimi i parë u ruajt.", "Linkul există deja în Locuri distribuite. Descrierea inițială a fost păstrată."))
+                case .full:
+                    self.message(self.t("Paylaşılan yerler dolu. Uygulamadan bir bağlantı kaldırıp tekrar dene.", "Shared places is full. Remove a link in the app and try again.", "Lista e vendeve të ndara është plot. Hiq një lidhje në aplikacion dhe provo sërish.", "Lista de locuri distribuite este plină. Elimină un link din aplicație și încearcă din nou."))
+                case .ownerChanged:
+                    self.message(self.t("Hesap değişti. Uygulamada hesabını kontrol edip tekrar paylaş.", "Account changed. Check your account in the app and share again.", "Llogaria ndryshoi. Kontrolloje në aplikacion dhe ndaje sërish.", "Contul s-a schimbat. Verifică-l în aplicație și distribuie din nou."))
+                default:
+                    self.message(self.t("Kaydedilemedi. Uygulamada hesabını ve bekleyen yerleri kontrol et.", "Couldn’t save. Check your account and pending places in the app.", "Nuk u ruajt. Kontrollo llogarinë dhe vendet në pritje.", "Nu s-a salvat. Verifică contul și locurile în așteptare."))
+                }
             }
         }
     }

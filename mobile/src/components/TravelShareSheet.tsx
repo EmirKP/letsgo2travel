@@ -22,13 +22,23 @@ type Props = {
   onFinish: (id: string, routeId?: string, bookmarked?: boolean, keepLink?: boolean) => void;
 };
 
+const shareKey = (item: IncomingPlace) => item.id + ':' + item.createdAt;
+
 export default function TravelShareSheet(props: Props) {
   const [id, setId] = useState(props.items[0].id);
   // Keep edits when moving between links, only for this open sheet and owner.
   const [drafts, setDrafts] = useState(() => new Map<string,string>());
   const item = props.items.find(entry => entry.id === id) || props.items[0];
-  return <PlaceReview key={item.id} {...props} item={item} onSelect={setId} draft={drafts.get(item.id)}
-    onEdit={value => setDrafts(previous => new Map(previous).set(item.id, value))}/>;
+  // A re-share after expiry uses the same URL-derived ID. Never revive the
+  // old draft or an already selected place from the previous 30-day window.
+  const key = shareKey(item);
+  const activeKeys = useMemo(() => new Set(props.items.map(shareKey)), [props.items]);
+  if (item.id !== id) setId(item.id);
+  if ([...drafts.keys()].some(draft => !activeKeys.has(draft))) {
+    setDrafts(new Map([...drafts].filter(([draft]) => activeKeys.has(draft))));
+  }
+  return <PlaceReview key={key} {...props} item={item} onSelect={setId} draft={drafts.get(key)}
+    onEdit={value => setDrafts(previous => new Map(previous).set(key, value))}/>;
 }
 
 function PlaceReview({ item, items, title, ownerId, onSelect, onClose, onCreate, onFinish, draft, onEdit }: Props & {
