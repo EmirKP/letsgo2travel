@@ -12,7 +12,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 function expose(file, names, extra = {}, prefix = '') {
   const require = createRequire(pathToFileURL(path.resolve(file)));
   let setup = readFileSync(file, 'utf8');
-  const globals = { Date, Intl, URL, URLSearchParams, Event, EventTarget, AbortController, Error, console, process, setTimeout, clearTimeout, setImmediate, ...extra };
+  const globals = { Date, Intl, URL, URLSearchParams, Event, EventTarget, AbortController, Error, console, process, setTimeout, clearTimeout, setImmediate, queueMicrotask, ...extra };
   const source = ts.createSourceFile(file, setup, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   for (const statement of [...source.statements].reverse()) if (ts.isImportDeclaration(statement)) {
     const imported = statement.moduleSpecifier.text === 'node:test' ? { default: () => {} } : require(statement.moduleSpecifier.text);
