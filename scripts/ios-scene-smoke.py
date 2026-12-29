@@ -28,11 +28,11 @@ def check_scene(app):
 
 def smoke(udid, derived):
     sim("boot", udid)
-    # Allow a cold Release build to finish before measuring either launch.
+    # A cold Release build on the hosted Intel Mac can exceed 25 minutes.
     # The simulator install, startup and process checks have separate limits.
     subprocess.run(["xcodebuild", "-quiet", "-project", "ios/App/App.xcodeproj", "-scheme", "App",
                     "-configuration", "Release", "-sdk", "iphonesimulator", "-destination", "id=" + udid,
-                    "-derivedDataPath", derived, "ONLY_ACTIVE_ARCH=YES", "build"], check=True, timeout=1500)
+                    "-derivedDataPath", derived, "ONLY_ACTIVE_ARCH=YES", "build"], check=True, timeout=50 * 60)
     app = Path(derived) / "Build/Products/Release-iphonesimulator/App.app"
     bundle = check_scene(app)
     share = app / "PlugIns/TravelShare.appex"
