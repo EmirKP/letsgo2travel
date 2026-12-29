@@ -35,7 +35,8 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     private let flight = JourneyFlight()
     private var previewInterrupted = false
     private var peers: [String: MKPointAnnotation] = [:]
-    private var landmarkLayoutPending = false
+    private var landmarkLayoutWork: DispatchWorkItem?
+    private var nextLandmarkLayout: CFTimeInterval = 0
     private var overlayDays: [ObjectIdentifier: Int] = [:]
     private var routeSpans: [ObjectIdentifier: ClosedRange<CGFloat>] = [:]
     private var arrivals: [String: CGFloat] = [:]
@@ -61,6 +62,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
             })
             self.observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 self?.layoutSurface()
+                self?.requestLandmarkLayout()
             })
         }
     }
@@ -74,6 +76,7 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         suspended = value
         if value { flight.pause() }
         layoutSurface()
+        if !value { requestLandmarkLayout() }
     }
 
     public override func shouldOverrideLoad(_ navigationAction: WKNavigationAction) -> NSNumber? {
@@ -722,6 +725,9 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
 
     private func removeSurface() {
         cancelInitialFailure()
+        landmarkLayoutWork?.cancel()
+        landmarkLayoutWork = nil
+        nextLandmarkLayout = 0
         flight.reset()
         peers.removeAll()
         photos?.cancelAll()
@@ -823,12 +829,22 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
     }
 
     private func requestLandmarkLayout() {
-        guard state?.tour != nil, (!landmarks.isEmpty || annotations.count > 1), !landmarkLayoutPending else { return }
-        landmarkLayoutPending = true
-        DispatchQueue.main.async { [weak self] in
-            self?.landmarkLayoutPending = false
-            self?.layoutLandmarks()
+        guard state?.tour != nil, surface?.isHidden == false, !suspended,
+              (!landmarks.isEmpty || annotations.count > 1), landmarkLayoutWork == nil else { return }
+        // MapKit moves each anchored view at display speed. Collisions and
+        // scenery detail need one sample of the latest bounds, not one pass
+        // per camera callback. Keep the trailing sample after a pinch ends.
+        let delay = max(0, nextLandmarkLayout - CACurrentMediaTime())
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.landmarkLayoutWork = nil
+            guard self.surface?.isHidden == false, !self.suspended else { return }
+            let rate: Double = ProcessInfo.processInfo.isLowPowerModeEnabled ? 20 : 30
+            self.nextLandmarkLayout = CACurrentMediaTime() + 1 / rate
+            self.layoutLandmarks()
         }
+        landmarkLayoutWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     /// Move only far enough to clear an adjacent pin, another silhouette or
@@ -909,8 +925,9 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         let frameCamera = tilted && !landmarks.isEmpty ? map.camera : nil
         for landmark in landmarks {
             guard let view = map.view(for: landmark) as? JourneyLandmarkView else { continue }
+            guard zoom >= 10.7 + Double(landmark.rank) * 0.65 else { view.hideScenery(); continue }
             let anchor = map.convert(landmark.coordinate, toPointTo: map)
-            guard visible.contains(anchor), zoom >= 10.7 + Double(landmark.rank) * 0.65 else {
+            guard visible.contains(anchor) else {
                 view.hideScenery()
                 continue
             }
@@ -929,12 +946,13 @@ public final class AppleJourneyMapPlugin: CAPPlugin, CAPBridgedPlugin, MKMapView
         // Labels are placed last so a long name cannot evict a nearby building.
         var remaining = 7
         for (view, anchor, frame) in names {
+            guard remaining > 0 else { view.hideName(); continue }
             let size = view.nameSize
             let x = min(visible.maxX - size.width - 3, max(3, (frame?.midX ?? anchor.x) - size.width / 2))
             let below = max(anchor.y + 5, (frame?.maxY ?? anchor.y) + 2)
             let above = (frame?.minY ?? anchor.y - 3) - 2 - size.height
             let candidates = [below, max(below, anchor.y + 25), above, min(above, anchor.y - 25 - size.height)]
-            guard remaining > 0, let box = candidates.map({ CGRect(x: x, y: $0, width: size.width, height: size.height) }).first(where: { box in
+            guard let box = candidates.lazy.map({ CGRect(x: x, y: $0, width: size.width, height: size.height) }).first(where: { box in
                 visible.contains(box) && !reserved.contains(where: { $0.intersects(box) })
             }) else { view.hideName(); continue }
             view.showName(frame: box.offsetBy(dx: -anchor.x, dy: -anchor.y))
@@ -1608,6 +1626,7 @@ private final class JourneyPeerView: MKAnnotationView {
 
 final class JourneyLocationView: MKAnnotationView {
     private let arrow = CAShapeLayer()
+    private var lastRotation: Double?
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
         bounds = CGRect(x: 0, y: 0, width: 46, height: 46)
@@ -1638,6 +1657,10 @@ final class JourneyLocationView: MKAnnotationView {
     }
     required init?(coder: NSCoder) { return nil }
     func orient(_ heading: Double?, camera: Double) {
+        // A zoom with no rotation should not commit an identical layer update.
+        let rotation = heading.map { $0 - camera }
+        if arrow.isHidden == (heading == nil), rotation == lastRotation { return }
+        lastRotation = rotation
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         arrow.isHidden = heading == nil

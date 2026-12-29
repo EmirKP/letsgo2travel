@@ -201,3 +201,16 @@
 .plans-library .plans-category-copy > em { font-size: 9px; }
 .plans-library .plans-primary-actions button:focus-visible,.plans-library .plans-new-route:focus-visible { outline: 3px solid var(--theme-link,#0066ff); outline-offset: 3px; }
 @media(min-width:600px) { .plans-library .plans-category-picture { height: 82px; } .plans-library .plans-category-copy { padding: 19px 15px 14px; } .plans-primary-actions strong { font-size: 13px; } }
+
+.plans-disconnected {
+  border-radius:20px; padding:14px; margin:0 0 20px; background:var(--theme-surface);
+  border:1px solid var(--theme-border); color:var(--theme-ink);
+}
+.plans-disconnected p, .plans-disconnected button {
+  display:flex; align-items:center; justify-content:center; gap:8px; font-size:14px; font-weight:700; margin:0;
+}
+.plans-disconnected p { color:var(--theme-muted); margin-bottom:12px; justify-content:flex-start }
+.plans-disconnected div { display:grid; grid-template-columns:1fr 1fr; gap:10px }
+.plans-disconnected button { background:transparent; min-height:44px; border:0; color:var(--theme-link); width:100% }
+.plans-disconnected div button { flex-direction:column; border-radius:14px; border:1px solid var(--theme-border); padding:10px; overflow-wrap:anywhere }
+.plans-disconnected div button:last-child:nth-child(odd) { grid-column:1/-1 }

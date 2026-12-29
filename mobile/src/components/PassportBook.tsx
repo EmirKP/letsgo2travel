@@ -253,12 +253,12 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
               const stamp=active?award:proof||seals?.find(s=>s.code===code);
               const found=match?.key==='country:'+code||undefined;
               const pressing=active&&celebrating;
-              const badge=active&&!isProof?local:proof?verified:confirmed.has(code)?t('Onaylı ziyaret','Approved visit','Vizitë e miratuar','Vizită aprobată'):stamp?local:t('Elle eklendi','Added manually','Shtuar manualisht','Adăugată manual');
+              const badge=active&&!isProof?local:proof?verified:confirmed.has(code)?t('Onaylı ziyaret','Approved visit','Vizitë e miratuar','Vizită aprobată'):stamp?local:null;
               const face=<><span className="dp-mark" onAnimationStart={event=>{
                 if(pressing&&event.animationName==='dp-print')strikeStamp(audio.current);
               }}><CountryFlag code={code}/><b>{code}</b></span>
                 <CountryEngraving code={code}/>
-                <strong>{name(code)}</strong><small>{badge}</small>{stamp&&<time dateTime={stamp.date}>{format(new Date(stamp.date+'T12:00:00Z'))}</time>}</>;
+                <strong>{name(code)}</strong>{badge&&<small>{badge}</small>}{stamp&&<time dateTime={stamp.date}>{format(new Date(stamp.date+'T12:00:00Z'))}</time>}</>;
               return stamp?<button key={code} type="button" className="dp-stamp dp-gps" data-awarded={active}
                 data-pressing={pressing} aria-pressed={active} aria-current={found}
                 onClick={()=>{
@@ -269,7 +269,7 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
               </button>:<div key={code} className="dp-stamp" aria-current={found}>{face}</div>;
             }):cities.slice(cityPage*4,cityPage*4+4).map(city=>city.manual?
               <div key={city.key} className="dp-stamp dp-manual-city" aria-current={match?.key==='city:'+city.key||undefined}><CountryFlag code={city.code}/>
-                <strong>{city.city}</strong><small>{t('Elle eklendi','Added manually','U shtua me dorë','Adăugat manual')}</small>
+                <strong>{city.city}</strong>
                 <time dateTime={city.date}>{format(new Date(city.date+'T12:00:00Z'))}</time>
               </div>:<CitySeal key={city.key} stamp={city} current={match?.key==='city:'+city.key||undefined}/>)}
           </div>}

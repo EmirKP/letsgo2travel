@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n';
-import { journeyDayStops, type MapJourney } from '../lib/mapJourney';
+import { journeyDayStops, type JourneyPlace, type MapJourney } from '../lib/mapJourney';
+import { JourneyAlbum } from './JourneyAlbum';
 import { readJourneyStamps, stampKey, subscribeStamps } from '../lib/journeyStamps';
 import { filmCodec, renderFilm, shareFilm } from '../lib/journeyMovie';
 import { personalExpenses, recapDistance } from '../lib/journeyRecap';
@@ -13,6 +14,7 @@ import './journey-recap.css';
 type Props={
   journey:MapJourney; day:number; ownerId?:string|null; tripId?:string; accessToken?:string;
   meters:number; walkedMeters:number; completedIds:string[]; onClose:()=>void;
+  withPhoto:(place:JourneyPlace)=>JourneyPlace;
 };
 
 export default function JourneyRecap(props:Props){
@@ -23,7 +25,7 @@ export default function JourneyRecap(props:Props){
   return <RecapBody key={scope} {...props}/>;
 }
 
-function RecapBody({journey,day,ownerId,tripId,accessToken,meters,walkedMeters,completedIds,onClose}:Props){
+function RecapBody({journey,day,ownerId,tripId,accessToken,meters,walkedMeters,completedIds,onClose,withPhoto}:Props){
   const {locale,copy,dateLocale}=useI18n();
   const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
   const stops=journeyDayStops(journey,day).filter(stop=>completedIds.includes(stop.place.id));
@@ -126,6 +128,7 @@ function RecapBody({journey,day,ownerId,tripId,accessToken,meters,walkedMeters,c
       </div>
       {stamp&&<CitySeal stamp={stamp}/>}
     </div>
+    {!!stops.length&&<JourneyAlbum journey={journey} throughDay={day} ownerId={ownerId} withPhoto={withPhoto}/>}
     {linked&&<p className="jr-expenses"><Icon name="wallet" size={18}/>
       {expenses?t('Seyahatteki payın','Your trip share','Pjesa jote e shpenzimeve','Partea ta din cheltuieli'):
         expenses===undefined?t('Masraflar yükleniyor…','Loading costs…','Po ngarkohen shpenzimet…','Se încarcă cheltuielile…'):

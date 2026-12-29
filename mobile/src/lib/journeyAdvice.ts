@@ -1,4 +1,4 @@
-import { formatJourneyTime, journeyDayStops, openingWindows, scheduleJourneyDay, type JourneyStop, type MapJourney } from './mapJourney';
+import { formatJourneyTime, journeyDayStops, openingWindows, reorderJourneyStop, scheduleJourneyDay, type JourneyStop, type MapJourney } from './mapJourney';
 import { localMinute, rainTarget, remainingDay, sunsetSlot, type DayContext } from './journeyAdapt';
 import type { EditIntent } from './journeyRequests';
 import type { TravelNowResult } from '../types';
@@ -6,7 +6,7 @@ import type { TravelNowResult } from '../types';
 type Weather = TravelNowResult['weather'];
 type DayClock = {date:string; minute:number};
 export type WalkContext = DayContext & {
-  ownerId?:string|null; tripId?:string; active?:boolean; startedAt?:string|null;
+  ownerId?:string|null; tripId?:string; active?:boolean; startedAt?:string|null; deferredStopIds?:string[];
 };
 
 export function destinationDate(context: DayContext) {
@@ -23,13 +23,51 @@ export function weatherClock(weather: Weather | undefined | null, now:number): D
 }
 export function raining(weather: Weather) {
   const code=weather.weatherCode;
-  return weather.precipitation>0 || code>=51 && code<=67 || code>=80 && code<=82 || code>=95;
+  return weather.precipitation>0 || code>=51 && code<=77 || code>=80 && code<=86 || code>=95;
 }
 
 type Advice={
-  reason:'closing'|'closed'|'rain'|'delay'|'walk'|'lunch'|'budget'|'sunset';
+  reason:'closing'|'closed'|'rain'|'heat'|'delay'|'walk'|'lunch'|'budget'|'sunset';
   time?:string; minutes?:number; name?:string; edit?:EditIntent;
+  order?:{ first:JourneyStop; second:JourneyStop; preview:MapJourney };
 };
+
+// Try a reversible reorder before suggesting new venues. Never jump over a
+// reservation or change the guide's deferred queue. A forecast for later in
+// the day isn't available, so make no promise about conditions at stop two.
+function indoorFirst(context:WalkContext, local:DayClock, next:JourneyStop, following?:JourneyStop) {
+  if(!following || context.deferredStopIds?.length || following.fixedTime || following.priority==='high'
+    || context.completedIds.includes(following.place.id)
+    || !['museum','cafe','restaurant'].includes(following.place.category))return;
+  const preview=reorderJourneyStop(context.journey,following.id,-1);
+  const ordered=journeyDayStops(preview,context.day);
+  const first=ordered[next.order],second=ordered[following.order];
+  const schedule=scheduleJourneyDay(preview,context.day,context.scheduleLegs);
+  if(schedule.issues.some(issue=>issue==='reservation-conflict'||issue==='closed'||issue==='outside-day'))return;
+  // The planned morning start can hide a delay. Replay the remaining visits
+  // from now up to the next booking, allowing for known walks, waits and breaks.
+  const breaks=new Map(schedule.breaks.map(rest=>[rest.afterStopId,rest.durationMinutes]));
+  let earliest=local.minute;
+  for(const stop of ordered.slice(first.order)){
+    if(context.completedIds.includes(stop.place.id))continue;
+    const timing=schedule.stops[stop.order];
+    earliest+=timing.travelMinutes??0;
+    if(stop.fixedTime){
+      if(earliest>timing.startMinutes)return;
+      break;
+    }
+    const windows=openingWindows(stop.place.hours,local.date);
+    if(windows){
+      const available=windows.find(([open,close])=>Math.max(open,earliest)+stop.durationMinutes<=close);
+      if(!available || (stop===first&&available[0]>earliest))return;
+      earliest=Math.max(earliest,available[0]);
+    }
+    earliest+=stop.durationMinutes;
+    if(earliest>1440)return;
+    earliest+=breaks.get(stop.id)??0;
+  }
+  return {first,second,preview};
+}
 
 // The first qualifying hint wins. Do not infer a visitor's time zone from the
 // handset or use a first-day forecast to advise on a different local date.
@@ -53,7 +91,10 @@ export function dayAdvice(context:WalkContext, weather:Weather|null|undefined, n
     if(open&&open[1]<1440&&open[1]-local.minute<=Math.max(45,Math.min(90,next.durationMinutes))){
       return {reason:'closing',time:formatJourneyTime(open[1]),name,edit:editable?{mode:'swap',target:next}:undefined};
     }
-    if(editable&&rainTarget(next)&&raining(weather))return {reason:'rain',name,edit:{mode:'rain',target:next}};
+    if(editable&&rainTarget(next)&&(raining(weather)||weather.temperature>=32)){
+      return {reason:raining(weather)?'rain':'heat',name,edit:{mode:'rain',target:next},
+        order:indoorFirst(context,local,next,stops[next.order+1])};
+    }
     const ordered=stops.slice(0,next.order).every(stop=>completedIds.includes(stop.place.id))
       &&stops.slice(next.order+1).every(stop=>!completedIds.includes(stop.place.id));
     // For a flexible undated walk, compare elapsed time against the planned

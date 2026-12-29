@@ -192,6 +192,53 @@ async function open(browser,options={}){
 for(const engine of ['chromium','webkit'])test(engine+' · Home and active trip',async t=>{
   const browser=await playwright[engine].launch();
   t.after(()=>browser.close());
+  await t.test('city strip keeps one credit list, a compact heading and complete place labels',async()=>{
+    const {page,close}=await open(browser,{width:390,size:'normal',online:true});
+    const section=page.locator('.rh-city-discovery');
+    const bar=section.locator('.rh-city-section-bar');
+    await section.scrollIntoViewIfNeeded();
+    assert.ok((await bar.boundingBox()).height<=48);
+    assert.equal(await page.locator('.reference-home .city-photo-credits').count(),1);
+    const controls=section.locator('.rh-city-sort button');
+    const evidence=process.env.DISCOVERY_EVIDENCE;
+    for(const [index,count] of [[0,10],[1,50]]){
+      if(index)await controls.nth(index).press('Enter');
+      const cards=section.locator('.rh-city-card');
+      assert.equal(await cards.count(),count);
+      await section.locator('.rh-city-tile:first-child img').evaluate(img=>img.decode());
+      if(evidence) {
+        await section.scrollIntoViewIfNeeded();
+        const box=await section.boundingBox();
+        await page.screenshot({path:resolve(evidence,engine+'-cities-'+count+'.png'),
+          clip:{x:0,y:box.y-4,width:390,height:box.height+8}});
+      }
+      await page.setViewportSize({width:320,height:568});
+      await page.evaluate(()=>document.documentElement.dataset.textSize='large');
+      for(const locale of ['tr','en','ro','sq']){
+        await page.evaluate(lang=>window.chooseLanguage(lang),locale);
+        await page.locator('[data-language='+locale+']').waitFor();
+        await paint(page);
+        const layout=await section.evaluate(root=>{
+          const cards=[...root.querySelectorAll('.rh-city-card')];
+          const problems=cards.filter(card=>{
+            const box=card.getBoundingClientRect();
+            const caption=card.querySelector('.rh-city-caption');
+            const title=caption.querySelector('strong');
+            const country=document.getElementById(card.getAttribute('aria-describedby'));
+            return !country?.textContent || caption.scrollWidth>caption.clientWidth+1 ||
+              caption.getBoundingClientRect().top<box.top+40 || title.scrollWidth>title.clientWidth+1;
+          });
+          return {bad:problems.map(el=>el.textContent),widths:new Set(cards.map(el=>el.offsetWidth)).size,
+            heights:new Set(cards.map(el=>el.offsetHeight)).size,overflow:document.documentElement.scrollWidth>innerWidth};
+        });
+        assert.deepEqual(layout,{bad:[],widths:1,heights:1,overflow:false},locale+' '+JSON.stringify(layout));
+      }
+      await page.evaluate(()=>{window.chooseLanguage('tr');document.documentElement.dataset.textSize='normal';});
+      await page.setViewportSize({width:390,height:568});
+      await page.locator('[data-language=tr]').waitFor();
+    }
+    await close();
+  });
   await t.test('an offline itinerary waits for the network before requesting weather, then fetches once',async()=>{
     const {page,card,connect,close}=await open(browser);
     assert.equal(await page.evaluate(()=>navigator.onLine),false);

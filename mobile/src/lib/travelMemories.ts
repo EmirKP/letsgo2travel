@@ -39,6 +39,21 @@ export function memoryPhoto(place:JourneyPlace):MemoryPhoto|undefined {
   return sites.find(({site,names})=>key && names.includes(key) && distanceKm(site,place)<.35)?.image;
 }
 
+// One route across days and calendar years. Restrict the snapshot to the
+// progress owner and matching stop identities, not a city or photo name.
+export function journeyAlbum(journey:MapJourney, ownerId:string|null|undefined, progress:JourneyProgress[],
+  throughDay:number, withPhoto:(place:JourneyPlace)=>JourneyPlace=place=>place, now=Date.now()) {
+  const visited=new Map<number,Set<string>>();
+  for(const entry of progress){
+    if(entry.ownerId!==(ownerId||'guest')||entry.journeyId!==journey.id||entry.day>throughDay
+      || !entry.startedAt||!(Date.parse(entry.startedAt)<=now))continue;
+    visited.set(entry.day,new Set(entry.completedStopIds));
+  }
+  return journey.stops.filter(stop=>visited.get(stop.day)?.has(stop.id))
+    .sort((a,b)=>a.day-b.day||a.order-b.order)
+    .map(stop=>({id:stop.id,day:stop.day,name:stop.place.name,image:memoryPhoto(withPhoto(stop.place))}));
+}
+
 type Snapshot = {
   journeys:MapJourney[]; progress:JourneyProgress[]; stamps:CityStamp[];
   journalDates:string[]; trips:SafetyTrip[]; ownerId?:string|null;

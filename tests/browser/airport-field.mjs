@@ -104,6 +104,28 @@ for(const engine of ['chromium','webkit']){
     const browser=await playwright[engine].launch();
     t.after(()=>browser.close());
 
+    await t.test('Arrival directions use an explicit address and reset on airport change', async()=>{
+      const {page,shortlist,finish}=await open(browser,{locale:'tr',initial:'IST',width:320});
+      await page.evaluate(()=>{window.sent=[];window.open=url=>window.sent.push(url)});
+      await page.locator('.airport-arrival summary').click();
+      const input=page.locator('.airport-arrival input');
+      const go=page.locator('.airport-arrival button[type=submit]');
+      assert.ok(await go.isDisabled());
+      const address='Örnek Otel & Spa, İzmir #3';
+      await input.fill(address);
+      assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+      await go.click();
+      const url=new URL(await page.evaluate(()=>window.sent[0]));
+      assert.match(url.searchParams.get('origin'),/IST/);
+      assert.equal(url.searchParams.get('destination'),address);
+      assert.equal(url.searchParams.get('travelmode'),'transit');
+      await page.getByRole('button',{name:'Araç',exact:true}).click();await go.click();
+      assert.equal(new URL(await page.evaluate(()=>window.sent[1])).searchParams.get('travelmode'),'driving');
+      await shortlist.filter({hasText:'SAW'}).first().click();
+      assert.equal(await input.inputValue(),'');
+      await finish();
+    });
+
     await t.test('keyboard selection and exact code survive locale changes on a narrow phone',async()=>{
       const {page,input,options,selected,list,language,requests,finish}=await open(browser,{locale:'tr',height:568});
       await input.fill('Metro');

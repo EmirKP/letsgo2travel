@@ -268,6 +268,17 @@ test('Tour scenery uses native cultural POIs plus bounded passive geometry, inde
   assert.doesNotMatch(view, /notifyListeners|URLSession|CADisplayLink/);
 });
 
+test('Pinches have one trailing scenery pass, without changing the map camera or a retired view',()=>{
+  const queue=native.split('private func requestLandmarkLayout()')[1].split('private func modelFrame(')[0];
+  assert.match(queue,/landmarkLayoutWork == nil/);
+  assert.match(queue,/nextLandmarkLayout - CACurrentMediaTime\(\)/);
+  assert.match(queue,/surface\?\.isHidden == false, !self.suspended/);
+  assert.match(queue,/isLowPowerModeEnabled \? 20 : 30/);
+  assert.match(queue,/asyncAfter\(deadline: \.now\(\) \+ delay, execute: work\)/);
+  assert.doesNotMatch(queue,/setCamera|setRegion|notifyListeners|CADisplayLink/);
+  assert.match(native,/private func removeSurface\(\)[\s\S]*?landmarkLayoutWork\?\.cancel\(\)\s+landmarkLayoutWork = nil/);
+  assert.match(native,/rotation == lastRotation \{ return \}[\s\S]*?CATransaction.begin\(\)/);
+});
 test('MapKit flight follows retained provider samples and yields to motion preferences, gestures and suspension', () => {
   const presenter=native.split('private func reveal(')[1].split('private func layoutSurface')[0];
   assert.match(presenter,/cinematic == true && !previewInterrupted && !suspended/);

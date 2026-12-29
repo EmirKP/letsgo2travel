@@ -76,7 +76,9 @@ function initialSavedRoutes(ownerId?: string | null): { routes: SavedRoutePlan[]
   catch { return { routes: [], unavailable: true }; }
 }
 
-export function RouteAssistantScreen({ onNotice, onNavigate, onOpenSavedRoutes, onOpenAccount, surpriseRoute, routeSeedKind = "surprise", ownerId, accessToken, placeName = '', placeArea, mapRequestId = 0 }: {
+export function RouteAssistantScreen({ onNotice, onNavigate, onOpenSavedRoutes, onOpenAccount, surpriseRoute, routeSeedKind = "surprise", ownerId, accessToken, placeName = '', placeArea, mapRequestId = 0, deferPlanner = false }: {
+  /** Keep the real survey from opening over the local first-use lesson. */
+  deferPlanner?: boolean;
   onNotice: (message: string, action?: import('../lib/notices').NoticeAction) => void;
   onNavigate: (view: ViewId) => void;
   onOpenSavedRoutes?: () => void;
@@ -404,7 +406,7 @@ export function RouteAssistantScreen({ onNotice, onNavigate, onOpenSavedRoutes, 
     <div className="screen route-screen">
       <PageHero scene="journey" title={copy("Hayalindeki rotayı planla", "Plan your next adventure")} subtitle={copy("Birkaç seçimle sana uygun yerleri birlikte bulalım.", "A few choices to find the places that suit you.")} note={copy("Hayal et,\nyola çık!", "Dream it,\nlive it!")} />
       {savedRouteState.unavailable && <RequestFailure message={copy("Cihazdaki kayıtların kontrol edilemedi. Kayıtların değiştirilmedi; yeniden okuyabilirsin.", "On-device records could not be checked. Nothing was changed; you can retry reading them.", "Regjistrimet në pajisje nuk u kontrolluan. Asgjë nuk u ndryshua; provo t’i lexosh përsëri.")} onRetry={refreshSavedRoutes} />}
-      {mapPlannerOpen && <LazyOverlay title={copy("Haritada planla", "Plan on the map", "Planifiko në hartë")} loadingMessage={copy("Harita hazırlanıyor…", "Preparing map…", "Duke përgatitur hartën…")} onClose={closeMapPlanner}><Sheet open title={copy("Haritada planla", "Plan on the map", "Planifiko në hartë")} onClose={closeMapPlanner} size="large" className="mj-sheet"><MapJourneyPlanner onOpenAccount={onOpenAccount} onClose={closeMapPlanner} ownerId={ownerId} accessToken={accessToken} initialCity={placeName || selectedRoute?.cityOrRegion} initialArea={placeArea} cityRequestId={hasCityMapIntent ? mapRequestId : undefined} cityNames={cityNames} onOpenSaved={onOpenSavedRoutes ? () => { setMapPlannerOpen(false); onOpenSavedRoutes(); } : undefined} onNotice={onNotice} /></Sheet></LazyOverlay>}
+      {mapPlannerOpen && !deferPlanner && <LazyOverlay title={copy("Haritada planla", "Plan on the map", "Planifiko në hartë")} loadingMessage={copy("Harita hazırlanıyor…", "Preparing map…", "Duke përgatitur hartën…")} onClose={closeMapPlanner}><Sheet open title={copy("Haritada planla", "Plan on the map", "Planifiko në hartë")} onClose={closeMapPlanner} size="large" className="mj-sheet"><MapJourneyPlanner onOpenAccount={onOpenAccount} onClose={closeMapPlanner} ownerId={ownerId} accessToken={accessToken} initialCity={placeName || selectedRoute?.cityOrRegion} initialArea={placeArea} cityRequestId={hasCityMapIntent ? mapRequestId : undefined} cityNames={cityNames} onOpenSaved={onOpenSavedRoutes ? () => { setMapPlannerOpen(false); onOpenSavedRoutes(); } : undefined} onNotice={onNotice} /></Sheet></LazyOverlay>}
 
       {!selectedRoute && <section className="planner-start" aria-label={copy("Rotanı planla", "Plan your trip", "Planifiko udhëtimin")}>
         <button type="button" data-guide="route-entry" className="planner-start-primary" aria-haspopup="dialog" aria-expanded={mapPlannerOpen} onClick={() => setMapPlannerOpen(true)}>

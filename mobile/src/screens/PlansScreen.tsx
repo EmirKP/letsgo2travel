@@ -253,6 +253,17 @@ export function TripsScreen({ initialTool, initialAirport, toolRequestId = 0, in
   const [savedEvents, setSavedEvents] = useState<TravelEvent[]>([]);
   const [offlineStatus, setOfflineStatus] = useState<ReturnType<typeof readOfflineMapStatus> | null>(null);
   const [localReadError, setLocalReadError] = useState({ routes: initialLibrary.routes.unavailable, favorites: initialLibrary.favorites.unavailable, events: false });
+  const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && navigator.onLine === false);
+  useEffect(() => {
+    const updateConnection = () => setOffline(typeof navigator !== "undefined" && navigator.onLine === false);
+    window.addEventListener("online", updateConnection);
+    window.addEventListener("offline", updateConnection);
+    updateConnection();
+    return () => {
+      window.removeEventListener("online", updateConnection);
+      window.removeEventListener("offline", updateConnection);
+    };
+  }, []);
   const [cloudItems, setCloudItems] = useState<UserTripData[]>([]);
   const [cloudLoading, setCloudLoading] = useState(Boolean(user && accessToken));
   const [busyCloud, setBusyCloud] = useState("");
@@ -267,14 +278,14 @@ export function TripsScreen({ initialTool, initialAirport, toolRequestId = 0, in
     let live = true;
     const owner = ownerId || null;
     setTripOptions({ owner, items: readSafetyTrips(owner) });
-    if (!user || user.id !== owner || !accessToken) return () => { live = false; };
+    if (offline || !user || user.id !== owner || !accessToken) return () => { live = false; };
     void listCockpitTrips(user.id, accessToken, true).then(items => {
       if (!live) return;
       setTripOptions({ owner, items });
       try { saveSafetyTrips(owner, items); } catch { /* Keep the loaded options when device storage is unavailable. */ }
     }).catch(() => { /* Retain cached trip links and existing cards when offline. */ });
     return () => { live = false; };
-  }, [libraryTab, ownerId, user, accessToken, cloudRetry]);
+  }, [libraryTab, ownerId, user, accessToken, cloudRetry, offline]);
   const [selectedPlan, setSelectedPlan] = useState<SelectedPlan | null>(null);
   const [mapJourney, setMapJourney] = useState<MapJourney | null>(null);
   useEffect(() => {
@@ -345,7 +356,7 @@ export function TripsScreen({ initialTool, initialAirport, toolRequestId = 0, in
   }, [refreshLocal]);
   useEffect(() => {
     let active = true;
-    if (!user || !accessToken) {
+    if (offline || !user || !accessToken) {
       setCloudItems([]);
       setCloudLoading(false);
       setCloudError("");
@@ -358,7 +369,7 @@ export function TripsScreen({ initialTool, initialAirport, toolRequestId = 0, in
       .catch((error) => { if (active) setCloudError(getSupabaseDataErrorMessage(error, copy("Hesaptaki kayıtlar alınamadı. Cihazdaki kayıtlarını açabilirsin.", "Account items could not load. You can still open items on this device."))); })
       .finally(() => { if (active) setCloudLoading(false); });
     return () => { active = false; };
-  }, [accessToken, copy, user, cloudRetry]);
+  }, [accessToken, copy, user, cloudRetry, offline]);
 
   useEffect(() => onAccountResume(() => {
     if (user && accessToken && !busyCloud) setCloudRetry(value => value + 1);
@@ -449,7 +460,7 @@ export function TripsScreen({ initialTool, initialAirport, toolRequestId = 0, in
     knownRoutes = [...knownRouteItems.values()].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
   const localIds = routeQueue && cloudItems.length ? new Set(knownRoutes.map(route => route.id)) : null;
-  const cloudRoutes = routeQueue && localIds ? cloudItems.filter(item => {
+  const cloudRoutes = !offline && routeQueue && localIds ? cloudItems.filter(item => {
     const key = item.clientKey;
     return item.mobileKind === "route_plan" && (!key || (routeQueue[key]?.kind !== "delete" && !localIds.has(key)));
   }) : [];
@@ -511,11 +522,20 @@ export function TripsScreen({ initialTool, initialAirport, toolRequestId = 0, in
     <div ref={positionSection} className="screen saved-screen daily-saved plans-library">
       {libraryTab === "all" ? <>
         <header className="plans-page-heading"><div><span>{copy("HAYALDEN YOLCULUĞA", "FROM IDEAS TO ADVENTURES")}</span><h1 tabIndex={-1}>{copy("Planların", "Your Plans")}</h1></div><button type="button" className="plans-new-route" onClick={() => onNavigate("route")}><Icon name="plus" size={17}/>{copy("Yeni rota", "New route", "Itinerar i ri")}</button></header>
+        {offline ? <section className="plans-disconnected">
+          <p role="status"><Icon name="offline" size={16}/>{copy('İnternet yok · Bu cihazdakiler', 'Offline · On this device', 'Pa internet · Në këtë pajisje')}</p>
+          <div>
+            <button type="button" onClick={()=>onNavigate("cockpit")}><Icon name="calendar" size={18}/>{copy("Seyahatler","My trips","Udhëtimet")}</button>
+            <button type="button" onClick={onOpenOfflineMap || (()=>onNavigate("companion"))}><Icon name="map" size={18}/>{copy("İndirilen haritalar","Downloaded maps","Hartat e shkarkuara")}</button>
+            {onOpenTravelPack && <button type="button" onClick={onOpenTravelPack}><Icon name="offline" size={18}/>{copy("Seyahatimi hazırla", "Prepare my trip", "Përgatit udhëtimin tim")}</button>}
+            <button type="button" data-section="shared" onClick={()=>{setSharedEntry(undefined);chooseSection("shared")}}><Icon name="users" size={18}/>{copy("Ortak planlar", "Shared plans", "Planet e përbashkëta")}</button>
+          </div>
+        </section> :
         <nav className="plans-primary-actions" aria-label={copy("Planlarına eriş", "Open your plans", "Hap planet e tua")}>
           <button type="button" onClick={() => onNavigate("cockpit")}><TravelToolArtwork kind="trips" size={37}/><strong>{copy("Seyahatler", "My trips", "Udhëtimet")}</strong></button>
           <button type="button" onClick={() => { const heading = document.getElementById("plans-collections-title"); heading?.focus({ preventScroll: true }); heading?.scrollIntoView({ block: "start", behavior: "instant" }); }}><TravelToolArtwork kind="saved" size={37}/><strong>{copy("Kayıtlar", "Saved items", "Të ruajturat")}</strong></button>
           <button type="button" data-section="shared" onClick={() => { setSharedEntry(undefined); chooseSection("shared"); }}><TravelToolArtwork kind="community" size={37}/><strong>{copy("Ortak planlar", "Shared plans", "Planet e përbashkëta")}</strong></button>
-        </nav>
+        </nav>}
         <section className="plans-collections" aria-labelledby="plans-collections-title"><div className="plans-section-heading"><div><h2 id="plans-collections-title" tabIndex={-1}>{copy("Kaydettiklerin", "Your saved discoveries")}</h2><p>{copy("Aklında kalan her şey, elinin altında.", "All the ideas you want to come back to.")}</p></div><Icon name="bookmark" size={20}/></div>
           <div className="plans-category-grid">{categories.map(item => {
             const pendingCount = item.id === "routes" && cloudLoading && !localReadError.routes;
@@ -529,7 +549,7 @@ export function TripsScreen({ initialTool, initialAirport, toolRequestId = 0, in
             </button>;
           })}</div>
         </section>
-        <TravelReadinessCard onPack={onOpenTravelPack} maps={{ count: offlineStatus?.count ?? null, loading: !offlineStatus, unavailable: offlineStatus?.status === "unavailable" }} onMaps={onOpenOfflineMap || (() => onNavigate("companion"))}/>
+        {!offline && <TravelReadinessCard onPack={onOpenTravelPack} maps={{ count: offlineStatus?.count ?? null, loading: !offlineStatus, unavailable: offlineStatus?.status === "unavailable" }} onMaps={onOpenOfflineMap || (() => onNavigate("companion"))}/>}
         <section className="plans-essentials" aria-labelledby="plans-essentials-title">
           <div className="plans-section-heading"><div><h2 id="plans-essentials-title">{copy("Yolculukta yanında", "Ready for the journey")}</h2><p>{copy("Küçük hazırlıklar, daha rahat bir seyahat.", "A little preparation goes a long way.")}</p></div></div>
           <div className="plans-tool-list">
@@ -537,7 +557,7 @@ export function TripsScreen({ initialTool, initialAirport, toolRequestId = 0, in
             <button type="button" data-section="journal" onClick={openJournal}><span className="plans-tool-icon"><TravelToolArtwork kind="guide" size={56}/></span><span><strong>{copy("Seyahat günlüğüm", "Travel journal", "Ditari im i udhëtimit")}</strong><small>{copy("Anılarını ve gezi notlarını yaz", "Write your memories and travel notes", "Shkruaj kujtimet dhe shënimet e udhëtimit")}</small></span><Icon name="chevron" size={18}/></button>
           </div>
         </section>
-        <p className="plans-storage-note"><Icon name="offline" size={16}/>{copy("Bu cihazdaki rotalarını, yerlerini ve etkinliklerini internetsiz de açabilirsin.", "Routes, places and events on this device can also be opened offline.")}</p>
+
       </> : <header className="plans-category-heading"><button type="button" onClick={() => chooseSection("all")}><Icon name="back" size={18}/>{copy("Tüm kayıtlar", "All saved")}</button><div><span className="plans-selected-icon"><TravelToolArtwork kind={selectedCategory?.icon || (libraryTab === "shared" ? "community" : "trips")} size={56}/></span><div><h1>{selectedCategory?.title || (libraryTab === "shared" ? copy("Ortak planlar", "Shared plans", "Planet e përbashkëta") : copy("Seyahat araçlarım", "My travel tools"))}</h1><p>{selectedCategory?.note || (libraryTab === "shared" ? copy("Arkadaşlarınla planlarını ve ortak masraflarını yönet.", "Manage plans and shared expenses with friends.", "Menaxho planet dhe shpenzimet e përbashkëta me miqtë.") : copy("Kişisel kartın, dünya haritan, günlüğün ve güvenlik araçların.", "Your personal card, world map, journal and safety tools.", "Karta personale, harta e botës, ditari dhe mjetet e sigurisë."))}</p></div></div></header>}
       {undo && undo.owner === (ownerId || null) && <div className="daily-undo" role="status"><span>{copy("Kayıt kaldırıldı.", "Item removed.")}</span><button type="button" disabled={undo.pending.kind === "route" && localReadError.routes} onClick={undoDelete}>{copy("Geri al", "Undo")}</button><button type="button" aria-label={copy("Geri almayı kapat", "Dismiss undo")} onClick={() => setUndo(null)}><Icon name="close" size={17}/></button></div>}
       {cloudError && (libraryTab === "all" || libraryTab === "routes") && <div className="daily-load-error" role="status"><p>{cloudError}</p><button type="button" onClick={() => setCloudRetry(value => value + 1)}>{copy("Yeniden dene", "Retry")}</button></div>}
@@ -642,8 +662,9 @@ export function TripsScreen({ initialTool, initialAirport, toolRequestId = 0, in
           {cloudPlan && <button className="saved-card-detail-action" data-guide="saved-route-open" onClick={() => setSelectedPlan(cloudPlan)}>{copy("Planı aç", "Open plan")} <Icon name="chevron" size={16} /></button>}
         </article>})}
         </section>)}
+        {offline && !knownRoutes.length && !localReadError.routes && <p role="status" className="plans-storage-note">{copy("Bu cihazda rota yok. İnternete bağlanınca hesabındaki rotaları tekrar kontrol edeceğiz.", "No routes on this device. We’ll check your account when you reconnect.", "Nuk ka itinerare në këtë pajisje. Do ta kontrollojmë llogarinë kur të rilidhesh.")}</p>}
         {cloudLoading && <div className="skeleton-list"><div /></div>}
-        {!knownRoutes.length && !cloudRoutes.length && !cloudLoading && !cloudError && !localReadError.routes && <Empty guide="saved-routes-empty" icon="explore" title={copy("Henüz kayıtlı rotan yok", "No saved routes yet")} text={copy("Tercihlerini seç, sana uygun rotayı birlikte oluşturalım.", "Choose your preferences and we'll create a route that fits you.")} action={copy("İlk rotamı oluştur", "Create my first route")} onAction={() => onNavigate("route")} />}
+        {!offline && !knownRoutes.length && !cloudRoutes.length && !cloudLoading && !cloudError && !localReadError.routes && <Empty guide="saved-routes-empty" icon="explore" title={copy("Henüz kayıtlı rotan yok", "No saved routes yet")} text={copy("Tercihlerini seç, sana uygun rotayı birlikte oluşturalım.", "Choose your preferences and we'll create a route that fits you.")} action={copy("İlk rotamı oluştur", "Create my first route")} onAction={() => onNavigate("route")} />}
       </div>}
 
       <DeleteConfirmation pending={pendingDelete} account={Boolean(ownerId)} unavailable={Boolean(localReadError.routes && (pendingDelete?.kind === "route" || pendingDelete?.kind === "cloud" && pendingDelete.item.clientKey))} onReadAgain={refreshLocal} onCancel={() => setPendingDelete(null)} onConfirm={confirmDelete} />

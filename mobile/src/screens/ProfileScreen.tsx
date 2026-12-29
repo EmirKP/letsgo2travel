@@ -292,10 +292,15 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
   const countryCountText = t(`${approvedCount} doğrulanmış ülke`, `${approvedCount} approved ${approvedCount === 1 ? "country" : "countries"}`,
     `${approvedCount} shtete të verifikuara`, `${approvedCount} țări verificate`);
   const level = explorerLevel(approvedCount);
-  const localizedLevel = level === "Dünya Gezgini" ? copy(level, "World Traveller")
-    : level === "Deneyimli Kaşif" ? copy(level, "Seasoned Explorer", "Eksplorues me përvojë")
-    : level === "Rota Meraklısı" ? copy(level, "Route Enthusiast") : copy(level, "New Explorer");
-  const progress = Math.min(100, Math.max(0, Math.round((approvedCount / 25) * 100)));
+  const levelName = (name: string) => name === "Dünya Gezgini" ? t(name, "World Traveller", "Eksplorues i botës", "Călător mondial")
+    : name === "Deneyimli Kaşif" ? t(name, "Seasoned Explorer", "Eksplorues me përvojë", "Explorator experimentat")
+    : name === "Rota Meraklısı" ? t(name, "Route Enthusiast", "Adhurues i itinerareve", "Pasionat de trasee")
+    : t(name, "New Explorer", "Eksplorues i ri", "Explorator nou");
+  const localizedLevel = levelName(level);
+  const goal = approvedCount < 5 ? 5 : approvedCount < 10 ? 10 : 25;
+  const goalName = levelName(explorerLevel(goal));
+  const remaining = Math.max(0, goal - approvedCount);
+  const progress = Math.min(100, (approvedCount / goal) * 100);
   const verificationStatusText = verificationLoading || verification.loading
     ? copy("Doğrulamalar yükleniyor…", "Loading verifications…", "Duke ngarkuar verifikimet…")
     : verificationError || (verification.error && !verification.enabled) ? copy("Doğrulama durumu alınamadı", "Verification status unavailable", "Statusi i verifikimit nuk është i disponueshëm") : "";
@@ -451,31 +456,51 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
     }
   };
 
-  const explorerTitle = copy("KAŞİF KARTIN", "YOUR EXPLORER CARD");
+  const explorerTitle = t("KAŞİF KARTIN", "YOUR EXPLORER CARD", "KARTA JOTE E EKSPLORUESIT", "CARDUL TĂU DE EXPLORATOR");
   return <div className="screen profile-screen reference-profile profile-polished">
     <section className="explorer-card" aria-label={explorerTitle}>
-      <div className="explorer-card-head"><span className="profile-feature-artwork"><TravelToolArtwork kind="globe" size={48} /></span>
-        <div><small>{explorerTitle}</small><strong>{verificationStatusText ? t("Seyahatlerim", "My travels", "Udhëtimet e mia", "Călătoriile mele") : localizedLevel}</strong></div>
-        <button type="button" aria-busy={shareBusy} aria-disabled={shareBusy} onClick={() => void shareCard()} aria-label={copy("Kaşif kartını paylaş", "Share Explorer Card")} title={t("Özeti metin olarak paylaş", "Share summary as text", "Ndaj përmbledhjen si tekst", "Trimite rezumatul ca text")}>{shareBusy ? <span className="button-loader" /> : <Icon name="share" size={18} />}</button>
+      <div className="ec-cover">
+        <div className="explorer-card-head"><span className="profile-feature-artwork"><TravelToolArtwork kind="globe" size={48} /></span>
+          <div><small>{explorerTitle}</small><strong>{verificationStatusText ? t("Seyahatlerim", "My travels", "Udhëtimet e mia", "Călătoriile mele") : localizedLevel}</strong></div>
+          <button type="button" aria-busy={shareBusy} aria-disabled={shareBusy} onClick={() => void shareCard()} aria-label={copy("Kaşif kartını paylaş", "Share Explorer Card")} title={t("Özeti metin olarak paylaş", "Share summary as text", "Ndaj përmbledhjen si tekst", "Trimite rezumatul ca text")}>{shareBusy ? <span className="button-loader" /> : <Icon name="share" size={18} />}</button>
+        </div>
+        <ExplorerLandscape codes={collection.codes}/>
       </div>
       <div className="explorer-stats">
-        <div><strong>{totals.countries}</strong><span>{copy("Ülke", "Countries")}</span></div>
+        <div><strong>{totals.countries}</strong><span>{t("Ülke", "Countries", "Shtete", "Țări")}</span></div>
         <div><strong>{totals.cities}</strong><span>{t("Şehir", "Cities", "Qytete", "Orașe")}</span></div>
         <div><strong>{totals.continents}</strong><span>{t("Kıta", "Continents", "Kontinente", "Continente")}</span></div>
-        <div><strong>{totals.routes}</strong><span>{copy("Rota", "Routes")}</span></div>
-        <div><strong>{totals.favourites}</strong><span>{copy("Favori", "Favourites")}</span></div>
+        <div><strong>{totals.routes}</strong><span>{t("Rota", "Routes", "Itinerare", "Trasee")}</span></div>
+        <div><strong>{totals.favourites}</strong><span>{t("Favori", "Favourites", "Të preferuara", "Favorite")}</span></div>
         <div><strong>{totals.stamps}</strong><span>{t("Damga", "Stamps", "Vula", "Ștampile")}</span></div>
       </div>
-      <p className="explorer-verification-note">{verificationStatusText || copy(`${approvedCount} doğrulanmış ülke · ${approvedCount * 10} lig puanı`, `${approvedCount} verified countries · ${approvedCount * 10} league points`, `${approvedCount} shtete të verifikuara · ${approvedCount * 10} pikë lige`)}</p>
-      {!verificationStatusText && <div className="explorer-progress"><span><i style={{ transform: `scaleX(${progress / 100})` }} /></span><small>{approvedCount >= 25 ? copy("Dünya Gezgini seviyesindesin", "You are a World Traveller") : copy(`${Math.max(0, 25 - approvedCount)} doğrulanmış ülke sonra Dünya Gezgini`, `${Math.max(0, 25 - approvedCount)} verified countries to World Traveller`, `Edhe ${Math.max(0, 25 - approvedCount)} shtete për Eksplorues të Botës`)}</small></div>}
-      <PassportEntry ownerId={ownerId} codes={passportCodes} collectedCodes={collection.codes} approved={verifications}
-        verification={verification} edit={()=>setVisitedOpen(true)} pastVisits={pastVisits} card={explorerCard}
-        add={profileBusy || (user && (profileLoading || profileError || !profile)) ? undefined : code=>{
-          const country=COUNTRY_LIST.find(row=>row.alpha3===code);
-          if(country&&!getVisitedCountries(ownerId).some(row=>row.alpha3===code))void toggleCountry(country);
-        }}/>
-      <ExplorerHighlights key={ownerId || 'guest'} {...explorerCard} storyCodes={passportCodes}/>
-      <ExplorerLandscape codes={collection.codes}/>
+      <div className="ec-level">
+        <p className="explorer-verification-note">{verificationStatusText || t(
+          `${approvedCount} doğrulanmış ülke · ${approvedCount * 10} lig puanı`,
+          `${approvedCount} verified countries · ${approvedCount * 10} league points`,
+          `${approvedCount} shtete të verifikuara · ${approvedCount * 10} pikë lige`,
+          `${approvedCount} țări verificate · ${approvedCount * 10} puncte în ligă`)}</p>
+        {!verificationStatusText && <div className="explorer-progress">
+          <span role="progressbar" aria-label={goalName} aria-valuenow={Math.min(goal, approvedCount)} aria-valuemax={goal}>
+            <i style={{ transform: `scaleX(${progress / 100})` }} />
+          </span>
+          <small>{remaining ? t(
+            `${goalName} için ${remaining} ülke daha doğrula`,
+            `Verify ${remaining} more ${remaining === 1 ? 'country' : 'countries'} to reach ${goalName}`,
+            `Verifiko edhe ${remaining} shtete për nivelin ${goalName}`,
+            `Mai verifică ${remaining} țări pentru nivelul ${goalName}`)
+            : t('En yüksek seviyeye ulaştın', 'You reached the highest level', 'Ke arritur nivelin më të lartë', 'Ai atins nivelul maxim')}</small>
+        </div>}
+      </div>
+      <div className="ec-actions">
+        <PassportEntry ownerId={ownerId} codes={passportCodes} collectedCodes={collection.codes} approved={verifications}
+          verification={verification} edit={()=>setVisitedOpen(true)} pastVisits={pastVisits} card={explorerCard}
+          add={profileBusy || (user && (profileLoading || profileError || !profile)) ? undefined : code=>{
+            const country=COUNTRY_LIST.find(row=>row.alpha3===code);
+            if(country&&!getVisitedCountries(ownerId).some(row=>row.alpha3===code))void toggleCountry(country);
+          }}/>
+        <ExplorerHighlights key={ownerId || 'guest'} {...explorerCard} storyCodes={passportCodes}/>
+      </div>
     </section>
     <section className="profile-hero" ref={identityRef}>
       <div className="profile-identity">

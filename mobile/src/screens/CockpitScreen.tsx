@@ -196,6 +196,26 @@ function revealTripForm(form: HTMLFormElement | null) {
   target.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
 }
 
+// Only use the public trip dates and the display-safe arrival information.
+// The suggestions are optional. A tap appends one normal checklist item.
+type PrepSuggestion = { category: ChecklistCategory; labels: Record<CockpitTrip["appLanguage"], string> };
+function tripSuggestions(trip: CockpitTrip, items: ChecklistItem[], eventCount: number): PrepSuggestion[] {
+  const nights = (Date.parse(trip.endDate) - Date.parse(trip.startDate)) / 86400000;
+  const ideas: PrepSuggestion[] = [];
+  if (trip.destinationIata) ideas.push({ category: 'luggage', labels: {
+    tr:'Kabin bagajı ölçülerini kontrol et', en:'Check your cabin bag size', sq:'Kontrollo përmasat e bagazhit të kabinës', ro:'Verifică dimensiunile bagajului de mână' } });
+  if (nights > 0) ideas.push({category:'documents', labels:{
+    tr:'Konaklama adresini çevrimdışı kaydet', en:'Save your accommodation address offline', sq:'Ruaj adresën e akomodimit pa internet', ro:'Salvează offline adresa cazării' } });
+  if (nights === 0) ideas.push({category:'other', labels:{
+    tr:'Son dönüş seferinin saatini kontrol et', en:'Check the last departure home', sq:'Kontrollo orarin e kthimit të fundit', ro:'Verifică ora ultimei curse de întoarcere' } });
+  if (nights >= 6) ideas.push({category:'luggage', labels:{
+    tr:'Yolculuk için çamaşır yıkama planı yap', en:'Plan a laundry stop', sq:'Planifiko larjen e rrobave', ro:'Planifică o oprire la spălătorie' } });
+  if (eventCount) ideas.push({category:'documents', labels:{
+    tr:'Etkinlik biletlerini telefona indir', en:'Download event tickets to your phone', sq:'Shkarko biletat e aktiviteteve në telefon', ro:'Descarcă biletele pentru evenimente pe telefon' } });
+  const saved = new Set(items.filter(item => item.kind !== 'event').map(item => item.label.trim().toLowerCase()));
+  return ideas.filter(idea => !Object.values(idea.labels).some(label => saved.has(label.toLowerCase())));
+}
+
 type ChecklistDraft = { label: string; category: ChecklistCategory };
 const emptyDraft: ChecklistDraft = { label: "", category: "other" };
 
@@ -818,6 +838,14 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
     void persistChecklist(trip, next);
   };
 
+  const ideas = selectedTrip && selectedDisplay && !selectedClosed && selectedTrip.checklistItems.length < 50
+    ? tripSuggestions(selectedDisplay, selectedTrip.checklistItems, selectedTripEvents.length) : [];
+  function addSuggestion(idea: PrepSuggestion) {
+    if (!selectedTrip || busy || loading || !ideas.includes(idea)) return;
+    const item: ChecklistItem = { id: createId(), label: idea.labels[locale], category: idea.category, completed: false, createdAt: new Date().toISOString() };
+    void persistChecklist(selectedTrip, [...selectedTrip.checklistItems, item]);
+  }
+
   const addChecklistItem = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!selectedTrip || busy || loading) return;
@@ -1195,6 +1223,12 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
               </button>)}
               {!selectedChecklistItems.length && <div className="empty-inline"><Icon name="info" size={19} /><div><strong>{copy("Liste boş", "The list is empty")}</strong><span>{copy("Aşağıdan ilk hazırlık maddeni ekleyebilirsin.", "Add your first preparation item below.")}</span></div></div>}
             </div>
+            {ideas.length > 0 && <details className="trip-suggestions">
+              <summary>{copy('Seyahatine özel öneriler', 'Suggestions for this trip', 'Sugjerime për udhëtimin')} · {ideas.length}</summary>
+              {ideas.map(idea => <button key={idea.labels.en} type="button" disabled={Boolean(busy)||loading} onClick={() => addSuggestion(idea)}>
+                <Icon name="plus" size={17}/>{idea.labels[locale]}
+              </button>)}
+            </details>}
             <form className="cockpit-checklist-form" onSubmit={addChecklistItem}>
               <input value={draft.label} maxLength={90} onChange={(event) => editDraft(selectedTrip.id, { label: event.target.value })} placeholder={copy("Yeni hazırlık maddesi", "New checklist item")} aria-label={copy("Yeni hazırlık maddesi", "New checklist item")} />
               <select value={draft.category} onChange={(event) => editDraft(selectedTrip.id, { category: event.target.value as ChecklistCategory })} aria-label={copy("Hazırlık kategorisi", "Checklist category")}>

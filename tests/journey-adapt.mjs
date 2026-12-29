@@ -44,6 +44,48 @@ test('advice reads local time at destination, rejects stale or wrong-day weather
   const done={...context,completedIds:context.journey.stops.map(s=>s.place.id)};
   assert.equal(tip(done,'10:00',rain,true),undefined);
 });
+test('local precipitation or heat offers a reversible indoor-first order without losing a stop',()=>{
+  const context=sample();
+  const following=context.journey.stops[2];
+  following.priority='normal';
+  const before=JSON.stringify(context);
+  for(const [condition,reason] of [[{weatherCode:71},'rain'],[{precipitation:.2},'rain'],[{temperature:32},'heat']]){
+    const suggestion=tip(context,'10:00',condition);
+    assert.equal(suggestion.reason,reason);
+    const {first,second,preview}=suggestion.order;
+    assert.equal(first.id,following.id);
+    assert.equal(second.note,'Take the pass');
+    assert.deepEqual(j.journeyDayStops(preview,1).map(s=>s.place.id),['node/1','node/3','node/2','node/4','node/5']);
+    assert.deepEqual(j.journeyDayStops(preview,2),j.journeyDayStops(context.journey,2));
+    assert.equal(j.validateMapJourney(preview),true);
+    assert.equal(JSON.stringify(context),before);
+  }
+  assert.equal(tip(context,'10:00',{temperature:31}),undefined);
+  assert.equal(tip({...context,deferredStopIds:[following.id]},'10:00',{weatherCode:61}).order,undefined);
+  assert.equal(tip({...context,completedIds:['node/1','node/3']},'10:00',{weatherCode:61}).order,undefined);
+  for (const patch of [{priority:'high'},{fixedTime:'11:30'},{place:{...following.place,hours:'Mo off'}},
+    {place:{...following.place,category:'park'}}]){
+    const plan=structuredClone(context);
+    Object.assign(plan.journey.stops[2],patch);
+    assert.equal(tip(plan,'10:00',{temperature:36}).order,undefined);
+  }
+  assert.equal(dayAdvice({...context,active:true},reading('06:00',{temperature:35}),instant('10:00'),false),undefined);
+});
+test('indoor-first advice checks the next reservation from the destination clock',()=>{
+  const context=sample(), heat={temperature:35};
+  context.journey.stops[2].priority='normal';
+  const late=tip(context,'16:00',heat);
+  assert.equal(late.reason,'heat');
+  assert.equal(late.edit.mode,'rain');
+  assert.equal(late.order,undefined,'100 minutes of visits cannot fit before 16:40');
+  assert.ok(tip(context,'14:00',heat).order);
+  const walk={...walking(),fromId:'node/2',toId:'node/4',durationMinutes:65};
+  assert.equal(tip({...context,scheduleLegs:[walk]},'14:00',heat).order,undefined);
+  const extra=j.moveJourneyStop(context.journey,context.journey.stops[4].id,1,3);
+  assert.equal(tip({...context,journey:extra},'14:00',heat).order,undefined,'another visit before the booking');
+  context.journey.stops[1].place.hours='Mo 09:00-15:00,16:30-19:00';
+  assert.equal(tip(context,'14:00',{weatherCode:61}).order,undefined,'the park reopens too late');
+});
 test('closing times take priority and never invent hours from holidays, overlapping windows or midnight',()=>{
   const context=sample(),next=context.journey.stops[1];
   next.place.hours='Mo 09:00-10:25,14:00-18:00';

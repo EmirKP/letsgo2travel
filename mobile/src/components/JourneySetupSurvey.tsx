@@ -8,6 +8,7 @@ import { journeyInterestsFromWelcome, readJourneySurveyDraft, saveJourneySurveyD
 import { localJourneyAreaSuggestions, mergeJourneyAreaSuggestions } from '../lib/journeyAreaSuggestions';
 import './journey-setup-survey.css';
 import { observeSurveyKeyboard } from '../lib/surveyKeyboard';
+import { countStep } from '../lib/localStepCounts';
 
 const wheelRowHeight = 60;
 function dayAtOffset(offset: number) {
@@ -154,6 +155,24 @@ function SurveyForm({ ownerId = null, draftScope = 'new', cityRequestId, cityNam
   }, []);
 
   useLayoutEffect(() => {
+    const sheet = shell.current?.closest('.sheet');
+    if (!sheet || busy) return;
+    // Close and system Back share this request. Wait for save guards to veto
+    // it. Unmounting on generation, account changes or navigation is silent.
+    let counted = false;
+    const onClose = (event: Event) => {
+      if (event.target !== sheet || submitted.current) return;
+      queueMicrotask(() => {
+        if (event.defaultPrevented || counted) return;
+        counted = true;
+        countStep('planner', step, 'exit');
+      });
+    };
+    sheet.addEventListener('sheet:before-close', onClose);
+    return () => sheet.removeEventListener('sheet:before-close', onClose);
+  }, [busy, step]);
+
+  useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true });
     if (scroll.current) scroll.current.scrollTop = 0;
     // Some small WebViews let the sheet's own body scroll as well.
@@ -289,6 +308,7 @@ function SurveyForm({ ownerId = null, draftScope = 'new', cityRequestId, cityNam
     setSearchRetry(value => value + 1);
   }
   function fail(field: FieldError) {
+    countStep('planner', step, 'retry');
     setFieldError(field);
     const element = field === 'destination' || field === 'query' ? cityInput.current : field === 'days' ? daysInput.current
       : field === 'date' ? dateInput.current : field === 'time' ? timeInput.current : field === 'interests' ? interestsField.current : notesInput.current;
@@ -308,6 +328,7 @@ function SurveyForm({ ownerId = null, draftScope = 'new', cityRequestId, cityNam
     if (notes.length > 1000) { fail('notes'); return; }
     if (!area) { goToStep(0); setFieldError('destination'); return; }
     if(generationDisabled)return;
+    countStep('planner', step, 'next');
     const values={ area, dayCount, startDate: dateMode === 'specific' ? startDate : null, ...(firstDayStartTime ? { firstDayStartTime } : {}), party, budget, pace, walking, interests: [...interests], notes: notes.trim() };
     if(onSignIn){onSignIn(values);return;}
     submitted.current = true;
@@ -330,6 +351,7 @@ function SurveyForm({ ownerId = null, draftScope = 'new', cityRequestId, cityNam
   }
   function goToStep(next: number) {
     if (busy || submitted.current || currentStep.current !== step || next === step) return;
+    countStep('planner', step, next > step ? 'next' : 'back');
     if (next < step) settleDayWheel();
     setEntry(next > step ? 'forward' : 'back');
     clearSearch(); setFieldError(null); currentStep.current = next; setStep(next);

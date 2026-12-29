@@ -117,8 +117,7 @@ export function drawExplorerArtwork(canvas: HTMLCanvasElement, artwork: CardArtw
     highlights.forEach(({ code, date, stamped }, i) => {
       const x = 540 + (i - (highlights.length - 1) / 2) * 290;
       if (!stamped) {
-        label(code, x, 1492, 54, ink, 204);
-        label(t('Elle eklendi', 'Manual entry', 'Shtuar manualisht', 'Manual'), x, 1545, 25, '#34577d', 225, 620);
+        label(code, x, 1508, 54, ink, 204);
         return;
       }
       c.save();

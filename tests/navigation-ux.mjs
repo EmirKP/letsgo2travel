@@ -1222,6 +1222,22 @@ test('First-use guest and sign-in dismissal keep the opened city, country or Pla
   }
 });
 
+test('The first-use Rome lesson defers the actual planner until dismissed or explicitly started',()=>{
+  for (const finish of ['onClose','onPlanOwn']) {
+    const h=appHarness({initialView:'home',onboardingDone:false});
+    h.screen(h.render(),'Onboarding').props.onComplete('route',{guest:true});
+    const view=h.render();
+    assert.equal(h.planner(view).props.deferPlanner,true);
+    const example=h.screen(view,'RouteExampleLesson');
+    assert.equal(example.props.saveOnly,false);
+    example.props[finish]();
+    const completed=h.render();
+    assert.equal(h.screen(completed,'RouteExampleLesson'),undefined);
+    assert.equal(h.planner(completed).props.deferPlanner,false);
+    assert.equal(h.guide.readGuideProgress().active,false);
+  }
+});
+
 test('First-use guest without an incoming link still opens the selected tool and tour',()=>{
   const h=appHarness({initialView:'home',onboardingDone:false});
   h.screen(h.render(),'Onboarding').props.onComplete('companion',{guest:true});

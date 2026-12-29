@@ -1,5 +1,12 @@
 // Bundled Romanian interface and editorial copy.
 export const RO_MESSAGES: Record<string, string> = {
+  "Try a practice route": "Încearcă un traseu",
+  "Build a route in Rome, start it and complete a stop. Uses no AI allowance.": "Creează un traseu la Roma, pornește și bifează prima oprire. Nu consumă cota AI.",
+  "What would you like to try?": "Ce vrei să încerci?",
+  "After setup, try a practice route in Rome without using your AI allowance.": "După configurare, încearcă un traseu la Roma fără a folosi cota AI.",
+  "No routes on this device. We’ll check your account when you reconnect.": "Niciun traseu pe acest dispozitiv. Vom verifica din nou contul când te reconectezi.",
+  "Offline · On this device": "Fără internet · Salvate pe acest dispozitiv",
+  "Suggestions for this trip": "Sugestii pentru călătorie",
   "Choose two different languages to translate.": "Alege două limbi diferite pentru traducere.",
   "Connect to the internet to download language packs. Saved translations are still available.": "Conectează-te la internet pentru a descărca pachetele de limbă. Traducerile salvate rămân disponibile.",
   "Your passport choice could not be saved. Your previous choice is still in use.": "Alegerea pașaportului nu a putut fi salvată. Se folosește în continuare alegerea anterioară.",

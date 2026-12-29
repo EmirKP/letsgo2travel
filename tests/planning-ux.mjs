@@ -1605,26 +1605,29 @@ test('Family ages block generation until completed, and Plus, party, currency an
 
 test('Route cost result changes currency safely, ignores an obsolete rate reply, distinguishes missing activity prices and collapses methodology', async () => {
   const host = hooks(), waiting = [];
+  let now = Date.parse('2026-09-29T12:00:00Z');
+  const date = new Date(now).toISOString().slice(0, 10);
   const benchmarks = load('lib/country-intelligence/city-benchmarks.ts');
   const math = load('lib/country-intelligence/trip-budget.ts');
   const preferences = load('lib/planner-preferences.ts');
   const routeBudget = load('lib/country-intelligence/route-budget.ts', { './city-benchmarks': benchmarks, './cost-model': load('lib/country-intelligence/cost-model.ts'), './trip-budget': math, '../planner-preferences': preferences });
   let input = { origin: 'Istanbul', days: '3 days', dayCount: 3, month: 'Ekim', budget: 'Orta', who: 'Ailemle', vibe: ['City'], tier: 'balanced', party: { adults: 2, children: 1, childAges: [4] }, currency: 'EUR' };
   const { RouteBudgetAnalysis } = load('mobile/src/components/RouteBudgetAnalysis.tsx', {
+    '../hooks/useCurrentTime': { useCurrentTime: () => now },
     ...common(host), '../../../lib/country-intelligence/city-benchmarks': benchmarks, '../../../lib/country-intelligence/route-budget': routeBudget,
     '../../../lib/planner-preferences': preferences, '../lib/countryIntelligence': { useCountryData: () => ({ data: null, loading: false, error: false, retry() {} }) },
     '../lib/travelAssistant': { storedQuote: () => null, loadQuote: (base, quote) => new Promise(resolve => waiting.push({ base, quote, resolve })) },
     '../lib/native': { openExternal() {} }, './Icon': { Icon: 'Icon' },
-  }, { window: { setInterval: () => 1, clearInterval() {} } });
+  });
   const change = patch => { input = { ...input, ...patch }; host.render({ input }); };
   try {
     host.start(RouteBudgetAnalysis, { route, input, onCurrency: currency => change({ currency, activityBudgetPerPersonDay: undefined }), onActivityBudget: value => change({ activityBudgetPerPersonDay: value }) });
     assert.equal(waiting[0].quote, 'EUR');
     find(host.render(), 'select').props.onChange({ target: { value: 'USD' } });
     assert.equal(waiting[1].quote, 'USD');
-    waiting[0].resolve({ base: 'GBP', quote: 'EUR', rate: 100, date: new Date().toISOString().slice(0, 10) }); await tick();
+    waiting[0].resolve({ base: 'GBP', quote: 'EUR', rate: 100, date }); await tick();
     assert.equal(text(find(host.render(), 'div', p => p.className === 'planner-cost-total')).includes('—'), true, 'A late EUR quote cannot be reused for the current USD selection');
-    waiting[1].resolve({ base: 'GBP', quote: 'USD', rate: 2, date: new Date().toISOString().slice(0, 10) }); await tick();
+    waiting[1].resolve({ base: 'GBP', quote: 'USD', rate: 2, date }); await tick();
     assert.match(text(host.render()), /Estimated subtotal/);
     assert.match(text(host.render()), /Activity prices are unknown/);
     assert.match(text(find(host.render(), 'div', p => p.className === 'planner-cost-total')), /\$/);
@@ -1632,6 +1635,8 @@ test('Route cost result changes currency safely, ignores an obsolete rate reply,
     find(host.render(), 'input').props.onChange({ target: { value: '0' } });
     assert.match(text(host.render()), /Estimated total for this scope/);
     assert.doesNotMatch(text(host.render()), /Activity prices are unknown/);
+    now += 8 * 86_400_000;
+    assert.match(text(host.render()), /No usable exchange rate/, 'Resuming after a week invalidates the expired quote immediately');
     host.render({ route: { ...route, name: 'Bodrum', cityOrRegion: 'Bodrum', destinationCode: 'BJV' } });
     assert.match(text(host.render()), /No sourced price baseline/);
     assert.equal(find(host.render(), 'div', p => p.className === 'planner-cost-total'), undefined);
@@ -2023,7 +2028,7 @@ test('Skipping passport setup still allows planning and saves unknown entry cond
 });
 
 
-function plansUXHarness({ saved = [], events = [], maps = { status: 'ready', count: 0 }, routesFail = false, eventsFail = false, list = async () => [], cockpitList = async () => [], cachedTrips = new Map(), initial = {}, locale = 'en' } = {}) {
+function plansUXHarness({ environment = {}, saved = [], events = [], maps = { status: 'ready', count: 0 }, routesFail = false, eventsFail = false, list = async () => [], cockpitList = async () => [], cachedTrips = new Map(), initial = {}, locale = 'en' } = {}) {
   const host = hooks(), signIns = [], requests = [], cockpitRequests = [], scopes = [], navigations = [];
   const i18n = { locale, dateLocale: locale === 'tr' ? 'tr-TR' : locale === 'sq' ? 'sq-AL' : 'en-GB', countryName: (_code, fallback) => fallback, copy: (tr, en, sq) => locale === 'tr' ? tr : locale === 'sq' ? sq || en : en };
   const { TripsScreen } = load('mobile/src/screens/PlansScreen.tsx', {
@@ -2038,7 +2043,7 @@ function plansUXHarness({ saved = [], events = [], maps = { status: 'ready', cou
     '../lib/journeyTools': { readSafetyTrips: owner => cachedTrips.get(owner || 'guest') || [], saveSafetyTrips: (owner, items) => cachedTrips.set(owner || 'guest', items) },
     '../lib/supabaseData': { listCockpitTrips: (...args) => { cockpitRequests.push(args); return cockpitList(...args); }, listUserTrips: (...args) => { requests.push(args); return list(...args); }, getSupabaseDataErrorMessage: (_error, fallback) => fallback },
     '../lib/native': {}, '../lib/routeOutbox': { readRouteOutbox: () => ({}) }, '../lib/routeSync': {}, '../lib/eventReminders': {}, '../lib/searchText': search,
-  });
+  }, environment);
   host.start(TripsScreen, { user: null, accessToken: '', onNavigate: view => navigations.push(view), onNotice() {}, onOpenAccount: () => signIns.push(true), onOpenDestination() {}, ...initial });
   return { host, requests, cockpitRequests, cachedTrips, signIns, scopes, navigations };
 }
@@ -2939,4 +2944,26 @@ test('Removing the budget dates returns focus to the editable number of days and
     h.tap(h.labels.done);
     assert.match(h.summary(h.labels.dates), /8 days/);
   } finally { h.dispose(); }
+});
+
+test('Plans opens on-device routes and maps without a cloud request, then rechecks on reconnect', async()=>{
+  const events=new EventTarget(), navigator={onLine:false};
+  let maps=0;
+  const h=plansUXHarness({environment:{navigator,window:events},
+    saved:[{id:'offline-rome',createdAt:'2026-09-02T10:00:00Z',input:{days:'2 days'},plan:{summary:'Rome offline',routes:[{...route,name:'Rome'}]}}],
+    initial:{ownerId:'test',user:{id:'test'},accessToken:'TEST',onOpenOfflineMap:()=>maps++}});
+  try {
+    await tick();
+    const view=h.host.render();
+    assert.equal(h.requests.length,0);
+    button(view,'Downloaded maps').props.onClick();
+    assert.equal(maps,1);
+    const routeEntries = nodes(view).filter(n=>n.type==='button' && n.props['data-section']==='routes');
+    assert.equal(routeEntries.length,1);
+    routeEntries[0].props.onClick();
+    assert.match(text(h.host.render()),/Rome/);
+    navigator.onLine=true;events.dispatchEvent(new Event('online'));h.host.render();await tick();
+    assert.equal(h.requests.length,1);
+    assert.match(text(h.host.render()),/Rome/);
+  } finally { h.host.dispose(); }
 });

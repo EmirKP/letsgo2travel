@@ -135,7 +135,7 @@ test('Event, saved-plan and tools lessons wait for real controls and never run a
 
 test('Guide menu separates the isolated example from the retained route and includes inspiration',()=>{
   const chosen=[];let closed=0;
-  const {GuideMenu}=load('mobile/src/components/GuideMenu.tsx',{'react/jsx-runtime':{jsx,jsxs:jsx},'./Sheet':{Sheet:'Sheet'},'./Icon':{Icon:'Icon'},'./TravelToolArtwork':{TravelToolArtwork:'Artwork'},'../lib/i18n':{useI18n:()=>({copy:(tr,en)=>en})}});
+  const {GuideMenu}=load('mobile/src/components/GuideMenu.tsx',{'react/jsx-runtime':{jsx,jsxs:jsx},'./LocalStepCounts':{LocalStepCounts:'LocalStepCounts'},'./Sheet':{Sheet:'Sheet'},'./Icon':{Icon:'Icon'},'./TravelToolArtwork':{TravelToolArtwork:'Artwork'},'../lib/i18n':{useI18n:()=>({copy:(tr,en)=>en})}});
   const tree=GuideMenu({open:true,hasRouteDraft:true,onClose:()=>closed++,onChoose:(value,mode)=>chosen.push([value,mode])});
   assert.deepEqual(chosen,[]);tree.props.onClose();assert.equal(closed,1);assert.deepEqual(chosen,[]);
   const buttons=nodes(tree).filter(n=>n.type==='button');assert.equal(buttons.length,6);buttons.forEach(b=>b.props.onClick());assert.deepEqual(chosen,[['explore',undefined],['route','example'],['events',undefined],['trips',undefined],['companion',undefined],['route','resume']]);

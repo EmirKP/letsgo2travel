@@ -15,3 +15,8 @@
 }
 @keyframes td-budget-saved { from { opacity: .62; transform: translateY(4px) } }
 @keyframes td-amount-hint { from { opacity: .68; transform: translateY(-3px) } }
+
+.td-budget-button:has(.td-budget-near) progress { accent-color: #ab5200 }
+.td-budget-button small.td-budget-near, .td-budget-form p.td-budget-near { font-weight: 750; color: #8e4700; overflow-wrap: anywhere }
+:root[data-theme="dark"] .td-budget-near:is(small,p) { color: #ffda75 }
+:root[data-theme="dark"] .td-budget-button:has(.td-budget-near) progress { accent-color: #ffce50 }

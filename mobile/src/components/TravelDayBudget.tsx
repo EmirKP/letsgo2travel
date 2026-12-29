@@ -92,6 +92,12 @@ export function TravelDayBudget({view,owner,scope,preview}:{view:TravelDayView;o
   const group=!manual&&auto?.kind==='group';
   const estimate=!manual&&auto?.kind==='estimate';
   const left=budget?budget.limit-budget.spent:0;
+  // Compare the saved minor units. An estimate alone is not spending.
+  const usage = !estimate && budget && budget.limit > 0 ? Math.floor(budget.spent * 100 / budget.limit) : 0;
+  const nearLimit = usage >= 80 && left >= 0;
+  const warningText = left === 0
+    ? t('Sınırına ulaştın','Limit reached','Arrite kufirin','Ai atins limita')
+    : t(`%${usage} harcandı`,`${usage}% spent`,`${usage}% shpenzuar`,`${usage}% cheltuit`);
   const autoText=useAmounts(dateLocale,auto);
   const personalText=useAmounts(dateLocale,manual);
   const latestText=useAmounts(dateLocale,error?.field==='changed'?error.latest:null);
@@ -164,11 +170,14 @@ export function TravelDayBudget({view,owner,scope,preview}:{view:TravelDayView;o
       <strong key={revision} data-updated={revision>0||undefined} className={left<0?'td-over':''}>{display?display.balance:t('Belirle','Set budget','Vendos','Setează')}</strong>
       {budget&&!estimate&&budget.limit>0&&<>
         <progress max={budget.limit} value={Math.min(budget.spent,budget.limit)} aria-label={t('Harcanan pay','Share spent','Pjesa e shpenzuar','Proporție cheltuită')}/>
-        <small>{t('Harcanan','Spent','Shpenzuar','Cheltuit')} {display?.spent}</small>
+        <small role="status" className={nearLimit?'td-budget-near':undefined}>
+          {nearLimit ? warningText : t('Harcanan','Spent','Shpenzuar','Cheltuit')+' '+display?.spent}
+        </small>
       </>}
     </button>
     {open&&<Sheet open title={title} onClose={close}>
       <form ref={form} className="td-budget-form" noValidate onSubmit={event=>{event.preventDefault();save();}}>
+        {nearLimit&&<p className="td-budget-near">{warningText} · {display?.spent} / {display?.limit}</p>}
         {auto&&<p>{auto.kind==='group'?t('Grup hedefinin günlük payı','Daily share of the group target','Pjesa ditore e synimit të grupit','Cota zilnică din bugetul grupului')
           :t('Tahmini günlük tutar','Estimated daily amount','Vlera ditore e vlerësuar','Valoare zilnică estimată')} · {autoText?.limit}
           {auto.kind==='group'&&<> · {t('Bugün harcanan','Spent today','Shpenzuar sot','Cheltuit azi')} {autoText?.spent}</>}</p>}

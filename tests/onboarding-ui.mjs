@@ -40,6 +40,7 @@ function harness({store=storage(),initialLocale='en',ownerId=null,signedIn=Boole
   const root={querySelectorAll:()=>buttons,addEventListener:(event,fn)=>listeners.set(event,fn),removeEventListener:event=>listeners.delete(event)};
   const heading={focus(){doc.activeElement=heading;}};
   const {Onboarding}=load('mobile/src/components/Onboarding.tsx',{
+    './LocalStepCounts':{LocalStepCounts:'LocalStepCounts'},'../lib/localStepCounts':load('mobile/src/lib/localStepCounts.ts',{}, {window:{localStorage:store}}),
     react:hooks.react,'react/jsx-runtime':{jsx,jsxs:jsx},'./Icon':{Icon:'Icon'},'./WelcomeArtwork':{WelcomeArtwork:'WelcomeArtwork'},'./TravelToolArtwork':{TravelToolArtwork:'TravelToolArtwork'},'../lib/useTheme':{useTheme:()=>({preference:theme,setPreference:value=>{theme=value;store.setItem('l2t-theme',value);}})},'./BrandMark':{BrandMark:'BrandMark'},'./LanguagePicker':{LanguageFlag:'LanguageFlag'},'../lib/locale':{APP_LOCALES:['tr','en','sq']},'../lib/onboardingPreferences':prefs,'./CountryPicker':{CountryPicker:'CountryPicker'},'../lib/localeFormatting':{appRegionName:regionName},'../../../lib/country-intelligence/passports':passports,'../lib/passportPreference':passportPreference,
     '../lib/i18n':{useI18n:()=>({locale,setLocale:value=>{locale=value;store.setItem('l2t-language-v1',value);},copy:(tr,en,sq)=>locale==='tr'?tr:locale==='sq'?sq:en})},
   },{document:doc});

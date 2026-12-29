@@ -99,7 +99,7 @@ export function PassportEntry({ownerId,codes,collectedCodes=codes,verification,a
   return <div className="dp-entry">
     <button type="button" className="dp-entry-link" aria-haspopup="dialog" onClick={()=>setOpen(true)}>
       <span className="dp-mini" aria-hidden="true"><Icon name="globe" size={20}/><Icon name="plane" size={11}/></span>
-      <span><strong>{title}</strong><small>{summary.codes.length} / {summary.total} {t('ülke ve bölge','countries and territories','vende dhe territore','țări și teritorii')} · {summary.ratio.toLocaleString(dateLocale,{style:'percent',maximumFractionDigits:1})}</small></span>
+      <span><strong>{title}</strong><small>{summary.codes.length} / {summary.total}<span className="dp-unit"> {t('ülke ve bölge','countries and territories','vende dhe territore','țări și teritorii')}</span> · {summary.ratio.toLocaleString(dateLocale,{style:'percent',maximumFractionDigits:1})}</small></span>
       <Icon name="chevron" size={18}/>
     </button>
     {upcoming&&<p className="dp-departure"><Icon name="plane" size={17}/>{upcoming.destination} · {upcoming.days===0?t('Bugün','Today','Sot','Azi'):t(`${upcoming.days} gün kaldı`,`${upcoming.days} ${upcoming.days===1?'day':'days'} left`,`Edhe ${upcoming.days} ditë`,`${upcoming.days} ${upcoming.days===1?'zi':'zile'}`)}</p>}

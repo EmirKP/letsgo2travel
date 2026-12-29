@@ -71,6 +71,7 @@ function harness({ ownerId = null, locale = 'en', saved = [], failSave = false }
 test('Closed guide menu skips the lesson catalogue and visible actions keep short accessible names', () => {
   let copies = 0;
   const { GuideMenu } = load('mobile/src/components/GuideMenu.tsx', {
+    './LocalStepCounts': { LocalStepCounts: 'LocalStepCounts' },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     './Sheet': { Sheet: 'Sheet' }, './Icon': { Icon: 'Icon' }, './TravelToolArtwork': { TravelToolArtwork: 'Artwork' },
     '../lib/i18n': { useI18n: () => ({ copy: (_tr, en) => { copies++; return en; } }) },

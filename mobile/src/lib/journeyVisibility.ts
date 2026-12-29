@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { addPluginListener } from './capacitor';
 
-// MapKit, preview and the walking guide share one foreground decision. The
+// Maps, walking guidance and UI clocks share one foreground decision. The
 // WebView may still be visible when the app suspends, or restored before it.
 const subscribers = new Set<(visible: boolean) => void>();
 let appActive = true, pageShown = true;
@@ -34,19 +34,21 @@ function listen() {
   };
 }
 
+export function subscribeJourneyVisibility(update: (foreground: boolean) => void) {
+  subscribers.add(update);
+  disconnect ??= listen();
+  update(visible());
+  return () => {
+    subscribers.delete(update);
+    if (!subscribers.size) {
+      disconnect?.();
+      disconnect = undefined;
+    }
+  };
+}
+
 export function useJourneyVisible() {
   const [foreground, setForeground] = useState(visible);
-  useEffect(() => {
-    subscribers.add(setForeground);
-    disconnect ??= listen();
-    setForeground(visible());
-    return () => {
-      subscribers.delete(setForeground);
-      if (!subscribers.size) {
-        disconnect?.();
-        disconnect = undefined;
-      }
-    };
-  }, []);
+  useEffect(() => subscribeJourneyVisibility(setForeground), []);
   return foreground;
 }

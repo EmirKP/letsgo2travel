@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Icon } from "./Icon";
+import { LocalStepCounts } from "./LocalStepCounts";
+import { countStep } from "../lib/localStepCounts";
 import { useI18n } from "../lib/i18n";
 import { useTheme } from "../lib/useTheme";
 import type { ThemePreference } from "../lib/theme";
@@ -73,7 +75,7 @@ export function Onboarding({ ownerId, onComplete, signedIn = false, guestAllowed
     if (!dialog) return;
     const trapFocus = (event: KeyboardEvent) => {
       if (event.key !== "Tab") return;
-      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled])'));
+      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>('button:not([disabled]), summary, input:not([disabled]), select:not([disabled])'));
       const first = focusable[0], lastItem = focusable[focusable.length - 1];
       if (!first || !lastItem) return;
       if (event.shiftKey && (document.activeElement === first || document.activeElement === headingRef.current)) {
@@ -87,6 +89,7 @@ export function Onboarding({ ownerId, onComplete, signedIn = false, guestAllowed
   }, []);
 
   function goToStep(next: number) {
+    countStep('welcome', step, next > step ? 'next' : 'back');
     setDirection(next > step ? "next" : "back");
     setStep(next);
   }
@@ -109,18 +112,19 @@ export function Onboarding({ ownerId, onComplete, signedIn = false, guestAllowed
     if (finished.current) return;
     if (!skipPassport && passportChanged) {
       if (!hasPassportPreference(passport)) return;
-      if (!savePassportPreference(passport.country, passport.type, ownerId)) { setPassportError(true); return; }
+      if (!savePassportPreference(passport.country, passport.type, ownerId)) { countStep('welcome', step, 'retry'); setPassportError(true); return; }
     }
     finished.current = true;
     saveWelcomePreferences(preferences);
     const result = onComplete(destination, guest ? { guest: true } : undefined);
     if (result) {
       setCompletion("pending");
-      void result.catch(() => {
+      void result.then(() => countStep('welcome', step, guest ? 'exit' : 'next'), () => {
+        countStep('welcome', step, 'retry');
         finished.current = false;
         setCompletion("failed");
       });
-    }
+    } else countStep('welcome', step, guest ? 'exit' : 'next');
   }
   function toggleInterest(interest: WelcomeInterest) {
     setPreferences(previous => ({ ...previous, interests: previous.interests.includes(interest)
@@ -140,6 +144,10 @@ export function Onboarding({ ownerId, onComplete, signedIn = false, guestAllowed
         {step === 2 && <div className="welcome-intent-list" role="group" aria-labelledby="welcome-title">{intents.map(item => <button type="button" key={item.id} aria-pressed={preferences.intent === item.id} onClick={() => setPreferences(previous => ({ ...previous, intent: item.id }))}><span className="welcome-option-icon"><TravelToolArtwork kind={item.artwork} size={62} /></span><span><strong>{item.title}</strong><small>{item.text}</small></span><span className="welcome-selection" aria-hidden="true">{preferences.intent === item.id && <Icon name="check" size={17} />}</span></button>)}</div>}
         {step === 3 && <><div className="welcome-interest-list" role="group" aria-labelledby="welcome-title">{WELCOME_INTERESTS.map(interest => { const detail = interestDetails[interest], selected = preferences.interests.includes(interest); return <button type="button" key={interest} aria-pressed={selected} disabled={!selected && preferences.interests.length >= 4} onClick={() => toggleInterest(interest)}><WelcomeArtwork kind={detail.artwork} size={56} /><strong>{copy(interest, detail.en, detail.sq)}</strong><span className="welcome-selection" aria-hidden="true">{selected && <Icon name="check" size={15} />}</span></button>; })}</div><p className="welcome-selection-count" role="status">{copy(`${preferences.interests.length}/4 seçildi`, `${preferences.interests.length}/4 selected`, `${preferences.interests.length}/4 të zgjedhura`)}</p></>}
         {step === 1 && <div className="welcome-theme-list" role="group" aria-labelledby="welcome-title">{themes.map(item => <button type="button" key={item.id} aria-pressed={preference === item.id} onClick={() => setPreference(item.id)}><span className={`welcome-theme-preview is-${item.id}`} aria-hidden="true"><i/><span/><span/><b/></span><span className="welcome-theme-copy"><strong>{item.title}</strong><small>{item.text}</small></span><span className="welcome-selection" aria-hidden="true">{preference === item.id && <Icon name="check" size={17}/>}</span></button>)}</div>}
+        {step === 0 && <LocalStepCounts setup />}
+        {step === 2 && preferences.intent === 'route' && <p className="welcome-selection-count" role="status">
+          {copy('Kurulumdan sonra Roma’da örnek bir rota deneyeceksin. AI hakkın harcanmaz.', 'After setup, try a practice route in Rome without using your AI allowance.', 'Pas konfigurimit, provo një itinerar në Romë pa përdorur kuotën e AI.')}
+        </p>}
         {last && <div className="welcome-passport-fields">
           <CountryPicker value={passport.country} options={passportOptions} label={copy("Pasaportu düzenleyen ülke", "Passport issuing country", "Shteti që lëshon pasaportën")} placeholder={copy("Ülke seç", "Choose country", "Zgjidh shtetin")} onChange={country => { setPassport(current => ({ ...current, country })); setPassportChanged(true); setPassportError(false); }} />
           <label className="welcome-passport-type">{copy("Pasaport türü", "Passport type", "Lloji i pasaportës")}

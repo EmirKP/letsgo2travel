@@ -236,15 +236,18 @@ export function moveJourneyStop(journey: MapJourney, stopId: string, day: number
 }
 /** Preview a single atomic edit. Completed place ids are supplied by the
  * live guide. Keep reservations, priorities and existing next-day order. */
-export function carryRemainingStops(journey: MapJourney, day: number, completedPlaceIds: readonly string[], extend: boolean) {
+export function carryRemainingStops(journey: MapJourney, day: number, completedPlaceIds: readonly string[], extend: boolean, selectedStopIds?: readonly string[]) {
   checked(journey);
   if (!Number.isInteger(day) || day < 1 || day > journey.dayCount || day >= 14) return null;
   const tomorrow = day + 1;
   if (tomorrow > journey.dayCount && !extend) return null;
   const done = new Set(completedPlaceIds);
   const source = journeyDayStops(journey, day);
-  const moving = source.filter(stop => !done.has(stop.place.id) && !stop.fixedTime && stop.priority !== 'high');
-  if (!moving.length) return null;
+  const selected = selectedStopIds && new Set(selectedStopIds);
+  const moving = source.filter(stop => !done.has(stop.place.id) && !stop.fixedTime && stop.priority !== 'high'
+    && (!selected || selected.has(stop.id)));
+  // A stale selection must not partially apply to a different itinerary.
+  if (!moving.length || (selected && selected.size !== moving.length)) return null;
   const target = journeyDayStops(journey, tomorrow);
   const ids = new Set(moving.map(stop => stop.id));
   const expanded = tomorrow > journey.dayCount ? {

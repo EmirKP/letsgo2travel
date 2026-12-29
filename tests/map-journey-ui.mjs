@@ -94,15 +94,17 @@ function fixture(options = {}) {
   const localStorageData = options.storage || new Map();
   const localStorage = { getItem:key=>localStorageData.get(key)??null, setItem:(key,value)=>localStorageData.set(key,value), removeItem:key=>localStorageData.delete(key) };
   const draftLib = load('mobile/src/lib/journeySurveyDraft.ts', {}, {window:{localStorage}});
+  const stepCounts = load('mobile/src/lib/localStepCounts.ts', {}, {window:{localStorage}});
   const suggestions = load('mobile/src/lib/journeyAreaSuggestions.ts', {'./mapJourneyClient':client, './searchText':searchText, './travelAreas':areas});
   const survey = load('mobile/src/components/JourneySetupSurvey.tsx', {
+    '../lib/localStepCounts': stepCounts,
     '../lib/surveyKeyboard': {observeSurveyKeyboard:()=>()=>{}},
     react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, './Icon': { Icon: 'Icon' },
     './WelcomeArtwork': {WelcomeArtwork:'WelcomeArtwork'}, '../lib/journeySurveyDraft':draftLib, '../lib/journeyAreaSuggestions':suggestions,
     '../lib/onboardingPreferences': {readWelcomePreferences:()=>({interests:options.welcomeInterests || ['Kültür','Yeme-içme']})},
     '../lib/i18n': { useI18n: () => ({ locale, copy: (tr, en, sq) => locale === 'tr' ? tr : locale === 'sq' ? sq : en }) },
     '../lib/mapJourneyClient': { ...client, searchJourneyArea: options.search || (async query => client.knownJourneyArea(query) ? [client.knownJourneyArea(query)] : []) },
-  });
+  }, {queueMicrotask});
   const dayStrip = load('mobile/src/components/useJourneyDayStrip.ts', { react });
   const Main = load('mobile/src/components/MapJourneyPlanner.tsx', {
     './useJourneyDayStrip': dayStrip,
@@ -172,7 +174,7 @@ function fixture(options = {}) {
     return { ...node, props: { ...node.props, children: resolve(node.props?.children, `${path}/children`, visited) } };
   }
   const app = {
-    calls,
+    calls, stepCounts,
     render(next) {
       props = { ...props, ...next };
       frames = [];
@@ -201,6 +203,36 @@ function fixture(options = {}) {
   app.render();
   return app;
 }
+
+test('Only an accepted close of an unfinished survey counts as a planner exit',async()=>{
+  const sheet=new EventTarget(), app=fixture({sheet,strict:true});
+  const close=()=>sheet.dispatchEvent(new Event('sheet:before-close',{cancelable:true}));
+  const exits=()=>clone(app.stepCounts.readStepCounts().planner.map(row=>row.exit));
+  try{
+    app.stepCounts.setStepCountsEnabled(true);
+    app.submit();app.submit();app.click('Back');
+    sheet.addEventListener('sheet:before-close',event=>event.preventDefault(),{once:true});
+    assert.equal(close(),false);
+    await tick();
+    assert.deepEqual(exits(),[0,0,0,0]);
+    assert.equal(close(),true);
+  }finally{app.dispose();}
+  await tick();
+  assert.deepEqual(exits(),[0,1,0,0]);
+});
+
+test('Generating an itinerary and closing the resulting map never count as survey exits',async()=>{
+  const sheet=new EventTarget(), app=fixture({sheet});
+  try{
+    app.stepCounts.setStepCountsEnabled(true);
+    app.submit();app.submit();app.submit();app.submit();
+    await tick();app.render();
+    assert.ok(find(app.tree,'JourneyLiveGuide'));
+    sheet.dispatchEvent(new Event('sheet:before-close',{cancelable:true}));
+    await tick();
+    assert.equal(app.stepCounts.readStepCounts().planner.some(row=>row.exit),false);
+  }finally{app.dispose();}
+});
 
 test('A saved manual itinerary resumes the active day unless an explicit deep link selects another day',()=>{
   const plan=journey();

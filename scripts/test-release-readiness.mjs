@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 
 const checks = [
+  ["--test", "tests/local-step-counts.mjs", "tests/current-time.mjs"],
   ["--test", "tests/travel-offers.mjs", "tests/mobile-travel-offer.mjs", "tests/web-travel-offer.mjs"],
   ["--test", "tests/active-journey-recovery.mjs", "tests/journal-recovery.mjs", "tests/global-search-performance.mjs", "tests/travel-pack-motion.mjs", "tests/map-pin-motion.mjs"],
   ["--test", "tests/pack-download-motion.mjs"],

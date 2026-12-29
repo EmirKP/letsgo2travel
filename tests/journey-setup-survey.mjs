@@ -48,6 +48,7 @@ function fixture(options = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const imports = {
+    '../lib/localStepCounts': load('mobile/src/lib/localStepCounts.ts'),
     '../lib/surveyKeyboard': {observeSurveyKeyboard:()=>()=>{}},
     react, 'react/jsx-runtime': { jsx, jsxs: jsx }, './Icon': { Icon: 'Icon' }, './journey-setup-survey.css': {},
     './WelcomeArtwork': { WelcomeArtwork: 'WelcomeArtwork' }, '../lib/journeySurveyDraft': draftLib, '../lib/journeyAreaSuggestions': suggestions,

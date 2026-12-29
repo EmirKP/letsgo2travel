@@ -391,6 +391,23 @@ test('Explorer card and passport share one deduplicated collection without persi
  }finally{h.h.dispose();}
 });
 
+test('Explorer progress uses the next verified-country milestone and caps the bar at the final level',async()=>{
+ const codes=countries.COUNTRY_LIST.filter(c=>c.alpha3).slice(0,26).map(c=>c.alpha3);
+ for(const [verified,goal,level] of [[4,5,'Route Enthusiast'],[5,10,'Seasoned Explorer'],[10,25,'World Traveller'],[26,25,'World Traveller']]){
+  const h=profileHarness({remote:base});
+  try{
+   h.storage.set('a:proofs',codes.slice(0,verified).map(code=>({code,date:'2026-11-21'})));
+   await tick();
+   const view=h.render();
+   const bar=nodes(view).find(n=>n.props?.role==='progressbar');
+   assert.equal(bar.props['aria-valuenow'],Math.min(verified,goal));
+   assert.equal(bar.props['aria-valuemax'],goal);
+   assert.equal(bar.props['aria-label'],level);
+   if(verified>goal)assert.match(text(view),/You reached the highest level/);
+  }finally{h.h.dispose();}
+ }
+});
+
 test('A GPS-only traveller earns league credits without a document-only badge',async()=>{
  const h=profileHarness({remote:base});
  try{

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CURRENCIES, identityQuote, parseAmount } from '../../../lib/travel-assistant/money';
 import type { FxQuote } from '../../../lib/travel-assistant/types';
+import { useCurrentTime } from '../hooks/useCurrentTime';
 import { storedQuote, loadQuote } from '../lib/travelAssistant';
 import { locateDeviceArea } from '../lib/deviceArea';
 import { moneyCurrencyForCountry, readMoneyPair, saveMoneyPair, type MoneyPair } from '../lib/moneyPreferences';
@@ -85,9 +86,8 @@ export function TravelMoney({ initialBaseCurrency, destinationCountry = '' }: { 
     button.scrollIntoView({ block: 'nearest', behavior: 'instant' });
   }, [status]);
 
-  const [now, setNow] = useState(() => Date.now());
+  const now = useCurrentTime();
   const referenceDay = new Date(now).toISOString().slice(0, 10);
-  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60000); return () => window.clearInterval(timer); }, []);
   useEffect(() => {
     if (status !== 'saved' && status !== 'missing') return;
     const reconnect = () => setRetry(count => count + 1);

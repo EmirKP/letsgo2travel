@@ -222,3 +222,13 @@ test('Draft typing avoids repeated currency formatting. Locale changes refresh l
   assert.equal(f.find('progress').value, 1110);
   assert.equal(f.calls.reads + f.writes.length, 0);
 });
+
+test('Day pocket warns at 80 percent without early rounding or false alarms for estimates',()=>{
+  for (const [spent, expected] of [[7999,undefined],[8000,'80% spent'],[9999,'99% spent'],[10000,'Limit reached'],[10001,undefined]]) {
+    const h=mount({saved:{currency:'TRY',limit:10000,spent}});
+    assert.equal(h.find('small',p=>p.className==='td-budget-near')?.children,expected);
+    assert.equal(h.writes.length,0);
+  }
+  const h=mount({budget:{kind:'estimate',currency:'EUR',limit:10000,spent:9000}});
+  assert.ok(!h.find('small',p=>p.className==='td-budget-near'));
+});

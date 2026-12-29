@@ -7,6 +7,7 @@ import type { AirportOption } from "../lib/airports";
 import { searchAirports } from "../lib/airports";
 import { useI18n } from "../lib/i18n";
 import { AIRPORT_GUIDES } from "../data/airportGuides";
+import { isIOSNative } from "../lib/capacitor";
 import { openExternal } from "../lib/native";
 import "./airport-guide.css";
 
@@ -18,6 +19,45 @@ const topics: { icon: IconName; tr: string; en: string; sq: string; detailTr: st
   {icon:"wallet",tr:"Yeme & içme",en:"Food & drink",sq:"Ushqim dhe pije",detailSq:"Kontrollo vendet e hapura pas kontrollit të sigurisë dhe kohën për të ecur deri te porta e nisjes.",detailTr:"Güvenlikten sonra açık seçenekleri ve uçuş kapına yürüme süresini kontrol et.",detailEn:"Check open options after security and walking time to your gate."},
   {icon:"info",tr:"Yardım",en:"Assistance",sq:"Ndihma",detailSq:"Organizo ndihmën e posaçme me kompaninë ajrore para udhëtimit; në aeroport drejtohu te pika zyrtare e informacionit.",detailTr:"Özel yardım ihtiyacını uçuş öncesinde havayoluna bildir; havalimanında resmî danışma noktasına başvur.",detailEn:"Arrange special assistance with your airline before travel; use the official airport information desk."},
 ];
+function arrivalDirections(airport: AirportOption, address: string, transit: boolean, apple: boolean) {
+  const destination = address.trim().replace(/\s+/g, " ");
+  if (!destination || !/^[A-Z]{3}$/.test(airport.iata)) return null;
+  const origin = [airport.name, airport.iata, airport.city, airport.country].filter(Boolean).join(", ");
+  const url = new URL(apple ? "https://maps.apple.com/" : "https://www.google.com/maps/dir/");
+  url.search = new URLSearchParams(apple
+    ? {saddr: origin, daddr: destination, dirflg: transit ? "r" : "d"}
+    : {api: "1", origin, destination, travelmode: transit ? "transit" : "driving"}).toString();
+  return url.href;
+}
+
+function ArrivalGuide({airport, onNotice}: {airport: AirportOption; onNotice: (message: string) => void}) {
+  const { locale, copy } = useI18n();
+  const t = (tr:string, en:string, sq:string, ro:string) => locale==='ro' ? ro : copy(tr,en,sq);
+  const [address, setAddress] = useState("");
+  const [transit, setTransit] = useState(true);
+  const apple = isIOSNative();
+  const submit = async () => {
+    const url = arrivalDirections(airport, address, transit, apple);
+    if (url && !await openExternal(url)) onNotice(t('Harita açılamadı. İnternet bağlantını kontrol et.', 'Could not open maps. Check your connection.', 'Harta nuk u hap. Kontrollo lidhjen.', 'Harta nu s-a deschis. Verifică conexiunea.'));
+  };
+  return <details className="airport-arrival">
+    <summary>{airport.iata} · {t('Konaklama yerine ulaşım','Get to your accommodation','Si të arrish në akomodim','Drumul spre cazare')}</summary>
+    <form onSubmit={e=>{ e.preventDefault(); void submit(); }} autoComplete="off">
+      <label>{t('Otel adı veya tam adres ve şehir','Hotel name or full address and city','Emri i hotelit ose adresa e plotë dhe qyteti','Hotel sau adresă completă și oraș')}
+        <input type="text" value={address} required maxLength={190} onChange={e=>setAddress(e.target.value)}/>
+      </label>
+      <div role="group" aria-label={t('Ulaşım','Transport','Transporti','Transport')}>
+        <button type="button" aria-pressed={transit} onClick={()=>setTransit(true)}>{t('Toplu taşıma','Public transit','Transport publik','Transport public')}</button>
+        <button type="button" aria-pressed={!transit} onClick={()=>setTransit(false)}>{t('Araç','Car','Makinë','Mașină')}</button>
+      </div>
+      <p>{transit ? t('Son seferi ve aktarmaları varış saatine göre kontrol et.', 'Check last departures and transfers for your arrival time.', 'Kontrollo nisjen e fundit dhe ndërrimet për orën e mbërritjes.', 'Verifică ultimele curse și legăturile la ora sosirii.') :
+      t('Terminalindeki yolcu buluşma noktasını kontrol et.', 'Check the pickup point at your terminal.', 'Kontrollo pikën e takimit në terminal.', 'Verifică locul de preluare de la terminal.')}</p>
+      <button className="primary-wide" disabled={!address.trim()} type="submit">{apple?'Apple Maps':'Google Maps'} · {t('Yol tarifi al','Get directions','Merr udhëzime','Vezi traseul')}<Icon name="external" size={16}/></button>
+      <small>{t('Adres yalnızca yol tarifi istediğinde harita uygulamasına iletilir.', 'Your address is shared with the map service only when you request directions.', 'Adresa dërgohet në hartë vetëm kur kërkon udhëzime.', 'Adresa se trimite serviciului de hărți doar când ceri indicații.')}</small>
+    </form>
+  </details>;
+}
+
 type AirportGuideProps = {
   onOpenTransfer: (airport?: AirportOption) => void;
   onNotice: (message: string) => void;
@@ -70,6 +110,7 @@ function AirportGuide({ onOpenTransfer, onNotice, initialAirportCode }: AirportG
     </div>
     <div className="editorial-segments airport-regions" role="group" aria-label={copy("Havalimanı bölgesi", "Airport region")}>{["popular","tr","eu","world"].map((id,index) => <button type="button" key={id} aria-pressed={region === id} onClick={() => setRegion(id)}>{[copy("Öne çıkan","Featured"),copy("Türkiye","Türkiye"),copy("Avrupa","Europe"),copy("Dünya","World")][index]}</button>)}</div>
     {airport && <section className="editorial-airport-result"><Icon name="plane" size={27} /><div><small>{airport.iata} · {airport.city}, {airport.country}</small><h2>{airport.name}</h2></div></section>}
+    {airport && <ArrivalGuide key={airport.iata} airport={airport} onNotice={onNotice}/> }
     <div className="airport-guide-columns"><div className="airport-shortlist">{picks.map(item => <button type="button" key={item.iata} aria-pressed={airport?.iata === item.iata} onClick={() => chooseAirport(item)}><span className="airport-code-tile">{item.iata}<Icon name="plane" size={14} /></span><span><strong>{item.name}</strong><small>{item.city}</small></span><Icon name="chevron" size={14} /></button>)}</div><section className="airport-amenity-column">
     <div className="editorial-heading"><h2>{copy("Havalimanında ihtiyacın olanlar", "At the airport")}</h2></div>
     <div className="editorial-amenities">{topics.map((item,i) => <button type="button" key={item.en} aria-pressed={topic === i} onClick={() => setTopic(topic === i ? null : i)}><Icon name={item.icon} size={25} /><span>{copy(item.tr,item.en, item.sq)}</span></button>)}</div>

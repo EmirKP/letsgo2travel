@@ -26,7 +26,7 @@ export function ExplorerStamps({ collection }: Pick<ExplorerHighlightsProps, 'co
     day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
   }), [dateLocale]);
   const badges = {
-    manual: t('Elle eklendi', 'Added manually', 'Shtuar manualisht', 'Adăugată manual'),
+    manual: '',
     local: t('Cihazda', 'On device', 'Në pajisje', 'Pe dispozitiv'),
     server: t('Doğrulandı', 'Verified', 'Verifikuar', 'Verificat'),
     document: t('Belgeli', 'Documented', 'Me dokument', 'Documentat'),
@@ -48,7 +48,9 @@ export function ExplorerStamps({ collection }: Pick<ExplorerHighlightsProps, 'co
         <span aria-hidden="true">{code ? <CountryFlag code={code}/> : <Icon name="compass" size={23}/>}</span>
         <span>
           <strong>{name}</strong>
-          <small>{badges[source]}{date && <> · <time dateTime={date}>{format(new Date(date + 'T12:00:00Z'))}</time></>}</small>
+          {(badges[source] || date) && <small>{badges[source]}{date && <>
+            {badges[source] && ' · '}<time dateTime={date}>{format(new Date(date + 'T12:00:00Z'))}</time>
+          </>}</small>}
         </span>
       </li>)}
     </ul>;
@@ -63,10 +65,10 @@ export function ExplorerHighlights({ storyCodes, ...card }: ExplorerHighlightsPr
   const showMap = mode === 'map' && world.codes.length > 0;
   const title = t('Hikâye önizlemesi', 'Story preview', 'Parapamje e historisë', 'Previzualizare poveste');
   return <>
-    <button className="ec-make" type="button" aria-haspopup="dialog" onClick={() => setMode('card')}>
+    <button className="ec-make" type="button" aria-haspopup="dialog" onClick={() => setMode('card')}
+      aria-label={t('Hikâyemi hazırla', 'Create my story', 'Krijo historinë time', 'Creează povestea mea')}>
       <Icon name="camera" size={18}/>
-      {t('Hikâyemi hazırla', 'Create my story', 'Krijo historinë time', 'Creează povestea mea')}
-      <Icon name="chevron" size={15}/>
+      {t('Hikâye', 'Story', 'Historia', 'Poveste')}
     </button>
     {mode && <Sheet open title={title} size="large" className="ec-share-sheet" onClose={() => setMode(null)}>
       {world.codes.length > 0 && <div className="ec-story-modes" role="group"

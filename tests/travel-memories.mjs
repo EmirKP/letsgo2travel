@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 
 const require=createRequire(import.meta.url);
 require('ts-node').register({transpileOnly:true,moduleTypes:{'**':'cjs'},compilerOptions:{module:'CommonJS',moduleResolution:'node'}});
-const {memoryYears,memoryPhoto,readMemories}=require('../mobile/src/lib/travelMemories.ts');
+const {memoryYears,memoryPhoto,readMemories,journeyAlbum}=require('../mobile/src/lib/travelMemories.ts');
 const {createMapJourney,addJourneyStop}=require('../mobile/src/lib/mapJourney.ts');
 const {startJourneyProgress,completeJourneyStop}=require('../mobile/src/lib/journeyProgress.ts');
 const {shareStory}=require('../mobile/src/lib/travelStory.ts');
@@ -41,6 +41,26 @@ test('album uses completed stops on a matching route and account, with attributi
   assert.equal(memoryPhoto({...place,name:'Café'}),undefined);
   assert.equal(memoryPhoto({...place,name:'Fake',imageUrl:'https://example.org/image.jpg'}),undefined);
   assert.deepEqual(memoryYears({...snapshot,journeys:[route]}),[]);
+});
+test('route-end album joins only completed days and matching owner, route, stop and time',()=>{
+  const tower={name:'Eyfel Kulesi',latitude:48.85837,longitude:2.29448,note:'private'};
+  const journey={id:'walk',stops:[
+    {id:'2',day:2,order:0,place:{...tower,name:'Square'}},
+    {id:'1',day:1,order:0,place:tower},
+    {id:'3',day:1,order:1,place:{...tower,name:'unvisited'}},
+  ]};
+  const entry={ownerId:'mine',journeyId:'walk',day:1,startedAt:'2025-12-31T13:00:00.000Z',completedStopIds:['1','2']};
+  const records=[entry,entry,{...entry,day:2,startedAt:'2026-01-01T11:00:00.000Z',completedStopIds:['2']},
+    { ...entry,journeyId:'another',completedStopIds:['3'] },{ ...entry,ownerId:'other',completedStopIds:['3'] }];
+  const album=(owner,day,when)=>journeyAlbum(journey,owner,records,day,undefined,Date.parse(when));
+  const photos=album('mine',2,'2026-01-02');
+  assert.deepEqual(photos.map(x=>x.name),['Eyfel Kulesi','Square']);
+  assert.ok(photos[0].image.credit&&photos[0].image.terms);
+  assert.equal(photos[1].image,undefined);
+  assert.doesNotMatch(JSON.stringify(photos),/latitude|longitude|private|unvisited|ownerId/);
+  assert.equal(album('mine',1,'2026-01-02').length,1);
+  assert.equal(album('mine',2,'2025-12-31T17:00:00Z').length,1);
+  assert.deepEqual(album('guest',2,'2026-01-02'),[]);
 });
 test('validated owner snapshot is read-only even if journey progress is corrupt',()=>{
   const db=new Map();

@@ -37,7 +37,7 @@ const namedButton = (tree, name) => find(tree, node => node.type === 'button' &&
 
 function mount({ response = quote(), saved = null, loader, locale = 'en', initialPair = null, initialBaseCurrency, destinationCountry, locate = () => Promise.reject(Error('denied')) } = {}) {
   const slots = []; let cursor = 0, dirty = false, effects = [], tree;
-  let props = { initialBaseCurrency, destinationCountry };
+  let props = { initialBaseCurrency, destinationCountry }, clock = now;
   const calls = [], opened = [], choices = [], listeners = new Map(); let locationCalls = 0;
   const react = {
     useRef(initial) { const index = cursor++; if (!slots[index]) slots[index] = { current: initial }; return slots[index]; },
@@ -59,6 +59,7 @@ function mount({ response = quote(), saved = null, loader, locale = 'en', initia
   };
   const imports = {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx }, '../../../lib/travel-assistant/money': money,
+    '../hooks/useCurrentTime': { useCurrentTime: () => clock },
     '../lib/travelAssistant': {
       storedQuote: (base, target) => saved?.base === base && saved.quote === target ? saved : null,
       loadQuote: (base, target) => { calls.push([base, target]); return loader ? loader(base, target) : Promise.resolve(response); },
@@ -72,7 +73,7 @@ function mount({ response = quote(), saved = null, loader, locale = 'en', initia
   };
   const output = { exports: {} };
   vm.runInNewContext(`(function(require,module,exports){${code}\n})`, {
-    Date: FixedDate, Intl, window: { setInterval: () => 1, clearInterval() {}, addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: (name, callback) => { if (listeners.get(name) === callback) listeners.delete(name); } },
+    Date: FixedDate, Intl, window: { addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: (name, callback) => { if (listeners.get(name) === callback) listeners.delete(name); } },
   })(name => { if (!(name in imports)) throw Error(`Unexpected import ${name}`); return imports[name]; }, output, output.exports);
   function render(next = {}) {
     props = { ...props, ...next };
@@ -84,8 +85,23 @@ function mount({ response = quote(), saved = null, loader, locale = 'en', initia
     throw Error('Money render did not settle');
   }
   render();
-  return { get tree() { return tree; }, render, calls, opened, choices, emit: name => listeners.get(name)?.(), get locationCalls() { return locationCalls; }, async settle() { await tick(); return render(); }, dispose() { slots.forEach(slot => slot?.cleanup?.()); } };
+  return { get tree() { return tree; }, render, calls, opened, choices, advance(ms) { clock += ms; return render(); }, emit: name => listeners.get(name)?.(), get locationCalls() { return locationCalls; }, async settle() { await tick(); return render(); }, dispose() { slots.forEach(slot => slot?.cleanup?.()); } };
 }
+
+test('Converter catches up once across midnight and keeps the selected pair and amount', async () => {
+  const app = mount({ initialPair: { base: 'EUR', quote: 'TRY' } });
+  try {
+    await app.settle();
+    find(app.tree, node => node.type === 'input').props.onChange({ target: { value: '2.5' } });
+    app.advance(60_000);
+    assert.equal(app.calls.length, 1, 'Same day clock updates do not fetch quotes');
+    app.advance(8 * 86_400_000);
+    await app.settle();
+    assert.deepEqual(app.calls, [['EUR', 'TRY'], ['EUR', 'TRY']]);
+    assert.equal(find(app.tree, node => node.type === 'input').props.value, '2.5');
+    assert.doesNotMatch(text(byClass(app.tree, 'tm-conversion')), /≈/, 'The old quote cannot be reused');
+  } finally { app.dispose(); }
+});
 
 test('Amount, both currencies and a real conversion are available before optional rate details', async () => {
   const app = mount(); await app.settle();

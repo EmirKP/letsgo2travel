@@ -357,6 +357,7 @@ test('Money currency labels, historical dates and input errors stay Albanian on 
   for (const intl of [Intl, withoutAlbanianIntl()]) {
     const quote = { base: 'EUR', quote: 'TRY', rate: 55.8, date: '2026-09-30', previousRate: 55.7, previousDate: '2026-09-29', changePercent: 0.18 };
     const app = await readyFixture({ language: 'tr-TR', storage: new Map([['l2t-language-v1', 'sq']]), intl, imports: {
+      '../hooks/useCurrentTime': { useCurrentTime: () => Date.parse('2026-09-30T12:00:00Z') },
       '../lib/travelAssistant': { storedQuote: () => quote, loadQuote: async () => quote },
       '../lib/deviceArea': { locateDeviceArea: async () => { throw Error('denied'); } },
       '../lib/native': { openExternal() { throw Error('No external navigation in locale tests'); } },

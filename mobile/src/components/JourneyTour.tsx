@@ -179,6 +179,7 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
   const canBrowse=!!currentStop&&stops.length>1&&!walk&&!sheet&&!site&&!preview&&!finished;
   const openTools=()=>{setPin(undefined);leg.clear();setSheet('guide');};
   const goToNext=()=>{setPin(undefined);leg.clear();};
+  const applyAdjustment=(value:MapJourney)=>{if(!busy){goToNext();onApply(value);setChanged(true);closeSheet();}};
   const inPanel=!!sheet||!!site;
   const voiceLabel=t('Sesli rehber','Audio guide','Udhërrëfyes zanor','Ghid audio');
   function toggleSpeech(){
@@ -268,12 +269,12 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
           testing={typeof __TRIP_REHEARSAL__!=='undefined'&&__TRIP_REHEARSAL__}/>}
         {site?<JourneyLandmarkCard key={site.id} site={site} voice={voice} onClose={closeSheet}/>:
         sheet==='recap'?<JourneyRecap journey={journey} ownerId={map.ownerId} day={day} meters={meters} walkedMeters={gps.walkedMeters||0}
-          completedIds={completedIds} tripId={tripId} accessToken={accessToken} onClose={closeSheet}/>:
+          completedIds={completedIds} tripId={tripId} accessToken={accessToken} withPhoto={withPhoto} onClose={closeSheet}/>:
         sheet==='party'?<JourneyCompany party={party} enabled={!!gps.enabled} located={!!gps.location&&gps.accuracy!=null&&gps.accuracy<=80} toggle={gps.toggle} onClose={closeSheet}/>:
         sheet==='adapt'?<JourneyAdapt key={scope} journey={journey} day={day} completedIds={completedIds} nextId={next?.place.id}
           initial={previewEdit} location={gps.location} scheduleLegs={scheduleLegs} active={active}
           startedAt={guide.progress?.startedAt} ownerId={map.ownerId} tripId={tripId}
-          onApply={value=>{if(!busy){goToNext();onApply(value);setChanged(true);closeSheet();}}} onClose={closeSheet}/>:
+          deferredStopIds={guide.progress?.deferredStopIds} onApply={applyAdjustment} onClose={closeSheet}/>:
         sheet==='guide'?<div className="jt-feature">
           <button className="jt-back" onClick={closeSheet}><Icon name="back" size={16}/>{routeBack}</button>
           {!restricted&&active&&next&&<>
@@ -322,7 +323,8 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
         </div>
         {!restricted&&!changed&&!outside&&!suspended&&playback.visible&&!busy&&!talk&&!party.active&&
           <JourneyTip journey={journey} day={day} completedIds={completedIds} nextId={next.place.id} scheduleLegs={scheduleLegs}
-            active startedAt={guide.progress?.startedAt} ownerId={map.ownerId} tripId={tripId} onPreview={openAdapt}/>}
+            active startedAt={guide.progress?.startedAt} ownerId={map.ownerId} tripId={tripId} onPreview={openAdapt}
+            deferredStopIds={guide.progress?.deferredStopIds} onApply={applyAdjustment}/>}
         </>:<>
           <div className="jt-heading"><div>
             <strong role="status">{finished?doneLabel:guide.progress?.startedAt?t('Kaldığın yerden','Pick up where you left off','Vazhdo ku e le','Continuă de unde ai rămas'):

@@ -182,6 +182,11 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
     lastCityView?.owner === (ownerId || null) ? lastCityView.view : 'world');
   const cities = useMemo(() => cityDestinations(locale, true), [locale]);
   const globalCities = useMemo(() => cityView === 'world' ? worldArrivals(locale, cities) : [], [cityView, locale, cities]);
+  // A single credits list covers both views. Shared cities use the same source.
+  const creditedCities = useMemo(() => {
+    const codes = new Set(cities.map(city => city.code));
+    return [...cities, ...globalCities.filter(city => !codes.has(city.code))];
+  }, [cities, globalCities]);
   const cityScope = JSON.stringify([ownerId || null, locale, cityView]);
   const cityStrip = useRef<HTMLElement | null>(null);
   const cityVisibility = useRef<IntersectionObserver | null>(null);
@@ -357,14 +362,16 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
   const cityTiles = useMemo(() => {
     if (cityView === 'world') {
       const open = cityLabel('Haritada gör', 'See on map', 'Shih në hartë', 'Vezi pe hartă');
-      return globalCities.map((city, index) => <article key={city.code} className="rh-city-tile rh-world-tile" data-home-city-code={city.code}>
+      return globalCities.map((city, index) => <article key={city.code} className="rh-city-tile rh-world-tile" data-home-city-code={city.code}
+        data-home-long-name={city.name.length >= 9 ? "true" : undefined}>
         <button type="button" className={`rh-city-card rh-city-card-v2 rh-city-${city.code.toLowerCase()}`}
-          aria-label={`${city.rank}. ${city.name} · ${open}`}
+          aria-label={`${city.rank}. ${city.name} · ${open}`} aria-describedby={`home-city-${city.code}-country`}
           onClick={() => void openWebsite('https://maps.apple.com/?q=' + encodeURIComponent(city.name + ', ' + city.country))}>
           <img {...cityImageSizes(city, "portrait")} src={city.photo} alt="" loading={index < 4 ? 'eager' : 'lazy'} decoding="async" width={400} height={600}/>
           <span className="rh-world-rank">{city.rank}</span>
           <span className="rh-city-caption rh-city-caption-v2">
             <span className="rh-city-name-line"><strong>{city.name}</strong></span>
+            <span className="rh-city-country" id={`home-city-${city.code}-country`}>{city.country}<Icon name="external" size={12}/></span>
           </span>
         </button>
       </article>);
@@ -424,23 +431,21 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
     <div className="rh-content">
       <section className="rh-city-discovery" aria-labelledby="rh-city-title">
         <div className="rh-city-section-bar">
-          <div className="rh-city-heading"><HeadingArtwork kind="city"/><h2 id="rh-city-title">{cityView === 'world'
-            ? cityLabel('Dünyanın en çok ziyaret edilen şehirleri', 'Most visited cities worldwide', 'Qytetet më të vizituara në botë', 'Cele mai vizitate orașe din lume')
-            : copy("Bir şehirle başla", "Start with a city", "Fillo me një qytet")}</h2></div>
+          <div className="rh-city-heading"><HeadingArtwork kind="city"/><h2 id="rh-city-title">{cityLabel("Şehirler", "Cities", "Qytete", "Orașe")}</h2></div>
+          <div className="rh-city-sort" role="group" aria-labelledby="rh-city-title">
+            <button type="button" aria-label={cityLabel("İlk 10 · En çok ziyaret edilen şehirler", "Top 10 most visited cities", "Top 10 qytetet më të vizituara", "Top 10 cele mai vizitate orașe")}
+              aria-pressed={cityView === 'world'} onClick={() => chooseCityView("world")}>
+              {cityLabel("İlk 10", "Top 10", "Top 10", "Top 10")}
+            </button>
+            <button type="button" aria-pressed={cityView === 'all'} onClick={() => chooseCityView("all")}>
+              {locale === "ro" ? "Toate" : copy("Tümü", "All", "Të gjitha")}
+            </button>
+          </div>
           <button type="button" className="rh-city-view-all" onPointerDown={onPrepareCatalogue} onFocus={onPrepareCatalogue} aria-label={countryCatalogLabels[locale].action} onClick={() => { rememberCityStrip(cityStrip.current, cityScope); if (onOpenAllCities) onOpenAllCities(); else onNavigate("explore"); }}>{countryCatalogLabels[locale].label}<Arrow/></button>
-        </div>
-        <div className="rh-city-sort" role="group" aria-labelledby="rh-city-title">
-          <button type="button" aria-pressed={cityView === 'world'} onClick={() => chooseCityView("world")}>
-            {cityLabel("İlk 10", "Top 10", "Top 10", "Top 10")}
-          </button>
-          <button type="button" aria-pressed={cityView === 'all'} onClick={() => chooseCityView("all")}>
-            {locale === "ro" ? "Toate" : copy("Tümü", "All", "Të gjitha")}
-          </button>
         </div>
         {mapError && <p className="rh-city-error" role="alert">{cityLabel('Bağlantı açılamadı. Tekrar dene.', 'Could not open the link. Try again.', 'Lidhja nuk u hap. Provo përsëri.', 'Linkul nu s-a deschis. Încearcă din nou.')}</p>}
         <nav key={cityScope} className="rh-city-chips" ref={bindCityStrip} onScroll={event => rememberCityStrip(event.currentTarget, cityScope)}
           aria-label={copy("Hızlı keşfet", "Quick discoveries", "Zbulime të shpejta")}>{cityTiles}</nav>
-        {cityView === 'world' && <CityPhotoCredits destinations={globalCities} compact/>}
       </section>
       <div className="rh-shortcuts-heading"><div className="rh-shortcuts-title"><HeadingArtwork kind="shortcuts"/><h2>{copy("Kısayollarım", "My shortcuts", "Shkurtoret e mia")}</h2></div><button type="button" aria-haspopup="dialog" onClick={() => setEditingShortcuts(true)}><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 15l-1 6Z"/></svg>{copy("Düzenle", "Edit", "Ndrysho")}</button></div>
       <nav className="rh-features" style={{ "--shortcut-count": features.length } as CSSProperties} aria-label={copy("Seyahatini planla", "Plan your journey", "Planifiko udhëtimin")}>{features.map(feature => <button key={feature.id} data-guide={feature.id === "route" ? "home-route" : undefined} type="button" aria-label={`${feature.label} — ${feature.text}`} onClick={() => feature.tool && onOpenTool ? onOpenTool(feature.tool) : onNavigate(feature.view)}><TravelToolArtwork kind={feature.icon} size={68}/><strong><span className="rh-shortcut-full">{feature.label}</span><span className="rh-shortcut-compact">{compactShortcutLabels[feature.id] || feature.label}</span></strong><small>{feature.text}</small></button>)}</nav>
@@ -452,7 +457,7 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
       {failed && !offline && <div className="rh-trip-feedback" role="status"><span>{copy(nextTrip ? "Seyahat bilgileri yenilenemedi." : "Kayıtlı seyahatin şu an yüklenemedi.", "Your trip details couldn't be refreshed.")}</span><button type="button" onClick={() => { setTripRequest(null); setRetry(value => value + 1); }}>{copy("Yeniden dene", "Try again")}</button></div>}
       <section className="rh-community"><div className="rh-community-avatars" aria-hidden="true">{[0, 1, 2].map(index => <span key={index}><img src={communityTravelers} alt="" loading="lazy" style={{ objectPosition: `${index * 50}% center` }}/></span>)}</div><div><h2>{copy("Gezgin Topluluğu", "Traveller Community")}</h2><p>{copy("Deneyimlerini paylaş, ilham al,", "Share experiences, find inspiration,")}<br/>{copy("yeni arkadaşlar edin.", "make new friends.")}</p></div><button type="button" onClick={() => onOpenCommunity()}>{copy("Topluluğa Katıl", "Join the Community")}<Arrow/></button></section>
       {!today && !offline && !loading && !failed && <TravelOfferCard placement="mobile-home" locale={locale}/>}
-      <CityPhotoCredits destinations={cities} compact/>
+      <CityPhotoCredits destinations={creditedCities} compact/>
     </div>
     {editingShortcuts && <HomeShortcutPicker key={ownerId ? `user-${ownerId}` : "guest"} views={shortcuts.views} onSave={shortcuts.save} onClose={() => setEditingShortcuts(false)}/>}
   </div>;

@@ -58,3 +58,13 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+.airport-arrival { margin:12px 0 18px; border:1px solid var(--theme-border); background:var(--theme-surface); color:var(--theme-ink); padding:0 16px; border-radius:18px }
+.airport-arrival summary { cursor:pointer; padding:15px 0; font-size:15px; line-height:1.45; font-weight:750; color:var(--theme-link) }
+.airport-arrival form, .airport-arrival label { display:grid; gap:10px; font-size:14px; font-weight:650; min-width:0 }
+.airport-arrival form { padding-bottom:16px }
+.airport-arrival input { width:100%; box-sizing:border-box; min-height:48px; border-radius:12px; border:1px solid var(--theme-border); background:transparent; padding:10px; font-size:16px; color:inherit }
+.airport-arrival [role=group] { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+.airport-arrival [aria-pressed] { padding:9px 6px; min-height:44px; border-radius:14px; border:1px solid var(--theme-border); background:transparent; color:inherit; overflow-wrap:anywhere; font:inherit }
+.airport-arrival [aria-pressed=true] { background:#065adc; color:white; border-color:transparent }
+.airport-arrival form :is(p,small) { margin:0; line-height:1.45; color:var(--theme-muted); font-weight:450 }

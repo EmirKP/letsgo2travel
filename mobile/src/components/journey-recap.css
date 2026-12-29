@@ -12,6 +12,26 @@
 .jr-ticket span:first-of-type {display:flex;align-items:center;gap:4px;font-weight:700;color:#ffe875}
 .jr-ticket b {display:inline-block}
 .jr-ticket .l2t-stamp {background:#edf6ff;color:#094899;transform:rotate(4deg)}
+.jr-recap,.jr-album {min-width:0;grid-template-columns:minmax(0,1fr)}
+.jr-album {display:grid;gap:6px}
+.jr-album-heading {display:flex;gap:8px;align-items:center}
+.jr-album-heading>strong {flex:1;font-size:17px;line-height:1.25}
+.jr-album-heading>span {font-size:13px;color:var(--mj-muted);font-variant-numeric:tabular-nums}
+.jt-panel .jr-album-heading button {width:44px;border-radius:50%}
+.jr-postcard {
+  isolation:isolate;position:relative;overflow:hidden;display:grid;align-items:end;
+  min-height:clamp(118px,18dvh,176px);padding:16px;background:linear-gradient(140deg,#2879e8,#063878);
+  border-radius:18px;color:white;touch-action:pan-y pinch-zoom;
+}
+.jr-postcard img,.jr-postcard::before {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.jr-postcard::before {content:"";z-index:-1;background:linear-gradient(to top,#03132cef,#03132c90 45%,transparent)}
+.jr-postcard>svg {position:absolute;right:12px;top:10px;opacity:.38;z-index:-2}
+.jr-postcard>div {display:grid;gap:4px;text-shadow:0 1px 4px #03132c}
+.jr-postcard span {font-size:13px;font-weight:660}
+.jr-postcard strong {font-size:20px;line-height:1.23}
+.jr-album details {font-size:13px;color:var(--mj-muted)}
+.jr-album summary {min-height:40px;padding-block:10px;cursor:pointer}
+.jr-album details div {display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 .jr-recap .jr-expenses {margin:0;padding:2px;font-size:13px;color:var(--mj-muted)}
 .jr-expenses b {margin-left:auto;color:var(--mj-ink)}
 .jt-panel .jr-recap button.jr-primary {min-height:50px;font-size:16px;color:var(--jt-navy);background:var(--jt-sun)}

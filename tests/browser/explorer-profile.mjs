@@ -125,6 +125,25 @@ async function open(browser,{locale='tr',theme='dark',motion='reduce',size='larg
 for(const engine of ['chromium','webkit'])test(engine+' · explorer profile',async t=>{
   const browser=await playwright[engine].launch();
   t.after(()=>browser.close());
+  await t.test('landscape stays above totals and manual visits have no proof caption or invented date',async()=>{
+    const {page,card,passport,story,finish}=await open(browser,{width:390,size:'normal',motion:'no-preference'});
+    const photo=card.locator('.exp-landscape');
+    const stats=card.locator('.explorer-stats');
+    const image=await photo.boundingBox();
+    assert.ok(image.y+image.height<=(await stats.boundingBox()).y);
+    assert.equal(await card.getByRole('progressbar').getAttribute('aria-valuemax'),'5');
+    assert.equal(await card.getByRole('progressbar').getAttribute('aria-valuenow'),'0');
+    assert.ok(Math.abs((await passport.boundingBox()).y-(await story.boundingBox()).y)<1);
+    const evidence=process.env.DISCOVERY_EVIDENCE;
+    if(evidence)await card.screenshot({path:resolve(evidence,engine+'-explorer.png')});
+    await passport.press('Enter');
+    await page.locator('.dp-cover').press('Enter');
+    await page.locator('.dp-seals').waitFor();
+    assert.equal(await page.locator('.dp-seals .dp-stamp').count(),4);
+    assert.equal(await page.locator('.dp-seals small,.dp-seals time').count(),0);
+    if(evidence)await page.locator('.dp-book').screenshot({path:resolve(evidence,engine+'-passport.png'),animations:'disabled'});
+    await finish();
+  });
   await t.test('one passport and one story entry remain inside a single explorer card',async()=>{
     const {page,card,passport,story,finish}=await open(browser);
     assert.equal(await card.count(),1);

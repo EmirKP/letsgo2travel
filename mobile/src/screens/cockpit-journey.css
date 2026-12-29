@@ -80,3 +80,15 @@
 }
 @keyframes cockpit-mode-in { from { opacity:.68; transform:translateX(var(--trip-offset)) } }
 @keyframes cockpit-reveal { from { opacity:.6; transform:translateY(6px) } }
+
+.cockpit-checklist-section .trip-suggestions {
+  padding: 0 14px; background: var(--theme-soft, transparent); border-radius: 16px;
+  border: 1px solid var(--theme-border); color: var(--theme-link); line-height: 1.45;
+}
+.trip-suggestions summary { padding: 13px 0; cursor: pointer; font-size: 14px; font-weight: 700 }
+.cockpit-checklist-section .trip-suggestions button {
+  display:flex; width:100%; gap:10px; align-items:center; padding:12px 0;
+  border:0; border-top:1px solid var(--theme-border); background:transparent;
+  font:inherit; font-size:14px; color:var(--theme-ink); text-align:start;
+}
+.trip-suggestions button svg { color:var(--theme-link); flex:none }

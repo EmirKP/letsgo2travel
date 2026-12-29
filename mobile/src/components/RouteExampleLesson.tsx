@@ -8,7 +8,8 @@ import './app-guide.css';
 import './guide-lesson.css';
 
 /** The example is isolated from the user's planner. Only an explicit Save writes a real saved plan. */
-export function RouteExampleLesson({ open, ownerId, onClose, onOpenSaved, onPlanOwn }: {
+export function RouteExampleLesson({ open, ownerId, onClose, onOpenSaved, onPlanOwn, initialDay = 0 }: {
+  initialDay?: number;
   open: boolean;
   ownerId?: string | null;
   onClose: () => void;
@@ -21,8 +22,8 @@ export function RouteExampleLesson({ open, ownerId, onClose, onOpenSaved, onPlan
   const feedback = useRef<HTMLDivElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
   const saving = useRef(false);
-  const [day, setDay] = useState(0);
-  const [reviewed, setReviewed] = useState(false);
+  const [day, setDay] = useState(initialDay === 1 ? 1 : 0);
+  const [reviewed, setReviewed] = useState(initialDay === 1);
   const [savedId, setSavedId] = useState('');
   const [error, setError] = useState('');
 

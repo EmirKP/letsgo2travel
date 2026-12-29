@@ -335,9 +335,9 @@ export function cityImageSizes(city: { code: string; photo: string }, layout: 'p
   if (!alternative) return {};
   const [compact, width, original] = alternative;
   // A portrait card fits landscape photos by height, not by box width.
-  const scale = Math.max(1, 1.5 * width / 384);
+  const scale = Math.max(1, (4 / 3) * width / 384);
   const sizes = layout === 'portrait'
-    ? `(max-width: 371px) ${Math.ceil(104 * scale)}px, (max-width: 528px) ${Math.ceil(28 * scale)}vw, ${Math.ceil(148 * scale)}px`
+    ? `(max-width: 354px) ${Math.ceil(124 * scale)}px, (max-width: 548px) ${Math.ceil(35 * scale)}vw, ${Math.ceil(192 * scale)}px`
     : '(max-width: 540px) 100vw, 880px';
   return { srcSet: `${compact} ${width}w, ${city.photo} ${original}w`, sizes };
 }

@@ -133,6 +133,20 @@ test('moving tomorrow is a single reversible edit preserving completed, timed an
   assert.equal(model.validateMapJourney(result),true);
   assert.equal(JSON.stringify(plan),original);
 });
+test('a partial carry changes only explicitly selected flexible stops and rejects stale selections',()=>{
+  let plan=expandedJourney();
+  for(const id of [5,6,7,8])plan=model.addJourneyStop(plan,place(id),1,id===7?{priority:'high'}:{note:'note '+id});
+  const row=id=>plan.stops.find(stop=>stop.place.id==='node/'+id).id;
+  const original=JSON.stringify(plan);
+  const carry=ids=>model.carryRemainingStops(plan,1,['node/6'],false,ids);
+  for(const invalid of [[],[row(6)],[row(91)],[row(7)],[row(5),'stale']])assert.equal(carry(invalid),null);
+  const partial=carry([row(8)]);
+  assert.equal(partial.moving.length,1);
+  assert.deepEqual(model.journeyDayStops(partial.result,1).map(x=>x.id),[91,5,6,7].map(row));
+  assert.equal(model.journeyDayStops(partial.result,2).at(-1).note,'note 8');
+  assert.deepEqual(model.journeyDayStops(carry([row(8),row(5)]).result,2).map(x=>x.id),[92,5,8].map(row));
+  assert.equal(JSON.stringify(plan),original);
+});
 test('a final day needs explicit extension, respects 14 days and warns about overfull plans',()=>{
   const plan = expandedJourney();
   assert.equal(model.carryRemainingStops(plan,2,[],false),null);

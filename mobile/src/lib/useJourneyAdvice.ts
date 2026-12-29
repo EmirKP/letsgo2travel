@@ -14,7 +14,7 @@ const pending=new Map<string,Promise<Reading>>();
 // send the GPS sample, user's prompt, budget or itinerary in this request.
 export function useJourneyAdvice(context:WalkContext) {
   const {locale}=useI18n();
-  const {journey,day,ownerId,tripId,completedIds,nextId,active,startedAt,scheduleLegs}=context;
+  const {journey,day,ownerId,tripId,completedIds,nextId,active,startedAt,scheduleLegs,deferredStopIds}=context;
   const latitude=+journey.center.latitude.toFixed(1);
   const longitude=+journey.center.longitude.toFixed(1);
   const id=JSON.stringify([latitude,longitude,locale]);
@@ -51,11 +51,11 @@ export function useJourneyAdvice(context:WalkContext) {
   return useMemo(()=>{
     const local=reading?.id===id?weatherClock(reading.value,now):undefined;
     const weather=local?reading?.value:reading?.id===id?null:undefined;
-    const input={journey,day,completedIds,nextId,active,startedAt,scheduleLegs};
+    const input={journey,day,completedIds,nextId,active,startedAt,scheduleLegs,deferredStopIds};
     const today=local&&(!journey.startDate||destinationDate(input)===local.date);
     const scope=JSON.stringify([tripId?'trip':'walk',tripId||journey.id]);
     const pocket=today&&active?dayPocket(ownerId,scope,local.date):undefined;
     const low=!!pocket&&pocket.spent>=pocket.limit*.8;
     return {weather,local,now,advice:dayAdvice(input,weather,now,low)};
-  },[journey,day,ownerId,tripId,completedIds,nextId,active,startedAt,scheduleLegs,reading,id,now]);
+  },[journey,day,ownerId,tripId,completedIds,nextId,active,startedAt,scheduleLegs,deferredStopIds,reading,id,now]);
 }

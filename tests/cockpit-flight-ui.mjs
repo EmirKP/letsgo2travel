@@ -1907,3 +1907,21 @@ test('Trip titles follow the current language and country sorting translates eac
     assert.equal(h.updates.length, 0);
   } finally { h.host.dispose(); }
 });
+
+test('A trip-specific packing suggestion requires a tap, preserves saved items and never duplicates', async()=>{
+  const base={...managedTrip(),startDate:'2026-10-01',endDate:'2026-10-09'};
+  const h=cockpitHarness([base]);
+  try {
+    await tick();const view=h.host.render();
+    assert.equal(h.updates.length,0);
+    button(view,'Plan a laundry stop').props.onClick();
+    const next=h.updates[0].payload.checklistItems;
+    assert.equal(next.length,base.checklistItems.length+1);
+    assert.equal(next[0].id,'pack');
+    assert.equal(next.at(-1).completed,false);
+    h.updates[0].resolve({...base,checklistItems:next});await tick();
+    const fresh=h.host.render();
+    assert.equal((text(fresh).match(/Plan a laundry stop/g)||[]).length,1);
+    assert.equal(h.updates.length,1);
+  } finally { h.host.dispose(); }
+});

@@ -1,6 +1,9 @@
 .jt-adapt .ja-tomorrow {border:1px solid var(--mj-line); border-radius:16px; background:var(--mj-bg); padding:0 14px}
 .jt-adapt .ja-tomorrow summary {cursor:pointer; line-height:1.4; padding:14px 0; font-weight:700}
-.jt-adapt .ja-tomorrow ol {font-size:14px; margin:8px 0; padding-inline-start:20px}
+.jt-adapt .ja-tomorrow label {display:grid; grid-template-columns:22px minmax(0,1fr) auto; gap:9px; align-items:center; min-height:46px; cursor:pointer; border-top:1px solid var(--mj-line); font-size:14px}
+.jt-adapt .ja-tomorrow label input {width:20px; height:20px; padding:0; margin:0; accent-color:var(--jt-blue)}
+.jt-adapt .ja-tomorrow label span:last-child {font-size:12px; color:var(--mj-muted)}
+.jt-adapt .ja-tomorrow label + small {margin-top:9px}
 .jt-adapt .ja-tomorrow small {display:block; margin-bottom:10px}
 .jt-adapt .ja-tomorrow .ja-apply {width:100%; margin-bottom:14px}
 /* Let the guide's existing portrait and landscape limits cap a single
@@ -82,6 +85,14 @@
 .jt-inner .ja-tip svg {color:var(--mj-blue);flex:none}
 .jt-inner .ja-tip span {flex:1}
 .jt-inner .ja-tip b {font-weight:730}
+.jt-inner .ja-order {border-radius:15px;background:var(--mj-tint)}
+.jt-inner .ja-order summary {cursor:pointer;list-style:none}
+.jt-inner .ja-order summary::-webkit-details-marker {display:none}
+.jt-inner .ja-order[open] summary svg:last-child {transform:rotate(90deg)}
+.jt-inner .ja-order>div {display:grid;gap:8px;padding:0 14px 10px;color:var(--mj-ink);font-size:14px}
+.jt-inner .ja-order ol {margin:0;padding-inline-start:22px;line-height:1.5;font-weight:700}
+.jt-inner .ja-order small {color:var(--mj-muted);font-size:13px;line-height:1.45}
+.jt-inner .ja-order .jt-retry {min-height:44px}
 .jt-adapt p.ja-delta {display:flex;flex-wrap:wrap;gap:4px 10px;justify-content:space-between}
 .jt-adapt .ja-delta b {color:var(--mj-ink);font-variant-numeric:tabular-nums}
 .jt-adapt .ja-place :is(p,small) {overflow-wrap:anywhere}

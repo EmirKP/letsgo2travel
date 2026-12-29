@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CITY_FX_REFERENCE_DATE, CITY_PRICE_MONTH, CITY_PRICE_SOURCE } from "../../../lib/country-intelligence/city-benchmarks";
 import { routeBudgetDays, routeBudgetEstimate, routeCityBenchmark, routeInflation, type BudgetQuote, type RouteBudgetAdjustment } from "../../../lib/country-intelligence/route-budget";
 import { normalizePlannerPreferences } from "../../../lib/planner-preferences";
+import { useCurrentTime } from "../hooks/useCurrentTime";
 import { useCountryData } from "../lib/countryIntelligence";
 import { useI18n } from "../lib/i18n";
 import { loadQuote, storedQuote } from "../lib/travelAssistant";
@@ -36,9 +37,8 @@ export function RouteBudgetAnalysis({ route, input, onActivityBudget, onCurrency
   const { data, loading, error, retry } = useCountryData<RouteBudgetAdjustment>(row ? `/api/country-costs?benchmark=${row.id}` : null);
   const inflation = routeInflation(data);
   const [refresh, setRefresh] = useState(0);
-  const [now, setNow] = useState(Date.now);
+  const now = useCurrentTime();
   const localCurrency = inflation ? data?.currency : undefined;
-  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60_000); return () => window.clearInterval(timer); }, []);
   const gbp = useRouteQuote(row ? "GBP" : null, currency, refresh);
   const local = useRouteQuote(row && localCurrency ? localCurrency : null, currency, refresh);
   const gbpQuote = gbp.quote, localQuote = local.quote;
