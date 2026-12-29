@@ -14,6 +14,16 @@ enum ShareLinkTests {
         let second = try ShareInbox.profile("second")
         precondition(first != second)
         let share = try ShareInbox.prepare(URL(string: reel + "?igsh=private")!, caption: "📍 Galata", owner: first, pending: [])
+        let same = try ShareInbox.matchesReview(share, id: share.id, owner: first, createdAt: share.createdAt)
+        let old = try ShareInbox.matchesReview(share, id: share.id, owner: first, createdAt: share.createdAt - 1)
+        let untimed = try ShareInbox.matchesReview(share, id: share.id, owner: first, createdAt: nil)
+        precondition(same && !old && untimed)
+        for (owner, id) in [(first, "different"), (second, share.id)] {
+            do {
+                _ = try ShareInbox.matchesReview(share, id: id, owner: owner, createdAt: share.createdAt)
+                preconditionFailure("Wrong account or record must never match")
+            } catch ShareInbox.Failure.invalid {}
+        }
         let alias = URL(string: "https://instagram.com/reel/abc9")!
         let duplicate = try ShareInbox.prepare(alias, caption: "", owner: first, pending: [])
         precondition(share.id == duplicate.id && share.url == reel)

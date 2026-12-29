@@ -122,8 +122,18 @@ function calculateProgress(items: ChecklistItem[]) {
   return Math.round((completed / items.length) * 100);
 }
 
-function normalizeUrl(url: string) {
-  return url && url !== "#" ? url : "/partnerler";
+function serviceLink(url: string) {
+  const fallback = { href: "/partnerler", note: "Partner listesi yeni sekmede açılır." };
+  if (!url || url === fallback.href || /[\s\\]/.test(url)) return fallback;
+  if (/^\/(?!\/)/.test(url)) return { href: url, note: "Rehber yeni sekmede açılır." };
+  if (!/^https:\/\/[^/]/i.test(url)) return fallback;
+  try {
+    const target = new URL(url);
+    if (target.username || target.password) return fallback;
+    return { href: url, note: "Bu bağlantı üzerinden yapılan işlemlerden komisyon alabiliriz." };
+  } catch {
+    return fallback;
+  }
 }
 
 function LiveCountdown({ trip }: { trip: Trip }) {
@@ -193,6 +203,8 @@ export default function Cockpit({
   const [checklistSaving, setChecklistSaving] = useState(false);
   const [feedback, setFeedback] = useState("");
   const dialogRef = useRef<HTMLDivElement>(null);
+  const esim = serviceLink(airaloUrl);
+  const transfer = serviceLink(transferUrl);
 
   const selectedTrip = useMemo(
     () => trips.find((trip) => trip.id === selectedTripId) ?? trips[0] ?? null,
@@ -469,25 +481,24 @@ export default function Cockpit({
                 <CockpitTripSettings key={`edit:${selectedTrip.userId}:${selectedTrip.id}`} trip={selectedTrip} onSave={onSaveTrip} onReload={onReloadTrip}/>
                 <a
                   className={styles.esimCard}
-                  href={normalizeUrl(airaloUrl)}
+                  href={esim.href}
                   target="_blank"
-                  rel="sponsored noopener noreferrer"
+                  rel="sponsored nofollow noopener noreferrer"
+                  referrerPolicy="no-referrer"
                 >
                   <div className={styles.esimIcon} aria-hidden="true">
                     <Smartphone size={28} />
                   </div>
                   <div>
-                    <span>Yola çıkmadan internetini hazırla</span>
+                    <span>{esim.href.startsWith("/") ? "Reklam · eSIM" : "Reklam · Airalo"}</span>
                     <h2>eSIM’ini şimdi ayarla</h2>
                     <p>
                       Havalimanında SIM kart aramadan, uygun paketi önceden seç.
                     </p>
-                    <small>
-                      Airalo iş ortaklığı bağlantısı olabilir; sana ek ücret oluşturmaz.
-                    </small>
+                    <small>{esim.note}</small>
                   </div>
                   <span className={styles.esimCta}>
-                    eSIM Ayarla <ExternalLink size={16} />
+                    {esim.href === "/partnerler" ? "Partnerleri gör" : "eSIM ayarla"} <ExternalLink aria-hidden size={16} />
                   </span>
                 </a>
 
@@ -596,22 +607,21 @@ export default function Cockpit({
 
               <aside className={styles.sideColumn}>
                 <article className={`${styles.card} ${styles.transferCard}`}>
-                  <span className={styles.cardEyebrow}>VARIŞ PLANI</span>
+                  <span className={styles.cardEyebrow}>REKLAM · VARIŞ PLANI</span>
                   <h2>Havalimanı transferini önceden ayarla</h2>
                   <p>
                     Varışta taksi aramak yerine transfer seçeneklerini seyahatten
                     önce karşılaştır.
                   </p>
                   <a
-                    href={normalizeUrl(transferUrl)}
+                    href={transfer.href}
                     target="_blank"
-                    rel="sponsored noopener noreferrer"
+                    rel="sponsored nofollow noopener noreferrer"
+                    referrerPolicy="no-referrer"
                   >
-                    Transfer seçenekleri <ExternalLink size={16} />
+                    {transfer.href === "/partnerler" ? "Partnerleri gör" : "Transfer seçenekleri"} <ExternalLink aria-hidden size={16} />
                   </a>
-                  <small>
-                    İş ortaklığı bağlantısı olabilir; sana ek ücret oluşturmaz.
-                  </small>
+                  <small>{transfer.note}</small>
                 </article>
 
                 <article className={`${styles.card} ${styles.summaryCard}`}>

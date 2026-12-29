@@ -152,7 +152,25 @@
   background: transparent;
   box-shadow: none;
 }
-.saved-route-updated{display:block;margin-top:6px;color:var(--theme-muted,#64748b);font-size:12px;line-height:1.5}
+.plans-library .daily-library-search input::-webkit-search-cancel-button {
+  display: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.editorial-app .screen.plans-library .plans-route-group .saved-card > small[role="status"] {
+  font-size: 12px;
+  margin-top: 10px;
+}
+.editorial-app .screen.plans-library .saved-card > small.saved-route-updated {
+  display: block;
+  margin-top: 6px;
+  padding: 0;
+  background: transparent;
+  color: var(--theme-muted, #64748b);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .plans-library .plans-shared-entry { margin: 0 0 18px; padding: 17px; border: 1px solid var(--theme-border, #cce1f7); border-radius: 20px; background: var(--theme-soft, #eef7ff); }
 .plans-shared-entry > div:first-child { display: flex; align-items: center; gap: 12px; }
 .plans-shared-entry h2 { margin: 0; color: var(--theme-ink, #093459); font-size: 21px; }

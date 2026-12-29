@@ -43,8 +43,22 @@ public final class TravelSharePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func remove(_ call: CAPPluginCall) {
         let id = call.getString("id") ?? ""
+        let createdAt: Int64?
+        if let supplied = call.getValue("createdAt") {
+            guard let value = supplied as? NSNumber,
+                  value.doubleValue >= 1, value.doubleValue <= 8.64e15,
+                  let timestamp = Int64(exactly: value.doubleValue) else {
+                call.reject("Invalid share date")
+                return
+            }
+            createdAt = timestamp
+        } else {
+            createdAt = nil
+        }
         perform(call) { owner in
-            try ShareInbox.remove(id, owner: owner)
+            guard try ShareInbox.remove(id, owner: owner, createdAt: createdAt) else {
+                return ["changed": true]
+            }
             return [:]
         }
     }

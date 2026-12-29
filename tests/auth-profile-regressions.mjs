@@ -880,6 +880,50 @@ function completionHarness(responses){
  return {requests,data,complete:()=>data.completeUserProfile(profileOwner,'traveller','owner-token')};
 }
 
+test('An incomplete profile response cannot masquerade as an empty country list or a missing profile',async()=>{
+ const badRows=[
+  {},[null],[{}],[completeProfileRow,completeProfileRow],
+  [{...completeProfileRow,id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'}],
+  [{...completeProfileRow,wishlist_countries:undefined}],[{...completeProfileRow,visited_countries:undefined}],
+  [{...completeProfileRow,wishlist_countries:'broken'}],[{...completeProfileRow,visited_countries:['TUR',{}]}],
+ ];
+ const x=completionHarness(badRows.flatMap(row=>[row,row,row]));
+ const incomplete=e=>e.code==='service_unavailable'&&e.status===502;
+ for(let i=0;i<badRows.length;i++){
+  await assert.rejects(x.data.getUserProfile(profileOwner,'session'),incomplete);
+  await assert.rejects(x.data.updateUserProfile(profileOwner,{wishlistCountries:['ALB']},'session',['ALB']),incomplete);
+  await assert.rejects(x.complete(),incomplete);
+ }
+ assert.ok(x.requests.every(r=>r.options.method!=='POST'));
+});
+
+test('Explicitly empty and legacy null country fields remain readable, and a real zero-row PATCH still conflicts',async()=>{
+ const x=completionHarness([[{...completeProfileRow,wishlist_countries:null,visited_countries:[]}],[],[]]);
+ const row=await x.data.getUserProfile(profileOwner,'session');
+ assert.equal(row.wishlistCountries.length+row.visitedCountries.length,0);
+ assert.equal(await x.data.getUserProfile(profileOwner,'session'),null);
+ await assert.rejects(x.data.updateUserProfile(profileOwner,{wishlistCountries:['ALB']},'session',[]),e=>e.code==='conflict');
+});
+
+test('Stale opt-in and visit replies never confirm a different league or passport choice',async()=>{
+ const x=completionHarness([[completeProfileRow],[completeProfileRow],[completeProfileRow]]);
+ const incomplete=e=>e.code==='service_unavailable'&&e.status===502;
+ await assert.rejects(x.data.updateUserProfile(profileOwner,{optInLeaderboard:false},'session'),incomplete);
+ await assert.rejects(x.data.updateUserProfile(profileOwner,{visitedCountries:['ALB']},'session'),incomplete);
+ await assert.rejects(x.data.updateUserProfile(profileOwner,{username:'visitor'},'session'),incomplete);
+ assert.equal(x.requests.length,3);
+});
+
+test('Guest import is acknowledged only when both requested country lists are present',async()=>{
+ const complete={wishlist_countries:['FRA','TUR'],visited_countries:['ALB'],wishlist_added:1,visited_added:0};
+ const x=completionHarness([[{}],[{...complete,wishlist_countries:['FRA']}],[{...complete,visited_countries:[]}],[complete]]);
+ const merge=()=>x.data.mergeUserProfileCountries(profileOwner,['TUR'],['ALB'],'session');
+ for(let i=0;i<3;i++)await assert.rejects(merge(),e=>e.code==='service_unavailable');
+ const result=await merge();
+ assert.equal(result.wishlistAdded,1);assert.equal(result.visitedAdded,0);
+ assert.equal(x.requests.length,4);
+});
+
 test('Existing profile completion only updates the username through the authenticated own-row PATCH',async()=>{
  const x=completionHarness([[completeProfileRow]]);const profile=await x.complete();
  assert.equal(profile.username,'traveller');assert.equal(x.requests.length,1);

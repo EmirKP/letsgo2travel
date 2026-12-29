@@ -7,5 +7,5 @@ export function SharedItinerary({ accessToken, ...props }: ItineraryProps & { ac
   const request = useCallback<RouteRequest>((path, options) => requestJson(path, {
     ...options, cache: "no-store", headers: { Authorization: "Bearer " + accessToken },
   }), [accessToken]);
-  return <ItineraryEditor {...props} request={request} DateField={DateTimeField}/>;
+  return <ItineraryEditor key={props.trip.id} {...props} request={request} DateField={DateTimeField}/>;
 }

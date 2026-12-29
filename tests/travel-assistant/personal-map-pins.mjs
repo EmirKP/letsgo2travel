@@ -46,6 +46,24 @@ test('Personal pins have their own namespace, are readable offline without write
   assert.deepEqual([...h.storage.keys()], [key()]);
 });
 
+test('Concurrent edits compare only the changed fields with the original pin before saving', () => {
+  const h = harness();
+  const base = h.api.savePersonalMapPin(location, 'Start');
+  h.api.updatePersonalMapPin(base.id, { note: 'Second tab', inDay: true });
+  const before = h.storage.get(key());
+  const writes = h.state.writes;
+  assert.throws(() => h.api.updatePersonalMapPin(base.id, { name: 'First', note: 'My note' }, null, base), /changed-pin/);
+  assert.equal(h.state.writes, writes);
+  assert.equal(h.storage.get(key()), before);
+  const result = h.api.updatePersonalMapPin(base.id, { name: 'First' }, null, base);
+  assert.equal(result.name, 'First');
+  assert.equal(result.note, 'Second tab');
+  assert.equal(result.inDay, true);
+  const same = h.api.updatePersonalMapPin(base.id, { note: 'Second tab' }, null, base);
+  assert.deepEqual(plain(same), plain(result));
+  assert.equal(h.state.writes, writes + 1);
+});
+
 test('Guest and account pin stores are isolated, including copied-document owner checks', () => {
   const h = harness(); h.api.savePersonalMapPin(location, 'Guest'); h.api.savePersonalMapPin(location, 'Private A', 'owner-a');
   h.api.savePersonalMapPin(location, 'Private B', 'owner-b');

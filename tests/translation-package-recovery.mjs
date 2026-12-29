@@ -62,6 +62,22 @@ test('Returning from system settings refreshes availability without clearing tex
   } finally { app.dispose(); }
 });
 
+test('A reconnect queued immediately before Translate cannot invalidate the active user request', async () => {
+  let finish;
+  const app = editor({ translate: () => new Promise(resolve => { finish = resolve; }) });
+  try {
+    await app.settle();
+    app.resume();
+    button(app.tree, 'Translate on device').props.onClick();
+    app.render();
+    finish('New translation');
+    await app.settle();
+    assert.equal(app.translateCalls, 1);
+    assert.match(text(app.tree), /New translation/);
+    assert.ok(button(app.tree, 'Save on device'));
+  } finally { app.dispose(); }
+});
+
 test('A previous status response cannot overwrite a newer same-pair foreground check', async () => {
   let resolveOld, calls = 0;
   const app = editor({ status: () => ++calls === 1 ? new Promise(resolve => { resolveOld = resolve; }) : Promise.resolve('supported') });

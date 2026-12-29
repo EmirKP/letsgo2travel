@@ -381,6 +381,136 @@ test('corrupt size declarations and untrusted resource/style URLs cannot reopen 
   }
 });
 
+function omitResource(pack, match) {
+  const damaged = structuredClone(pack);
+  const index = damaged.resources.findIndex(entry => match(entry.url));
+  assert.ok(index >= 0);
+  const [missing] = damaged.resources.splice(index, 1);
+  damaged.bytes -= missing.data.byteLength;
+  damaged.resourceCount--;
+  if (missing.url.includes('/planet/')) damaged.tileCount--;
+  return damaged;
+}
+
+for (const [name, match] of [
+  ['street tile', url => url.includes('/planet/')],
+  ['high density sprite', url => url.endsWith('@2x.png')],
+  ['base font', url => url.endsWith('/0-255.pbf')],
+  ['rendered non-Latin glyphs', url => url.endsWith('/26368-26623.pbf')],
+]) test('A region missing a required '+name+' is unavailable even if byte and resource totals still agree',async()=>{
+  const original=harness(),saved=await original.download();
+  const damaged=omitResource(original.state.records.get(saved.id),match);
+  const h=harness({records:new Map([[saved.id,damaged]])});
+  assert.equal((await h.model.listOpenMapPacks()).length,0);
+  assert.equal(await h.model.readOpenMapPack(saved.id),null);
+  const repair=await h.model.listOpenMapPacks(true);
+  assert.equal(repair.length,1);
+  assert.equal(repair[0].id,saved.id);
+  assert.equal(repair[0].unavailable,true);
+  assert.ok(!('resources' in repair[0]));
+  assert.equal(h.calls.length,0);
+  assert.equal(h.state.commits,0);
+});
+
+test('Damaged downloads count against the limit but can be removed selectively without erasing a working map',async()=>{
+  const h=harness();
+  const valid=await h.download();
+  for(let i=1;i<=2;i++){
+    const item=await h.download({center:{...center,latitude:center.latitude+i/10},name:'Broken '+i});
+    h.state.records.get(item.id).bytes=-1;
+  }
+  const healthy=h.model.listOpenMapPacks(),all=h.model.listOpenMapPacks(true);
+  assert.deepEqual([...(await healthy)].map(row=>row.id),[valid.id]);
+  const rows=await all;
+  assert.equal(rows.length,3);
+  assert.equal(rows.filter(row=>row.unavailable).length,2);
+  assert.equal(h.state.maxReads,1);
+  const target=rows.find(row=>row.unavailable);
+  await h.model.deleteOpenMapPack(target.id,target);
+  const item=await h.download({center:{...center,latitude:center.latitude+1},name:'New'});
+  assert.ok(h.state.records.has(item.id));
+  assert.ok(await h.model.readOpenMapPack(valid.id));
+  assert.equal((await h.model.listOpenMapPacks()).length,2);
+});
+
+test('A stale remove confirmation cannot delete a freshly repaired download',async()=>{
+  const h=harness(),saved=await h.download();
+  const damaged={id:saved.id,name:saved.name,unavailable:true};
+  await assert.rejects(h.model.deleteOpenMapPack(saved.id,damaged),/pack_changed/);
+  assert.equal(h.state.records.get(saved.id).name,saved.name);
+  await assert.rejects(h.model.deleteOpenMapPack(saved.id,{...saved,createdAt:'2001-01-01T00:00:00.000Z'}),/pack_changed/);
+  assert.equal(h.state.records.size,1);
+});
+
+test('An aborted deletion settles as a failure and permits retry on the same database',async()=>{
+  const h=harness(),saved=await h.download();
+  h.state.beforeCommit=(tx,mode)=>{if(mode==='readwrite')tx.abort();};
+  let outcome='pending';
+  const attempt=h.model.deleteOpenMapPack(saved.id).then(()=>{outcome='removed';},()=>{outcome='rejected';});
+  for(let i=0;i<10;i++)await new Promise(done=>setImmediate(done));
+  assert.equal(outcome,'rejected');
+  await attempt;
+  assert.equal(h.state.records.size,1);
+  h.state.beforeCommit=null;
+  await h.model.deleteOpenMapPack(saved.id);
+  assert.equal(h.state.records.size,0);
+});
+
+for(const method of ['list','read'])test('An aborted '+method+' does not publish or cache an uncommitted region',async()=>{
+  const h=harness(),saved=await h.download();
+  h.state.beforeCommit=(tx,mode)=>{if(mode==='readonly')tx.abort();};
+  await assert.rejects(method==='list'?h.model.listOpenMapPacks():h.model.readOpenMapPack(saved.id));
+  h.state.beforeCommit=null;
+  h.state.records.clear();
+  assert.equal(await h.model.readOpenMapPack(saved.id),null);
+  assert.equal((await h.model.listOpenMapPacks()).length,0);
+});
+
+test('A completed storage scan invalidates the cached region removed or damaged in another window',async()=>{
+  const h=harness(),saved=await h.download();
+  assert.ok(await h.model.readOpenMapPack(saved.id));
+  h.state.records.get(saved.id).bytes=0;
+  assert.equal((await h.model.listOpenMapPacks()).length,0);
+  assert.equal(await h.model.readOpenMapPack(saved.id),null);
+  await h.download();
+  assert.ok(await h.model.readOpenMapPack(saved.id));
+  h.state.records.clear();
+  await h.model.listOpenMapPacks();
+  assert.equal(await h.model.readOpenMapPack(saved.id),null);
+});
+
+test('A complete pre-manifest download remains available across offline opens without rewriting storage',async()=>{
+  const h=harness(),saved=await h.download();
+  const earlier=h.state.records.get(saved.id);
+  delete earlier.requiredAssets;
+  const readonly=harness({records:h.state.records,respond(){throw Error('Offline');}});
+  assert.equal((await readonly.model.listOpenMapPacks()).length,1);
+  assert.equal((await readonly.model.listOpenMapPacks(true))[0].name,saved.name);
+  assert.equal((await readonly.model.readOpenMapPack(saved.id,true)).name,saved.name);
+  assert.equal(readonly.calls.length,0);
+  assert.equal(readonly.state.commits,0);
+});
+
+test('A forced reopen ignores a stale in-memory map when another tab has already removed the record',async()=>{
+  const h=harness(),saved=await h.download();
+  assert.equal((await h.model.readOpenMapPack(saved.id)).name,saved.name);
+  h.state.records.clear();
+  assert.equal(await h.model.readOpenMapPack(saved.id,true),null);
+  assert.equal(await h.model.readOpenMapPack(saved.id),null);
+});
+
+test('A closed connection and its memory cache are discarded before the next load',async()=>{
+  const h=harness(),open=h.indexedDB.open;
+  let db,opens=0;
+  h.indexedDB.open=()=>{const request=open();db=request.result;opens++;return request;};
+  const saved=await h.download();
+  assert.ok(await h.model.readOpenMapPack(saved.id));
+  db.onclose?.();
+  h.state.records.clear();
+  assert.equal(await h.model.readOpenMapPack(saved.id),null);
+  assert.equal(opens,2);
+});
+
 test('resource route rejects external URLs before fetch and caps upstream binary data', async () => {
   let calls = 0, cancelled = false;
   const exports = {};

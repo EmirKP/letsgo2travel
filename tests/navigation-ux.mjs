@@ -375,6 +375,55 @@ test('Tab, detail and history animations follow their direction and restore inde
   assert.equal(pane('CityDiscoveryScreen').restoreTop, 0, 'A fresh entry starts at the top');
 });
 
+test('A country has its own search and saved filter, even after a second all-country search and two Back steps', () => {
+  const h=appHarness({initialView:'home',runNavigationEffects:true});
+  const catalogue=()=>h.screen(h.render(),'CityDiscoveryScreen').props;
+  h.screen(h.render(),'HomeScreen').props.onOpenAllCities();
+  catalogue().onQueryChange('France');
+  h.window.scrollY=530;
+  catalogue().onOpenCountry('FR');
+  assert.equal(catalogue().initialQuery,'France');
+  catalogue().onQueryChange('Paris');
+  catalogue().onSavedOnlyChange(true);
+  h.window.scrollY=238;
+  catalogue().onSearchAllCountries(' Paris ');
+  assert.equal(catalogue().initialSavedOnly,false);
+  assert.equal(catalogue().initialQuery,'Paris');
+  catalogue().onQueryChange('A temporary private query');
+  h.window.scrollY=28;
+  catalogue().onBack();
+  const restored=catalogue();
+  assert.equal(restored.countryCode,'FR');
+  assert.equal(restored.initialQuery,'Paris');
+  assert.equal(restored.initialSavedOnly,true);
+  const pane=()=>nodes(h.render()).find(node=>node.type==='NavigationPane'&&h.screen(node,'CityDiscoveryScreen'));
+  assert.equal(pane().props.restoreTop,238);
+  h.window.scrollY=238;
+  restored.onBack();
+  assert.equal(catalogue().initialQuery,'France');
+  assert.equal(catalogue().initialSavedOnly,false);
+  assert.equal(pane().props.restoreTop,530);
+  assert.doesNotMatch(JSON.stringify(h.calls.history),/France|Paris|temporary private query/);
+  catalogue().onOpenCountry('IT');
+  assert.equal(catalogue().initialSavedOnly,false);
+  assert.equal(pane().props.restoreTop,0);
+});
+
+test('Changing account discards city searches on the current screen and on Back', () => {
+  const h=appHarness({initialView:'cities',runNavigationEffects:true,runOwnerEffects:true});
+  const current=()=>h.screen(h.render(),'CityDiscoveryScreen').props;
+  current().onQueryChange('Paris');
+  current().onOpenCountry('FR');
+  current().onQueryChange('Private text');
+  current().onSavedOnlyChange(true);
+  h.auth.user={id:'second'};h.auth.accessToken='local';
+  assert.equal(current().initialQuery,'');
+  assert.equal(current().initialSavedOnly,false);
+  current().onBack();
+  assert.equal(current().initialQuery,'');
+  assert.equal(current().initialSavedOnly,false);
+});
+
 test('Home See all opens country flags, preserves each selected country on Back and reaches all fifty exact city details', () => {
   const h=appHarness({initialView:'home',runNavigationEffects:true});let view=h.render();
   h.screen(view,'HomeScreen').props.onOpenAllCities();view=h.render();
@@ -421,8 +470,10 @@ test('Nearby event contexts create a fresh screen for each deliberate request an
 test('Home search, saved routes and the Plans tab clear an old airport-transfer intent before opening the requested destination',()=>{
   for(const entry of ['search','routes','overview']){
     const h=appHarness({initialView:'airports'});let view=h.render();
-    h.screen(view,'AirportGuideScreen').props.onOpenTransfer();view=h.render();
+    const airport=entry==='overview' ? undefined : {iata:'SAW',city:'Istanbul',countryCode:'TR',country:'Türkiye',name:'Sabiha Gökçen'};
+    h.screen(view,'AirportGuideScreen').props.onOpenTransfer(airport);view=h.render();
     assert.equal(h.screen(view,'PlansScreen').props.initialTool,'airport');
+    assert.equal(h.screen(view,'PlansScreen').props.initialAirport,airport);
     if(entry==='search'){
       h.bottomButton(view,'Keşfet').props.onClick();view=h.render();
       h.screen(view,'HomeScreen').props.onOpenGlobalSearch();view=h.render();
@@ -434,6 +485,7 @@ test('Home search, saved routes and the Plans tab clear an old airport-transfer 
       h.planner(view).props.onOpenSavedRoutes();
     }
     view=h.render();const saved=h.screen(view,'PlansScreen');
+    assert.equal(saved.props.initialAirport,undefined);
     assert.notEqual(saved.props.initialTool,'airport');
     if(entry==='search'){assert.equal(saved.props.initialTool,'journal');assert.equal(saved.props.initialSection,'travel');}
     else assert.equal(saved.props.initialSection,entry==='routes'?'routes':'all');
@@ -788,6 +840,7 @@ function exploreHarness(initialQuery, locale = 'tr', profileFixture = {}) {
     '../components/DestinationPhoto': { DestinationPhoto: 'DestinationPhoto' },
     '../components/DestinationSearchFallback': { DestinationSearchFallback: 'DestinationSearchFallback' },
     '../lib/activeTripContext': { useActiveTripContext: () => profileFixture.activeTrip || null },
+    '../lib/destinationSearch': cityModules('mobile/src/lib/destinationSearch.ts'),
     '../data/countryIso': { alpha2FromAlpha3: () => 'TR' }, '../data/discovery': discovery,
     '../data/countries': countries, '../data/countryCodes': countryCodes, '../lib/profileCountries': profileCountries,
     '../lib/accountResume': { onAccountResume: () => () => {} },
@@ -899,6 +952,43 @@ test('Explore fallback forwards the typed place and real country actions while a
   } finally { h.dispose(); }
 });
 
+test('Explore keeps the country guide for a matching itinerary in another language without mistaking cities for countries', () => {
+  const h = exploreHarness('Franța', 'en');
+  const guides = [];
+  try {
+    let view = h.render({ onOpenCountryGuide: code => guides.push(code) });
+    const guide = () => nodes(view).find(node => node.props?.className === 'explore-country-guide');
+    const status = () => text(nodes(view).find(node => node.props?.role === 'status'));
+    assert.equal(status(), '1 ready-made route found for “Franța”.');
+    assert.match(text(guide()), /FranceCountry guide/);
+    guide().props.onClick();
+    assert.deepEqual(guides, ['FRA']);
+    assert.equal(nodes(view).find(node => node.type === 'DestinationSearchFallback'), undefined);
+    view = h.render({initialSearchQuery:'Türkiye',searchRequestId:2});
+    assert.equal(status(), '2 ready-made routes found for “Türkiye”.');
+    guide().props.onClick();
+    view = h.render({initialSearchQuery:'Arnavutluk',searchRequestId:3});
+    guide().props.onClick();
+    assert.deepEqual(guides,['FRA','TUR','ALB']);
+    assert.deepEqual(h.calls.planned, []);
+    view = h.render({initialSearchQuery:'Tiranë',searchRequestId:4});
+    assert.equal(guide(), undefined);
+    assert.equal(status(), '1 ready-made route found for “Tiranë”.');
+    assert.equal(nodes(view).find(node => node.type === 'input').props['data-guide-discovery'],'ready');
+    view = h.render({initialSearchQuery:'TR',searchRequestId:5});
+    assert.equal(status(), '2 ready-made routes found for “TR”.');
+    assert.doesNotMatch(text(view), /Santorini/);
+    view = h.render({initialSearchQuery:'JTR',searchRequestId:6});
+    assert.equal(status(), '1 ready-made route found for “JTR”.');
+    assert.match(text(view), /Santorini/);
+    for (const [name,code] of [['Shqipëria','ALB'],['Franca','FRA'],['Bosna Hersek','BIH']]) {
+      view = h.render({initialSearchQuery:name});
+      guide().props.onClick();
+      assert.equal(guides.at(-1),code);
+    }
+  } finally { h.dispose(); }
+});
+
 test('Home destination searches use real catalog data, translated aliases and deduplicated route drafts', () => {
   for (const [query, expected, code, locale = 'tr'] of [['Roma', 'Roma', 'FCO'], ['Tokyo', 'Tokyo'], ['Bali', 'Bali', 'DPS'], ['CAPPADOCIA', 'Kapadokya', 'NAV'], ['SANTORINI', 'Santorini', 'JTR'], ['Paris', 'Paris', 'CDG'], ['New York', 'New York', 'JFK'], ['FRANCE', 'Paris', 'CDG'], ['UNITED STATES', 'New York', 'JFK'], ['Paris', 'Paris', 'CDG', 'en'], ['New York', 'New York', 'JFK', 'en']]) {
     const { render, calls } = exploreHarness(query, locale);
@@ -935,7 +1025,7 @@ test('Unsupported searches stay visible with an honest empty state; a repeated H
   view = reactivate();
   assert.equal(nodes(view).find(node => node.type === 'input').props.value, 'Unlisted destination', 'Returning through Activity preserves the edited query');
   view = render({ initialSearchQuery: 'Roma', searchRequestId: 2 });
-  assert.match(text(view), /1 ready-made routes found for “Roma”/);
+  assert.equal(text(nodes(view).find(node => node.props?.role === 'status')), '1 ready-made route found for “Roma”.');
   assert.equal(nodes(view).find(node => node.type === 'input').props.value, 'Roma');
 });
 
@@ -1100,6 +1190,70 @@ test('Explicit route entries reopen the survey while seeded routes and ordinary 
   assert.equal(h.planner(view).props.mapRequestId,2);assert.equal(h.planner(view).props.surpriseRoute,seed);
 });
 
+test('Setup never starts a page, its images or its offers behind the first-run dialog',()=>{
+  for (const initialView of ['home', 'trips', 'city/CDG', 'cities/FR', 'route', 'explore']) {
+    const h=appHarness({initialView,onboardingDone:false});
+    const view=h.render();
+    assert.ok(h.screen(view,'Onboarding'));
+    assert.equal(nodes(view).find(node=>node.type==='main').props.inert,true);
+    assert.equal(h.screen(view,'NavigationPane'),undefined,initialView);
+    assert.equal(h.screen(view,'HomeScreen'),undefined);
+    assert.equal(h.planner(view),undefined);
+  }
+});
+
+test('First-use guest and sign-in dismissal keep the opened city, country or Plans link instead of starting the default tour',()=>{
+  for (const [initialView,screen] of [['trips','PlansScreen'],['city/CDG','CityDestinationScreen'],['cities/FR','CityDiscoveryScreen']]) {
+    for (const guest of [true,false]) {
+      const h=appHarness({initialView,onboardingDone:false,runWelcomeEffects:true});
+      let view=h.render();
+      h.screen(view,'Onboarding').props.onComplete('explore',guest?{guest:true}:undefined);
+      view=h.render();
+      if(!guest){
+        const account=h.screen(view,'AccountSheet');
+        assert.ok(account); account.props.onClose(); view=h.render();
+      }
+      assert.ok(h.screen(view,screen),initialView);
+      assert.equal(h.screen(view,'Onboarding'),undefined);
+      assert.equal(h.screen(view,'ExploreScreen'),undefined);
+      assert.equal(h.guide.readWelcomeDestination(),null);
+      assert.equal(h.guide.readGuideProgress().active,false);
+    }
+  }
+});
+
+test('First-use guest without an incoming link still opens the selected tool and tour',()=>{
+  const h=appHarness({initialView:'home',onboardingDone:false});
+  h.screen(h.render(),'Onboarding').props.onComplete('companion',{guest:true});
+  const view=h.render();
+  assert.ok(h.screen(view,'TravelCompanionScreen'));
+  assert.equal(h.screen(view,'AccountSheet'),undefined);
+  assert.equal(h.guide.readGuideProgress().active,true);
+});
+
+test('Consuming the Profile edit request still returns to the city link or the chosen first-use tour',()=>{
+  for(const initialView of ['city/CDG','home']){
+    const h=appHarness({initialView,onboardingDone:false,runWelcomeEffects:true,runNavigationEffects:true});
+    h.screen(h.render(),'Onboarding').props.onComplete('companion');
+    h.auth.user={id:'a',user_metadata:{}};h.auth.accessToken='token-a';
+    h.screen(h.render(),'AccountSheet').props.onEditProfile();
+    h.screen(h.render(),'ProfileScreen').props.onProfileEditHandled();
+    h.auth.user={id:'a',user_metadata:{full_name:'Test Traveller',username:'test_traveller'}};
+    const editor=h.screen(h.render(),'ProfileScreen');
+    assert.equal(editor.props.profileEditRequest,0);
+    editor.props.onProfileEditingChange(false);
+    h.render(); const view=h.render();
+    if(initialView==='home'){
+      assert.ok(h.screen(view,'TravelCompanionScreen'));
+      assert.equal(h.guide.readGuideProgress().active,true);
+    }else{
+      assert.ok(h.screen(view,'CityDestinationScreen'));
+      assert.ok(h.window.location.href.endsWith('#city/CDG'));
+      assert.equal(h.guide.readGuideProgress().active,false);
+    }
+  }
+});
+
 test('First-use sign-in hands off to the existing account sheet and resumes the selected intent after auth',()=>{
   const h=appHarness({initialView:'home',onboardingDone:false,runWelcomeEffects:true});let view=h.render();
   const setup=h.screen(view,'Onboarding');assert.equal(setup.props.signedIn,false);setup.props.onComplete('route');view=h.render();
@@ -1219,6 +1373,45 @@ test('History capacity is a lower bound through replacement, Back, Forward and b
   h.go('community');h.go('profile');
   assert.equal(h.nav.current,2);
   assert.equal(h.host.history.state.depth,5);
+});
+
+test('Visit memory follows admitted history entries and drops deferred, replaced and abandoned searches',()=>{
+  const h=limitedHistory();
+  h.go('cities'); h.nav.remember({query:'first',top:112});
+  h.block(true); h.go('city'); h.nav.remember({query:'queued'});
+  assert.equal(h.nav.visit.query,'queued');
+  h.nav.back();
+  assert.equal(h.nav.visit.query,'first');
+  assert.equal(h.nav.visit.top,112);
+  h.go('citiesDetail'); h.nav.remember({query:'detail'});
+  h.block(false); h.run();
+  assert.equal(h.nav.visit.query,'detail');
+  assert.doesNotMatch(JSON.stringify(h.host.history.state),/first|detail|queued/);
+  h.go('another'); h.nav.remember({query:'later'});
+  h.nav.arrive(1);
+  assert.equal(h.nav.visit.query,'first');
+  h.go('branch');
+  assert.equal(h.nav.visit,undefined);
+  h.nav.arrive(3);
+  assert.equal(h.nav.visit,undefined,'Branching after Back discards forward memory');
+  h.nav.remember({query:'gone'});
+  h.go('next',true);
+  assert.equal(h.nav.visit,undefined);
+  h.nav.remember({query:'old owner'});
+  h.block(true);h.go('pending');h.nav.remember({query:'also old'});
+  h.nav.clearVisits();
+  assert.equal(h.nav.visit,undefined);
+  h.nav.back();
+  assert.equal(h.nav.visit,undefined);
+  h.stop();
+});
+
+test('Many city visits keep recent entries without keeping an unbounded search log',()=>{
+  const h=limitedHistory();
+  for(let i=1;i<=90;i++){h.go('cities');h.nav.remember({query:'q'+i});}
+  h.nav.arrive(89);assert.equal(h.nav.visit.query,'q89');
+  h.nav.arrive(1);assert.equal(h.nav.visit,undefined);
+  h.stop();
 });
 
 test('A deferred city retains its own selection and replacement; returning or popping cancels pending writes',()=>{

@@ -115,6 +115,71 @@ test('Group share counts only today, no currency mixing or unrelated budget esti
   assert.equal(dayBudget(trip,date,null,{...details,budget:{...budget,comparison:{...comparison,currency:'USD'}}}),undefined);
   assert.equal(dayBudget(trip,date,null,{...details,budget:{...budget,city:'Berlin'}}),undefined);
 });
+test('The exact trip total is shared in cents across days, including the saved multi-city price',()=>{
+  const days=['2026-12-13','2026-12-14','2026-12-15','2026-12-16'];
+  for(const [total,shares] of [[100.02,[2501,2501,2500,2500]],[99.99,[2500,2500,2500,2499]]]){
+    const group={trip,budget:{currency:'EUR',targetAmount:total},members:[{userId:owner}],expenses:[]};
+    const budget={displayTotal:500,displayCurrency:'EUR',city:'Paris',countryCode:'FR',estimate:{days:4},
+      comparison:{currency:'EUR',amount:total,legs:[{city:'Paris',countryCode:'FR',id:'FR-paris'}]}};
+    assert.deepEqual(days.map(day=>dayBudget(trip,day,group).limit),shares);
+    assert.deepEqual(days.map(day=>dayBudget(trip,day,null,{...details,budget}).limit),shares);
+    assert.equal(dayBudget(trip,'2026-12-14T18:00:00Z',group),undefined);
+  }
+});
+test('Per-day cents add up to the price shown in the itinerary even at half-cent boundaries',()=>{
+  const {createBudgetCockpitIntent}=require('../mobile/src/lib/budgetCockpitIntent.ts');
+  const {CITY_BENCHMARKS}=require('../lib/country-intelligence/city-benchmarks.ts');
+  const price=new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP',maximumFractionDigits:2});
+  for(const row of CITY_BENCHMARKS){
+    for(const [days,people] of [[1,5],[3,1],[7,1],[9,5]]){
+      const budget=createBudgetCockpitIntent(row,days,people,'GBP',null,owner);
+      const current={...trip,destinationCode:row.code,destinationCity:row.city.en,startDate:'2026-12-01',endDate:'2026-12-0'+days};
+      let sum=0;
+      for(let i=1;i<=days;i++)sum+=dayBudget(current,'2026-12-0'+i,null,{...details,budget}).limit;
+      assert.equal(price.format(sum/100),price.format(budget.displayTotal),row.id+' '+days+' days');
+    }
+  }
+});
+test('A saved estimate without a rate retains the original GBP amount, never a made-up conversion',()=>{
+  const {createBudgetCockpitIntent,validateBudgetCockpitIntent}=require('../mobile/src/lib/budgetCockpitIntent.ts');
+  const {CITY_BENCHMARKS}=require('../lib/country-intelligence/city-benchmarks.ts');
+  const source=CITY_BENCHMARKS.find(item=>item.city.en==='Paris');
+  const budget=createBudgetCockpitIntent(source,4,2,'TRY',null,owner);
+  assert.equal(validateBudgetCockpitIntent(budget),true);
+  assert.equal(budget.displayTotal,null);
+  const pieces=[13,14,15,16].map(d=>dayBudget(trip,'2026-12-'+d,null,{...details,budget}));
+  assert.ok(pieces.every(item=>item?.currency==='GBP'&&item.kind==='estimate'));
+  assert.equal(pieces.reduce((sum,item)=>sum+item.limit,0),Math.round(budget.estimate.total*100));
+  assert.equal(dayBudget(trip,date,null,{...details,budget:{...budget,ownerId:'other'}}),undefined);
+});
+test('Stale saves and resets cannot replace a changed budget, even after a temporary read failure',()=>{
+  let raw=null,writes=0,denied=false;
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,writable:true,value:{
+    getItem(){if(denied)throw Error('denied');return raw;},setItem(k,v){writes++;raw=v;},
+  }});
+  try{
+    const value={limit:21000,spent:3300,currency:'EUR'},changed={...value,spent:4500};
+    assert.equal(saveDayPocket(owner,'a',date,value,{previous:undefined}),true);
+    denied=true;
+    const unknown=dayPocket(owner,'a',date);
+    denied=false;
+    assert.equal(saveDayPocket(owner,'a',date,changed,{previous:unknown}),false);
+    assert.equal(saveDayPocket(owner,'a',date,changed,{previous:undefined}),false);
+    assert.equal(writes,1);
+    assert.equal(saveDayPocket(owner,'b',date,value),true);
+    assert.equal(saveDayPocket(owner,'a',date,changed,{previous:value}),true);
+    assert.equal(saveDayPocket(owner,'a',date,undefined,{previous:value}),false);
+    assert.equal(saveDayPocket(owner,'a',date,value,{previous:value}),false);
+    assert.equal(writes,3);
+    assert.equal(dayPocket(owner,'a',date).spent,4500);
+    assert.equal(saveDayPocket(owner,'a',date,undefined,{previous:changed}),true);
+    assert.equal(saveDayPocket(owner,'a',date,value,{previous:changed}),false);
+    assert.equal(dayPocket(owner,'b',date).spent,3300);
+  }finally{
+    if(descriptor)Object.defineProperty(globalThis,'localStorage',descriptor);else delete globalThis.localStorage;
+  }
+});
 test('Daily personal totals are owner, day and route specific and never overwrite damaged storage',()=>{
   const storage=new Map();
   globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)};
@@ -131,9 +196,12 @@ test('Daily personal totals are owner, day and route specific and never overwrit
     assert.equal(saveDayPocket(owner,'scope',date),true);
     assert.equal(dayPocket(owner,'scope',date),undefined);
     const key=storage.keys().next().value;
-    storage.set(key,'broken');
-    assert.equal(saveDayPocket(owner,'scope',date,value),false);
-    assert.equal(storage.get(key),'broken');
+    for(const broken of ['broken','',JSON.stringify([{...value,currency:['EUR'],scope:'scope',date}])]){
+      storage.set(key,broken);
+      assert.equal(dayPocket(owner,'scope',date),null);
+      assert.equal(saveDayPocket(owner,'scope',date,value),false);
+      assert.equal(storage.get(key),broken);
+    }
     storage.set('l2t:journey-progress:v1:owner',JSON.stringify({version:1,ownerId:owner,entries:[entry]}));
     assert.equal(readStoredJourneyProgress(owner)[0].journeyId,'plan');
     assert.deepEqual(readStoredJourneyProgress('other'),[]);

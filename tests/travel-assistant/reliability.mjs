@@ -418,6 +418,38 @@ test('Preparation map counts distinguish empty, valid, corrupt and blocked stora
   assert.deepEqual({...api.readOfflineMapStatus()},{status:'unavailable',count:null});assert.equal(stored,'{corrupt');assert.equal(writes,0);
 });
 
+test('Blank or duplicate legacy map records cannot be overwritten by a later download or delete',()=>{
+  const good=normalizeOfflineMap(raw,center);
+  for(const before of ['',JSON.stringify([good,good])]){
+    let stored=before;
+    const api=moduleFrom('mobile/src/lib/offlineMaps.ts',{'../../../lib/travel-assistant/offline-map':{validateOfflinePack}},
+      {Blob,localStorage:{getItem:()=>stored,setItem:(_,value)=>{stored=value;}}});
+    assert.equal(api.readOfflineMapStatus().status,'unavailable');
+    assert.equal(api.hasUnreadableOfflineMaps(),true);
+    assert.throws(()=>api.saveOfflineMap(good));
+    assert.throws(()=>api.deleteOfflineMap(good.id));
+    assert.equal(stored,before);
+  }
+});
+
+test('A duplicate legacy region appears once with its newest readable copy, with no automatic storage repair',()=>{
+  const recent=normalizeOfflineMap(raw,center);
+  const older=normalizeOfflineMap(raw,center,new Date(Date.now()-86400000));
+  assert.ok(validateOfflinePack(older));assert.ok(validateOfflinePack(recent));
+  const other=normalizeOfflineMap(raw,{...center,latitude:41.02});
+  for(const records of [[older,recent,other],[recent,older,other]]){
+    let writes=0;
+    const api=moduleFrom('mobile/src/lib/offlineMaps.ts',{'../../../lib/travel-assistant/offline-map':{validateOfflinePack}},
+      {Blob,localStorage:{getItem:()=>JSON.stringify(records),setItem:()=>{writes++;},removeItem:()=>{writes++;}}});
+    const rows=api.readOfflineMaps();
+    assert.equal(rows.length,2);
+    assert.equal(rows[0].downloadedAt,recent.downloadedAt);
+    assert.equal(rows[1].id,other.id);
+    assert.equal(api.hasUnreadableOfflineMaps(),true);
+    assert.equal(writes,0);
+  }
+});
+
 test('Offline API never sends an invalid or other-area shared cache entry as ready',async()=>{
   const places=require('../../lib/travel-assistant/places.ts'), offline=require('../../lib/travel-assistant/offline-map.ts');
   const cache=moduleFrom('lib/travel-assistant/result-cache.ts');

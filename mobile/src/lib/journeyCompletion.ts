@@ -1,5 +1,5 @@
 import type { MapJourney } from './mapJourney';
-import { finishJourney, readJourneyProgress, readStoredJourneyProgress } from './journeyProgress';
+import { anotherJourneyDayIsActive, finishJourney, readJourneyProgress, readStoredJourneyProgress } from './journeyProgress';
 import type { CockpitTrip } from './supabaseData';
 import { visitInTrip } from './travelDay';
 
@@ -27,7 +27,8 @@ type FinishInput={
 export async function closeTravelPlan({owner,plan,started,trip,persist,inScope}:FinishInput){
   const progress=readJourneyProgress(owner,plan,plan.dayCount);
   if(!inScope()||!started||progress.startedAt!==started||!progress.endedAt||!progress.stopIds.length||
-    progress.completedStopIds.length!==progress.stopIds.length)throw new Error('stale-guide');
+    progress.completedStopIds.length!==progress.stopIds.length||progress.tripFinishedAt||anotherJourneyDayIsActive(owner,plan))
+    throw new Error('stale-guide');
   if(trip){
     if(!owner||trip.userId!==owner||!trip.updatedAt||!persist||!['upcoming','active'].includes(trip.status))
       throw new Error('invalid-trip');

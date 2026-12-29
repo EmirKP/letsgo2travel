@@ -172,7 +172,7 @@ const journeyCountries = load('mobile/src/lib/journeyCountry.ts', {
 });
 const progress = load('lib/flight-progress.ts', {});
 const flightSelection = load('mobile/src/lib/flightSelection.ts', { '../../../lib/zoned-time': zones, '../../../lib/flight-progress': progress });
-function lookupHarness() {
+function lookupHarness(extra = {}) {
   const host = hookHost(), calls = [], selections = [];
   let locale = 'en', manual = 0;
   const testModule = load('mobile/src/components/CockpitFlightLookup.tsx', {
@@ -180,7 +180,7 @@ function lookupHarness() {
     '../lib/flightSelection': flightSelection, '../lib/config': { config: { apiBaseUrl: 'https://test.invalid' } },
     '../lib/i18n': { useI18n: () => i18n[locale] }, '../lib/dates': dates, '../lib/cockpitForm': cockpitForm,
     './CockpitFlightDetails': { CockpitFlightDetails: 'CockpitFlightDetails' }, './DateTimeField': { DateTimeField: 'DateTimeField' }, './Icon': { Icon: 'Icon' }, './TravelToolArtwork': { TravelToolArtwork: 'TravelToolArtwork' },
-  }, { fetch: (url, options = {}) => { const wait = deferred(); calls.push({ url, options, ...wait }); return wait.promise; } });
+  }, { ...extra, fetch: (url, options = {}) => { const wait = deferred(); calls.push({ url, options, ...wait }); return wait.promise; } });
   host.start(testModule.CockpitFlightLookup, { accessToken: 'UNIT_TEST_SESSION_A', flightNumber: 'TK1985', date: '2026-09-28', onQueryChange: () => {}, onSelect: value => selections.push(value), onManual: () => manual++ });
   return { host, calls, selections, manual: () => manual, language: next => { locale = next; }, async enable(value = true, mode = 'commercial') { calls[0].resolve({ ok: true, json: async () => ({ available: value, protocol: 3, mode }) }); await tick(); return host.render(); } };
 }
@@ -203,6 +203,173 @@ test('Flight lookup blocks duplicate clicks and offers overnight results only af
     assert.equal(h.selections[0].arrivalDate, '2026-09-29');
     assert.equal(results(h.host.render()).length, 0);
   } finally { h.host.dispose(); }
+});
+
+const lookupResult = (...flights) => ({ ok: true, json: async () => ({ protocol: 3, flights }) });
+function timedLookup() {
+  const timers = new Map();
+  return { timers, ...lookupHarness({
+    setTimeout(callback, delay) { timers.set(delay, callback); return delay; },
+    clearTimeout(id) { timers.delete(id); },
+  }) };
+}
+
+test('Lookup guard releases the form on timeout even when the transport ignores abort and later replies', async () => {
+  const h = timedLookup();
+  try {
+    h.timers.get(6000)();
+    assert.ok(button(h.host.render(), 'Check again'));
+    button(h.host.render(), 'Check again').props.onClick();
+    h.host.render();
+    h.calls[0].resolve({ ok: true, json: async () => ({ available: true, protocol: 3, mode: 'trial' }) });
+    await tick();
+    assert.ok(button(h.host.render(), 'Checking flight search…'));
+    h.calls[1].resolve({ ok: true, json: async () => ({ available: true, protocol: 3, mode: 'commercial' }) });
+    await tick();
+    button(h.host.render(), 'Find flight details').props.onClick();
+    const body = deferred();
+    h.calls[2].resolve({ ok: true, json: () => body.promise }); await tick();
+    h.timers.get(22000)();
+    assert.equal(h.calls[2].options.signal.aborted, true);
+    assert.match(text(h.host.render()), /search timed out/);
+    button(h.host.render(), 'Find flight details').props.onClick();
+    body.resolve({ protocol: 3, flights: [flight()] }); await tick();
+    assert.equal(results(h.host.render()).length, 0);
+    assert.ok(button(h.host.render(), 'Finding flight…'));
+    h.calls[3].resolve(lookupResult(flight())); await tick();
+    assert.equal(results(h.host.render()).length, 1);
+  } finally { h.host.dispose(); }
+});
+
+test('Lookup guard accepts a result once, and never after a new query, manual mode or account change', async () => {
+  for (const change of [null, 'search', 'manual', { date:'2026-09-30' }, { accessToken:'UNIT_TEST_SESSION_B' }]) {
+    const h = lookupHarness();
+    try {
+      button(await h.enable(), 'Find flight details').props.onClick();
+      h.calls[1].resolve(lookupResult(flight())); await tick();
+      const original = results(h.host.render())[0].props.onClick;
+      if (change === 'manual') button(h.host.render(), "I'll enter the details myself").props.onClick();
+      else if (change === 'search') {
+        button(h.host.render(), 'Find flight details').props.onClick();
+        h.calls[2].resolve(lookupResult(flight())); await tick();
+      } else if (change) h.host.render(change);
+      original(); original();
+      assert.equal(h.selections.length, change ? 0 : 1);
+      if (change === 'search') {
+        results(h.host.render())[0].props.onClick();
+        assert.equal(h.selections.length, 1);
+      }
+    } finally { h.host.dispose(); }
+  }
+});
+
+test('Lookup guard does not open a commercial result past its ten-minute save window', async () => {
+  const before = now, h = lookupHarness();
+  try {
+    button(await h.enable(), 'Find flight details').props.onClick();
+    h.calls[1].resolve(lookupResult(flight())); await tick();
+    const choose = results(h.host.render())[0].props.onClick;
+    now += 600000;
+    choose();
+    assert.equal(h.selections.length, 0);
+    assert.match(text(h.host.render()), /expired/);
+  } finally { now = before; h.host.dispose(); }
+});
+
+test('Lookup guard cannot extend an issued selection when a delayed flight crosses its original departure', () => {
+  const pending = ongoingFlight();
+  const departure = now + 120000;
+  const local = zones.zonedParts(departure,pending.origin.timeZone);
+  const delayed = {
+    ...pending, departureAt:new ClockDate(departure).toISOString(),
+    departureDate:local.date, departureTime:local.time.slice(0,5),
+    progress:progress.flightProgress('Delayed',pending.fetchedAt,new ClockDate(departure+360000).toISOString(),null,new ClockDate()),
+  };
+  const result = flightSelection.parseFlightSelection(delayed,delayed.flightNumber,delayed.departureDate);
+  assert.equal(progress.flightSelectionDeadline(result,new ClockDate()),departure);
+  assert.equal(flightSelection.canSaveFlightSelection(result,departure-1),true);
+  assert.equal(flightSelection.canSaveFlightSelection(result,departure),false);
+  assert.equal(flightSelection.lookupResultDeadline(result,departure),departure);
+  const later = {...result,fetchedAt:new ClockDate(departure+1).toISOString()};
+  assert.equal(flightSelection.canSaveFlightSelection(later,departure+1),true);
+});
+
+test('Lookup guard expires only the affected commercial rows while trial results remain previews', async () => {
+  const before = now, h = timedLookup();
+  try {
+    button(await h.enable(), 'Find flight details').props.onClick();
+    const soon = { ...flight(), expiresAt: new ClockDate(now + 60000).toISOString() };
+    const later = { ...flight(), id: 'other-leg' };
+    h.calls[1].resolve(lookupResult(soon,later)); await tick();
+    assert.equal(results(h.host.render()).length,2);
+    now += 60000;
+    h.timers.get(60000)();
+    const rows = results(h.host.render());
+    assert.equal(rows.length,1);
+    assert.equal(find(rows[0],'CockpitFlightDetails').props.flight.id,'other-leg');
+    now += 540000;
+    h.timers.get(540000)();
+    assert.equal(results(h.host.render()).length,0);
+    assert.match(text(h.host.render()), /expired/);
+    assert.equal(h.calls.length,2);
+  } finally { now = before; h.host.dispose(); }
+
+  const trial = timedLookup();
+  try {
+    button(await trial.enable(true,'trial'), 'Find flight details').props.onClick();
+    trial.calls[1].resolve(lookupResult({...flight(),maySave:false,receipt:null})); await tick();
+    const row = results(trial.host.render())[0];
+    now += 16 * 60000;
+    row.props.onClick();
+    assert.equal(trial.selections[0].maySave,false);
+    assert.equal(trial.selections[0].receipt,null);
+  } finally { now = before; trial.host.dispose(); }
+});
+
+test('Lookup guard keeps duplicate identifiers and wrong protocol replies out of the chooser', async () => {
+  const h = lookupHarness();
+  try {
+    button(await h.enable(), 'Find flight details').props.onClick();
+    h.calls[1].resolve(lookupResult(flight(),{...flight(),receipt:'CONFLICTING_TEST_RECEIPT'})); await tick();
+    assert.equal(results(h.host.render()).length,0);
+    assert.ok(button(h.host.render(), "I'll enter the details myself"));
+    button(h.host.render(), 'Find flight details').props.onClick();
+    h.calls[2].resolve({ok:true,json:async()=>({protocol:2,flights:[flight()]})}); await tick();
+    assert.equal(results(h.host.render()).length,0);
+    assert.equal(h.selections.length,0);
+  } finally { h.host.dispose(); }
+});
+
+test('Lookup guard rejects malformed number or impossible calendar date without querying, and keeps non-JSON status feedback', async () => {
+  const h = lookupHarness();
+  try {
+    await h.enable();
+    for (const [flightNumber,date] of [['X','2026-09-28'], ['TK1985','2026-09-31']]) {
+      button(h.host.render({flightNumber,date}), 'Find flight details').props.onClick();
+      assert.equal(h.calls.length,1);
+      assert.match(text(h.host.render()), /Check the flight number/);
+    }
+    button(h.host.render({flightNumber:'ABC1234Z',date:'2026-09-28'}), 'Find flight details').props.onClick();
+    h.calls[1].resolve({ok:false,status:429,json:async()=>{throw Error('no JSON');}}); await tick();
+    assert.match(text(h.host.render()), /Search limit reached/);
+    button(h.host.render(), 'Find flight details').props.onClick();
+    h.calls[2].resolve({ok:true,json:async()=>({protocol:3,flights:[],reason:'__proto__'})}); await tick();
+    assert.match(text(h.host.render()), /not enough information/);
+  } finally { h.host.dispose(); }
+});
+
+test('Lookup guard rejects ambiguous timestamps, coerced codes and invalid revised dates without dropping a valid overnight flight', () => {
+  const f = flight();
+  const parse = change => flightSelection.parseFlightSelection({...f,...change},f.flightNumber,f.departureDate);
+  assert.equal(parse({}).arrivalDate,'2026-09-29');
+  assert.equal(parse({departureAt:'2026-09-28T19:00:00Z'}).departureTime,'22:00');
+  const updated = progress.flightProgress('Expected',f.fetchedAt,null,null,new ClockDate());
+  for (const invalid of [
+    {arrivalAt:[f.arrivalAt]}, {origin:{...f.origin,iata:['IST']}}, {destination:{...f.destination,countryCode:['GB']}},
+    {expiresAt:f.expiresAt.slice(0,-1)}, {receipt:'   '}, {progress:{...updated,freshUntil:''}},
+    {progress:{...updated,arrival:{revisedKind:'estimated',revisedAt:'2026-09-31T00:00:00.000Z'}}},
+    {progress:{...updated,arrival:{revisedKind:'estimated',revisedAt:'2026-10-20T00:00:00.000Z'}}},
+  ]) assert.equal(parse(invalid),null,JSON.stringify(invalid));
 });
 
 test('Query, session and language changes invalidate delayed flight lookup responses', async () => {
@@ -248,7 +415,7 @@ test('Malformed and mismatched flight responses never render selectable routes',
   }
 });
 
-function cockpitHarness(initialTrips = [], missingAirportZone = "", initialContexts = [], listService, language = i18n.en) {
+function cockpitHarness(initialTrips = [], missingAirportZone = "", initialContexts = [], listService, language = i18n.en, intl = Intl) {
   const forgotten=[];
   const host = hookHost(), timeCalls = [], creates = [], updates = [], deletes = [], notices = [], reminders = [], loadArgs = [], timers = [], refreshes = [];
   const contexts=new Map(initialContexts),contextWrites=[],contextClears=[];
@@ -281,7 +448,7 @@ function cockpitHarness(initialTrips = [], missingAirportZone = "", initialConte
       updateCockpitTrip: (user, tripId, payload, token, version) => { const wait = deferred(); updates.push({ user, tripId, payload, token, version, ...wait }); return wait.promise; },
       updateCockpitChecklist: (user, trip, checklistItems, token) => { const wait = deferred(); updates.push({ user, tripId: trip.id, payload: { checklistItems }, token, version: trip.updatedAt, ...wait }); return wait.promise; },
       createCockpitTrip: (user, payload, token) => { const wait = deferred(); creates.push({ user, payload, token, ...wait }); return wait.promise; } },
-  }, { navigator, setTimeout: (fn, delay) => { timers.push(delay); jobs.set(++timerId, { fn, delay }); return timerId; }, clearTimeout: key => jobs.delete(key), window: { addEventListener: on, removeEventListener: off, setInterval: fn => { interval = fn; return 1; }, clearInterval: () => {}, requestAnimationFrame: fn => fn(), confirm: () => { throw new Error('Native popup unavailable'); } }, document });
+  }, { Intl: intl, navigator, setTimeout: (fn, delay) => { timers.push(delay); jobs.set(++timerId, { fn, delay }); return timerId; }, clearTimeout: key => jobs.delete(key), window: { addEventListener: on, removeEventListener: off, setInterval: fn => { interval = fn; return 1; }, clearInterval: () => {}, requestAnimationFrame: fn => fn(), confirm: () => { throw new Error('Native popup unavailable'); } }, document });
   host.start(testModule.CockpitScreen, { user: { id: 'test-user-a' }, accessToken: 'UNIT_TEST_SESSION_A', onOpenAccount: () => {}, onNotice: value => notices.push(value) });
   return { host, timeCalls, forgotten, creates, updates, deletes, notices, reminders, loadArgs, timers, refreshes, jobs, contexts,contextWrites,contextClears, runTimer(delay) { const job = [...jobs].find(([, job]) => job.delay === delay); assert.ok(job, `No timer for ${delay}`); jobs.delete(job[0]); job[1].fn(); }, visibility(value) { document.visibilityState = value; fire('visibilitychange'); }, online(value) { navigator.onLine = value; fire(value ? 'online' : 'offline'); }, advance(milliseconds) { now += milliseconds; interval?.(); fire('visibilitychange'); return host.render(); }, async open() { await tick(); button(host.render(), 'Add trip').props.onClick(); return host.render(); } };
 }
@@ -929,6 +1096,24 @@ test('Managed flights expose airport guides from the authorized display only and
     assert.equal(JSON.stringify(base),before);assert.equal(h.contextWrites.length,0);assert.equal(h.updates.length,0);assert.equal(h.creates.length,0);
     tree=h.advance(Date.parse(providerFlight.expiresAt)-now+1);assert.equal(find(tree,'section',p=>p.className==='cockpit-airport-info'),undefined);assert.equal(h.contextWrites.length,0);
   }finally{now=previousNow;h.host.dispose();}
+});
+test('Transfer follows a changed or cleared airport in the passenger guide without reusing the flight arrival',async()=>{
+  const providerFlight=flight();
+  const trip={id:'transfer-fixture',userId:'test-user-a',destinationCountry:'',destinationCode:'',destinationCity:null,startDate:'2026-09-28',endDate:'2026-10-10',departureAt:null,arrivalAt:null,appLanguage:'en',originIata:null,destinationIata:null,flightNumber:'TK1985',checklistItems:[],status:'upcoming',createdAt:new ClockDate().toISOString(),updatedAt:new ClockDate().toISOString(),flightLookupManaged:true,flightLookupExpiresAt:providerFlight.expiresAt,providerFlight};
+  for(const choice of [{iata:'SAW',city:'Istanbul',countryCode:'TR',country:'Türkiye',name:'Sabiha Gökçen'},undefined]){
+    const h=cockpitHarness([trip]);
+    try{
+      await tick();
+      const airports=find(h.host.render(),'section',p=>p.className==='cockpit-airport-info');
+      const destination=nodes(airports).find(n=>n.type==='button'&&text(n).includes('LHR'));
+      destination.props.onClick();
+      find(h.host.render(),'LazyComponent',p=>p.initialAirportCode==='LHR').props.onOpenTransfer(choice);
+      const hub=find(h.host.render(),'LazyComponent',p=>p.initialTool==='airport');
+      assert.equal(hub.props.initialAirport,choice);
+      assert.equal(hub.props.arrivalUpdate,null);
+      assert.equal(h.contextWrites.length+h.updates.length+h.creates.length,0);
+    }finally{h.host.dispose();}
+  }
 });
 test('Selecting a managed trip with no saved destination clears an unrelated active trip only for the current owner',async()=>{
   const manual={id:'manual-trip',userId:'test-user-a',destinationCountry:'France',destinationCode:'FR',destinationCity:'Paris',startDate:'2026-09-28',endDate:'2026-10-10',departureAt:null,arrivalAt:null,appLanguage:'en',flightPnr:null,originIata:null,destinationIata:null,airline:null,flightNumber:null,checklistItems:[],status:'upcoming',createdAt:new ClockDate().toISOString(),updatedAt:new ClockDate().toISOString()};
@@ -1626,6 +1811,62 @@ test('Checklist drafts stay with the chosen trip even when another save resolves
   } finally { h.host.dispose(); }
 });
 
+test('Replacing a destination with a cityless airport never submits the old city under the new country',async()=>{
+  const h=cockpitHarness();
+  try{
+    lookup(await h.open()).props.onManual();
+    lookup(h.host.render()).props.onQueryChange('EX123','2026-10-04');
+    const airport=label=>find(h.host.render(),'AirportField',p=>p.label===label).props;
+    airport('Departure airport').onChange(flight().origin);
+    airport('Arrival airport').onChange(flight().destination);
+    airport('Arrival airport').onChange(null);
+    airport('Arrival airport').onChange({iata:'CDG',name:'Example Airport',city:'',country:'France',countryCode:'FR',timeZone:'Europe/Paris'});
+    for(const [field,value] of [['Departure · airport local time','09:00'],['Scheduled arrival date','2026-10-04'],['Arrival · airport local time','13:00'],['When does your trip end?','2026-10-06']]){
+      dateField(h.host.render(),field).props.onChange(value);
+    }
+    const saving=tripForm(h.host.render()).props.onSubmit({preventDefault(){}});
+    assert.equal(h.creates.length,1);
+    const {payload,resolve}=h.creates[0];
+    resolve({...payload,id:'cityless-example',status:'upcoming',updatedAt:new ClockDate().toISOString()});
+    await saving;
+    assert.equal(payload.destinationIata,'CDG');
+    assert.equal(payload.destinationCode,'FR');
+    assert.equal(payload.destinationCity,'');
+  }finally{h.host.dispose();}
+});
+test('Typing a booking code leaves the open unknown-airport time zone list stable',async()=>{
+  const h=cockpitHarness();
+  try{
+    lookup(await h.open()).props.onManual();
+    find(h.host.render(),'AirportField',p=>p.label==='Departure airport').props.onChange({...flight().origin,iata:'ZZZ',timeZone:'invalid'});
+    const option=()=>find(h.host.render(),'option',p=>p.value==='Asia/Tokyo');
+    const first=option();
+    assert.ok(first);
+    find(h.host.render(),'input',p=>p.placeholder==='ABC123').props.onChange({target:{value:'DEMO12'}});
+    assert.equal(option(),first);
+  }finally{h.host.dispose();}
+});
+test('A WebView without Intl.supportedValuesOf can open trips and begin a manual flight',async()=>{
+  const limited=Object.create(Intl,{supportedValuesOf:{value:undefined}});
+  const h=cockpitHarness([], '', [], undefined, i18n.en, limited);
+  try{
+    lookup(await h.open()).props.onManual();
+    assert.equal(lookup(h.host.render()).props.manual,true);
+  }finally{h.host.dispose();}
+});
+test('Submitting a flight with an invalid date exposes that field without creating the old trip',async()=>{
+  const h=cockpitHarness();
+  try{
+    lookup(await h.open()).props.onSelect(flight());
+    dateField(h.host.render(),'When does your trip end?').props.onChange('2026-09-30');
+    let focused=false;
+    const currentTarget={querySelector:selector=>selector.includes('aria-invalid')?{focus(){focused=true;},scrollIntoView(){}}:null};
+    const saving=tripForm(h.host.render()).props.onSubmit({preventDefault(){},currentTarget});
+    assert.equal(h.creates.length,0);
+    await saving;
+    assert.equal(focused,true);
+  }finally{h.host.dispose();}
+});
 test('Typing a booking reference does not recompute airport wall times but a changed time still does', async () => {
   const h = cockpitHarness();
   try {

@@ -74,6 +74,7 @@ type CommunityQuestionDetail = Omit<CommunityQuestion, "answerCount"> & {
 };
 
 type CommunityScreenProps = {
+  online?: boolean;
   user: AuthUser | null;
   accessToken: string;
   initialCountryCode?: string;
@@ -190,7 +191,7 @@ export function CommunityScreen(props: CommunityScreenProps) {
   return <CommunityScreenForAccount key={props.user?.id || "guest"} {...props} />;
 }
 
-function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "", initialLeagueRequest = 0, onLeagueRequestHandled, onOpenAccount, onNotice, onNavigate, onSearchDestination, onAddSocialPlace, initialSocialPostId, initialSocialCommentId, initialSocialProfileKey, onSocialIntentHandled, initialQuestionId, onQuestionIntentHandled, onCompleteProfile, profileChat, onProfileChatHandled }: CommunityScreenProps) {
+function CommunityScreenForAccount({ user, accessToken, online = true, initialCountryCode = "", initialLeagueRequest = 0, onLeagueRequestHandled, onOpenAccount, onNotice, onNavigate, onSearchDestination, onAddSocialPlace, initialSocialPostId, initialSocialCommentId, initialSocialProfileKey, onSocialIntentHandled, initialQuestionId, onQuestionIntentHandled, onCompleteProfile, profileChat, onProfileChatHandled }: CommunityScreenProps) {
   const language = useI18n();
   const { copy, dateLocale, locale } = language;
   const { countryIndex, questionCountryOptions, questionCountryLabels } = countryDirectory(language);
@@ -261,6 +262,7 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
   const detailGeneration = useRef(0);
   const profileRefreshGeneration = useRef(0);
   const requestGeneration = useRef(0);
+  const feedOnline = useRef(online);
   const feedGeneration = useRef(0);
   const feedController = useRef<AbortController | null>(null);
   const currentUsername = useMemo(() => userName(user).toLocaleLowerCase("tr-TR"), [user]);
@@ -426,7 +428,8 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
     feedController.current = null;
   }, []);
   const loadFeed = useCallback(async (offset = 0) => {
-    if (!active.current) return;
+    // A delayed update can request a refresh after connectivity was lost.
+    if (!active.current || !feedOnline.current) return;
     cancelFeed();
     const generation = feedGeneration.current;
     const controller = new AbortController();
@@ -470,7 +473,17 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
 
   const feedVisible = mode === "forum" && !groupScope;
   useEffect(() => {
+    feedOnline.current = online;
     if (!feedVisible) return;
+    if (!online) {
+      // Prior cleanup already invalidated the in-flight page and its timer.
+      // Keep the visible posts searchable until this query can be reloaded.
+      setFeedLoading(false);
+      setFeedError("");
+      setMoreError("");
+      setFeedNextOffset(null);
+      return;
+    }
     // Local results update immediately. Invalidate the previous page while
     // waiting for typing to settle so its offset cannot leak into this query.
     let timer: number | undefined;
@@ -485,7 +498,7 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
       if (timer !== undefined) window.clearTimeout(timer);
       cancelFeed();
     };
-  }, [cancelFeed, feedVisible, loadFeed, search]);
+  }, [cancelFeed, feedVisible, loadFeed, online, search]);
 
   useEffect(() => {
     // Lig verisi, kullanıcı yalnız akışa bakarken gereksiz bir ağ ve veri
@@ -797,6 +810,7 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
     }
   };
 
+  const pendingStats = feedLoading || feedError || (!online && !questions.length);
   return <div className="screen community-native-screen reference-community community-social">
     <section className="cs-hero" aria-labelledby="community-welcome-title">
       <img className="cs-hero-image" src={communityCover} alt="" width={1600} height={800} fetchPriority="high"/>
@@ -804,9 +818,9 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
       <div className="cs-hero-copy"><h1 id="community-welcome-title">{copy("Topluluk", "Community")}</h1><p>{copy("Aynı tutkuyu paylaşan gezginlerle tanış, ilham al, deneyimlerini paylaş.", "Meet travellers who share your passion, find inspiration and share experiences.")}</p></div>
       <p className="cs-handwritten" aria-hidden="true">{copy("Daha Fazla", "More")}<br/>{copy("Hikâye", "Stories")}<br/><span>{copy("Daha Fazla Sen", "More You")}</span></p>
       <div className="cs-stats" aria-label={copy("Son yüklenen topluluk akışı", "Latest loaded community feed")}>
-        <div><Icon name="users" size={24}/><span><strong>{feedLoading || feedError ? "—" : new Set(questions.filter(item => !item.isStarter && item.authorId).map(item => item.authorId)).size}</strong><small>{copy("Akışta gezgin", "In this feed")}</small></span></div>
+        <div><Icon name="users" size={24}/><span><strong>{pendingStats ? "—" : new Set(questions.filter(item => !item.isStarter && item.authorId).map(item => item.authorId)).size}</strong><small>{copy("Akışta gezgin", "In this feed")}</small></span></div>
         <div><Icon name="globe" size={24}/><span><strong>{countryIndex.length}</strong><small>{copy("Ülke grubu", "Country groups")}</small></span></div>
-        <div><Icon name="users" size={24}/><span><strong>{feedLoading || feedError ? "—" : questions.length}</strong><small>{copy("Güncel paylaşım", "Recent posts")}</small></span></div>
+        <div><Icon name="users" size={24}/><span><strong>{pendingStats ? "—" : questions.length}</strong><small>{copy("Güncel paylaşım", "Recent posts")}</small></span></div>
       </div>
     </section>
 
@@ -856,20 +870,24 @@ function CommunityScreenForAccount({ user, accessToken, initialCountryCode = "",
         </>}
         {countryFilter && <div id="community-selected-country" className="cs-active-country" role="group" tabIndex={-1} aria-label={questionCountryLabels.get(countryFilter) || countryFilter}>{questionScopeLabel(countryFilter, questionCountryLabels, copy("Genel", "General"))}<button type="button" aria-label={copy("Ülke filtresini kaldır", "Clear country filter")} onClick={() => setCountryFilter("")}><Icon name="close" size={16}/></button>{countryFilter !== "ZZ" && <button type="button" className="cs-follow-country" aria-pressed={followedCountries.includes(countryFilter)} onClick={() => toggleFollow(countryFilter)}><Icon name={followedCountries.includes(countryFilter) ? "check" : "plus"} size={16}/>{followedCountries.includes(countryFilter) ? copy("Takip ediliyor", "Following") : copy("Grubu takip et", "Follow group")}</button>}</div>}
         {feedCountries.length > 1 && <div className="community-country-filters" role="group" aria-label={copy("Ülke topluluğunu filtrele", "Filter country community")}><button type="button" className={!countryFilter ? "active" : ""} aria-pressed={!countryFilter} onClick={() => setCountryFilter("")}>{copy("Tümü", "All")}</button>{feedCountries.filter(code => matchesCommunityRegion(code, region)).map(code => <button type="button" key={code} className={countryFilter === code ? "active" : ""} aria-pressed={countryFilter === code} onClick={() => setCountryFilter(code)}>{questionScopeLabel(code, questionCountryLabels, copy("Genel", "General"))}</button>)}</div>}
-        {feedError && <div className="info-box error community-native-error" role="alert"><Icon name="alert" size={20}/><p>{feedError}</p><button disabled={feedLoading} onClick={() => void loadFeed()}>{copy("Tekrar dene", "Try again")}</button></div>}
-        {feedLoading && !questions.length ? <div className="skeleton-list community-native-loading" role="status" aria-label={copy("Paylaşımlar yükleniyor", "Loading posts")}><div/><div/><div/></div>
+        {!online && <div className="community-connection" role="status">
+          <Icon name="offline" size={19}/>
+          <span>{copy("Çevrimdışısın. Bağlantı gelince forum yenilenecek.", "You're offline. The forum will refresh when you reconnect.", "Je jashtë linje. Forumi do të rifreskohet kur të rilidhesh.")}</span>
+        </div>}
+        {online && feedError && <div className="info-box error community-native-error" role="alert"><Icon name="alert" size={20}/><p>{feedError}</p><button disabled={feedLoading} onClick={() => void loadFeed()}>{copy("Tekrar dene", "Try again")}</button></div>}
+        {online && feedLoading && !questions.length ? <div className="skeleton-list community-native-loading" role="status" aria-label={copy("Paylaşımlar yükleniyor", "Loading posts")}><div/><div/><div/></div>
           : filteredQuestions.length ? <div className="cs-posts">{feedCards}</div>
-          : !feedError && !feedLoading && feedNextOffset === null && <div className="empty-state cs-empty">
+          : online && !feedError && !feedLoading && feedNextOffset === null && <div className="empty-state cs-empty">
             <span><TravelToolArtwork kind={followingPeople ? "community" : tab === "following" ? "globe" : "community"} size={72}/></span>
             <strong>{followingPeople ? !user ? copy("Gezginleri takip etmek için giriş yap", "Sign in to follow travellers", "Hyr për të ndjekur udhëtarët") : copy("Takip akışında henüz paylaşım yok", "No posts in your following feed yet", "Ende nuk ka postime nga ndjekjet") : tab === "following" && !followedCountries.length ? copy("İlgini çeken ülkelerle başla", "Start with countries you love") : copy("Burada henüz paylaşım yok", "No posts here yet")}</strong>
             <p>{followingPeople ? copy("Bir gezginin profilini açıp takip et; yeni paylaşımları burada görünsün.", "Open a traveller's profile and follow them to see their new posts here.", "Hap profilin e një udhëtari dhe ndiqe për të parë postimet e reja këtu.") : tab === "following" && !followedCountries.length ? copy("Ülke gruplarını takip et, yeni sorularını burada bul.", "Follow country groups to find their latest questions here.") : copy("Seçtiğin filtrelere uygun güncel paylaşım bulunamadı. İlk soruyu sen sorabilirsin.", "No recent posts match your filters. You can ask the first question.")}</p>
             <button type="button" className="secondary-button" onClick={() => { if (followingPeople && !user) onOpenAccount(); else if (tab === "following" && !followingPeople && !followedCountries.length) setTab("groups"); else { setCountryFilter(""); setRegion("all"); setSearch(""); setSort("newest"); setTab("feed"); } }}>{followingPeople && !user ? copy("Giriş yap", "Sign in", "Hyr") : tab === "following" && !followingPeople && !followedCountries.length ? copy("Ülke gruplarını keşfet", "Explore country groups") : copy("Tüm paylaşımları gör", "See all posts")}</button>
           </div>}
-        {moreError && <div className="info-box error community-native-error cs-more-error" role="alert">
+        {online && moreError && <div className="info-box error community-native-error cs-more-error" role="alert">
           <Icon name="alert" size={20}/><p>{moreError}</p>
         </div>}
-        {feedNextOffset !== null && <button type="button" className="secondary-wide" aria-busy={feedLoading} disabled={feedLoading} onClick={() => void loadFeed(feedNextOffset)}>{copy("Daha fazla paylaşım yükle", "Load more posts", "Ngarko më shumë postime")}</button>}
-        {sort !== "newest" && feedNextOffset !== null && <p className="field-hint">{copy("Sıralama yüklenen paylaşımlara uygulanır. Diğer sonuçlar için daha fazla yükle.", "Sorting applies to loaded posts. Load more to see other results.", "Renditja zbatohet për postimet e ngarkuara. Ngarko më shumë për rezultatet e tjera.")}</p>}
+        {online && feedNextOffset !== null && <button type="button" className="secondary-wide" aria-busy={feedLoading} disabled={feedLoading} onClick={() => void loadFeed(feedNextOffset)}>{copy("Daha fazla paylaşım yükle", "Load more posts", "Ngarko më shumë postime")}</button>}
+        {online && sort !== "newest" && feedNextOffset !== null && <p className="field-hint">{copy("Sıralama yüklenen paylaşımlara uygulanır. Diğer sonuçlar için daha fazla yükle.", "Sorting applies to loaded posts. Load more to see other results.", "Renditja zbatohet për postimet e ngarkuara. Ngarko më shumë për rezultatet e tjera.")}</p>}
       </section>}
       <details className="cs-extras"><summary>{copy("Lig ve seyahat fikirleri", "League and travel ideas", "Liga dhe ide udhëtimi")}<Icon name="chevron" size={17}/></summary>
       <section className="cs-league-banner" aria-labelledby="cs-league-title">

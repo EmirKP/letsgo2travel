@@ -34,6 +34,22 @@ function harness(query='Bergen',options={}){
  return{host,calls,planned,guides,events,timers,flush:()=>{const waiting=[...timers.values()];timers.clear();waiting.forEach(item=>item.fn());},view:()=>host.render()};
 }
 
+test('Opening Explore and typing a short country query do not build the multilingual index',()=>{
+ let reads=0;
+ const lookup=load('mobile/src/lib/destinationSearch.ts',{
+  '../data/countries':{ISO_3166:countries},
+  './localeFormatting':{appRegionName(...args){reads++;return format.appRegionName(...args);}},
+  './searchText':load('mobile/src/lib/searchText.ts'),
+ });
+ for(const query of ['', '  ', ' i '])assert.equal(lookup.destinationCountryMatches(query,'tr').length,0);
+ assert.equal(reads,0);
+ assert.equal(lookup.destinationCountryMatches('Bosnia','ro')[0].alpha3,'BIH');
+ const first=reads;
+ assert.ok(first>0);
+ assert.equal(lookup.destinationCountryMatches('no-matching-country-here','sq').length,0);
+ assert.equal(reads,first,'changing locale should reuse the translated index');
+});
+
 test('all ISO country records match alpha codes and their Turkish, English and Albanian names without inventing coordinates',()=>{
  for(const locale of ['tr','en','sq'])for(const country of countries){
   const byCode=search.destinationCountryMatches(country.alpha3,locale);assert.ok(byCode.some(row=>row.alpha3===country.alpha3),`${locale}:${country.alpha3}`);
@@ -42,6 +58,34 @@ test('all ISO country records match alpha codes and their Turkish, English and A
  }
  for(const query of ['Almanya','Germany','Gjermani'])assert.equal(search.destinationCountryMatches(query,'sq')[0].alpha3,'DEU');
  assert.equal(search.destinationCountryMatches('Shqiperi','tr')[0].alpha3,'ALB');
+});
+
+test('Every exact ISO code wins over partial names before the country list is limited', () => {
+ for (const locale of ['tr','en','ro','sq']) for (const country of countries) {
+  for (const code of [country.alpha2, country.alpha3]) {
+   const result = search.destinationCountryMatches(' ' + code.toLowerCase() + ' ', locale);
+   assert.equal(result[0]?.alpha3, country.alpha3, locale + ' ' + code);
+   assert.ok(result.length <= 8);
+  }
+ }
+});
+
+test('Malformed and oversized search text gives actionable advice in all four languages without requests', () => {
+ for (const [locale, words] of Object.entries({ tr:/karakterleri/, en:/characters from/, ro:/caracterele/, sq:/karakteret/ })) {
+  const h = harness('Paris<', {locale});
+  try {
+   for (const query of ['Paris<', 'a>b', 'abc\u0000']) {
+    h.host.render({query});
+    const message = text(nodes(h.view()).find(node=>node.props?.role==='status'));
+    assert.match(message, words);
+    assert.doesNotMatch(message, /3/);
+   }
+   h.host.render({query:'a'.repeat(121)});
+   assert.match(text(h.view()), /120/);
+   assert.equal(h.timers.size, 0);
+   assert.equal(h.calls.length, 0);
+  } finally { h.host.dispose(); }
+ }
 });
 
 test('place search waits for three characters and a debounce, cancels earlier queries and skips ready itineraries',async()=>{

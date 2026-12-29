@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Coordinates } from '../../../lib/travel-assistant/types';
 import type { AppLocale } from '../lib/locale';
 import type { JourneyPlace } from '../lib/mapJourney';
 import { normalizeSearchText } from '../lib/searchText';
-import { mapPlaceForReview, placeLabels, placeSearchText, readSharedPlace, suggestedPlaceName } from '../lib/socialPlaceImport';
+import { mapPlaceForReview, placeChoices, placeSearchText, readSharedPlace, suggestedPlaceName } from '../lib/socialPlaceImport';
+import { readSavedPlaces } from '../lib/savedPlaces';
+import { usesOpenJourneyMap } from '../lib/journeyMapRequest';
 import type { IncomingPlace } from '../lib/travelShare';
 import { Icon } from './Icon';
 import { VideoPlaceReader } from './VideoPlaceReader';
@@ -78,27 +80,50 @@ export function SocialPlaceImport(props: Props) {
   </section>;
 }
 
-export function ImportFields({ locale, center, openMap, localPlaces, onPick, incoming, draft, onEdit }: Props & {
+export function SocialMapLookup({ locale, center, name, onPick, ownerId }: Pick<Props, 'locale' | 'center' | 'onPick'> & {
+  name: string;
+  ownerId?: string | null;
+}) {
+  return <section className="mj-social-import">
+    <ImportFields locale={locale} center={center} openMap={usesOpenJourneyMap()} onPick={onPick} socialName={name}
+      localPlaces={() => readSavedPlaces(ownerId).items.map(entry => entry.place)}/>
+  </section>;
+}
+
+export function ImportFields({ locale, center, openMap, localPlaces, onPick, incoming, draft, onEdit, socialName }: Props & {
   incoming?: IncomingPlace;
   draft?: string;
   onEdit?: (value: string) => void;
+  socialName?: string;
 }) {
   const t = labels[locale];
-  const [known] = useState(() => localPlaces().filter(place => !openMap || !place.id.startsWith('apple/')));
+  const social = socialName !== undefined;
+  const [snapshot] = useState(localPlaces);
+  const known = useMemo(() => snapshot.filter(place => !openMap || !place.id.startsWith('apple/')), [snapshot, openMap]);
   const [raw, setRaw] = useState('');
   const [videoName, setVideoName] = useState<string | null>(null);
-  const videoSelected = videoName !== null;
-  const [localName, setName] = useState(() => incoming ? incoming.suggestion || suggestedPlaceName(incoming.caption, known) : '');
-  const name = videoName ?? draft ?? localName;
+  const [videoSelected, setVideoSelected] = useState(false);
+  const [localName, setName] = useState(() => social ? placeSearchText(socialName) :
+    incoming ? incoming.suggestion || suggestedPlaceName(incoming.caption, known) : '');
+  const name = videoSelected ? videoName ?? '' : draft ?? localName;
   const [results, setResults] = useState<JourneyPlace[]>([]);
   const [phase, setPhase] = useState<'idle' | 'searching' | 'empty' | 'error'>('idle');
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  // Keep the user's text but never show matches from another provider or centre.
+  useLayoutEffect(() => {
+    setPhase('idle');
+    setResults(previous => previous.length ? [] : previous);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [openMap, locale, center?.latitude, center?.longitude]);
 
-  const shared = videoSelected ? { platform: 'Video', suggestion: name } : incoming || readSharedPlace(raw, known);
+  const shared = videoSelected || social ? { platform: videoSelected ? 'Video' : '', suggestion: name } : incoming || readSharedPlace(raw, known);
   const query = shared ? placeSearchText(name) : '';
-  const candidates = shared && !videoSelected ? placeLabels(incoming?.caption ?? raw) : [];
-  const canChoose = candidates.length > 1 || (candidates.length === 1 && !shared?.suggestion);
+  const candidates = shared && !videoSelected && !social
+    ? placeChoices(incoming?.caption ?? raw, incoming?.linkSuggestion || shared.suggestion) : [];
+  const canChoose = candidates.length > 0;
   const terms = normalizeSearchText(query).split(/[\s,]+/).filter(Boolean);
   const local = terms.length ? known.filter(place => {
     const text = normalizeSearchText([place.name, place.address].join(' '));
@@ -130,7 +155,7 @@ export function ImportFields({ locale, center, openMap, localPlaces, onPick, inc
       if (controller.signal.aborted) return;
       const fetchedAt = new Date().toISOString();
       const places = matches.flatMap(result => mapPlaceForReview(result, fetchedAt) ?? []);
-      setResults(places);
+      setResults(places.filter((place, index) => places.findIndex(row => row.id === place.id) === index));
       setPhase(places.length ? 'idle' : 'empty');
     } catch {
       if (!controller.signal.aborted) setPhase('error');
@@ -139,7 +164,12 @@ export function ImportFields({ locale, center, openMap, localPlaces, onPick, inc
     }
   }
   const row = (place: JourneyPlace) => (
-    <button type="button" className="mj-import-option" key={place.id} onClick={() => onPick(place)}>
+    <button type="button" className="mj-import-option" key={place.id} onClick={() => {
+      // A local result can be chosen while the network is still pending.
+      // Keep already displayed results for Back, discard late responses.
+      if (request.current) resetResults();
+      onPick(place);
+    }}>
       <strong>{place.name}</strong>
       <span>{place.address || [place.latitude.toFixed(4), place.longitude.toFixed(4)].join(', ')}</span>
       <small>{place.id.startsWith('apple/') ? 'Apple Maps' : '© OpenStreetMap contributors'}</small>
@@ -147,7 +177,7 @@ export function ImportFields({ locale, center, openMap, localPlaces, onPick, inc
   );
 
   return <form autoComplete="off" onSubmit={event => { event.preventDefault(); void search(); }}>
-    {!incoming && !videoSelected && <label>{t.share}
+    {!incoming && !social && !videoSelected && <label>{t.share}
       <textarea rows={3} maxLength={4096} spellCheck={false} value={raw} onChange={event => {
         const value = event.target.value;
         resetResults();
@@ -155,16 +185,17 @@ export function ImportFields({ locale, center, openMap, localPlaces, onPick, inc
         setName(readSharedPlace(value, known)?.suggestion ?? '');
       }}/>
     </label>}
-    {!incoming && <VideoPlaceReader locale={locale} disabled={phase === 'searching'} onSelect={value => {
+    {!incoming && !social && <VideoPlaceReader locale={locale} disabled={phase === 'searching'} onSelect={value => {
       resetResults();
       setVideoName(value);
+      setVideoSelected(true);
     }}/>}
-    {videoSelected && <button type="button" className="secondary-wide" onClick={() => {
+    {(videoSelected || videoName) && <button type="button" className="secondary-wide" onClick={() => {
       resetResults();
-      setVideoName(null);
-    }}>{t.share}</button>}
+      setVideoSelected(!videoSelected);
+    }}>{videoSelected ? t.share : ['Video', placeSearchText(videoName || '')].filter(Boolean).join(' · ')}</button>}
     {!shared ? <p role="status">{raw.trim() ? t.bad : t.hint}</p> : <>
-      <p role="status">{!incoming && shared.platform+' · '}{videoSelected ? {
+      <p role="status">{!incoming && shared.platform && shared.platform+' · '}{videoSelected || social ? {
         tr:'Seçtiğin adı kontrol et. Aramaya yalnızca ad, rota merkezi ve dil gönderilir.',
         en:'Check the selected name. Search uses only the name, route center and language.',
         sq:'Kontrollo emrin. Kërkimi përdor vetëm emrin, qendrën e itinerarit dhe gjuhën.',

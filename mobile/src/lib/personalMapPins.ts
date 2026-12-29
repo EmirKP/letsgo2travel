@@ -108,13 +108,18 @@ export function savePersonalMapPin(location: Coordinates, name: string, ownerId?
 
 /** City bookmarks use the existing saved-map collection and its owner boundary.
  * A separate code distinguishes them from pins the user has named themselves. */
-export function toggleCityMapPin(destination: { code: string; name: string; center: Coordinates }, ownerId?: string | null): boolean {
+export function toggleCityMapPin(destination: { code: string; name: string; center: Coordinates }, ownerId?: string | null,
+  intent?: { wasSaved: boolean; onRemoved: (entry: RemovedPersonalMapPin) => void }): boolean {
   const location = point(destination.center);
   if (!/^[A-Z0-9]{3}$/.test(destination.code) || !location || !validText(destination.name, MAX_PERSONAL_PIN_NAME, true) || !destination.name.trim()) throw new Error('invalid');
   const document = current(ownerId);
-  if (document.items.some(item => item.destinationCode === destination.code)) {
-    document.items = document.items.filter(item => item.destinationCode !== destination.code);
+  const index = document.items.findIndex(item => item.destinationCode === destination.code);
+  // A stale heart (read failure or another window) must never turn Save into Delete.
+  if (intent && intent.wasSaved !== (index >= 0)) throw new Error('stale-city');
+  if (index >= 0) {
+    const [item] = document.items.splice(index, 1);
     persist(document);
+    intent?.onRemoved({ ownerId: document.ownerId, item, index });
     return false;
   }
   if (document.items.length >= MAX_PERSONAL_MAP_PINS) throw new Error('full');
@@ -125,7 +130,7 @@ export function toggleCityMapPin(destination: { code: string; name: string; cent
   persist(document);
   return true;
 }
-export function updatePersonalMapPin(id: string, patch: PersonalMapPinPatch, ownerId?: string | null): PersonalMapPin {
+export function updatePersonalMapPin(id: string, patch: PersonalMapPinPatch, ownerId?: string | null, original?: PersonalMapPin): PersonalMapPin {
   if (!patch || typeof patch !== 'object' || Object.keys(patch).some(field => !['name', 'note', 'inDay'].includes(field))) throw new Error('invalid');
   const document = current(ownerId), index = document.items.findIndex(item => item.id === id);
   if (index < 0) throw new Error('missing');
@@ -134,6 +139,12 @@ export function updatePersonalMapPin(id: string, patch: PersonalMapPinPatch, own
   if (typeof candidate.note === 'string') candidate.note = candidate.note.trim();
   const updated = pin(candidate);
   if (!updated) throw new Error('invalid');
+  const stored = document.items[index];
+  // Compare the editor's initial values against the same snapshot we write.
+  // A concurrent change to another field (e.g. inDay) is safe to keep.
+  if (original && (original.id !== id || (['name', 'note', 'inDay'] as const).some(field =>
+    updated[field] !== stored[field] && stored[field] !== original[field]))) throw new Error('changed-pin');
+  if (stored.name === updated.name && stored.note === updated.note && stored.inDay === updated.inDay) return { ...stored };
   document.items[index] = updated; persist(document);
   return { ...updated };
 }
@@ -149,6 +160,9 @@ export function restorePersonalMapPin(removed: RemovedPersonalMapPin, ownerId?: 
   if (!removed || removed.ownerId !== scope(ownerId) || !pin(removed.item) || !Number.isSafeInteger(removed.index) || removed.index < 0) throw new Error('invalid');
   const document = current(ownerId);
   if (document.items.some(item => item.id === removed.item.id)) return;
+  if (removed.item.destinationCode && document.items.some(item => item.destinationCode === removed.item.destinationCode)) {
+    throw new Error('city-exists');
+  }
   if (document.items.length >= MAX_PERSONAL_MAP_PINS) throw new Error('full');
   document.items.splice(Math.min(removed.index, document.items.length), 0, { ...removed.item }); persist(document);
 }

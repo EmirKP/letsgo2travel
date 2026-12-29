@@ -1,0 +1,60 @@
+.airport-guide-screen .airport-regions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+:is(.editorial-app, .sheet-body) .airport-guide-screen .editorial-segments.airport-regions > button {
+  min-height: 44px;
+  padding-inline: 7px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.airport-guide-screen .editorial-airport-result > div,
+.airport-guide-screen .airport-shortlist button > span,
+.airport-guide-screen .editorial-amenities button > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.airport-guide-screen .editorial-airport-result > svg {
+  flex: none;
+}
+
+/* The flight guide is portalled outside the main app's screen styles. */
+.sheet-body .airport-guide-screen > .page-hero {
+  margin: 0 0 14px;
+  min-height: 130px;
+  padding: 24px 16px 16px;
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 150px rgb(8 29 64 / 32%);
+}
+
+.sheet-body .airport-guide-screen > .page-hero::after { content: none; }
+.sheet-body .airport-guide-screen .page-hero-copy { max-width: 100%; }
+.sheet-body .airport-guide-screen .page-hero h1 {
+  margin: 0;
+  color: white;
+  font-size: 23px;
+  line-height: 1.15;
+}
+.sheet-body .airport-guide-screen .page-hero p {
+  margin: 6px 0 0;
+  color: white;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.sheet-body .airport-guide-screen > .form-card { margin-bottom: 12px; }
+.sheet-body .airport-guide-screen .airport-guide-columns { grid-template-columns: minmax(0, 1fr); }
+.sheet-body .airport-guide-screen .airport-shortlist > button { grid-template-columns: 44px minmax(0, 1fr) 18px; }
+.sheet-body .airport-guide-screen .airport-shortlist strong { font-size: 14px; }
+.sheet-body .airport-guide-screen .airport-shortlist small { font-size: 12px; }
+.sheet-body .airport-guide-screen .airport-amenity-column h2 { font-size: 18px; }
+.sheet-body .airport-guide-screen :is(.airport-regions, .editorial-amenities) button { font-size: 13px; }
+
+@media (min-width: 510px) {
+  .airport-guide-screen .airport-regions {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

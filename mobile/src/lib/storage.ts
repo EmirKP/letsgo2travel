@@ -126,23 +126,32 @@ function write<T>(key: string, data: T[], limit = 40) {
   }
 }
 
+function libraryArray<T>(raw: string | null): T[] {
+  if (raw === null) return [];
+  const parsed = JSON.parse(raw);
+  if (!Array.isArray(parsed)) throw new Error("Library records cannot be read");
+  return parsed as T[];
+}
+
 function readScoped<T>(base: string, ownerId?: string | null) {
   const key = scopedKey(base, ownerId);
   if (ownerId) return read<T>(key);
   // Boş bir dizi de bilinçli ve geçerli bir kayıttır. Yalnız anahtar gerçekten
   // hiç oluşmadıysa eski kapsamlandırılmamış misafir verisini taşı. Aksi halde
   // kullanıcı son öğeyi sildikten sonra eski kayıt yeniden dirilebilirdi.
-  let scopedRaw: string | null;
+  let legacy: T[];
   try {
-    scopedRaw = window.localStorage.getItem(key);
+    const scopedRaw = window.localStorage.getItem(key);
+    if (scopedRaw !== null) return libraryArray<T>(scopedRaw);
+    // Only retire a legacy key after a successful read. A temporary storage
+    // failure must not turn into a permanent empty guest collection.
+    legacy = libraryArray<T>(window.localStorage.getItem(base));
   } catch {
     return [];
   }
-  if (scopedRaw !== null) return read<T>(key);
 
   // Eski sürümde misafir kayıtları kapsamlandırılmamıştı. Yalnızca misafir
   // alanına bir kez taşı; bir hesaba aitmiş gibi varsayarak aktarma yapma.
-  const legacy = read<T>(base);
   const limit = base === ROUTES_KEY
     ? ROUTES_LIMIT
     : base === FAVORITES_KEY || base === VISITED_KEY
@@ -187,9 +196,15 @@ export function saveRoutePlan(plan: SavedRoutePlan, ownerId?: string | null) {
 }
 
 export function deleteRoutePlan(id: string, ownerId?: string | null) {
-  const next = getSavedRoutePlans(ownerId).filter((item) => item.id !== id);
+  // The library may become unreadable after the confirmation sheet opens.
+  // Refuse the operation before enqueuing any delete in that case.
+  const checked = readLibraryItems<SavedRoutePlan>(ROUTES_KEY, ownerId);
+  const next = routesWithOutbox(checked.items, ownerId).filter((item) => item.id !== id);
   if (ownerId) queueRouteDelete(ownerId, id);
   window.localStorage.setItem(scopedKey(ROUTES_KEY, ownerId), JSON.stringify(next));
+  if (checked.guestLegacy) {
+    try { window.localStorage.removeItem(ROUTES_KEY); } catch { /* Scoped copy already committed. */ }
+  }
   emitChange();
   // Kullanıcı, web aktarımı bekleyen bir rotayı silerse artık var olmayan
   // kaydı sonsuza kadar yeniden deneme. Yalnız yerel silme gerçekten başarılı
@@ -255,10 +270,7 @@ function readLibraryItems<T>(base: string, ownerId?: string | null): { items: T[
   const scoped = window.localStorage.getItem(scopedKey(base, ownerId));
   const legacy = scoped === null && !ownerId;
   const raw = legacy ? window.localStorage.getItem(base) : scoped;
-  if (raw === null) return { items: [], guestLegacy: false };
-  const parsed = JSON.parse(raw);
-  if (!Array.isArray(parsed)) throw new Error("Library records cannot be read");
-  return { items: parsed as T[], guestLegacy: legacy };
+  return { items: libraryArray<T>(raw), guestLegacy: legacy && raw !== null };
 }
 
 // Library reads must distinguish a confirmed empty store from an unreadable
@@ -353,11 +365,13 @@ function guestCollections(): GuestDataCollections<SavedRoutePlan, FavoriteDestin
   };
 }
 
-function accountCollections(ownerId: string): GuestDataCollections<SavedRoutePlan, FavoriteDestination> {
+// A display fallback is safe when counting items at launch, but never as
+// the basis of a merge that replaces both the route and profile collections.
+function importCollections(ownerId?: string): GuestDataCollections<SavedRoutePlan, FavoriteDestination> {
   return {
-    routes: getSavedRoutePlans(ownerId),
-    favorites: getFavoriteDestinations(ownerId),
-    visitedCountries: getVisitedCountries(ownerId),
+    routes: routesWithOutbox(readLibraryItems<SavedRoutePlan>(ROUTES_KEY, ownerId).items, ownerId),
+    favorites: applyFavoriteEdits(readLibraryItems<FavoriteDestination>(FAVORITES_KEY, ownerId).items, ownerId ? readFavoriteEdits(ownerId) : []),
+    visitedCountries: readLibraryItems<FavoriteDestination>(VISITED_KEY, ownerId).items,
   };
 }
 
@@ -419,29 +433,35 @@ export function markGuestDataImportDecision(ownerId: string, decision: GuestData
   const record: GuestDataImportDecisionRecord = {
     decision,
     decidedAt: new Date().toISOString(),
-    guestSignature: guestDataSignature(guestCollections()),
+    guestSignature: guestDataSignature(importCollections()),
   };
   window.localStorage.setItem(scopedKey(GUEST_DATA_DECISION_KEY, accountId), JSON.stringify(record));
   emitChange();
   return record;
 }
 
+function readPendingGuestDataSync(accountId: string): PendingGuestDataSync | null {
+  const raw = window.localStorage.getItem(scopedKey(GUEST_DATA_SYNC_KEY, accountId));
+  if (raw === null) return null;
+  const value = JSON.parse(raw) as Partial<PendingGuestDataSync> | null;
+  if (!value || !Array.isArray(value.routeIds) || typeof value.profile !== "boolean") throw new Error("Guest sync queue cannot be read");
+  const routeIds = Array.from(new Set(value.routeIds
+    .map((id) => String(id || "").trim())
+    .filter((id) => /^[A-Za-z0-9._:-]{8,160}$/.test(id))))
+    .slice(0, ROUTES_LIMIT);
+  if (!routeIds.length && !value.profile) return null;
+  return {
+    routeIds,
+    profile: value.profile,
+    revision: Number.isSafeInteger(value.revision) && Number(value.revision) > 0 ? Number(value.revision) : 1,
+    updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : new Date(0).toISOString(),
+  };
+}
+
 export function getPendingGuestDataSync(ownerId: string): PendingGuestDataSync | null {
   const accountId = authenticatedOwnerId(ownerId);
   try {
-    const value = JSON.parse(window.localStorage.getItem(scopedKey(GUEST_DATA_SYNC_KEY, accountId)) || "null") as Partial<PendingGuestDataSync> | null;
-    if (!value || !Array.isArray(value.routeIds) || typeof value.profile !== "boolean") return null;
-    const routeIds = Array.from(new Set(value.routeIds
-      .map((id) => String(id || "").trim())
-      .filter((id) => /^[A-Za-z0-9._:-]{8,160}$/.test(id))))
-      .slice(0, ROUTES_LIMIT);
-    if (!routeIds.length && !value.profile) return null;
-    return {
-      routeIds,
-      profile: value.profile,
-      revision: Number.isSafeInteger(value.revision) && Number(value.revision) > 0 ? Number(value.revision) : 1,
-      updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : new Date(0).toISOString(),
-    };
+    return readPendingGuestDataSync(accountId);
   } catch {
     return null;
   }
@@ -464,7 +484,7 @@ export function savePendingGuestDataSync(ownerId: string, pending: PendingGuestD
 }
 
 export function queuePendingGuestDataSync(ownerId: string, routeIds: Iterable<string>, profile: boolean) {
-  const current = getPendingGuestDataSync(ownerId);
+  const current = readPendingGuestDataSync(authenticatedOwnerId(ownerId));
   const mergedRouteIds = Array.from(new Set([
     ...(current?.routeIds || []),
     ...Array.from(routeIds, (id) => String(id || "").trim()),
@@ -492,8 +512,8 @@ export function queuePendingGuestDataSync(ownerId: string, routeIds: Iterable<st
  */
 export function importGuestDataForUser(ownerId: string): GuestDataImportResult {
   const accountId = authenticatedOwnerId(ownerId);
-  const guest = guestCollections();
-  const accountBefore = accountCollections(accountId);
+  const guest = importCollections();
+  const accountBefore = importCollections(accountId);
   const merged = mergeGuestData(accountBefore, guest);
 
   // Mevcut saklama sınırlarıyla uyumlu kal. Hesabın eski kayıtları dizinin
@@ -511,7 +531,7 @@ export function importGuestDataForUser(ownerId: string): GuestDataImportResult {
     throw error;
   }
 
-  const accountAfter = accountCollections(accountId);
+  const accountAfter = importCollections(accountId);
   const beforeKeys = {
     routes: new Set(accountBefore.routes.map(storedRouteKey).filter(Boolean)),
     favorites: new Set(accountBefore.favorites.map(storedDestinationKey).filter(Boolean)),
@@ -570,7 +590,9 @@ export function getReadNotificationIds(ownerId?: string | null) {
 }
 
 export function markNotificationsRead(ids: string[], ownerId?: string | null) {
-  const next = Array.from(new Set([...getReadNotificationIds(ownerId), ...ids]));
+  // write() retains the first entries. Keep a newly opened item through the
+  // next storage event even after the local notification history fills up.
+  const next = Array.from(new Set([...ids, ...getReadNotificationIds(ownerId)])).slice(0, 120);
   write(scopedKey(READ_NOTIFICATIONS_KEY, ownerId), next, 120);
   return next;
 }

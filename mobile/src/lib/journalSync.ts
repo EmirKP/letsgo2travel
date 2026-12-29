@@ -1,6 +1,25 @@
-import { readJournal, writeJournal, journalPayload, reconcileJournal, type JournalEntry } from "./travelJournal";
+import { isJournalRemoteId, readJournal, writeJournal, journalPayload, reconcileJournal, type JournalEntry } from "./travelJournal";
 import { deleteUserTrip, listUserTrips, upsertUserTrip } from "./supabaseData";
 import { onAccountResume } from "./accountResume";
+
+async function listJournal(ownerId: string, accessToken: string) {
+  const rows = await listUserTrips(ownerId, accessToken, "travel_journal");
+  const entries = new Map<string, JournalEntry>();
+  for (const item of rows) {
+    const id = item.clientKey || `journal-${item.id}`;
+    const title = item.tripData.title || item.title;
+    if (item.userId !== ownerId || item.mobileKind !== "travel_journal" || !isJournalRemoteId(item.id)
+      || entries.has(id) || typeof title !== "string" || !title.trim() || typeof item.tripData.note !== "string") {
+      throw new Error("Incomplete journal response");
+    }
+    entries.set(id, {
+      id, remoteId: item.id, title, note: item.tripData.note,
+      entryDate: String(item.tripData.entry_date || item.createdAt.slice(0,10)), mood: String(item.tripData.mood || "✨"),
+      place: String(item.tripData.place ?? item.destination ?? ""), countryCode: String(item.tripData.country_code || ""),
+    });
+  }
+  return entries;
+}
 
 // Owned by App, so changing screens does not stop the queue. Account changes
 // stop callbacks from an earlier session from writing into the current store.
@@ -20,15 +39,20 @@ export function startJournalSync(ownerId: string, accessToken: string) {
     let failed = false;
     try {
       if (refreshRemote) {
-        const snapshotIds = new Set(readJournal(ownerId).entries.map(item => item.id));
-        const rows = await listUserTrips(ownerId, accessToken, "travel_journal");
-        if (stopped) return;
-        const remote: JournalEntry[] = rows.map(item => ({ id: item.clientKey || `journal-${item.id}`, remoteId: item.id,
-          title: String(item.tripData.title || item.title), note: String(item.tripData.note || ""),
-          entryDate: String(item.tripData.entry_date || item.createdAt.slice(0,10)), mood: String(item.tripData.mood || "✨"),
-          place: String(item.tripData.place || item.destination || ""), countryCode: String(item.tripData.country_code || "") }));
-        writeJournal(ownerId, reconcileJournal(readJournal(ownerId),remote,snapshotIds), true);
+        // Consume before awaiting so a foreground/online event can request a new pass.
         refreshRemote = false;
+        const known = readJournal(ownerId).entries.filter(item => item.remoteId !== undefined);
+        const snapshotIds = new Set(known.map(item => item.id));
+        const remote = await listJournal(ownerId, accessToken);
+        if (stopped) return;
+        if (known.some(item => !remote.has(item.id))) {
+          // Only remove synced notes absent from two complete responses. A failed
+          // confirmation leaves local data untouched until the next retry.
+          const confirmed = await listJournal(ownerId, accessToken);
+          if (stopped) return;
+          for (const [id, entry] of confirmed) remote.set(id, entry);
+        }
+        writeJournal(ownerId, reconcileJournal(readJournal(ownerId), [...remote.values()], snapshotIds), true);
       }
       const snapshot = readJournal(ownerId);
       for (const tombstone of snapshot.deleted) {
@@ -48,16 +72,27 @@ export function startJournalSync(ownerId: string, accessToken: string) {
       for (const entry of snapshot.entries.filter(item => item.remoteId === undefined)) {
         if (stopped) return;
         const current = readJournal(ownerId);
-        if (current.deleted.some(item => item.id === entry.id)) continue;
+        if (current.deleted.some(item => item.id === entry.id)
+          || !current.entries.some(item => item.id === entry.id && item.remoteId === undefined)) continue;
         const saved = await upsertUserTrip(ownerId,journalPayload(entry),accessToken);
         if (stopped) return;
+        if (!isJournalRemoteId(saved.id) || (saved.userId !== undefined && saved.userId !== ownerId)
+          || (saved.mobileKind !== undefined && saved.mobileKind !== "travel_journal")
+          || (saved.clientKey !== undefined && saved.clientKey !== entry.id)) {
+          throw new Error("Unexpected journal confirmation");
+        }
         const next = readJournal(ownerId);
         next.entries = next.entries.map(item => item.id === entry.id ? { ...item,remoteId:saved.id } : item);
         next.deleted = next.deleted.map(item => item.id === entry.id ? { ...item,remoteId:saved.id } : item);
         writeJournal(ownerId,next,true);
       }
       failures = 0;
-    } catch { failed = true; failures += 1; }
+    } catch {
+      // A write may have landed even if the reply never arrived.
+      refreshRemote = true;
+      failed = true;
+      failures += 1;
+    }
     finally {
       running = false;
       if (!stopped && (again || failed)) {

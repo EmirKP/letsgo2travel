@@ -451,10 +451,11 @@ function ProfileScreenForAccount({ user, ownerId, accessToken, isAdmin, visitedC
     }
   };
 
+  const explorerTitle = copy("KAŞİF KARTIN", "YOUR EXPLORER CARD");
   return <div className="screen profile-screen reference-profile profile-polished">
-    <section className="explorer-card">
+    <section className="explorer-card" aria-label={explorerTitle}>
       <div className="explorer-card-head"><span className="profile-feature-artwork"><TravelToolArtwork kind="globe" size={48} /></span>
-        <div><small>{copy("KAŞİF KARTIN", "YOUR EXPLORER CARD")}</small><strong>{verificationStatusText ? t("Seyahatlerim", "My travels", "Udhëtimet e mia", "Călătoriile mele") : localizedLevel}</strong></div>
+        <div><small>{explorerTitle}</small><strong>{verificationStatusText ? t("Seyahatlerim", "My travels", "Udhëtimet e mia", "Călătoriile mele") : localizedLevel}</strong></div>
         <button type="button" aria-busy={shareBusy} aria-disabled={shareBusy} onClick={() => void shareCard()} aria-label={copy("Kaşif kartını paylaş", "Share Explorer Card")} title={t("Özeti metin olarak paylaş", "Share summary as text", "Ndaj përmbledhjen si tekst", "Trimite rezumatul ca text")}>{shareBusy ? <span className="button-loader" /> : <Icon name="share" size={18} />}</button>
       </div>
       <div className="explorer-stats">

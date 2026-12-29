@@ -87,7 +87,7 @@ test('Storage byte budget includes multibyte translation content', async () => {
 test('Unreadable translation data blocks mutations, retains readable cards, and requires explicit reset', async () => {
   const s = storageModule();
   const valid = { ...card, id: randomUUID(), savedAt: new Date().toISOString() };
-  for (const raw of ['{broken', JSON.stringify([valid, { ...valid, id: 'invalid' }]), 'a'.repeat(500001)]) {
+  for (const raw of ['', '{broken', JSON.stringify([valid, { ...valid, id: 'invalid' }]), 'a'.repeat(500001)]) {
     s.inject(raw);
     assert.equal(s.api.readSavedTranslationState().error, 'corrupt');
     await assert.rejects(s.api.saveTranslation(card), /corrupt/);
@@ -102,6 +102,21 @@ test('Unreadable translation data blocks mutations, retains readable cards, and 
   s.quota(false); await s.api.resetSavedTranslations();
   assert.equal(s.raw(), null);
   assert.equal((await s.api.saveTranslation(card)).length, 1);
+});
+
+test('A recovery reset rechecks the current storage state before removing any cards', async () => {
+  const s = storageModule();
+  s.inject('{broken');
+  const request = s.api.resetSavedTranslations({ onlyIfCorrupt: true });
+  const restored = JSON.stringify([{ ...card, id: randomUUID(), savedAt: new Date().toISOString() }]);
+  s.inject(restored);
+  const removed = await request;
+  assert.equal(s.raw(), restored);
+  assert.equal(removed, false);
+  assert.equal(s.writes(), 0);
+  s.inject('{broken');
+  assert.equal(await s.api.resetSavedTranslations({ onlyIfCorrupt: true }), true);
+  assert.equal(s.raw(), null);
 });
 
 function editorHarness() {
@@ -180,7 +195,7 @@ test('Changing either translation language, swapping, or switching app locale re
     '../lib/i18n': { useI18n: () => ({ copy: (tr, en) => en, locale }) },
     '../lib/capacitor': { isIOSNative: () => false },
     '../lib/offlineTranslation': { TRANSLATION_LANGUAGES: languages, translationLanguageOptions: () => languages },
-    '../lib/savedTranslations': { pendingTranslationChanges: () => null, readSavedTranslationState: () => ({ items: [], error: null }) },
+    '../lib/savedTranslations': { onSavedTranslationsChanged: () => () => {}, pendingTranslationChanges: () => null, readSavedTranslationState: () => ({ items: [], error: null }) },
   };
   vm.runInNewContext(`(function(require,module,exports){${transpile('mobile/src/components/TravelTranslation.tsx')}\n})`, {})(name => imports[name] || {}, output, output.exports);
   const render = () => { index = 0; return output.exports.TravelTranslation({ onPhrases() {} }); };
@@ -236,6 +251,14 @@ test('Romanian is reachable in shared language options while Albanian keeps its 
     assert.equal(await api.translationStatus('ro', 'en'), status);
     assert.equal(calls.length, 1); assert.equal(calls[0].action, 'status');
     assert.equal(calls[0].source, 'ro'); assert.equal(calls[0].target, 'en');
+  }
+});
+
+test('An unreadable status from a present native provider needs a retry, not a claim of unsupported languages', async () => {
+  for (const platform of ['android', 'ios']) {
+    const { api, calls } = realOfflineTranslation(platform, 'unexpected');
+    await assert.rejects(api.translationStatus('en', 'de'), /invalid/);
+    assert.deepEqual(calls.map(call => call.action), ['status']);
   }
 });
 

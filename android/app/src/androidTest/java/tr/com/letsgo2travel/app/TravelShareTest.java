@@ -92,6 +92,28 @@ public class TravelShareTest {
         }
     }
 
+    @Test public void anOldConfirmationCannotRemoveANewerCopyOfTheSameLink() throws Exception {
+        long now = System.currentTimeMillis();
+        SharedPlaceLink link = SharedPlaceLink.parse("https://example.org/test-receipt");
+        try (TravelShareInbox db = new TravelShareInbox(context, dbName)) {
+            db.activate(ALICE);
+            assertEquals(SAVED, db.save(ALICE, link, "First", now));
+            String id = db.items(ALICE, now).getJSONObject(0).getString("id");
+            assertTrue(db.remove(ALICE, id, now));
+            assertEquals(SAVED, db.save(ALICE, link, "Second", now + 1));
+            assertFalse(db.remove(ALICE, id, now));
+            assertEquals("Second", db.items(ALICE, now + 1).getJSONObject(0).getString("text"));
+            db.activate(BOB);
+            assertThrows(IllegalStateException.class, () -> db.remove(ALICE, id, now + 1));
+            db.activate(ALICE);
+            assertTrue(db.remove(ALICE, id, now + 1));
+            assertTrue(db.remove(ALICE, id, now + 1));
+            assertEquals(0, db.items(ALICE, now + 1).length());
+        } finally {
+            context.deleteDatabase(dbName);
+        }
+    }
+
     @Test public void expiryMakesRoomWithoutEvictingLiveItems() throws Exception {
         long now = System.currentTimeMillis();
         try (TravelShareInbox db = new TravelShareInbox(context, dbName)) {

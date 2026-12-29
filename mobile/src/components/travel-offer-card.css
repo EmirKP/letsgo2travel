@@ -1,0 +1,125 @@
+.travel-offer {
+  --offer-ink: #12315b;
+  --offer-muted: #425a77;
+  --offer-link: #0753ae;
+  --offer-stroke: #cbdff6;
+  --offer-bg: #f2f8ff;
+  --offer-glow: #ddecff;
+  --offer-well: #fff;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  padding: 2px 14px 13px;
+  color: var(--offer-ink);
+  background: radial-gradient(ellipse at 0 60%, var(--offer-glow), transparent 55%), var(--offer-bg);
+  border: 1px solid var(--offer-stroke);
+  border-radius: 20px;
+  overflow-wrap: anywhere;
+}
+:root[data-theme="dark"] .travel-offer {
+  --offer-ink: #eef5ff;
+  --offer-muted: #bacce2;
+  --offer-link: #9bc6ff;
+  --offer-stroke: #324b6a;
+  --offer-bg: #17283f;
+  --offer-glow: #153869;
+  --offer-well: #213956;
+}
+.travel-offer .travel-offer-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: -8px;
+}
+.travel-offer .travel-offer-top strong {
+  min-width: 0;
+  color: var(--offer-muted);
+  font-size: 13px;
+  line-height: 1.25;
+  font-weight: 650;
+}
+.travel-offer .travel-offer-top button,
+.travel-offer button.travel-offer-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  color: var(--offer-link);
+  background: transparent;
+  border: 0;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 700;
+  cursor: pointer;
+  scroll-margin-block: 155px;
+}
+.travel-offer .travel-offer-info span {
+  padding: 3px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--offer-stroke);
+  background: var(--offer-well);
+}
+.travel-offer .travel-offer-top .travel-offer-close {
+  margin-left: auto;
+  color: var(--offer-muted);
+}
+.travel-offer .travel-offer-body {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin-block: 2px 12px;
+}
+.travel-offer .travel-offer-art {
+  display: grid;
+  place-content: center;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--offer-well);
+  border: 1px solid var(--offer-stroke);
+}
+.travel-offer .travel-offer-copy strong {
+  display: block;
+  font-size: 17px;
+  font-weight: 760;
+  line-height: 1.24;
+  letter-spacing: -.025em;
+  color: var(--offer-ink);
+}
+.travel-offer .travel-offer-copy p,
+.travel-offer p.travel-offer-note {
+  margin: 5px 0 0;
+  color: var(--offer-muted);
+  font-size: 13px;
+  font-weight: 470;
+  line-height: 1.42;
+}
+.travel-offer p.travel-offer-note:not([hidden]) {
+  margin: 4px 0 10px;
+  padding: 9px 11px;
+  background: var(--offer-well);
+  border-radius: 12px;
+}
+.travel-offer button.travel-offer-action {
+  color: #0c2648;
+  font-size: 14px;
+  font-weight: 740;
+  background: #ffda32;
+  padding: 8px 13px;
+  min-width: 0;
+}
+.travel-offer button.travel-offer-action:disabled { cursor: progress; }
+.travel-offer button:active { opacity: .78; }
+.travel-offer button svg { flex: none; }
+.travel-offer button:focus-visible { outline: 3px solid var(--offer-link); outline-offset: 2px; }
+@media (min-width: 560px) {
+  .travel-offer { grid-template-columns: minmax(0, 1fr) minmax(125px, 32%); column-gap: 15px; }
+  .travel-offer .travel-offer-top, .travel-offer .travel-offer-note { grid-column: 1/-1; }
+  .travel-offer .travel-offer-body { margin-bottom: 2px; }
+  .travel-offer button.travel-offer-action { align-self: center; }
+}

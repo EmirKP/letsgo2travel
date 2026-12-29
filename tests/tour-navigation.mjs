@@ -7,7 +7,7 @@ import ts from 'typescript';
 const require=createRequire(import.meta.url);
 require('ts-node').register({transpileOnly:true,moduleTypes:{'**':'cjs'},compilerOptions:{module:'CommonJS',moduleResolution:'node'}});
 const {awayFromPath,movement,routeSignal}=require('../mobile/src/lib/tourNavigation.ts');
-const {appendFix,traceFile,frameReport,MAX_SAMPLES}=require('../mobile/src/lib/walkTrace.ts');
+const {appendFix,traceFile,traceRows,frameReport,MAX_SAMPLES}=require('../mobile/src/lib/walkTrace.ts');
 test('Walk recording drops noise, splits gaps, caps samples and exports no user or time data',()=>{
   const fixes=[],point={latitude:41.011137,longitude:29.006945};
   assert.equal(appendFix(fixes,point,65,1),false);
@@ -19,6 +19,7 @@ test('Walk recording drops noise, splits gaps, caps samples and exports no user 
   assert.equal(file.match(/<trkseg>/g).length,2);
   assert.equal(file.match(/<trkpt /g).length,3);
   assert.doesNotMatch(file,/41\.011137|92001|<time>|owner/i);
+  assert.equal(traceRows(fixes),'1,41.0111,29.0069\n0,41.0114,29.0069\n1,41.0116,29.0069');
   assert.equal(appendFix(new Array(MAX_SAMPLES),point,10,99999),false);
   assert.equal(frameReport([]),null);
   assert.deepEqual(frameReport([0,10,20,30,100]),{fps:40,p95:70,slow:1});
@@ -29,7 +30,7 @@ const {partyCipher,newPartyCode,partyExpiry,partyName}=require('../mobile/src/li
 // Exercise the real hooks with a deterministic foreground clock. No device
 // permission, provider, live position or storage service is touched.
 function walkingHarness(platform='ios',low=false) {
-  const emitted={},slots=[],queue=[],timers=new Map(),frames=new Map(),intervals=new Map();
+  const emitted={},slots=[],queue=[],timers=new Map(),delays=new Map(),frames=new Map(),intervals=new Map();
   let i=0,id=0,now=200000,watch,policy;
   const battery=Object.assign(new EventTarget(),{level:low ? .16 : .64,charging:false});
   const react={
@@ -45,10 +46,11 @@ function walkingHarness(platform='ios',low=false) {
       }
     },
   };
-  const window={
-    setTimeout(fn){timers.set(++id,fn);return id;},clearTimeout(key){timers.delete(key);},
+  const appListeners=new Set();
+  const window=Object.assign(new EventTarget(),{
+    setTimeout(fn,delay){timers.set(++id,fn);delays.set(id,delay);return id;},clearTimeout(key){timers.delete(key);delays.delete(key);},
     setInterval(fn){intervals.set(++id,fn);return id;},clearInterval(key){intervals.delete(key);},
-  };
+  });
   const context={
     window,document:Object.assign(new EventTarget(),{visibilityState:'visible'}),
     Date:{now:()=>now},performance:{now:()=>now},
@@ -59,16 +61,30 @@ function walkingHarness(platform='ios',low=false) {
   };
   const modules={
     react,'./tourNavigation':{movement},'../../../lib/travel-assistant/places':require('../lib/travel-assistant/places.ts'),
-    './capacitor':{isNativePlatform:()=>true,isIOSNative:()=>platform==='ios',plugin:()=>({mapPower:async()=>({conserve:low})})},
+    './capacitor':{isNativePlatform:()=>true,isIOSNative:()=>platform==='ios',plugin:()=>({mapPower:async()=>({conserve:low})}),
+      async addPluginListener(plugin,event,fn) {
+        assert.equal(plugin,'App');assert.equal(event,'appStateChange');
+        appListeners.add(fn);
+        return {async remove(){appListeners.delete(fn);}};
+      }},
   };
+  const visibility=ts.transpileModule(readFileSync('mobile/src/lib/journeyVisibility.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  runInNewContext('(function(require,exports){'+visibility+'})',context)(key=>modules[key],modules['./journeyVisibility']={});
   const code=ts.transpileModule(readFileSync('mobile/src/lib/journeyTour.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   runInNewContext('(function(require,exports){'+code+'})',context)(key=>modules[key],emitted);
   const render=(fn,...args)=>{i=0;const output=fn(...args);while(queue.length)queue.shift()();return output;};
   const stop={id:'gate',latitude:0,longitude:0};
   return {
     transport:emitted.stopTransportLink,
-    location:(conserve=false,visible=true,target=stop)=>render(emitted.useTourLocation,true,visible,'day-1','run',conserve,target),
+    location:(conserve=false,visible=true,target=stop,run='run')=>render(emitted.useTourLocation,true,visible,'day-1',run,conserve,target),
+    delays,
     play:(paused=false)=>render(emitted.useTourPlayback,true,true,paused,false),
+    guide:()=>render(()=>{
+      const playback=emitted.useTourPlayback(false,true,false,false);
+      return emitted.useTourLocation(true,playback.visible,'day-1','run',playback.conserve,stop);
+    }),
+    appListeners, active:isActive=>appListeners.forEach(fn=>fn({isActive})),
+    page:event=>window.dispatchEvent(new Event(event)),
     get watch(){return watch;},get policy(){return policy;},battery,intervals,frames,timers,
     push:(meters,after=1000,accuracy=6,heading=0)=>{
       now+=after;
@@ -77,6 +93,50 @@ function walkingHarness(platform='ios',low=false) {
     frame:ms=>{now+=ms;const callbacks=[...frames.values()];frames.clear();callbacks.forEach(fn=>fn(now));},
     dispose:()=>slots.forEach(slot=>slot?.release?.()),
   };
+}
+
+test('Pausing the app alone stops preview ticks and power polling until the page and app both return',async()=>{
+  const h=walkingHarness();
+  try{
+    h.play().setMapReady(true);h.play();h.frame(50);
+    const progress=h.play().progress;
+    assert.equal(h.frames.size,1);assert.equal(h.intervals.size,1);
+    h.active(false);
+    assert.equal(h.play().visible,false);
+    assert.equal(h.frames.size,0);assert.equal(h.intervals.size,0);
+    h.page('pageshow');h.frame(30000);
+    assert.equal(h.play().progress,progress);
+    h.page('pagehide');h.active(true);
+    assert.equal(h.play().visible,false);
+    h.page('pageshow');
+    assert.equal(h.play().visible,true);
+    assert.equal(h.frames.size,1);assert.equal(h.intervals.size,1);
+    h.frame(40);assert.ok(h.play().progress>progress);
+  }finally{h.dispose();}
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.appListeners.size,0);
+});
+
+for(const platform of ['ios','android']){
+  test(platform+' GPS stops on app suspension without a DOM visibility event and cannot resume by itself',async()=>{
+    const h=walkingHarness(platform);
+    try{
+      h.guide().toggle();h.guide();h.push(120);
+      assert.ok(h.guide().location);
+      const old=h.watch;
+      h.active(false);
+      assert.equal(h.guide().enabled,false);
+      assert.equal(h.watch,undefined);assert.equal(h.timers.size,0);
+      old.update({coords:{latitude:.003,longitude:0,accuracy:5},timestamp:201500});
+      h.active(true);
+      assert.equal(h.guide().location,undefined);assert.equal(h.watch,undefined);
+      h.guide().toggle();h.guide();
+      assert.ok(h.watch);assert.equal(h.guide().location,undefined);
+      h.page('pagehide');h.guide();assert.equal(h.watch,undefined);
+    }finally{h.dispose();}
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(h.appListeners.size,0);
+  });
 }
 
 test('Next-stop transit and driving links send only the target to the chosen map provider',()=>{
@@ -116,6 +176,27 @@ test('Foreground GPS coalesces jitter but preserves turns, accuracy changes, app
   }finally{h.dispose();}
 });
 
+test('Re-rendering the guide cannot turn a rejected GPS fix into a later walking sample',()=>{
+  const h=walkingHarness(), track=[];
+  const save=()=>{
+    const {location,accuracy,measuredAt}=h.location();
+    return appendFix(track,location,accuracy,measuredAt);
+  };
+  try{
+    h.location().toggle();h.location();
+    h.push(140);assert.equal(save(),true);
+    h.push(160,1000);assert.equal(save(),false);
+    const stamp=h.location().measuredAt;
+    h.frame(6500);
+    assert.equal(h.location().measuredAt,stamp);
+    assert.equal(save(),false);
+    h.push(180,5000);assert.equal(save(),true);
+    assert.equal(track.length,2);
+    assert.equal(h.location(false,false).measuredAt,undefined);
+    assert.equal(h.watch,undefined);
+  }finally{h.dispose();}
+});
+
 test('A cold start beside the stop or an inaccurate jump never starts a camera approach',()=>{
   const h=walkingHarness();
   try {
@@ -130,6 +211,49 @@ test('A cold start beside the stop or an inaccurate jump never starts a camera a
     assert.equal(h.location(true).focusKey,before.focusKey);
     assert.equal(h.timers.size,1);
     h.push(155);h.push(83,30000);assert.equal(h.location(true).approaching,false);
+  }finally{h.dispose();}
+});
+
+test('Changing power mode mid-walk retains the last real movement segment',()=>{
+  const h=walkingHarness();
+  try{
+    h.location().toggle();h.location();h.push(150);
+    h.location(true);h.push(135,6000);
+    assert.equal(h.location(true).walkedMeters,15);
+    h.location(false);h.push(120,6000);
+    assert.equal(h.location(false).walkedMeters,30);
+  }finally{h.dispose();}
+});
+
+test('An accurate suppressed fix still sets the real expiry across power modes, without accepting older fixes',()=>{
+  const h=walkingHarness();
+  try{
+    h.location().toggle();h.location();h.push(140);
+    const point=h.location().location;
+    h.push(140.1,5000);
+    assert.equal(h.location().location,point);
+    h.frame(1500);
+    h.location(true);
+    assert.deepEqual([...h.delays.values()],[28500]);
+    h.watch.update({coords:{latitude:0,longitude:0,accuracy:5},timestamp:203000});
+    assert.equal(h.location(true).location,point);
+    assert.deepEqual([...h.delays.values()],[28500]);
+  }finally{h.dispose();}
+});
+
+test('Restarting a walk on the same day cannot expose the previous fix or reactivate tracking',()=>{
+  const h=walkingHarness();
+  try{
+    h.location().toggle();h.location();h.push(140);h.push(125,6000);
+    const old=h.watch;
+    assert.ok(h.location().location);
+    const restarted=h.location(false,true,undefined,'restart');
+    assert.equal(restarted.location,undefined);
+    assert.equal(restarted.enabled,false);
+    assert.equal(restarted.walkedMeters,0);
+    assert.equal(h.watch,undefined);
+    old.update({coords:{latitude:0,longitude:0,accuracy:5},timestamp:208000});
+    assert.equal(h.location(false,true,undefined,'restart').location,undefined);
   }finally{h.dispose();}
 });
 

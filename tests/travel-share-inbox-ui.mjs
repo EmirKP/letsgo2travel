@@ -19,7 +19,7 @@ test('iOS share inbox uses real route persistence and a simulated Capacitor brid
       import { I18nProvider } from './src/lib/i18n';
       import { createMapJourney } from './src/lib/mapJourney';
       import { saveMapJourney, readMapJourneys } from './src/lib/mapJourneyStorage';
-      import { saveTravelPlace, readSavedPlaces } from './src/lib/savedPlaces';
+      import { saveTravelPlace, readSavedPlaces, deleteTravelPlace } from './src/lib/savedPlaces';
       import { TravelSavedPlaces } from './src/components/TravelSavedPlaces';
       import { mapPlaceForReview } from './src/lib/socialPlaceImport';
       import './src/index.css';
@@ -50,10 +50,13 @@ test('iOS share inbox uses real route persistence and a simulated Capacitor brid
       };
       window.state=()=>readMapJourneys('a').items;
       window.seed=(city)=>saveMapJourney(createMapJourney({city,center:{latitude:41,longitude:29},dayCount:3}),'a').journey.id;
-      window.saveLocal=(item)=>saveTravelPlace(mapPlaceForReview(item,new Date().toISOString()),'a');
+      window.saveLocal=(item,owner='a')=>saveTravelPlace(mapPlaceForReview(item,new Date().toISOString()),owner);
+      window.removeLocal=deleteTravelPlace;
+      window.defaultBridge={...window.Capacitor.Plugins.TravelShare};
+      window.hideInbox=()=>root.render(null);
       window.changeRoute=()=>saveMapJourney({...window.state()[0],title:'New title'},'a');
-      window.show=(owner)=>root.render(<I18nProvider><div className="app-shell shared-shell editorial-app">
-        <TravelShareEntry key={owner} ownerId={owner} visible
+      window.show=(owner,visible=true)=>root.render(<I18nProvider><div className="app-shell shared-shell editorial-app">
+        <TravelShareEntry key={owner} ownerId={owner} visible={visible}
           onNotice={(text,action)=>{window.notices.push(text);window.action=action;}} onCreate={()=>{}} onOpenSaved={()=>{}}
           onOpenPlaces={()=>window.showSaved(owner)}/>
       </div></I18nProvider>);
@@ -344,6 +347,194 @@ test('iOS share inbox uses real route persistence and a simulated Capacitor brid
     await button('Kapat').click();
     assert.equal(calls.length,before);
   });
+  const nextPaint=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const openFixture=async(owner,platform='ios',bookmark=false,url='https://example.invalid/post')=>{
+    await page.evaluate(()=>window.hideInbox());
+    await page.locator('#root:empty').waitFor({state:'attached'});
+    await page.evaluate(({owner,platform,bookmark,place,url})=>{
+      window.notices=[];
+      window.iosOwner='';
+      window.readCount=0;
+      window.removeCount=0;
+      window.finishRemoval=null;
+      window.Capacitor.getPlatform=()=>platform;
+      window.Capacitor.Plugins.TravelShare={...window.defaultBridge,
+        list:args=>{window.readCount++;return window.defaultBridge.list(args);},
+        remove:args=>{window.removeCount++;return window.defaultBridge.remove(args);},
+      };
+      window.shares[owner]=[{id:'fixture',url,text:'📍 Galata Kulesi',createdAt:Date.now()-60000}];
+      if(bookmark)window.saveLocal(place,owner);
+      window.show(owner);
+    },{owner,platform,bookmark,place,url});
+    await entry.click();
+    await name.waitFor();
+  };
+  const holdRemoval=()=>page.evaluate(()=>{
+    window.Capacitor.Plugins.TravelShare.remove=({owner,id})=>new Promise((resolve,reject)=>{
+      window.removeCount++;
+      window.finishRemoval=complete=>{
+        if(!complete){reject(Error('device locked'));return;}
+        window.shares[owner]=window.shares[owner].filter(row=>row.id!==id);
+        resolve();
+      };
+    });
+  });
+  const askRemoval=()=>button('Listeden kaldır').click();
+  const confirmHeldRemoval=async()=>{
+    await holdRemoval();
+    await askRemoval();await askRemoval();
+    await page.waitForFunction(()=>!!window.finishRemoval);
+  };
+  await t.test('cancel keeps the draft, leaving the screen closes an open confirmation and returning never silently reopens it', async()=>{
+    await openFixture('d');
+    await name.fill('Private draft');
+    await button('Listeden kaldır').focus();await page.keyboard.press('Enter');
+    await button('Vazgeç').waitFor();
+    assert.equal(await button('Vazgeç').evaluate(el=>el===document.activeElement),true);
+    await page.keyboard.press('Enter');await name.waitFor();
+    assert.equal(await button('Listeden kaldır').evaluate(el=>el===document.activeElement),true);
+    assert.equal(await name.inputValue(),'Private draft');
+    await askRemoval();
+    await page.evaluate(()=>window.show('d',false));
+    await entry.waitFor({state:'detached'});
+    await page.evaluate(()=>window.show('d'));
+    await entry.waitFor();await nextPaint();
+    assert.equal(await page.locator('.share-places').count(),0);
+    assert.equal(await page.evaluate(()=>window.removeCount),0);
+    await entry.click();
+    assert.equal(await name.inputValue(),place.name);
+    await button('Kapat').click();
+  });
+  await t.test('a recycled link identity cannot be removed using confirmation for the previous copy',async()=>{
+    await openFixture('e');
+    await askRemoval();
+    await page.evaluate(()=>{
+      window.shares.e=[{...window.shares.e[0],createdAt:Date.now(),text:'📍 Topkapı Sarayı'}];
+    });
+    await askRemoval();
+    await page.waitForFunction(()=>window.readCount>=2);await nextPaint();
+    assert.equal(await page.evaluate(()=>window.removeCount),0);
+    assert.equal(await page.evaluate(()=>window.shares.e.length),1);
+    await entry.click();
+    assert.equal(await name.inputValue(),'Topkapı Sarayı');
+    await button('Kapat').click();
+  });
+  await t.test('Android foreground notifications cannot bring back an in-flight removal or suppress a different new share',async()=>{
+    await openFixture('f','android');
+    await confirmHeldRemoval();
+    const reads=await page.evaluate(()=>{
+      const before=window.readCount;
+      window.shares.f.push({id:'second',url:'https://example.invalid/later',text:'📍 Kapalıçarşı',createdAt:Date.now()});
+      window.receive();
+      return before;
+    });
+    await page.waitForFunction(before=>window.readCount>before,reads);
+    await entry.waitFor();await nextPaint();
+    const displayed=await entry.locator('strong').textContent();
+    await page.evaluate(()=>window.finishRemoval(true));
+    assert.equal(displayed,'1');
+    await entry.click();
+    assert.equal(await name.inputValue(),'Kapalıçarşı');
+    await button('Kapat').click();
+    assert.equal(await page.evaluate(()=>window.removeCount),1);
+  });
+  await t.test('late cleanup errors from a previous session stay out of the next session of the same account',async()=>{
+    await openFixture('g');
+    await confirmHeldRemoval();
+    await page.evaluate(()=>{window.shares.i=[];window.show('i');});
+    await page.waitForFunction(()=>window.iosOwner==='i');
+    await page.evaluate(()=>window.show('g'));
+    await entry.waitFor();
+    await page.evaluate(()=>window.finishRemoval(false));await nextPaint();
+    assert.deepEqual(await page.evaluate(()=>window.notices),[]);
+    assert.equal(await page.evaluate(()=>window.shares.g.length),1);
+    assert.deepEqual(await page.evaluate(()=>window.saved('i')),[]);
+  });
+  await t.test('Done on a previous bookmark cannot silently recreate a place deleted during review',async()=>{
+    await openFixture('h','ios',true);
+    await page.locator('.mj-import-option').first().click();
+    await button('Tamam').waitFor();
+    await page.evaluate(id=>window.removeLocal(id,'h'),place.id);
+    assert.equal(await page.evaluate(()=>window.saved('h').length),0);
+    await button('Tamam').click();await nextPaint();
+    assert.equal(await page.evaluate(()=>window.saved('h').length),0);
+    assert.equal(await page.evaluate(()=>window.shares.h.length),1);
+    await page.getByRole('alert').waitFor();
+    await noOverflow();
+    if(process.env.IMPORT_EVIDENCE)await page.screenshot({animations:'disabled',path:resolve(process.env.IMPORT_EVIDENCE,engine+'-removed-elsewhere.png')});
+    await button('Kaydettiklerim’e ekle').click();
+    await page.waitForFunction(()=>window.shares.h.length===0);
+    assert.equal(await page.evaluate(()=>window.saved('h').length),1);
+    assert.equal(await page.evaluate(()=>window.removeCount),1);
+  });
+  await t.test('a failed link cleanup keeps the saved-place action and allows a retry without writing a second bookmark',async()=>{
+    await openFixture('j');
+    await lookup();
+    await page.evaluate(()=>{
+      window.Capacitor.Plugins.TravelShare.remove=async()=>{window.removeCount++;throw Error('locked');};
+    });
+    await button('Kaydettiklerim’e ekle').click();
+    await page.waitForFunction(()=>window.notices.some(text=>text.includes('kaldırılamadı')));
+    const outcome=await page.evaluate(()=>({
+      saved:window.saved('j').length,links:window.shares.j.length,label:window.action?.label,
+      notice:window.notices.at(-1),removals:window.removeCount,
+    }));
+    assert.equal(outcome.saved,1);assert.equal(outcome.links,1);
+    assert.equal(outcome.removals,1);assert.equal(outcome.label,'Yerlerim’de aç');
+    assert.match(outcome.notice,/Mekân kaydedildi.*kaldırılamadı/);
+    await page.evaluate(()=>window.Capacitor.Plugins.TravelShare.remove=window.defaultBridge.remove);
+    await entry.locator('strong').waitFor();
+    await entry.click();
+    await page.locator('.mj-import-option').first().click();
+    await button('Tamam').click();
+    await page.waitForFunction(()=>window.shares.j.length===0);
+    assert.equal(await page.evaluate(()=>window.saved('j').length),1);
+  });
+  await t.test('a map name different from the caption remains selectable after saving the caption place offline',async()=>{
+    const before=calls.length;
+    await page.context().setOffline(true);
+    await openFixture('k','ios',true,'https://maps.apple.com/place?name=Topkap%C4%B1+Saray%C4%B1&tracking=private');
+    assert.equal(await name.inputValue(),place.name);
+    assert.equal(await button('Topkapı Sarayı').count(),1);
+    assert.equal(await button(place.name).count(),1);
+    await noOverflow();
+    if(process.env.IMPORT_EVIDENCE)await page.screenshot({animations:'disabled',path:resolve(process.env.IMPORT_EVIDENCE,engine+'-map-caption.png')});
+    await page.locator('.mj-import-option').first().click();
+    assert.equal(await page.getByRole('checkbox',{name:'Diğer yerler için bağlantıyı sakla'}).isChecked(),true);
+    await button('Tamam').click();
+    assert.equal(await page.evaluate(()=>window.shares.k.length),1);
+    await entry.click();
+    await button('Topkapı Sarayı').click();
+    assert.equal(await name.inputValue(),'Topkapı Sarayı');
+    await button('Daha sonra').click();
+    assert.equal(calls.length,before);
+    assert.equal(await page.evaluate(()=>window.saved('k').length),1);
+  });
+  await t.test('a temporarily missing Android bridge recovers both the inbox and foreground listener on retry',async()=>{
+    await page.evaluate(()=>window.hideInbox());
+    await page.locator('#root:empty').waitFor({state:'attached'});
+    await page.evaluate(()=>{
+      window.Capacitor.getPlatform=()=>'android';
+      delete window.Capacitor.Plugins.TravelShare;
+      window.receive=null;
+      window.shares.l=[];
+      window.show('l');
+    });
+    await entry.waitFor();
+    assert.match(await entry.innerText(),/tekrar yükle/);
+    await page.evaluate(()=>{window.Capacitor.Plugins.TravelShare={...window.defaultBridge};});
+    await entry.click();
+    await page.waitForFunction(()=>window.iosOwner==='l');
+    await entry.waitFor({state:'detached'});
+    assert.equal(await page.evaluate(()=>typeof window.receive),'function');
+    await page.evaluate(()=>{
+      window.shares.l=[{id:'retried',text:'📍 Kız Kulesi',url:'https://example.invalid/retry',createdAt:Date.now()}];
+      window.receive();
+    });
+    await entry.click();
+    assert.equal(await name.inputValue(),'Kız Kulesi');
+    await button('Daha sonra').click();
+  });
   await t.test('links expire while reviewing, offline, without removing saved places or other drafts',async()=>{
     const before=calls.length;
     await page.evaluate(()=>window.showSaved('b'));
@@ -364,8 +555,17 @@ test('iOS share inbox uses real route persistence and a simulated Capacitor brid
     await routes.selectOption('staying');
     await name.fill('British Museum London');
     await routes.selectOption('leaving');
+    // A following input task must not still see the previous link or its draft.
+    await page.evaluate(()=>{
+      const expires=window.shares.b[0].createdAt+30*86400000;
+      setTimeout(()=>{
+        window.expiredStillVisible=!!document.querySelector('.share-places option[value="leaving"]') ||
+          document.querySelector('.share-places input')?.value==='Temporary private draft';
+      },Math.max(0,expires-Date.now()+1));
+    });
     await page.clock.fastForward(61000);
     assert.equal(await routes.count(),0,'The expired Instagram link must disappear in the open sheet');
+    assert.equal(await page.evaluate(()=>window.expiredStillVisible),false,'The next task must never receive an expired link or private draft');
     assert.equal(await name.inputValue(),'British Museum London');
     await page.evaluate(()=>{
       // Native IDs derive from the URL, so a re-share after expiry can reuse an ID.

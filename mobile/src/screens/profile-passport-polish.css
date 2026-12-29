@@ -27,6 +27,9 @@
 }
 .editorial-app .screen.profile-screen.reference-profile.profile-polished .profile-identity { gap: 11px; }
 .editorial-app .screen.profile-screen.reference-profile.profile-polished .profile-photo { width: 55px; height: 55px; border-radius: 50%; font-size: 25px; }
+.editorial-app .screen.profile-screen.reference-profile.profile-polished .profile-photo > span { display: inline-block; font-size: 18px; line-height: 1; transform: translate(-3px, -3px); }
+.editorial-app .screen.profile-screen.reference-profile.profile-polished .profile-photo i { width: 20px; height: 20px; right: -7px; bottom: -5px; }
+.editorial-app .screen.profile-screen.reference-profile.profile-polished .profile-photo i svg { width: 14px; height: 14px; }
 .editorial-app .screen.profile-screen.reference-profile.profile-polished .profile-identity small { font-size: 9px; line-height: 1.4; letter-spacing: .6px; }
 .editorial-app .screen.profile-screen.reference-profile.profile-polished .profile-identity h1 { margin: 4px 0; font-size: 20px; line-height: 1.23; }
 .editorial-app .screen.profile-screen.reference-profile.profile-polished .profile-identity p { font-size: 11px; line-height: 1.5; }

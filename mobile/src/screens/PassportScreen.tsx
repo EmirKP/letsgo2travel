@@ -58,13 +58,23 @@ export function PassportScreen({ onOpenCountryNews, ownerId }: { onOpenCountryNe
   const prepTitle = { tr: "Seyahat hazırlığı", en: "Travel preparation", sq: "Përgatitja për udhëtim", ro: "Pregătiri de călătorie" }[locale];
   const now = useCurrentTime();
   const referenceDate = travelDate || new Date(now).toISOString().slice(0, 10);
-  const { country: passport, type: passportType, setPreference } = usePassportPreference();
+  const { country: passport, type: passportType, setPreference } = usePassportPreference(ownerId);
   const passportSelected = hasPassportPreference({ country: passport, type: passportType });
   const [draftCountry, setDraftCountry] = useState(passport);
   const [draftType, setDraftType] = useState(passportType);
-  const [preferenceError, setPreferenceError] = useState(false);
+  const [preferenceError, setPreferenceError] = useState<"save" | "clear" | null>(null);
   const [passportEditing, setPassportEditing] = useState(false);
-  useEffect(() => { setDraftCountry(passport); setDraftType(passportType); }, [passport, passportType]);
+  const overview = useRef<HTMLElement>(null);
+  const nextFocus = useRef<"issuer" | "change" | null>(null);
+  useEffect(() => {
+    setDraftCountry(passport); setDraftType(passportType); setPreferenceError(null);
+  }, [passport, passportType]);
+  useEffect(() => {
+    if (!nextFocus.current) return;
+    const selector = nextFocus.current === "issuer" ? ".country-picker-trigger" : ".passport-compact-context button";
+    nextFocus.current = null;
+    overview.current?.querySelector<HTMLButtonElement>(selector)?.focus();
+  }, [passportEditing, passportSelected]);
   // A search, an advisory response and a sheet toggle all share the same dated rules.
   const entries = useMemo(() => new Map(COUNTRY_LIST.map(({ alpha3 }) => [
     alpha3, passportEntry(passport, passportType, alpha2FromAlpha3(alpha3), referenceDate),
@@ -153,16 +163,23 @@ export function PassportScreen({ onOpenCountryNews, ownerId }: { onOpenCountryNe
     setSelected(country);
   };
   const closeCountry = () => setSelected(null);
+  const editPassport = (editing: boolean) => {
+    nextFocus.current = editing ? "issuer" : "change";
+    setDraftCountry(passport); setDraftType(passportType); setPreferenceError(null);
+    setPassportEditing(editing);
+  };
   const choosePassport = (country: string, type: string) => {
-    setDraftCountry(country); setDraftType(type); setPreferenceError(false); closeCountry(); setFilter("all");
-    if (hasPassportPreference({ country, type })) {
-      const saved = setPreference(country, type);
-      setPreferenceError(!saved);
-      if (saved) {
-        setPassportEditing(false);
-        if (typeof window !== 'undefined') window.requestAnimationFrame?.(() => document.getElementById('passport-country-search')?.focus({ preventScroll: true }));
-      }
-    }
+    setDraftCountry(country); setDraftType(type); setPreferenceError(null);
+    if (!hasPassportPreference({ country, type })) return;
+    if (!setPreference(country, type)) { setPreferenceError("save"); return; }
+    closeCountry(); setFilter("all"); setPassportEditing(false);
+    if (typeof window !== 'undefined') window.requestAnimationFrame?.(() => document.getElementById('passport-country-search')?.focus({ preventScroll: true }));
+  };
+  const clearPassport = () => {
+    if (!setPreference("", "")) { setPreferenceError("clear"); return; }
+    nextFocus.current = "issuer";
+    setDraftCountry(""); setDraftType(""); setPreferenceError(null);
+    closeCountry(); setFilter("all"); setPassportEditing(false);
   };
 
   const resultIntent = Boolean(term) || filter !== 'all';
@@ -194,8 +211,8 @@ export function PassportScreen({ onOpenCountryNews, ownerId }: { onOpenCountryNe
     <div className="screen passport-screen passport-polished">
       <header className="passport-page-heading"><span aria-hidden="true"><Icon name="passport" size={27}/></span><div><h1>{copy('Pasaport & Vize', 'Passport & Visa', 'Pasaportë & Vizë')}</h1><p>{copy('Pasaportunu seç, gideceğin ülkeyi ara.', 'Choose your passport, then search your destination.', 'Zgjidh pasaportën, pastaj kërko destinacionin.')}</p></div></header>
 
-      <section className="passport-overview-card" aria-labelledby="passport-choice-heading">
-      {passportSelected && !passportEditing ? <div className="passport-compact-context"><CountryFlag code={passport} label={passportName}/><div><h2 id="passport-choice-heading">{passportName}</h2><span>{passportType === 'ordinary' ? copy('Umuma mahsus', 'Ordinary', 'E zakonshme') : passportType === 'special' ? copy('Hususi', 'Special', 'Speciale') : passportType === 'service' ? copy('Hizmet', 'Service', 'Shërbimi') : copy('Diplomatik', 'Diplomatic', 'Diplomatike')}</span></div><button type="button" onClick={() => setPassportEditing(true)}>{copy('Değiştir', 'Change', 'Ndrysho')}</button></div> : <>
+      <section ref={overview} className="passport-overview-card" aria-labelledby="passport-choice-heading">
+      {passportSelected && !passportEditing ? <div className="passport-compact-context"><CountryFlag code={passport} label={passportName}/><div><h2 id="passport-choice-heading">{passportName}</h2><span>{passportType === 'ordinary' ? copy('Umuma mahsus', 'Ordinary', 'E zakonshme') : passportType === 'special' ? copy('Hususi', 'Special', 'Speciale') : passportType === 'service' ? copy('Hizmet', 'Service', 'Shërbimi') : copy('Diplomatik', 'Diplomatic', 'Diplomatike')}</span></div><button type="button" onClick={() => editPassport(true)}>{copy('Değiştir', 'Change', 'Ndrysho')}</button></div> : <>
       <div className="passport-identity"><div className="passport-book" aria-hidden="true"><span>LetsGo<span>2</span>Travel</span><Icon name="globe" size={36}/><i/><Icon name="passport" size={16}/></div><div><span className="passport-eyebrow">{copy("DÜNYAYA AÇILAN KAPIN", "YOUR GATEWAY TO THE WORLD", "PORTA JOTE DREJT BOTËS")}</span><h2 id="passport-choice-heading">{copy("Pasaportun", "Your passport")}</h2><p>{copy("Ülkelerin giriş koşullarını buna göre gösterelim.", "See entry guidance for your passport.")}</p></div></div>
       <div className="passport-selection">
         <CountryPicker value={draftCountry} options={passportOptions} label={copy("Pasaportu düzenleyen ülke", "Passport issuing country", "Shteti që lëshon pasaportën")} placeholder={copy("Ülke seç", "Choose country", "Zgjidh shtetin")} onChange={code => choosePassport(code, draftType)}/>
@@ -203,8 +220,14 @@ export function PassportScreen({ onOpenCountryNews, ownerId }: { onOpenCountryNe
       </div>
       </>}
       {!passportSelected && <p className="info-box" role="status">{copy("Giriş koşullarını kişiselleştirmek için pasaport ülkesi ve türünü seç. Seçene kadar bir pasaport veya vizesiz giriş hakkı varsaymıyoruz.", "Choose your passport country and type for personalized entry guidance. Until then, we do not assume a passport or visa-free eligibility.", "Zgjidh shtetin dhe llojin e pasaportës për udhëzime hyrjeje. Deri atëherë nuk supozojmë pasaportë ose të drejtë hyrjeje pa vizë.")}</p>}
-      {preferenceError && <p className="info-box error" role="alert">{copy("Tercih kaydedilemedi; aşağıdaki bilgiler önceki pasaportuna ait. Tekrar seçim yaparak dene.", "Your choice could not be saved; guidance below still uses your previous passport. Select again to retry.", "Zgjedhja nuk u ruajt; udhëzimet më poshtë përdorin pasaportën e mëparshme. Zgjidhe sërish për të provuar.")}</p>}
-      {passportSelected && passportEditing && <button type="button" className="ci-text-button" onClick={() => { if (setPreference('', '')) { setDraftCountry(''); setDraftType(''); setPreferenceError(false); closeCountry(); setFilter('all'); } else setPreferenceError(true); }}>{copy("Pasaport tercihimi kaldır", "Clear passport preference", "Hiq preferencën e pasaportës")}</button>}
+      {preferenceError && <p className="info-box error" role="alert">{passportSelected
+        ? copy("Pasaport tercihin kaydedilemedi. Önceki seçimin hâlâ geçerli.", "Your passport choice could not be saved. Your previous choice is still in use.", "Zgjedhja e pasaportës nuk u ruajt. Po përdoret ende zgjedhja e mëparshme.")
+        : copy("Seçimin kaydedilemedi. Cihaz depolamasını kontrol edip yeniden dene.", "Your choice could not be saved. Check device storage and try again.", "Zgjedhja nuk u ruajt. Kontrollo hapësirën e pajisjes dhe provo sërish.")}</p>}
+      {(preferenceError || (passportSelected && passportEditing)) && <div className="passport-choice-actions">
+        {preferenceError ? <button type="button" className="ci-text-button" onClick={preferenceError === "clear" ? clearPassport : () => choosePassport(draftCountry, draftType)}>{copy("Tekrar dene", "Retry", "Provo sërish")}</button>
+          : <button type="button" className="ci-text-button" onClick={clearPassport}>{copy("Pasaport tercihimi kaldır", "Clear passport preference", "Hiq preferencën e pasaportës")}</button>}
+        {passportSelected && <button type="button" className="ci-text-button" onClick={() => editPassport(false)}>{copy("Vazgeç", "Cancel", "Anulo")}</button>}
+      </div>}
       <label className="passport-travel-date">{copy('Seyahat tarihin (isteğe bağlı)', 'Travel date (optional)', 'Data e udhëtimit (opsionale)')}<input type="date" value={travelDate} onChange={event => setDateOverride(event.target.value)} /></label>
       <details className="passport-overview-extra"><summary>{copy('Pasaport kapsamı ve kaynaklar', 'Passport coverage and sources', 'Mbulimi i pasaportës dhe burimet')}<Icon name="chevron" size={16}/></summary>
       <div className="passport-stats">

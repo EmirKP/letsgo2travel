@@ -34,7 +34,7 @@ function checkedSocialNotifications(value: unknown): SocialInbox {
       && (row.commentId === null || typeof row.commentId === "string");
   })) throw new Error("Invalid notifications response");
   const page = value as {nextOffset?: unknown; unreadCount?: unknown};
-  if (page.nextOffset != null && (!Number.isInteger(page.nextOffset) || Number(page.nextOffset) < 0)
+  if (page.nextOffset != null && (!Number.isSafeInteger(page.nextOffset) || Number(page.nextOffset) <= 0)
     || page.unreadCount !== undefined && (!Number.isInteger(page.unreadCount) || Number(page.unreadCount) < 0)) throw new Error("Invalid notifications response");
   return {items: items as SocialNotification[], nextOffset: page.nextOffset as number | null ?? null,
     unreadCount: typeof page.unreadCount === "number" ? page.unreadCount : (items as SocialNotification[]).filter(item => !item.readAt).length,
@@ -77,6 +77,9 @@ function NotificationCenterSession({ open, ownerId, accessToken, online, onClose
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const moreRequest = useRef<AbortController | null>(null);
+  const readingOlder = useRef(false);
+  const list = useRef<HTMLDivElement>(null);
+  const pageFocus = useRef<{trigger: HTMLButtonElement; id: string} | null>(null);
   const socialReadRevision = useRef(0);
   const readFeedbackRevision = useRef(0);
   const allReadObservation = useRef(0);
@@ -86,15 +89,24 @@ function NotificationCenterSession({ open, ownerId, accessToken, online, onClose
   const previouslyOpen = useRef(open);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; moreRequest.current?.abort(); }; }, []);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(open && online && accessToken));
   const readSummary = useRef<HTMLSpanElement>(null);
   const [serverWarning, setServerWarning] = useState("");
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [failedSocialReads, setFailedSocialReads] = useState<string[]>([]);
   const [readIds, setReadIds] = useState<string[]>(() => getReadNotificationIds(ownerId));
   const [storageTick, setStorageTick] = useState(0);
 
   const acceptReadObservation = useCallback((page: SocialInbox, feedbackRevision: number) => {
-    if (!page.allReadConfirmed) return true;
+    if (!page.allReadConfirmed) {
+      // The server can already see an individual read while its acknowledgement
+      // is still in flight. The new total already excludes that row.
+      for (const item of page.items) {
+        const id = `social-${item.id}`;
+        if (item.readAt && pendingSocialReads.current.has(id)) acknowledgedSocialReads.current.add(id);
+      }
+      return true;
+    }
     // A GET may confirm the current read-state goal, never a historical POST.
     // Older snapshots must not dismiss an action/failure that happened later.
     if (feedbackRevision !== readFeedbackRevision.current) return false;
@@ -119,14 +131,23 @@ function NotificationCenterSession({ open, ownerId, accessToken, online, onClose
 
   useEffect(() => {
     if (!accessToken || !online) return;
-    const refresh = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") setRefreshTick(value => value + 1); };
+    const refresh = () => {
+      // A refresh replaces the first page. Keep the reader's place until
+      // the sheet closes instead of dropping the row under keyboard focus.
+      if (open && (readingOlder.current || moreRequest.current)) return;
+      if (typeof document === "undefined" || document.visibilityState !== "hidden") setRefreshTick(value => value + 1);
+    };
     const timer = setInterval(refresh, 60_000);
     window.addEventListener("focus", refresh);
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", refresh);
     return () => { clearInterval(timer); window.removeEventListener("focus", refresh); if (typeof document !== "undefined") document.removeEventListener("visibilitychange", refresh); };
-  }, [accessToken, online]);
+  }, [accessToken, online, open]);
 
   useEffect(() => {
+    moreRequest.current?.abort();
+    moreRequest.current = null;
+    pageFocus.current = null;
+    setLoadingMore(false);
     if (!accessToken || !online) {
       setLoading(false);
       return;
@@ -135,35 +156,32 @@ function NotificationCenterSession({ open, ownerId, accessToken, online, onClose
     const readRevision = socialReadRevision.current;
     const feedbackRevision = readFeedbackRevision.current;
     const controller = new AbortController();
-    moreRequest.current?.abort(); moreRequest.current = null; setLoadingMore(false);
     setLoading(open);
     setServerWarning("");
+    setRefreshFailed(false);
+    // Render each source as it completes, even when another source times out.
     void Promise.allSettled([
-      getVisaAppointmentNotifications(accessToken),
-      listAlerts(accessToken),
-      socialRead<unknown>({section:'notifications'},accessToken,controller.signal).then(checkedSocialNotifications),
-    ])
-      .then(([visaResult, alertResult, socialResult]) => {
+      getVisaAppointmentNotifications(accessToken, controller.signal).then(rows => {
+        if (active) setVisaNotifications(rows.slice(0, 10));
+      }),
+      listAlerts(accessToken, undefined, controller.signal).then(rows => {
+        if (active) setTriggeredAlerts(rows.filter(item => item.status === "triggered" || item.last_notified_at).slice(0, 6));
+      }),
+      socialRead<unknown>({section:'notifications'},accessToken,controller.signal).then(checkedSocialNotifications).then(page => {
         if (!active) return;
-        if (visaResult.status === "fulfilled") setVisaNotifications(visaResult.value.slice(0, 10));
-        if (alertResult.status === "fulfilled") setTriggeredAlerts(alertResult.value.filter((item) => item.status === "triggered" || item.last_notified_at).slice(0, 6));
-        if (socialResult.status === 'fulfilled') {
-          if (readRevision === socialReadRevision.current) {
-            if (acceptReadObservation(socialResult.value, feedbackRevision)) {
-              retainedSocialIds.current = socialResult.value.items.map(item => item.id);
-              setSocialNotifications(socialResult.value.items); setObservedReadIds(new Set());
-              setNextOffset(socialResult.value.nextOffset); setSocialUnread(socialResult.value.unreadCount);
-            }
-          }
-          else setRefreshTick(value => value + 1);
-        }
-        if (visaResult.status === "rejected" || alertResult.status === "rejected" || socialResult.status === 'rejected') {
-          setServerWarning(copy("Bazı bildirimler yenilenemedi. Varsa son alınan bilgiler gösteriliyor.", "Some notifications could not refresh. Last loaded items are shown when available.", "Disa njoftime nuk u rifreskuan. Shfaqen të dhënat e fundit kur janë të disponueshme."));
-        }
+        if (readRevision !== socialReadRevision.current) { setRefreshTick(value => value + 1); return; }
+        if (!acceptReadObservation(page, feedbackRevision)) return;
+        readingOlder.current = false;
+        retainedSocialIds.current = page.items.map(item => item.id);
+        setSocialNotifications(page.items); setObservedReadIds(new Set());
+        setNextOffset(page.nextOffset); setSocialUnread(page.unreadCount);
+      }),
+    ]).then(results => {
+        if (active && results.some(result => result.status === "rejected")) setRefreshFailed(true);
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; controller.abort(); };
-  }, [accessToken, acceptReadObservation, copy, online, ownerId, refreshTick]);
+  }, [accessToken, acceptReadObservation, online, ownerId, refreshTick]);
 
   const notifications = useMemo<AppNotification[]>(() => {
     const items: AppNotification[] = [{
@@ -262,11 +280,20 @@ function NotificationCenterSession({ open, ownerId, accessToken, online, onClose
     if (summary && summary.ownerDocument.activeElement === event.currentTarget) summary.focus({ preventScroll: true });
     markRead(notifications.filter(item => item.kind !== "social").map((item) => item.id));
     if (!accessToken) return;
+    void Promise.allSettled(visaNotifications.filter((item) => !item.read_at).map((item) => markVisaAppointmentNotificationRead(item.id, accessToken)));
+    if (!socialUnread) return;
     readFeedbackRevision.current++;
     const observedBefore = allReadObservation.current;
     const completedBefore = completedAllReads.current;
+    const pageBefore = retainedSocialIds.current;
     void socialWrite('notifications-read',{},accessToken).then(() => {
-      if (!alive.current || observedBefore !== allReadObservation.current) return;
+      if (!alive.current || observedBefore !== allReadObservation.current || completedBefore !== completedAllReads.current) return;
+      // A newer page can contain activity that arrived after this write.
+      // Only a fresh server count can reconcile it with the bulk receipt.
+      if (pageBefore !== retainedSocialIds.current) {
+        setRefreshTick(value => value + 1);
+        return;
+      }
       completedAllReads.current++;
       setFailedSocialReads([]);
       socialReadRevision.current++;
@@ -279,10 +306,21 @@ function NotificationCenterSession({ open, ownerId, accessToken, online, onClose
         setFailedSocialReads(previous => previous.includes("all") ? previous : [...previous, "all"]);
       }
     });
-    void Promise.allSettled(visaNotifications.filter((item) => !item.read_at).map((item) => markVisaAppointmentNotificationRead(item.id, accessToken)));
   };
 
-  const loadOlder = async () => {
+  useEffect(() => {
+    const focus = pageFocus.current;
+    if (loadingMore || !focus) return;
+    pageFocus.current = null;
+    if (!open || !list.current) return;
+    const doc = list.current.ownerDocument;
+    if (doc.activeElement !== focus.trigger && (focus.trigger.isConnected || doc.activeElement !== doc.body)) return;
+    const row = Array.from(list.current.querySelectorAll<HTMLButtonElement>('[data-notification]'))
+      .find(item => item.dataset.notification === focus.id);
+    (row ?? readSummary.current)?.focus();
+  }, [open, loadingMore, socialNotifications]);
+
+  const loadOlder = async (trigger?: HTMLButtonElement) => {
     if (moreRequest.current || nextOffset === null || !accessToken || !online) return;
     const controller = new AbortController(); moreRequest.current = controller; setLoadingMore(true);
     const readRevision = socialReadRevision.current;
@@ -290,9 +328,16 @@ function NotificationCenterSession({ open, ownerId, accessToken, online, onClose
     try {
       const page = checkedSocialNotifications(await socialRead<unknown>({section:"notifications",offset:nextOffset},accessToken,controller.signal));
       if (!controller.signal.aborted) {
+        if (page.nextOffset !== null && page.nextOffset <= nextOffset) throw Error("Pagination did not advance");
         if (readRevision !== socialReadRevision.current) { setRefreshTick(value => value + 1); return; }
         if (!acceptReadObservation(page, feedbackRevision)) return;
-        const retainedIds = [...new Set([...retainedSocialIds.current, ...page.items.map(item => item.id)])];
+        readingOlder.current = true;
+        const known = new Set(retainedSocialIds.current);
+        if (trigger && trigger.ownerDocument.activeElement === trigger) {
+          const firstNew = page.items.find(item => !known.has(item.id));
+          if (firstNew || page.nextOffset === null) pageFocus.current = {trigger, id:firstNew ? `social-${firstNew.id}` : ""};
+        }
+        const retainedIds = [...new Set([...known, ...page.items.map(item => item.id)])];
         retainedSocialIds.current = retainedIds;
         setSocialNotifications(previous => [...new Map([...previous,...page.items].map(item => [item.id,item])).values()]);
         // Project the observed state only onto currently retained rows. Fresh
@@ -309,23 +354,40 @@ function NotificationCenterSession({ open, ownerId, accessToken, online, onClose
   const readWarning = failedSocialReads.length ? copy("Okundu bilgisi kaydedilemedi. Tekrar dene.", "Could not save read status. Try again.", "Gjendja e leximit nuk u ruajt. Provo sërish.") : "";
   return <Sheet open={open} title={copy("Bildirimler", "Notifications")} onClose={onClose} size="large" className="notification-center">
     <div className="notification-toolbar">
-      <span ref={readSummary} role="status" tabIndex={-1}>{unread ? copy(`${unread} okunmamış bildirim`, `${unread} unread notifications`, `${unread} njoftime të palexuara`) : copy("Tüm bildirimleri gördün", "You're all caught up")}</span>
+      <span ref={readSummary} role="status" tabIndex={-1}>{unread
+        ? copy(`${unread} okunmamış bildirim`, `${unread} unread notifications`, `${unread} njoftime të palexuara`)
+        : loading ? copy("Yenileniyor", "Refreshing")
+        : refreshFailed || !online ? copy("Kayıtlı bildirimler", "Saved notifications", "Njoftimet e ruajtura")
+        : copy("Tüm bildirimleri gördün", "You're all caught up")}</span>
       {unread > 0 && <button onClick={markAllRead}>{copy("Tümünü okundu yap", "Mark all as read")}</button>}
       {loading && <div className="notification-refresh" role="progressbar" aria-label={copy("Yenileniyor", "Refreshing")} />}
     </div>
 
-    <div className="notification-list" aria-busy={loading || loadingMore}>
+    <div className="notification-list" ref={list} aria-busy={loading || loadingMore}>
       {notifications.map((item) => {
         const unreadItem = !isRead(item);
-        return <button className={unreadItem ? "notification-item unread" : "notification-item"} key={item.id} onClick={() => openNotification(item)}>
+        return <button type="button" className={unreadItem ? "notification-item unread" : "notification-item"} key={item.id} data-notification={item.id} onClick={() => openNotification(item)}>
           <span className={`notification-icon kind-${item.kind}`}><Icon name={item.kind === "social" ? "users" : item.kind === "price" ? "bell" : item.kind === "route" ? "route" : item.kind === "release" ? "sparkles" : "passport"} size={20} /></span>
-          <span><strong>{item.title}</strong><small>{item.message}</small><em>{formatDate(item.createdAt, dateLocale)}</em></span>
+          <span>
+            {unreadItem && <span className="sr-only">{copy("Okunmadı", "Unread", "I palexuar")} · </span>}
+            <strong>{item.kind === "social" ? item.title.split(/([._-])/).map((part, index) =>
+              index % 2 ? [part, <wbr key={index}/>] : part) : item.title}</strong>
+            <small>{item.message}</small>
+            <em>{formatDate(item.createdAt, dateLocale)}</em>
+          </span>
           {unreadItem ? <i /> : <Icon name="chevron" size={16} />}
         </button>;
       })}
     </div>
-    {nextOffset !== null && <button type="button" className="secondary-wide" disabled={loadingMore || !online} onClick={() => void loadOlder()}>{copy("Eski bildirimleri göster", "Show older notifications", "Shfaq njoftimet e vjetra")}</button>}
-    {(serverWarning || readWarning) && <div className="info-box"><Icon name="info" size={19} /><p>{[serverWarning, readWarning].filter(Boolean).join(" ")}</p></div>}
+    {nextOffset !== null && <button type="button" className="secondary-wide" disabled={!online} aria-disabled={loadingMore || !online} onClick={event => void loadOlder(event?.currentTarget)}>{loadingMore ? copy("Yenileniyor", "Refreshing") : copy("Eski bildirimleri göster", "Show older notifications", "Shfaq njoftimet e vjetra")}</button>}
+    {refreshFailed && online && <div className="info-box notification-error" role="alert">
+      <p>{copy("Bazı bildirimler yenilenemedi. Varsa son alınan bilgiler gösteriliyor.", "Some notifications could not refresh. Last loaded items are shown when available.", "Disa njoftime nuk u rifreskuan. Shfaqen të dhënat e fundit kur janë të disponueshme.")}</p>
+      <button type="button" onClick={event => {
+        if (event?.currentTarget === readSummary.current?.ownerDocument.activeElement) readSummary.current?.focus();
+        setRefreshTick(value => value + 1);
+      }}>{copy("Tekrar dene","Retry","Provo sërish")}</button>
+    </div>}
+    {(serverWarning || readWarning) && <div className="info-box" role="alert"><Icon name="info" size={19} /><p>{[serverWarning, readWarning].filter(Boolean).join(" ")}</p></div>}
     {!online && <div className="info-box"><Icon name="offline" size={19} /><p>{copy("Çevrimdışısın. Kayıtlı bildirimler gösteriliyor; canlı bildirimler bağlantı geldiğinde yenilenir.", "You're offline. Saved notifications are shown; live notifications will refresh when you're connected.")}</p></div>}
   </Sheet>;
 }

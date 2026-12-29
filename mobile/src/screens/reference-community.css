@@ -73,6 +73,20 @@
 .cs-sort { position: relative; flex: none; display: flex; align-items: center; }
 .cs-sort > svg { position: absolute; left: 11px; color: var(--theme-muted, #5b7ca8); pointer-events: none; transform: rotate(90deg); }
 .cs-sort select { width: auto; max-width: 150px; min-height: 44px; padding: 8px 25px 8px 12px; border: 1px solid var(--theme-border, #e5ebf5); border-radius: 22px; color: var(--theme-muted, #54627d); background-color: var(--theme-surface, #fff); font-size: 12px; }
+.community-connection {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  color: var(--theme-ink, #17304d);
+  background: var(--theme-soft, #edf5ff);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.community-connection svg { flex: none; }
 .cs-posts { display: grid; gap: 12px; }
 .cs-posts article { min-width: 0; padding: 12px 12px 0; border: 1px solid var(--theme-border, #edf0f6); border-radius: 15px; background: var(--theme-surface, #fff); box-shadow: 0 3px 12px rgb(30 68 111 / 5%); }
 .cs-posts article > header { display: flex; align-items: center; gap: 9px; min-height: 40px; }

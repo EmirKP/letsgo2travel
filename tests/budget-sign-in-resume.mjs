@@ -57,6 +57,28 @@ test('Guest budget survives an OAuth reload as a private copy, binds once, and r
   assert.equal(x.resume.claimBudgetSignInResume('account-b'), false, 'Another window cannot replay its cached memory action');
 });
 
+test('A three-city OAuth review survives reopening with the same nights and costs, only for the first signed-in owner', () => {
+  const x = fixture();
+  const cities = x.load('lib/country-intelligence/city-benchmarks.ts').CITY_BENCHMARKS;
+  const stays = ['FR-paris', 'IT-rome', 'GB-london'].map((id, i) => {
+    const row = cities.find(c => c.id === id);
+    return { row, label: row.city.en, nights: i + 1 };
+  });
+  const costs = { target: '5000', flight: '17,25', visa: '', transfer: '40', other: '' };
+  const proposal = x.budgets.createComparisonBudgetIntent(stays, costs, { ...x.intent.personalPreferences, days: '7' },
+    'EUR', { base: 'GBP', quote: 'EUR', date: '2026-10-26', rate: 1.217 }, null, x.clock.now);
+  assert.ok(proposal);
+  assert.equal(x.resume.prepareBudgetSignInResume(proposal), true);
+  const signedIn = fixture(x.storage);
+  assert.equal(signedIn.resume.claimBudgetSignInResume('account-a'), true);
+  const reopened = fixture(x.storage);
+  assert.equal(reopened.resume.takeBudgetSignInResume('account-b'), null);
+  const reviewed = reopened.resume.takeBudgetSignInResume('account-a');
+  assert.deepEqual(plain(reviewed), { ...plain(proposal), ownerId: 'account-a' });
+  assert.equal(signedIn.resume.takeBudgetSignInResume('account-a'), null);
+  assert.equal(x.storage.has(key), false);
+});
+
 test('An already-owned budget, invalid snapshot, expired action and future timestamp never become a guest resume', () => {
   for (const change of [{ ownerId: 'old-owner' }, { estimate: { total: 1 } }, { kind: 'saved-route' }]) {
     const x = fixture(); assert.equal(x.resume.prepareBudgetSignInResume({ ...x.intent, ...change }), false); assert.equal(x.storage.has(key), false);

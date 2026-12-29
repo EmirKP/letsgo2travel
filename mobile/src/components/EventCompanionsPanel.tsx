@@ -16,7 +16,7 @@ import type { TravelEvent } from '../types';
 import './event-companions.css';
 
 type SharedProps = { ownerId?: string | null; accessToken?: string; onOpenAccount: () => void; onCompleteProfile?: () => void; onNotice: (message: string) => void; onOpenProfile?: (key: string) => void };
-export type EventCompanionsPanelProps = SharedProps & { event: Pick<TravelEvent, 'id' | 'title'>; initialChatOpen?: boolean; onChatClose?: () => void };
+export type EventCompanionsPanelProps = SharedProps & { event: Pick<TravelEvent, 'id' | 'title'>; initialChatOpen?: boolean; onChatClose?: (reason?: 'withdrawn') => void };
 type ActionKind = EventCommunityAction['action'];
 type ActionFailure = { action: ActionKind; message: string };
 type FeedbackFailure = { message: string; auth: boolean; token?: string; profile?: boolean; action?: ActionKind };
@@ -44,6 +44,17 @@ function joinedChatDate(event: EventCommunityEvent, dateLocale: string): string 
   // An instant is known, but a venue timezone must never be guessed from the
   // device or country. Keep this fallback visibly identified as UTC.
   try { return `${format('UTC')} · UTC`; } catch { return `${date.toISOString().slice(0, 10)} · UTC`; }
+}
+
+// The event directory can hand us a raw UUID. External provider IDs are
+// case sensitive and must match the requested room exactly.
+function validateEventRoom(id: string, data: EventCommunityState) {
+  const expected = /^(?:curated:)?[0-9a-f-]{36}$/i.test(id)
+    ? 'curated:' + id.replace(/^curated:/i, '').toLowerCase() : id;
+  if (data.eventKey !== expected || typeof data.joined !== 'boolean' || !data.event
+    || !Array.isArray(data.messages) || !Array.isArray(data.attendees)) {
+    throw new Error('Unexpected event room response');
+  }
 }
 
 /** Replace the rechecked recent window while retaining explicitly loaded history. */
@@ -111,21 +122,22 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
   const historyScroll = useRef<{ top: number; height: number; firstId?: string } | null>(null);
   const lastScroll = useRef<{ open: boolean; lastId?: string }>({ open: false });
   // Direct inbox entry can set chatOpen before membership and the sheet exist.
-  const threadMounted = chatOpen && Boolean(state?.joined);
+  const threadMounted = chatOpen && Boolean(ownerId && accessToken && state?.joined);
+  const joined = useRef(false);
   const messages = state?.messages;
   const lastMessageId = messages?.at(-1)?.id;
   const latestMessage = useMemo(() => threadMounted && messages ? latestVisibleChatMessage(messages) : null, [threadMounted, messages]);
   const acknowledged = useRef<string | null>(null);
   const markVisibleRead = useCallback(() => {
     const thread = threadRef.current;
-    if (!active.current || !ownerId || !chatOpen || !state?.joined || document.visibilityState !== 'visible' || !thread?.clientHeight || !nearBottom.current) return;
+    if (!active.current || !ownerId || !threadMounted || !state?.joined || document.visibilityState !== 'visible' || !thread?.clientHeight || !nearBottom.current) return;
     // A mounted conversation can be covered by the profile, participant or
     // safety sheet. Its nonzero layout does not mean its messages are visible.
     if (thread.closest('[inert], [aria-hidden="true"], [hidden]')) return;
     if (latestMessage && latestMessage.id !== acknowledged.current && markEventChatRead(ownerId, state.eventKey, latestMessage)) {
       acknowledged.current = latestMessage.id;
     }
-  }, [ownerId, chatOpen, state, latestMessage]);
+  }, [ownerId, threadMounted, state, latestMessage]);
   const setActionFeedback = useCallback((failure: ActionFailure | null) => {
     actionFailureRef.current = failure;
     setActionFailure(failure);
@@ -187,7 +199,18 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
     observer.observe(thread);
     return () => observer.disconnect();
   }, [threadMounted]);
-  useEffect(() => () => { historyController.current?.abort(); }, [threadMounted, accessToken]);
+  // Release only the cancelled history operation. A slow transport may still
+  // finish after the chat reopens and starts a new read or write.
+  const cancelHistory = useCallback(() => {
+    const request = historyController.current;
+    if (!request) return;
+    historyController.current = null;
+    historyScroll.current = null;
+    pending.current = false;
+    request.abort();
+    setLoadingHistory(false);
+  }, []);
+  useEffect(() => cancelHistory, [threadMounted, accessToken, cancelHistory]);
   useEffect(() => {
     active.current = true;
     const revision = communityVisibilityRevision(ownerId);
@@ -217,30 +240,43 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
     if (!active.current) { deferredError.current = result; return; }
     applyFailure(result);
   }, [applyFailure, failureText]);
+  const closeMembership = useCallback(() => {
+    joined.current = false;
+    historyGeneration.current++; retainedHistory.current = false; historyScroll.current = null;
+    cancelHistory();
+    setActionFeedback(null);
+    setChatOpen(false); setInfoOpen(false); setPeopleOpen(false); setSafety(null); setBlocksOpen(false);
+    setBody(''); messageOperation.current = null;
+    setMeetupForm(false); setMeetupDate(''); setPublicPlace('');
+    currentChatClose.current?.('withdrawn');
+  }, [cancelHistory, setActionFeedback]);
   const load = useCallback(async (silent = false) => {
-    if (!ownerId || !accessToken) return;
     const serial = ++latestLoad.current;
     controller.current?.abort();
+    if (!ownerId || !accessToken) {
+      readInFlight.current = false;
+      setState(null); setLoading(false); setSafety(null); setPeopleOpen(false); setBlocksOpen(false);
+      return;
+    }
     const request = new AbortController(); controller.current = request;
     readInFlight.current = true;
     if (!silent) setLoading(true);
     try {
       const result = await getEventCommunity(event.id, accessToken, request.signal);
-      if (!active.current || serial !== latestLoad.current) return;
+      if (!active.current || request.signal.aborted || serial !== latestLoad.current) return;
+      validateEventRoom(event.id, result.data);
       setState(previous => mergeEventChatRefresh(previous, result.data, retainedHistory.current)); setVerification(result.verification); setError(''); setAuthRequired(false); setProfileRequired(false);
       // A read can confirm withdrawal even if its POST response was lost. A
       // same-body message cannot confirm delivery: reads contain no request ID.
-      if (actionFailureRef.current?.action === 'leave' && !result.data.joined) {
-        setActionFeedback(null);
-        historyGeneration.current++; retainedHistory.current = false; historyScroll.current = null;
-        setChatOpen(false); setInfoOpen(false); setPeopleOpen(false);
-        currentChatClose.current?.();
+      if (!result.data.joined && (joined.current || actionFailureRef.current?.action === 'leave')) {
+        closeMembership();
         window.dispatchEvent?.(new Event('l2t:event-community-changed'));
       }
+      joined.current = result.data.joined;
     } catch (failure) {
       if (active.current && serial === latestLoad.current && !request.signal.aborted) showFailure(failure);
     } finally { if (serial === latestLoad.current) { readInFlight.current = false; if (active.current) setLoading(false); } }
-  }, [ownerId, accessToken, event.id, setActionFeedback, showFailure]);
+  }, [ownerId, accessToken, event.id, closeMembership, showFailure]);
   useEffect(() => { currentLoad.current = load; }, [load]);
   useEffect(() => subscribeCommunityVisibility(change => {
     if (change.ownerId && change.ownerId !== ownerId) return;
@@ -270,11 +306,8 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
         if (action.action === 'leave') {
           // The write already confirmed withdrawal. A failed refresh must not
           // leave the old membership or its private history actionable.
-          historyGeneration.current++; historyScroll.current = null;
-          setActionFeedback(null);
           setState(previous => previous ? { ...previous, joined: false, attendees: previous.attendees.filter(person => person.userId !== ownerId), messages: [], nextBefore: null, meetup: null } : previous);
-          setChatOpen(false); setInfoOpen(false); setPeopleOpen(false);
-          onChatClose?.();
+          closeMembership();
         }
         success?.();
       };
@@ -298,8 +331,18 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
     if (thread) historyScroll.current = { top: thread.scrollTop, height: thread.scrollHeight, firstId: state.messages[0]?.id };
     try {
       const response = await getEventCommunity(event.id, accessToken, request.signal, state.nextBefore);
+      if (historyController.current !== request) return;
       if (request.signal.aborted || !active.current || generation !== historyGeneration.current || accessToken !== currentToken.current) {
         historyScroll.current = null;
+        return;
+      }
+      validateEventRoom(state.eventKey, response.data);
+      if (!response.data.joined) {
+        // A concurrent recent-window read may still describe the old membership.
+        latestLoad.current++; controller.current?.abort(); readInFlight.current = false; setLoading(false);
+        setState({ ...response.data, messages: [], nextBefore: null, meetup: null });
+        closeMembership();
+        window.dispatchEvent?.(new Event('l2t:event-community-changed'));
         return;
       }
       const { messages: earlier, nextBefore } = response.data;
@@ -308,12 +351,15 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
       const ids = new Set(earlier.map(item => item.id));
       setState(previous => previous?.joined ? { ...previous, messages: [...earlier, ...previous.messages.filter(item => !ids.has(item.id))], nextBefore } : previous);
     } catch (failure) {
+      if (historyController.current !== request) return;
       historyScroll.current = null;
       if (!request.signal.aborted && generation === historyGeneration.current) showFailure(failure, accessToken);
     } finally {
-      historyController.current = null;
-      pending.current = false;
-      if (active.current) setLoadingHistory(false);
+      if (historyController.current === request) {
+        historyController.current = null;
+        pending.current = false;
+        if (active.current) setLoadingHistory(false);
+      }
     }
   }
   function send() {
@@ -371,12 +417,12 @@ function EventCompanionsForAccount({ event, ownerId, accessToken, onOpenAccount,
         {!state.joined ? <><p className="event-companions-consent">{copy('“Katılacağım” dediğinde herkese açık topluluk profilin bu listede görünür ve etkinlik grubuna katılırsın. Etkinliği kaydetmek katılım sayılmaz.', 'Choosing “I’m going” shows your public community profile here and joins the event group. Saving an event does not join it.', 'Kur zgjedh “Do të marr pjesë”, profili yt publik shfaqet këtu dhe bëhesh pjesë e grupit të aktivitetit. Ruajtja e aktivitetit nuk të shton në grup.')}</p><button type="button" className="primary-wide" disabled={busy || Boolean(closed)} onClick={() => void act({ action: 'join' })}>{busy ? copy('Kaydediliyor…', 'Saving…', 'Po ruhet…') : closed ? copy('Katılım kapalı', 'Attendance closed', 'Pjesëmarrja është mbyllur') : copy('Katılacağım', 'I’m going', 'Do të marr pjesë')}</button></> : <div className="event-companions-actions"><button type="button" className="primary-wide" onClick={() => setChatOpen(true)}>{copy('Etkinlik grup sohbeti', 'Event group chat', 'Biseda e grupit të aktivitetit')}</button><button type="button" disabled={busy} onClick={withdrawRsvp}>{EVENT_CHAT_COPY.withdraw[locale]}</button></div>}
       </>}
     </>}
-    <Sheet open={threadMounted} title={event.title} onClose={() => { if (!saving) { historyController.current?.abort(); setChatOpen(false); onChatClose?.(); } }} dismissible={!saving} className="event-chat-sheet" size="large" renderHeader={close => <div className="event-chat-topbar">
+    <Sheet open={threadMounted} title={event.title} onClose={() => { if (!saving) { cancelHistory(); setChatOpen(false); onChatClose?.(); } }} dismissible={!saving} className="event-chat-sheet" size="large" renderHeader={close => <div className="event-chat-topbar">
       <button type="button" className="event-chat-back" data-autofocus aria-label={copy('Kapat', 'Close', 'Mbyll')} disabled={saving} onClick={close}><Icon name="back" size={25}/></button>
       <div className="event-chat-identity"><span className="event-chat-mark" aria-hidden="true"><Icon name="calendar" size={23}/></span><div><strong>{event.title}</strong><button type="button" className="event-chat-participants" aria-expanded={infoOpen} aria-controls={detailsId} onClick={() => setInfoOpen(value => !value)}>{state?.memberCount || 0} {copy('katılımcı', 'attendees', 'pjesëmarrës')} · {copy('Grup bilgisi', 'Group info', 'Informacioni i grupit')}</button></div></div>
       <button type="button" className="event-chat-info" aria-label={copy('Sohbet bilgileri', 'Chat details', 'Informacioni i bisedës')} aria-expanded={infoOpen} aria-controls={detailsId} onClick={() => setInfoOpen(value => !value)}><Icon name="info" size={23}/></button>
     </div>}>
-      {state && <div className="event-chat">
+      {state?.joined && accessToken && <div className="event-chat">
         {infoOpen && <div id={detailsId} className="event-chat-details">
         <div className="event-chat-toolbar"><strong>{state.memberCount} {copy('katılımcı', 'attendees', 'pjesëmarrës')}</strong><button type="button" disabled={busy} onClick={() => void act({ action: 'mute', muted: !state.muted })}>{state.muted ? copy('Sessizi kaldır', 'Unmute', 'Hiq heshtjen') : copy('Sessize al', 'Mute', 'Hesht')}</button><button type="button" disabled={busy || loading} onClick={() => void load()}>{copy('Yenile', 'Refresh', 'Rifresko')}</button></div>
         <button type="button" className="secondary-wide" onClick={() => setPeopleOpen(true)}>{copy('Katılımcıları ara ve tümünü gör', 'Search and see all attendees', 'Kërko dhe shih të gjithë pjesëmarrësit')}</button>
@@ -513,6 +559,11 @@ function JoinedEventChatsForAccount(props: JoinedEventChatsProps) {
       </button>;
     })}</div>}
     {nextOffset !== null && <button type="button" className="secondary-wide event-inbox-more" disabled={loading} onClick={() => void load(nextOffset)}>{locale === 'ro' ? 'Mai multe conversații' : copy('Daha fazla sohbet', 'More chats', 'Më shumë biseda')}</button>}
-    <Sheet open={Boolean(selected)} title={selected?.event.title || copy('Etkinlik sohbeti', 'Event chat', 'Biseda e aktivitetit')} onClose={() => setSelected(null)}>{selected && <EventCompanionsPanel {...props} onCompleteProfile={props.onCompleteProfile ? () => props.onCompleteProfile?.(selected) : undefined} initialChatOpen onChatClose={() => setSelected(null)} event={{ id: selected.eventKey, title: selected.event.title }}/>}</Sheet>
+    <Sheet open={Boolean(selected)} title={selected?.event.title || copy('Etkinlik sohbeti', 'Event chat', 'Biseda e aktivitetit')} onClose={() => setSelected(null)}>{selected && <EventCompanionsPanel {...props} onCompleteProfile={props.onCompleteProfile ? () => props.onCompleteProfile?.(selected) : undefined} initialChatOpen onChatClose={reason => {
+      // A failed refresh can retain the rest of the inbox, never the preview
+      // of a room whose membership was just confirmed to have ended.
+      if (reason === 'withdrawn') setItems(rows => rows.filter(row => row.eventKey !== selected.eventKey));
+      setSelected(current => current?.eventKey === selected.eventKey ? null : current);
+    }} event={{ id: selected.eventKey, title: selected.event.title }}/>}</Sheet>
   </section>;
 }

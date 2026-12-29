@@ -47,8 +47,12 @@ export function storeLink(scope: CalendarScope, previous: Link | null, next: Lin
   const kind = (previous ?? next)?.kind;
   if (!kind) throw Error('invalid-task');
   const { rows, index } = validate(scope, previous, kind);
-  if (index !== -1) rows.splice(index, 1);
-  if (next) rows.push({ trip: scope.trip, kind, calendar: next.calendar, key: next.key, item: next.item, date: next.date });
+  // Keep the focused task in its place after calendar reads, moves and repairs.
+  if (next) {
+    const row = { trip: scope.trip, kind, calendar: next.calendar, key: next.key, item: next.item, date: next.date };
+    if (index === -1) rows.push(row);
+    else rows[index] = row;
+  } else if (index !== -1) rows.splice(index, 1);
   localStorage.setItem(prepLinksKey(scope.owner), JSON.stringify(rows));
 }
 

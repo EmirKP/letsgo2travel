@@ -138,6 +138,150 @@ test('Shared route only reads while open and visible, sends explicit edits once 
   await poll();view=h.render();assert.match(text(view),/Eiffel/);assert.equal(button(view,'Add stop'),undefined);assert.equal(button(view,'Edit'),undefined);
   await click('Shared route −');h.render();assert.equal(intervals.size,0);assert.equal(online.size,0);assert.equal(offline.size,0);h.close();
 });
+function uncertainRoute() {
+  const h=hooks(),writes=[];
+  const document={visibilityState:'visible',addEventListener(){},removeEventListener(){}};
+  const window={setInterval(){return 1;},clearInterval(){},confirm:()=>true,addEventListener(){},removeEventListener(){}};
+  let route={revision:1,role:'editor',stops:[]},sequence=0,accept=true;
+  const request=async(_path,options)=>{
+    if(options.method==='POST'){
+      const body=plain(options.body);
+      writes.push(body);
+      if(body.revision!==route.revision)throw {status:409};
+      if(accept)route={...route,stops:body.stops,revision:route.revision+1};
+      throw {status:0};
+    }
+    return {data:plain(route)};
+  };
+  const {ItineraryEditor}=load('mobile/src/components/ItineraryEditor.tsx',{
+    react:h.react,'../lib/id':{createId:()=> 'stop-'+(++sequence)},'../lib/dates':dates,
+  },{document,window,navigator:{onLine:true},AbortController,encodeURIComponent});
+  h.start(ItineraryEditor,{request,DateField:'DateTimeField',trip:sourceTrip(),label:(_tr,en)=>en,dateText:day=>day});
+  return {
+    writes,h,get route(){return route;},set accept(value){accept=value;},
+    async click(name){button(h.render(),name).props.onClick();h.render();await tick();},
+    fill(title){find(h.render(),'input').props.onChange({target:{value:title}});},
+    async submit(){find(h.render(),'form').props.onSubmit({preventDefault(){}});await tick();},
+    get title(){return find(h.render(),'input')?.props.value;},
+  };
+}
+
+test('Confirmed stop after lost POST response is not offered as a second addition, even if another stop has the same name',async()=>{
+  const f=uncertainRoute();
+  try{
+    await f.click('Shared route +');
+    await f.click('Add stop');f.fill('Louvre');await f.submit();
+    assert.equal(f.route.stops.length,1);
+    await f.click('Refresh');
+    assert.equal(f.title,undefined);
+    assert.doesNotMatch(text(f.h.render()),/Couldn’t confirm/);
+    f.accept=false;
+    await f.click('Add stop');f.fill('Louvre');await f.submit();await f.click('Refresh');
+    assert.equal(f.title,'Louvre','Same title is not proof the new stop was saved');
+    assert.equal(f.writes.length,2);
+    assert.equal(f.route.stops.length,1);
+    f.accept=true;await f.submit();
+    assert.equal(f.writes[2].stops[1].id,f.writes[1].stops[1].id,'Retry of the same addition retains its identifier');
+    await f.click('Refresh');assert.equal(f.title,undefined);
+  }finally{f.h.close();}
+});
+
+test('A draft changed after a missing response stays editable against the original saved ID',async()=>{
+  const f=uncertainRoute();
+  try{
+    await f.click('Shared route +');await f.click('Add stop');f.fill('Eiffel');await f.submit();
+    f.fill('Eiffel before lunch');
+    await f.click('Refresh');
+    assert.equal(f.title,'Eiffel before lunch');
+    assert.ok(button(f.h.render(),'Remove stop'));
+    await f.submit();
+    assert.deepEqual(f.route.stops,[{id:'stop-1',title:'Eiffel before lunch',day:'2026-10-10'}]);
+    await f.click('Refresh');assert.equal(f.title,undefined);
+    await f.click('Edit');await f.click('Remove stop');await f.click('Refresh');
+    assert.equal(f.title,undefined);
+    assert.deepEqual(f.route.stops,[]);
+  }finally{f.h.close();}
+});
+
+test('A teammate changing a newly saved stop before the author reconnects requires an explicit review',async()=>{
+  const f=uncertainRoute();
+  try{
+    await f.click('Shared route +');await f.click('Add stop');f.fill('Pantheon');await f.submit();
+    f.route.stops[0].title='Pantheon at 10';f.route.revision++;
+    await f.click('Refresh');
+    assert.match(text(f.h.render()),/Current stop · Pantheon at 10/);
+    assert.equal(f.title,'Pantheon');
+    assert.equal(button(f.h.render(),'Save to route'),undefined);
+    assert.equal(f.writes.length,1);
+    await f.click('Continue editing draft');
+    assert.equal(f.title,'Pantheon at 10');
+    assert.ok(button(f.h.render(),'Remove stop'));
+  }finally{f.h.close();}
+});
+
+test('Changing request credentials hides previous route while confirming the new access level',async()=>{
+  const f=uncertainRoute();
+  try{
+    await f.click('Shared route +');await f.click('Add stop');f.fill('Private draft');
+    const next=Promise.withResolvers();
+    f.h.render({request:()=>next.promise});
+    assert.equal(f.title,undefined);
+    next.resolve({data:{...f.route,role:'viewer'}});await tick();
+    assert.equal(f.title,undefined);
+    assert.equal(button(f.h.render(),'Add stop'),undefined);
+    assert.equal(f.writes.length,0);
+  }finally{f.h.close();}
+});
+
+test('A retry meeting a 409 after an accepted addition restores the updated draft instead of locking it',async()=>{
+  const f=uncertainRoute();
+  try{
+    await f.click('Shared route +');await f.click('Add stop');f.fill('Orsay');await f.submit();
+    f.fill('Orsay at 11');await f.submit();
+    assert.deepEqual(f.route.stops,[{id:'stop-1',title:'Orsay',day:'2026-10-10'}]);
+    assert.equal(f.title,'Orsay at 11');
+    assert.ok(button(f.h.render(),'Save to route'));
+    await f.submit();
+    assert.deepEqual(f.route.stops,[{id:'stop-1',title:'Orsay at 11',day:'2026-10-10'}]);
+    await f.click('Refresh');
+    assert.equal(f.title,undefined);
+  }finally{f.h.close();}
+});
+
+test('A direct retry of a committed addition does not leave a false conflict warning',async()=>{
+  const f=uncertainRoute();
+  try{
+    await f.click('Shared route +');await f.click('Add stop');f.fill('Orsay');await f.submit();
+    await f.submit();
+    assert.equal(f.title,undefined);
+    assert.doesNotMatch(text(f.h.render()),/Route changed|Couldn’t confirm/);
+    assert.equal(f.route.stops.length,1);
+  }finally{f.h.close();}
+});
+
+test('A later team date change merges with more typing after a confirmed but unanswered title edit',async()=>{
+  const f=uncertainRoute();
+  try{
+    await f.click('Shared route +');await f.click('Add stop');f.fill('Louvre');await f.submit();await f.click('Refresh');
+    await f.click('Edit');f.fill('Museum');await f.submit();
+    f.fill('Museum at noon');
+    f.route.stops[0].day='2026-10-11';f.route.revision++;
+    await f.click('Refresh');
+    assert.equal(f.title,'Museum at noon');
+    assert.ok(button(f.h.render(),'Save to route'));
+    assert.equal(find(f.h.render(),'DateTimeField').props.value,'2026-10-11');
+    assert.equal(f.writes.length,2);
+    await f.submit();await f.click('Refresh');
+    assert.deepEqual(f.route.stops,[{id:'stop-1',title:'Museum at noon',day:'2026-10-11'}]);
+    await f.click('Edit');f.fill('My new title');await f.submit();
+    f.route.stops[0].title='A different title';f.route.revision++;
+    await f.click('Refresh');
+    assert.equal(f.title,'My new title');
+    assert.equal(button(f.h.render(),'Save to route'),undefined);
+    assert.match(text(f.h.render()),/Current stop · A different title/);
+  }finally{f.h.close();}
+});
+
 function contextFixture() {
   const h=hooks(),d=device();
   const context=load('mobile/src/lib/activeTripContext.ts',{react:h.react,'./dates':dates,'../data/countryIso':{alpha2FromAlpha3:code=>code==='FRA'?'FR':''}},d.globals);
@@ -169,6 +313,24 @@ test('Context hook never flashes previous account data and storage failures pres
   assert.equal(h.render().tripId,'trip-b');
   d.deny(true);assert.equal(c.writeActiveTripContext('owner-b',c.activeTripContextFromTrip(sourceTrip('trip-c'))),false);
   d.deny(false);assert.equal(c.readActiveTripContext('owner-b').tripId,'trip-b');h.close();
+});
+
+test('A selected trip blocked on first access becomes available on reconnect or page restoration',()=>{
+  for(const event of ['online','pageshow']){
+    const {h,d,context:c}=contextFixture();
+    try{
+      c.writeActiveTripContext('owner-a',c.activeTripContextFromTrip(sourceTrip()));
+      d.deny(true);
+      const read=props=>c.useActiveTripContext(props.owner);
+      assert.equal(h.start(read,{owner:'owner-a'}),null);
+      d.deny(false);
+      d.window.dispatchEvent({type:event});
+      assert.equal(h.render()?.tripId,'trip-a',event);
+      assert.equal(h.render({owner:'owner-b'}),null);
+      d.window.dispatchEvent({type:event});
+      assert.equal(h.render(),null);
+    }finally{h.close();}
+  }
 });
 
 function collaborationFixture({failCreate=false,performAction,options=[]}={}) {

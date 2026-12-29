@@ -42,15 +42,32 @@ const PUSH_PREFERENCE_STORAGE_KEY = "l2t_push_preference_v1";
 const PENDING_DETACH_STORAGE_KEY = "l2t_push_pending_detach_v1";
 const enqueuePushOperation = createPushOperationQueue();
 const MAX_IN_MEMORY_DETACH_RETRIES = 5;
-let detachRetryTimer: number | null = null;
-let detachRetryAttempt = 0;
+const detachRetries = new Map<string, number>();
 
-function readStoredDeviceId(): string | null {
+// A full local store must not strand this session's new device, or expose
+// a removed ID. Only non-secret metadata uses this fallback, never tokens.
+type MetadataKey = typeof DEVICE_ID_STORAGE_KEY | typeof PUSH_PREFERENCE_STORAGE_KEY | typeof PENDING_DETACH_STORAGE_KEY;
+const unwritten = new Map<MetadataKey, string | null>();
+function readMetadata(key: MetadataKey): string | null {
+  if (unwritten.has(key)) return unwritten.get(key) ?? null;
+  try { return window.localStorage.getItem(key); }
+  catch { return null; }
+}
+
+function writeMetadata(key: MetadataKey, value: string | null) {
   try {
-    const value = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY);
-    return value && value.length <= 64 ? value : null;
+    if (value === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, value);
+    unwritten.delete(key);
+    // Removing a registration can free enough room for a previously
+    // rejected preference or pending retirement. Retry just those writes.
+    if (value === null) {
+      for (const [name, pending] of unwritten) {
+        if (pending !== null) writeMetadata(name, pending);
+      }
+    }
   } catch {
-    return null;
+    unwritten.set(key, value);
   }
 }
 
@@ -62,86 +79,72 @@ export function subscribePushDevice(listener: () => void) {
 }
 
 export function currentPushDeviceId() {
-  const id = readStoredDeviceId();
+  const id = readMetadata(DEVICE_ID_STORAGE_KEY);
   return isPushId(id) ? id : null;
 }
 
 function storeDeviceId(id: string | null) {
-  try {
-    if (id) window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, id);
-    else window.localStorage.removeItem(DEVICE_ID_STORAGE_KEY);
-  } catch {
-    // Depolama yoksa akış bozulmaz; logout'ta sunucu tarafı kapatma atlanır.
-  }
+  writeMetadata(DEVICE_ID_STORAGE_KEY, id);
   deviceListeners.forEach(listener => listener());
 }
 
 function readStoredPushPreference(): StoredPushPreference {
-  try {
-    const value = window.localStorage.getItem(PUSH_PREFERENCE_STORAGE_KEY);
-    return value === "enabled" || value === "disabled" ? value : null;
-  } catch {
-    return null;
-  }
+  const value = readMetadata(PUSH_PREFERENCE_STORAGE_KEY);
+  return value === "enabled" || value === "disabled" ? value : null;
 }
 
 function storePushPreference(value: Exclude<StoredPushPreference, null>) {
+  writeMetadata(PUSH_PREFERENCE_STORAGE_KEY, value);
+}
+
+// An in-flight registration can rotate the ID during logout. Keep both
+// retirements until independently confirmed. Also read the legacy single row.
+function pendingDetaches(): PendingPushDetach[] {
   try {
-    window.localStorage.setItem(PUSH_PREFERENCE_STORAGE_KEY, value);
+    const stored = JSON.parse(readMetadata(PENDING_DETACH_STORAGE_KEY) || "null");
+    const rows = Array.isArray(stored) ? stored : [stored];
+    return rows.map(parsePendingPushDetach).filter((row): row is PendingPushDetach => row !== null);
   } catch {
-    // Tercih saklanamasa da mevcut oturumdaki işlem tamamlanabilir.
+    return [];
   }
 }
 
-function readPendingDetach(): PendingPushDetach | null {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(PENDING_DETACH_STORAGE_KEY) || "null");
-    const pending = parsePendingPushDetach(parsed);
-    if (!pending) window.localStorage.removeItem(PENDING_DETACH_STORAGE_KEY);
-    return pending;
-  } catch {
-    return null;
-  }
+function storePendingDetaches(rows: PendingPushDetach[]) {
+  writeMetadata(PENDING_DETACH_STORAGE_KEY, rows.length ? JSON.stringify(rows.length === 1 ? rows[0] : rows) : null);
 }
 
-function storePendingDetach(pending: PendingPushDetach | null) {
-  try {
-    if (pending) window.localStorage.setItem(PENDING_DETACH_STORAGE_KEY, JSON.stringify(pending));
-    else window.localStorage.removeItem(PENDING_DETACH_STORAGE_KEY);
-  } catch {
-    // Native kayıt yine kapatılır; kalıcı tekrar kuyruğu depolama varsa çalışır.
+function clearPendingDetach(deviceId: string) {
+  const rows = pendingDetaches();
+  const remaining = rows.filter(row => row.deviceId !== deviceId);
+  if (remaining.length !== rows.length) storePendingDetaches(remaining);
+  for (const [owner, timer] of detachRetries) {
+    if (remaining.some(row => row.ownerId === owner)) continue;
+    window.clearTimeout(timer);
+    detachRetries.delete(owner);
   }
-}
-
-function clearPendingDetach(deviceId?: string) {
-  const pending = readPendingDetach();
-  if (pending && deviceId && pending.deviceId !== deviceId) return;
-  storePendingDetach(null);
-  if (detachRetryTimer !== null) window.clearTimeout(detachRetryTimer);
-  detachRetryTimer = null;
-  detachRetryAttempt = 0;
 }
 
 function rememberPendingDetach(deviceId: string, ownerId: string) {
   const pending = parsePendingPushDetach({ deviceId, ownerId, createdAt: Date.now() });
-  if (pending) storePendingDetach(pending);
+  if (pending) storePendingDetaches([...pendingDetaches().filter(row => row.deviceId !== deviceId), pending]);
 }
 
-function schedulePendingDetachRetry(accessToken: string, ownerId: string) {
-  if (!accessToken || !ownerId || detachRetryTimer !== null) return;
-  if (detachRetryAttempt >= MAX_IN_MEMORY_DETACH_RETRIES) return;
-  const delay = Math.min(5_000 * 2 ** detachRetryAttempt, 60_000);
-  detachRetryTimer = window.setTimeout(() => {
-    detachRetryTimer = null;
-    detachRetryAttempt += 1;
+function schedulePendingDetachRetry(accessToken: string, ownerId: string, attempt = 0) {
+  if (!accessToken || !ownerId || detachRetries.has(ownerId) || attempt >= MAX_IN_MEMORY_DETACH_RETRIES) return;
+  if (!pendingDetaches().some(row => row.ownerId === ownerId)) return;
+  const delay = Math.min(5_000 * 2 ** attempt, 60_000);
+  const timer = window.setTimeout(() => {
+    if (detachRetries.get(ownerId) !== timer) return;
+    detachRetries.delete(ownerId);
     void retryPendingPushDetach(() => accessToken, ownerId).then((ok) => {
-      if (!ok) schedulePendingDetachRetry(accessToken, ownerId);
+      if (!ok) schedulePendingDetachRetry(accessToken, ownerId, attempt + 1);
     });
   }, delay);
+  detachRetries.set(ownerId, timer);
 }
 
 export function isPushEnabledForDevice() {
-  return resolvedPushPreference(readStoredPushPreference(), Boolean(readStoredDeviceId())) === "enabled";
+  return resolvedPushPreference(readStoredPushPreference(), Boolean(currentPushDeviceId())) === "enabled";
 }
 
 function pushPlugin(): PushPluginSurface | undefined {
@@ -189,6 +192,7 @@ export function requestUpdateConsent(
       signal,
       timeoutMs: 10_000,
     });
+    if (signal.aborted || currentPushDeviceId() !== deviceId) throw new Error("Registration changed");
     if (typeof response?.enabled !== "boolean" || (change && response.enabled !== change.enabled)) {
       throw new Error("Unconfirmed update notification preference");
     }
@@ -196,244 +200,189 @@ export function requestUpdateConsent(
   });
 }
 
-async function waitForRegistrationToken(push: PushPluginSurface): Promise<string | null> {
+async function waitForRegistrationToken(push: PushPluginSurface, current: () => boolean): Promise<string | null> {
   if (!push.register) return null;
-  const handles: { registration: PushListenerHandle | null; error: PushListenerHandle | null } = { registration: null, error: null };
-  try {
-    let settled = false;
-    let finish: (value: string | null) => void = () => undefined;
-    const tokenPromise = new Promise<string | null>((resolve) => {
-      finish = (value: string | null) => {
-        if (settled) return;
-        settled = true;
-        resolve(value);
-      };
-    });
-
-    // KRITIK SIRA: listener'lar register()'dan ONCE kurulup BEKLENIR.
-    // Aksi halde 'registration' olayi listener bağlanmadan ateslenirse
-    // token sonsuza dek kacirilir ve akis zaman asimina duser.
-    handles.registration = await addPluginListener("PushNotifications", "registration", (payload) => {
+  const handles: PushListenerHandle[] = [];
+  let settled = false;
+  let finish: (value: string | null) => void = () => undefined;
+  const result = new Promise<string | null>(resolve => {
+    finish = value => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+  });
+  const listen = async (name: string, handler: (payload: Record<string, unknown>) => void) => {
+    const handle = await addPluginListener("PushNotifications", name, handler);
+    if (settled) {
+      void handle?.remove().catch(() => undefined);
+      return false;
+    }
+    if (handle) handles.push(handle);
+    return Boolean(handle);
+  };
+  // The event can arrive before register() resolves. Bound the listeners
+  // and the native call together so logout can never be stuck behind them.
+  const timer = window.setTimeout(() => finish(null), REGISTRATION_TIMEOUT_MS);
+  const register = async () => {
+    if (!await listen("registration", payload => {
       const value = typeof payload.value === "string" ? payload.value : "";
       finish(value || null);
-    });
-    handles.error = await addPluginListener("PushNotifications", "registrationError", () => {
-      // Hata ayrıntısı belirteç içerebileceğinden hiçbir şey loglanmaz.
-      finish(null);
-    });
-    if (!handles.registration) return null;
-
-    const timer = window.setTimeout(() => finish(null), REGISTRATION_TIMEOUT_MS);
-    try {
-      await Promise.resolve().then(() => push.register?.()).catch(() => finish(null));
-      return await tokenPromise;
-    } finally {
-      window.clearTimeout(timer);
-    }
-  } catch {
-    return null;
+    })) return finish(null);
+    await listen("registrationError", () => finish(null));
+    if (settled || !current()) return finish(null);
+    await push.register?.();
+  };
+  void register().catch(() => finish(null));
+  try {
+    return await result;
   } finally {
-    void handles.registration?.remove().catch(() => undefined);
-    void handles.error?.remove().catch(() => undefined);
+    window.clearTimeout(timer);
+    for (const handle of handles) void handle.remove().catch(() => undefined);
   }
 }
 
-// Kullanıcı açıkça izin verdiğinde çağrılır; uygulama açılışında asla çağrılmaz.
+let registrationGeneration = 0;
+let retiringId: string | null = null;
+let replay: { session: string; result: Promise<boolean> } | null = null;
+
+async function stopNativeRegistration() {
+  await pushPlugin()?.unregister?.().catch(() => undefined);
+  lastToken = null;
+}
+
+async function registerDevice(push: PushPluginSurface, getAccessToken: () => string, accessToken: string,
+  generation: number, explicit: boolean): Promise<EnablePushResult> {
+  const current = () => generation === registrationGeneration && getAccessToken() === accessToken;
+  const expired = { ok: false, reason: "no_session" } as const;
+  try {
+    if (!current()) return expired;
+    let permission = push.checkPermissions ? (await push.checkPermissions()).receive || "prompt" : "prompt";
+    if (!current()) return expired;
+    if (explicit && (permission === "prompt" || permission === "prompt-with-rationale")) {
+      permission = push.requestPermissions ? (await push.requestPermissions()).receive || "denied" : "denied";
+    }
+    if (!current()) return expired;
+    if (permission !== "granted" || (!explicit && !shouldReplayPushRegistration(
+      readStoredPushPreference(), Boolean(currentPushDeviceId()), permission,
+    ))) return { ok: false, reason: "denied" };
+
+    const token = (!explicit && lastToken) || await waitForRegistrationToken(push, current);
+    if (!current()) return expired;
+    if (!token) throw new Error("Missing registration");
+    const registered = await registerPushDevice({ platform: nativePlatform(), token }, accessToken);
+    if (registered?.success !== true || !isPushId(registered.deviceId)) throw new Error("Unconfirmed registration");
+    if (generation !== registrationGeneration) {
+      // The next queued detach must close the rotated record too. Never
+      // publish this ID as active between the two operations.
+      retiringId = registered.deviceId;
+      return expired;
+    }
+    lastToken = token;
+    storePushPreference("enabled");
+    clearPendingDetach(registered.deviceId);
+    storeDeviceId(registered.deviceId);
+    return { ok: true };
+  } catch {
+    if (hasPendingPushDetach()) await stopNativeRegistration();
+    return { ok: false, reason: "error" };
+  }
+}
+
+// Only the explicit user action can request OS permission.
 export async function enablePushForUser(getAccessToken: () => string): Promise<EnablePushResult> {
   const push = pushPlugin();
   if (!isNativePlatform() || !push) return { ok: false, reason: "unsupported" };
   const accessToken = getAccessToken();
   if (!accessToken) return { ok: false, reason: "no_session" };
-
-  return enqueuePushOperation(async () => {
-    try {
-      let permission: PushPermissionState = "prompt";
-      if (push.checkPermissions) {
-        permission = (await push.checkPermissions()).receive || "prompt";
-      }
-      if (permission === "prompt" || permission === "prompt-with-rationale") {
-        permission = push.requestPermissions
-          ? (await push.requestPermissions()).receive || "denied"
-          : "denied";
-      }
-      if (permission !== "granted") return { ok: false, reason: "denied" };
-
-      const token = await waitForRegistrationToken(push);
-      if (!token) {
-        if (readPendingDetach()) await push.unregister?.().catch(() => undefined);
-        return { ok: false, reason: "error" };
-      }
-      const registered = await registerPushDevice({ platform: nativePlatform(), token }, accessToken);
-      if (!registered?.deviceId) {
-        if (readPendingDetach()) await push.unregister?.().catch(() => undefined);
-        return { ok: false, reason: "error" };
-      }
-      lastToken = token;
-      // Sunucu yalniz OPAK cihaz kayit ID'si dondurur; yerelde token degil
-      // yalniz bu ID saklanir (logout'ta tek cihaz kapatmak icin).
-      storeDeviceId(registered.deviceId);
-      storePushPreference("enabled");
-      // Aynı opak ID döndüyse upsert eski token sahipliğini atomik devretmiştir.
-      // Token rotasyonunda farklı ID dönebilir; eski kayıt kuyruğu korunur.
-      clearPendingDetach(registered.deviceId);
-      return { ok: true };
-    } catch {
-      if (readPendingDetach()) await push.unregister?.().catch(() => undefined);
-      return { ok: false, reason: "error" };
-    }
-  });
+  const generation = registrationGeneration;
+  replay = null;
+  return enqueuePushOperation(() => registerDevice(push, getAccessToken, accessToken, generation, true));
 }
 
-// İzin daha önce açık bırakıldıysa, hesap girişi sırasında kullanıcıya tekrar
-// izin penceresi göstermeden mevcut APNs/FCM tokenını yeni hesaba bağlar.
-// POST sunucuda unique(platform, device_token) upsert olduğu için sahiplik
-// eski hesaptan yeni hesaba atomik geçer.
+// Native resume and visibility callbacks can describe the same login.
+// Share only an in-flight, silent registration for the very same session.
 export async function syncPushAfterLogin(getAccessToken: () => string): Promise<boolean> {
   const push = pushPlugin();
   const accessToken = getAccessToken();
   if (!isNativePlatform() || !push || !accessToken) return false;
-
-  return enqueuePushOperation(async () => {
-    try {
-      const permission = push.checkPermissions
-        ? (await push.checkPermissions()).receive || "prompt"
-        : "prompt";
-      if (!shouldReplayPushRegistration(
-        readStoredPushPreference(),
-        Boolean(readStoredDeviceId()),
-        permission,
-      )) return false;
-
-      const token = lastToken || await waitForRegistrationToken(push);
-      if (!token) {
-        if (readPendingDetach()) await push.unregister?.().catch(() => undefined);
-        return false;
-      }
-      const registered = await registerPushDevice({ platform: nativePlatform(), token }, accessToken);
-      if (!registered?.deviceId) {
-        // Önceki logout sunucu temizliği bekliyorsa native kaydı açık bırakmak,
-        // yeni hesap daha bağlanmadan eski hesaba bildirim sızdırabilir.
-        if (readPendingDetach()) await push.unregister?.().catch(() => undefined);
-        return false;
-      }
-      lastToken = token;
-      storeDeviceId(registered.deviceId);
-      storePushPreference("enabled");
-      clearPendingDetach(registered.deviceId);
-      return true;
-    } catch {
-      if (readPendingDetach()) {
-        await push.unregister?.().catch(() => undefined);
-        lastToken = null;
-      }
-      return false;
-    }
-  });
+  if (replay?.session === accessToken) return replay.result;
+  const generation = registrationGeneration;
+  const result = enqueuePushOperation(async () =>
+    (await registerDevice(push, getAccessToken, accessToken, generation, false)).ok);
+  replay = { session: accessToken, result };
+  try {
+    return await result;
+  } finally {
+    if (replay?.result === result) replay = null;
+  }
 }
 
-/**
- * Önceki logout/kapama isteği ağ yüzünden tamamlanamadıysa, aynı kullanıcı
- * yeniden giriş yaptığında opak cihaz kaydını tekrar kapatır. Farklı hesabın
- * bearer tokenıyla istek gönderilmez; başarılı token upsert'i kuyruğu ayrıca
- * temizler. Kalıcı kayıtta push veya erişim tokenı bulunmaz.
- */
-export async function retryPendingPushDetach(
-  getAccessToken: () => string,
-  ownerId: string,
-): Promise<boolean> {
-  const pending = readPendingDetach();
-  if (!pending) return true;
-  const accessToken = getAccessToken();
-  if (!accessToken || !ownerId || pending.ownerId !== ownerId) return false;
-  return enqueuePushOperation(async () => {
-    const current = readPendingDetach();
-    if (!current) return true;
-    if (current.ownerId !== ownerId) return false;
+async function retireDevices(deviceIds: string[], accessToken: string) {
+  let complete = true;
+  for (const id of deviceIds) {
     try {
-      await disablePushDevice({ id: current.deviceId }, accessToken);
-      clearPendingDetach(current.deviceId);
-      return true;
+      const result = await disablePushDevice({ id }, accessToken);
+      if (result?.success !== true) { complete = false; continue; }
+      clearPendingDetach(id);
     } catch {
-      return false;
+      complete = false;
     }
+  }
+  return complete;
+}
+
+// Re-read inside the queue: registration may have transferred ownership.
+export async function retryPendingPushDetach(getAccessToken: () => string, ownerId: string): Promise<boolean> {
+  if (!hasPendingPushDetach()) return true;
+  const accessToken = getAccessToken();
+  if (!accessToken || !ownerId) return false;
+  return enqueuePushOperation(async () => {
+    const pending = pendingDetaches();
+    if (!pending.length) return true;
+    const owned = pending.filter(row => row.ownerId === ownerId);
+    if (!owned.length || getAccessToken() !== accessToken) return false;
+    return retireDevices(owned.map(row => row.deviceId), accessToken);
   });
 }
 
 export function hasPendingPushDetach() {
-  return Boolean(readPendingDetach());
+  return pendingDetaches().length > 0;
 }
 
-// YALNIZ MEVCUT cihazın sunucu kaydını kapatır (opak cihaz ID'siyle);
-// kullanıcının diğer cihazları (ör. iPad/Android) etkilenmez. Hata
-// durumunda sessizce false döner. Yerel cihaz ID'si her durumda temizlenir.
+function detachThisDevice(getAccessToken: () => string, ownerId: string, logout: boolean) {
+  const accessToken = getAccessToken();
+  const initialDeviceId = currentPushDeviceId();
+  registrationGeneration++;
+  replay = null;
+  if (!logout) storePushPreference("disabled");
+  else if (isPushEnabledForDevice()) storePushPreference("enabled");
+  if (initialDeviceId && ownerId) rememberPendingDetach(initialDeviceId, ownerId);
+  storeDeviceId(null);
+
+  return enqueuePushOperation(async () => {
+    const ids = new Set<string>();
+    if (initialDeviceId) ids.add(initialDeviceId);
+    if (retiringId) {
+      if (ownerId) rememberPendingDetach(retiringId, ownerId);
+      ids.add(retiringId);
+      retiringId = null;
+    }
+    const disabled = Boolean(accessToken && ids.size) && await retireDevices([...ids], accessToken);
+    if (!logout || !disabled) await stopNativeRegistration();
+    if (!disabled) schedulePendingDetachRetry(accessToken, ownerId);
+    return disabled;
+  });
+}
+
 export async function disablePush(getAccessToken: () => string, ownerId = ""): Promise<boolean> {
-  const accessToken = getAccessToken();
-  const initialDeviceId = readStoredDeviceId();
-  // Kuyrukta eski bir kayıt isteği olsa bile kullanıcı tercihi hemen kapanır.
-  storePushPreference("disabled");
-  storeDeviceId(null);
-
-  return enqueuePushOperation(async () => {
-    let serverDisabled = false;
-    // Daha önce başlayan kayıt isteği kuyrukta tamamlanıp yeni ID yazdıysa
-    // onu da yakala; bu işlem kuyrukta kayıttan sonra çalışır.
-    const deviceId = initialDeviceId || readStoredDeviceId();
-    if (deviceId && ownerId) rememberPendingDetach(deviceId, ownerId);
-    storePushPreference("disabled");
-    storeDeviceId(null);
-    try {
-      if (accessToken && deviceId) {
-        await disablePushDevice({ id: deviceId }, accessToken);
-        serverDisabled = true;
-        clearPendingDetach(deviceId);
-      }
-    } catch {
-      serverDisabled = false;
-    }
-    try {
-      await pushPlugin()?.unregister?.();
-    } catch {
-      // Yerel kayıt kapatılamasa da akış devam eder.
-    }
-    lastToken = null;
-    if (!serverDisabled && accessToken && ownerId) schedulePendingDetachRetry(accessToken, ownerId);
-    return serverDisabled;
-  });
+  return detachThisDevice(getAccessToken, ownerId, false);
 }
 
-// Logout bir bildirim tercihi değişikliği değildir. Eski hesabın sunucu
-// sahipliğini kapatır ama OS iznini, native kaydı ve kullanıcının tercihini
-// korur; böylece sonraki hesap aynı cihaz tokenını otomatik replay eder.
+// Logout preserves the user's general push preference. It never grants
+// update consent or changes any other device's settings.
 export async function detachPushForLogout(getAccessToken: () => string, ownerId = ""): Promise<boolean> {
-  const accessToken = getAccessToken();
-  const initialDeviceId = readStoredDeviceId();
-  if (isPushEnabledForDevice()) storePushPreference("enabled");
-  storeDeviceId(null);
-
-  return enqueuePushOperation(async () => {
-    const deviceId = initialDeviceId || readStoredDeviceId();
-    if (deviceId && ownerId) rememberPendingDetach(deviceId, ownerId);
-    storeDeviceId(null);
-    if (!accessToken || !deviceId) {
-      // Sunucu sahipliği doğrulanamıyorsa cihazı native tarafta kapat; eski
-      // hesaba bildirim gösterilmez. Tercih korunur ve sonraki girişte replay olur.
-      await pushPlugin()?.unregister?.().catch(() => undefined);
-      lastToken = null;
-      const pending = readPendingDetach();
-      if (pending && pending.ownerId === ownerId) schedulePendingDetachRetry(accessToken, ownerId);
-      return false;
-    }
-    try {
-      await disablePushDevice({ id: deviceId }, accessToken);
-      clearPendingDetach(deviceId);
-      return true;
-    } catch {
-      await pushPlugin()?.unregister?.().catch(() => undefined);
-      lastToken = null;
-      if (ownerId) schedulePendingDetachRetry(accessToken, ownerId);
-      return false;
-    }
-  });
+  return detachThisDevice(getAccessToken, ownerId, true);
 }
 
 export function hasInMemoryPushToken() {

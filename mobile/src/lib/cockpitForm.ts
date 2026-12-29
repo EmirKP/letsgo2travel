@@ -27,6 +27,16 @@ export type TripFormState = {
   flightPnr: string;
 };
 
+// A wheel picker can revert the DOM value on blur but leave its rejected
+// draft visible as an error. Do not silently save the previous accepted day.
+export function revealRejectedTripDate(form: HTMLFormElement) {
+  const rejected = form?.querySelector<HTMLInputElement>('.date-time-field input[aria-invalid="true"]:enabled');
+  if (!rejected) return false;
+  rejected.focus({ preventScroll: true });
+  (rejected.closest?.(".date-time-field") ?? rejected).scrollIntoView({ block: "center", inline: "nearest" });
+  return true;
+}
+
 /** PNR'ı büyük harfe çevirir, boşlukları ve geçersiz karakterleri temizler. */
 export function normalizePnr(value: string) {
   return value.toLocaleUpperCase("en-US").replace(/\s+/g, "").replace(/[^A-Z0-9-]/g, "").slice(0, 20);

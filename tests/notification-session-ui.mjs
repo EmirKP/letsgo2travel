@@ -99,7 +99,7 @@ test('Retry confirms a server-saved preference after a lost response and updates
 
 const notification=(id='one',kind='comment')=>({id,kind,author:{username:`person-${id}`,key:`user:${id}`},postId:kind==='follow'?null:'post-one',commentId:kind==='follow'?null:'comment-one',createdAt:'2026-10-11T12:00:00Z',readAt:null});
 function centerHarness(initial={},write,locale='en') {
-  const requests=[],writes=[],intents=[],reads=new Map(),unread=[];
+  const requests=[],writes=[],intents=[],reads=new Map(),unread=[],events=new EventTarget();
   const ro=locale==='ro'?load('mobile/src/lib/locales/ro.ts',{}).RO_MESSAGES:null;
   const copy=(tr,en,sq)=>locale==='tr'?tr:locale==='sq'?sq??en:ro?.[en]??en;
   const request=(kind,token,signal)=>{const task=deferred();requests.push({kind,token,signal,...task});return task.promise;};
@@ -114,9 +114,9 @@ function centerHarness(initial={},write,locale='en') {
     '../lib/config':{config:{appVersion:'1.4.4',buildNumber:'test'},releaseId:'test'},
     './Icon':{Icon:'icon'},'./Sheet':{Sheet:'sheet'},'../lib/i18n':{useI18n:()=>({copy,locale,dateLocale:'en-GB'})},
     '../lib/social':{socialRead:(_params,token,signal)=>request('social',token,signal),socialWrite:async(action,value,token)=>{writes.push({action,value,token});if(write)return write(action,value,token);}},
-  },{window:{addEventListener(){},removeEventListener(){}}});
+  },{window:events});
   const resolveBatch=(offset,items=[])=>{requests[offset].resolve([]);requests[offset+1].resolve([]);requests[offset+2].resolve({items,nextOffset:null});};
-  return Object.assign(h,{requests,writes,intents,reads,unread,resolveBatch});
+  return Object.assign(h,{requests,writes,intents,reads,unread,resolveBatch,events});
 }
 const socialButton=(h,id)=>nodes(h.tree).find(node=>node.type==='button'&&text(node).includes(`@person-${id}`));
 
@@ -331,6 +331,104 @@ function inboxBatch(h,offset,items,metadata={}) {
 }
 function reopenInbox(h) {h.render({open:false});h.render({open:true});return h.requests.length-3;}
 const hasUnreadDot=(h,id)=>socialButton(h,id)?.props.className.includes('unread');
+
+test('A slow visa request cannot hide a loaded community notification or suppress the badge',async()=>{
+ const h=centerHarness();
+ try{
+  h.requests[2].resolve({items:[notification('fast')],unreadCount:1});await h.settle();
+  assert.equal(hasUnreadDot(h,'fast'),true);assert.equal(h.unread.at(-1),1);
+  h.requests[0].reject(Error('failed'));h.requests[1].resolve([]);await h.settle();
+  assert.match(text(h.tree),/Some notifications could not refresh/);
+  button(h.tree,'Retry').props.onClick();h.render();
+  assert.equal(h.requests.length,6);inboxBatch(h,3,[notification('fast')],{unreadCount:1});await h.settle();
+  assert.doesNotMatch(text(h.tree),/Some notifications could not refresh/);
+ }finally{h.dispose();}
+});
+
+test('Background focus does not discard the older page under a reader',async()=>{
+ const h=centerHarness();
+ try{
+  inboxBatch(h,0,[notification('first')],{nextOffset:20,unreadCount:2});await h.settle();
+  button(h.tree,'Show older notifications').props.onClick();h.render();
+  h.events.dispatchEvent(new Event('focus'));h.render();
+  assert.equal(h.requests[3].signal.aborted,false);
+  h.requests[3].resolve({items:[notification('second')],nextOffset:null,unreadCount:2});await h.settle();
+  h.events.dispatchEvent(new Event('focus'));h.render();
+  assert.equal(h.requests.length,4);assert.ok(socialButton(h,'second'));
+  h.render({open:false});h.events.dispatchEvent(new Event('focus'));h.render();
+  assert.equal(h.requests.length,7);inboxBatch(h,4,[notification('latest')],{unreadCount:1});await h.settle();
+  assert.equal(h.unread.at(-1),1);
+ }finally{h.dispose();}
+});
+
+test('Going offline aborts pagination and reconnecting never shows a late page',async()=>{
+ const h=centerHarness();
+ try{
+  inboxBatch(h,0,[notification('first')],{nextOffset:20,unreadCount:4});await h.settle();
+  button(h.tree,'Show older notifications').props.onClick();h.render();
+  h.render({online:false});assert.equal(h.requests[3].signal.aborted,true);
+  h.requests[3].resolve({items:[notification('late')],nextOffset:null,unreadCount:5});await h.settle();
+  assert.equal(socialButton(h,'late'),undefined);assert.equal(h.unread.at(-1),4);
+  h.render({online:true});inboxBatch(h,4,[notification('latest')],{unreadCount:1});await h.settle();
+  assert.ok(socialButton(h,'latest'));assert.equal(h.unread.at(-1),1);
+ }finally{h.dispose();}
+});
+
+test('A delayed read receipt cannot subtract a different unread row after the first already reads as seen',async()=>{
+ for(const result of ['success','failure']){
+  const pending=deferred(),h=centerHarness({},()=>pending.promise);
+  try{
+   inboxBatch(h,0,[notification('one')],{unreadCount:1});await h.settle();
+   socialButton(h,'one').props.onClick();
+   const main=reopenInbox(h);
+   inboxBatch(h,main,[readRow('one'),notification('new')],{unreadCount:1});await h.settle();
+   if(result==='success')pending.resolve();else pending.reject(Error('lost'));
+   await h.settle();
+   assert.equal(h.unread.at(-1),1);assert.equal(hasUnreadDot(h,'new'),true);
+   assert.doesNotMatch(text(h.tree),/Could not save read status/);
+  }finally{h.dispose();}
+ }
+});
+
+test('Acknowledging only a local alert never sends a blanket community read action',async()=>{
+ const h=centerHarness();
+ try{
+  h.requests[0].resolve([]);
+  h.requests[1].resolve([{id:'demo',status:'triggered',origin_code:'AAA',destination_code:'BBB',created_at:'2026-12-19T00:00:00Z'}]);
+  h.requests[2].resolve({items:[],unreadCount:0});await h.settle();
+  button(h.tree,'Mark all as read').props.onClick();await h.settle();
+  assert.equal(h.unread.at(-1),0);assert.equal(h.writes.length,0);
+ }finally{h.dispose();}
+});
+
+test('A pending bulk receipt never erases items first delivered after that action',async()=>{
+ const pending=deferred(),h=centerHarness({},()=>pending.promise);
+ try{
+  inboxBatch(h,0,[notification('old')],{unreadCount:1});await h.settle();
+  button(h.tree,'Mark all as read').props.onClick();h.render();
+  inboxBatch(h,reopenInbox(h),[readRow('old'),notification('late')],{unreadCount:1});await h.settle();
+  pending.resolve();await h.settle();
+  assert.equal(h.unread.at(-1),1);assert.equal(hasUnreadDot(h,'late'),true);
+  assert.equal(h.writes.length,1);
+  assert.equal(h.requests.length,9);
+  inboxBatch(h,6,[readRow('old'),notification('late')],{unreadCount:1});await h.settle();
+  assert.equal(h.unread.at(-1),1);
+ }finally{h.dispose();}
+});
+
+test('A broken older-page cursor cannot create a page loop or lower the saved count',async()=>{
+ const h=centerHarness();
+ try{
+  inboxBatch(h,0,[notification('first')],{nextOffset:20,unreadCount:5});await h.settle();
+  button(h.tree,'Show older notifications').props.onClick();h.render();
+  h.requests[3].resolve({items:[notification('other')],nextOffset:20,unreadCount:1});await h.settle();
+  assert.equal(h.unread.at(-1),5);
+  assert.match(text(h.tree),/Could not load older/);
+  button(h.tree,'Show older notifications').props.onClick();h.render();
+  h.requests[4].resolve({items:[notification('real')],nextOffset:null,unreadCount:5});await h.settle();
+  assert.ok(socialButton(h,'real'));
+ }finally{h.dispose();}
+});
 
 test('Individual opens and a fresh explicit global zero reconcile an earlier failed read-all intent',async()=>{
  let closes=0;const h=centerHarness({onClose:()=>{closes++;}},async(_action,value)=>{if(!value.id)throw Error('bulk response lost');});try{

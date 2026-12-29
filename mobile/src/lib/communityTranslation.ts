@@ -8,6 +8,7 @@ type Job = { key: string; input: Input; listeners: Set<Listener>; state: "queued
 type Batch = { jobs: Job[]; controller: AbortController; generation: number };
 type RequestBatch = (items: Array<{ id: string; text: string; title?: string }>, locale: AppLocale, token: string, signal: AbortSignal) => Promise<unknown>;
 const MAX_CHARS = 8_000;
+const offline = () => typeof navigator !== "undefined" && navigator.onLine === false;
 
 /** Visible text only. Memory is session-scoped, bounded, short-lived and never persisted. */
 export function createCommunityTranslationQueue(request: RequestBatch, now = Date.now) {
@@ -48,6 +49,12 @@ export function createCommunityTranslationQueue(request: RequestBatch, now = Dat
     timer = setTimeout(() => { timer = undefined; drain(); }, Math.max(160, cooldownUntil - now()));
   }
   function drain() {
+    if (offline()) {
+      for (const job of jobs.values()) {
+        if (job.state === "queued") finish(job, { status: "failed", retryAt: now() + 5_000, retryOnReconnect: true });
+      }
+      return;
+    }
     if (cooldownUntil > now()) { schedule(); return; }
     while (active.size < 2) {
       const first = [...jobs.values()].find(job => job.state === "queued" && job.listeners.size);
@@ -94,13 +101,19 @@ export function createCommunityTranslationQueue(request: RequestBatch, now = Dat
   return {
     subscribe(input: Input, listener: Listener, retry = false) {
       if (token !== input.accessToken) reset(input.accessToken);
-      const normalized = { ...input, text: input.text.trim(), ...(input.title === undefined ? {} : { title: input.title.trim() }) };
+      // Empty titles are omitted from the payload. Validate them as absent
+      // too, or one untitled reply can invalidate all neighbouring results.
+      const normalized = { ...input, text: input.text.trim(), title: input.title?.trim() || undefined };
       if (!normalized.text || normalized.text.length + (normalized.title?.length || 0) > MAX_CHARS) { listener({ status: "failed" }); return () => {}; }
       prune();
       const key = JSON.stringify([input.locale, normalized.title || "", normalized.text]);
       let job = jobs.get(key);
       if (job?.state === "complete" && (job.expires <= now() || retry && job.result?.status === "failed" && job.result.retryAt !== undefined)) { jobs.delete(key); job = undefined; }
       if (!job) {
+        if (offline()) {
+          listener({ status: "failed", retryAt: now() + 5_000, retryOnReconnect: true });
+          return () => {};
+        }
         if (jobs.size >= 200) { listener({ status: "failed", retryAt: now() + 60_000 }); return () => {}; }
         job = { key, input: normalized, listeners: new Set(), state: "queued", expires: 0 }; jobs.set(key, job);
       }

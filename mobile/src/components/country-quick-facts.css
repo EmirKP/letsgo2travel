@@ -41,6 +41,14 @@
   .country-quick-facts .country-fact-card>.country-fact-value-long { font-size:16px; }
   .country-quick-facts .country-fact-card>small { font-size:10px; }
 }
+@media(max-width:400px) {
+  [data-text-size=large] .country-quick-facts .country-fact-card {
+    grid-template-columns:26px minmax(0,1fr) 12px;
+    column-gap:3px;
+    padding-inline:10px;
+  }
+  [data-text-size=large] .country-quick-facts :is(.country-fact-art,.country-fact-pictogram) { width:26px; height:26px; }
+}
 @media(prefers-reduced-motion:reduce) { .country-quick-facts .country-fact-card { transition:none; } }
 
 .country-quick-facts .country-fact-detail { min-width:0; margin-top:14px; padding:18px; border:1px solid var(--theme-border,#dce6f3); border-radius:20px; background:var(--theme-soft,#f2f6ff); }

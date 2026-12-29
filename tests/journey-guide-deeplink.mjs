@@ -54,3 +54,15 @@ test('Legacy flight and Cockpit links retain their real parser without being acc
   }
   assert.equal(tripIdFromUrl('letsgo2travel://cockpit?tripId=invalid'),null);
 });
+
+test('An invalid itinerary request cannot fall back to focusing a different flight or the first repeated id',()=>{
+  const {tripIdFromUrl}=load('mobile/src/lib/deepLink.ts');
+  const qr='letsgo2travel://cockpit?tripId='+tripId+'&open=itinerary';
+  for (const url of [qr+'&open=itinerary', qr+'&tripId='+tripId, qr+'&token=fixture', qr+'#home',
+    qr.replace('cockpit','name@cockpit'), qr.replace('cockpit','cockpit/unsupported'), qr.replace('itinerary','invalid'),
+    'https://www.letsgo2travel.com.tr/open?tripId='+tripId+'#cockpit?tripId='+tripId,
+    '#cockpit?tripId='+tripId+'&tripId=', '#cockpit?tripId=&tripId='+tripId]) {
+    assert.equal(tripIdFromUrl(url),null,url);
+  }
+  assert.equal(tripIdFromUrl(qr),tripId);
+});

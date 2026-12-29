@@ -13,14 +13,15 @@ type Budget = "economy" | "balanced" | "premium";
 type Entry = "easy" | "all";
 type Pace = "easy" | "balanced" | "adventure";
 
-export function SurpriseScreen({ initialRoute, onSelect, onBuildRoute, onNotice }: {
+export function SurpriseScreen({ ownerId, initialRoute, onSelect, onBuildRoute, onNotice }: {
+  ownerId?: string | null;
   initialRoute?: RouteSuggestion | null;
   onSelect: (route: RouteSuggestion) => void;
   onBuildRoute: (route: RouteSuggestion) => void;
   onNotice: (message: string) => void;
 }) {
   const { copy, locale } = useI18n();
-  const passport = usePassportPreference();
+  const passport = usePassportPreference(ownerId);
   const selectedPassport = { passportCountry: passport.country, passportType: passport.type };
   const [rawRoute, setRoute] = useState<RouteSuggestion | null>(() => initialRoute || null);
   const route = rawRoute ? { ...rawRoute, ...plannerEntry(selectedPassport, rawRoute.country, locale) } : null;

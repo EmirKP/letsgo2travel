@@ -41,9 +41,9 @@ export async function translationStatus(
   const result = (await bridge.status({ source, target })) as {
     status?: string;
   };
-  return result.status === "installed" || result.status === "supported"
-    ? result.status
-    : "unsupported";
+  if (result?.status === "installed" || result?.status === "supported" || result?.status === "unsupported") return result.status;
+  // An incomplete reply from a present provider is retriable.
+  throw new Error("invalid");
 }
 export async function prepareTranslation(
   source: string,

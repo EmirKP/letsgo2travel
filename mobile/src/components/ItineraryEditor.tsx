@@ -4,11 +4,32 @@ import { isCalendarDate } from "../lib/dates";
 
 type Stop = { id: string; day: string; title: string };
 type Route = { revision: number; stops: Stop[]; role: "owner" | "editor" | "viewer" };
-type Draft = Stop & { revision: number; original?: Stop; merged?: boolean; review?: boolean };
+type Attempt = Stop & { removing?: boolean };
+type Draft = Stop & { revision: number; original?: Stop; merged?: boolean; review?: boolean; attempt?: Attempt };
 // Merge only disjoint changes into an unsent draft. A rejected save, a
 // deletion, or competing edits to the same field always require review.
 function updateDraft(draft: Draft | null, route: Route): Draft | null {
   if (!draft || route.role === "viewer") return null;
+  // A POST can commit even when the response is lost. Match the exact ID
+  // sent by this editor, never another teammate's similarly named stop.
+  const attempt = draft.attempt;
+  if (attempt && route.revision > draft.revision) {
+    const saved = route.stops.find(stop => stop.id === attempt.id);
+    const unchanged = draft.title.trim() === attempt.title && draft.day === attempt.day;
+    if (attempt.removing && !saved && unchanged) return null;
+    if (!attempt.removing && saved) {
+      // Changes on a different field may already have arrived. Compare the
+      // submitted fields only, then rebase any further typing on that edit.
+      const applied = (attempt.title === draft.original?.title || saved.title === attempt.title)
+        && (attempt.day === draft.original?.day || saved.day === attempt.day);
+      if (applied) {
+        if (unchanged) return null;
+        draft = { ...draft, id: saved.id, original: attempt, review: false, attempt: undefined };
+      } else if (!draft.id) {
+        return { ...draft, id: saved.id, original: attempt, review: true, attempt: undefined };
+      }
+    }
+  }
   if (draft.review || route.revision <= draft.revision) return draft;
   if (!draft.id) return route.stops.length < 80
     ? { ...draft, revision: route.revision, merged: true } : draft;
@@ -45,10 +66,11 @@ const statusOf = (error: unknown) => (error as { status?: number } | null)?.stat
 
 export function ItineraryEditor({ request, DateField, trip, label, dateText, heading, active = true }: Props) {
   const [open, setOpen] = useState(false);
-  const [route, setRoute] = useState<Route | null>(null);
+  const [loaded, setLoaded] = useState<{route: Route; request: RouteRequest; tripId: string} | null>(null);
+  const route = loaded?.request === request && loaded.tripId === trip.id ? loaded.route : null;
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
-  const [problem, setProblem] = useState<"read" | "write" | "conflict" | "access" | null>(null);
+  const [problem, setProblem] = useState<"read" | {unconfirmed: number} | "conflict" | "access" | null>(null);
   const activeRead = useRef<AbortController | null>(null);
   const activeRefresh = useRef<(() => void) | null>(null);
   const writing = useRef(false);
@@ -69,13 +91,15 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
       });
       if (read.signal.aborted) return;
       setDraft(current => updateDraft(current, data));
-      setRoute(current => current && (current.revision > data.revision ||
-        (current.revision === data.revision && current.role === data.role)) ? current : data);
-      setProblem(current => current === "read" || current === "access" ? null : current);
+      setLoaded(current => current?.request === request && current.tripId === trip.id &&
+        (current.route.revision > data.revision || (current.route.revision === data.revision && current.route.role === data.role))
+        ? current : {route: data, request, tripId: trip.id});
+      setProblem(current => current === "read" || current === "access" ||
+        (current && typeof current === "object" && data.revision > current.unconfirmed) ? null : current);
     } catch (error) {
       if (read.signal.aborted) return;
       if (statusOf(error) === 403 || statusOf(error) === 401) {
-        setRoute(null); setDraft(null); setProblem("access");
+        setLoaded(null); setDraft(null); setProblem("access");
       } else setProblem(current => current || "read");
     } finally {
       if (activeRead.current === read) activeRead.current = null;
@@ -85,7 +109,7 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
     if (!open || !active) {
       // Retain only the local draft. Reopening must confirm current access and
       // the latest revision before showing a teammate's stops or edit controls.
-      setRoute(null);
+      setLoaded(null);
       return;
     }
     const syncAccess = () => {
@@ -94,7 +118,7 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
         // editing rights, even when an old read or save is still in flight.
         activeRead.current?.abort(); activeRead.current = null;
         activeRefresh.current = null;
-        setRoute(null);
+        setLoaded(null);
         if (navigator.onLine === false) setProblem(current => current || "read");
         return;
       }
@@ -117,7 +141,7 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
   }, [open, active, refresh]);
 
   const newerRoute = !!(draft && route && route.revision > draft.revision);
-  const conflict = draft && route && (draft.revision !== route.revision || problem === "conflict");
+  const conflict = draft && route && (draft.revision !== route.revision || draft.review || problem === "conflict");
   const latestStop = newerRoute && draft?.id ? route?.stops.find(stop => stop.id === draft.id) : undefined;
 
   function continueDraft() {
@@ -134,7 +158,7 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
     });
     setProblem(null);
   }
-  const write = async (stops: Stop[]) => {
+  const write = async (stops: Stop[], attempt?: Attempt) => {
     const startedIn = activeRefresh.current;
     if (!startedIn || !route || writing.current || conflict || route.role === "viewer") return;
     writing.current = true;
@@ -147,16 +171,21 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
         body: { tripId: trip.id, action: route.revision ? "replace" : "create", revision: route.revision, stops },
       });
       if (mounted.current) {
-        if (activeRefresh.current === startedIn) setRoute(data);
+        if (activeRefresh.current === startedIn) setLoaded({route: data, request, tripId: trip.id});
         setDraft(null);
       }
     } catch (error) {
       if (!mounted.current) return;
       const status = statusOf(error);
       reload = status === 409 || status === 403 || status === 401;
-      if (status === 401 || status === 403) { setRoute(null); setDraft(null); }
+      if (status === 401 || status === 403) { setLoaded(null); setDraft(null); }
       if (status === 409) setDraft(current => current && { ...current, review: true });
-      setProblem(status === 409 ? "conflict" : reload ? "access" : "write");
+      if (!reload && attempt) setDraft(current => current && { ...current, attempt });
+      // An immediate retry can conflict with the author's own committed POST.
+      // Keep it locked for review until a new revision reconciles that ID.
+      if (status === 401 || status === 403) setProblem("access");
+      else if (status === 409 && !draft?.attempt) setProblem("conflict");
+      else setProblem({unconfirmed: route.revision});
     } finally {
       writing.current = false;
       if (mounted.current) {
@@ -170,9 +199,9 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
 
   function submitStop() {
     if (!draft || !route) return;
-    const next = { id: draft.id || createId(), day: draft.day, title: draft.title.trim() };
+    const next = { id: draft.id || draft.attempt?.id || createId(), day: draft.day, title: draft.title.trim() };
     const stops = draft.id ? route.stops.map(stop => stop.id === draft.id ? next : stop) : [...route.stops, next];
-    void write(stops.sort((a, b) => a.day.localeCompare(b.day)));
+    void write(stops.sort((a, b) => a.day.localeCompare(b.day)), next);
   }
   function move(index: number, target: number) {
     if (!route || route.stops[index].day !== route.stops[target]?.day) return;
@@ -203,7 +232,7 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
       {(problem || conflict) && <p role="alert" className="trip-workspace-note">{conflict || problem === "conflict"
         ? label("Rota değişti. Yeni listeyi kontrol et. Değişikliklerin kaydedilmedi.", "Route changed. Check the latest list. Your changes weren’t saved.", "Itinerari ndryshoi. Kontrollo listën. Ndryshimet nuk u ruajtën.", "Traseul s-a schimbat. Verifică lista. Modificările nu s-au salvat.")
         : problem === "access" ? label("Erişimini kontrol et.", "Check your access.", "Kontrollo qasjen.", "Verifică accesul.")
-        : problem === "write" ? label("Kaydı doğrulayamadık. Yenileyip kontrol et.", "Couldn’t confirm the save. Refresh to check.", "Ruajtja nuk u konfirmua. Rifresko për të kontrolluar.", "Salvare neconfirmată. Reîncarcă pentru verificare.")
+        : problem && typeof problem === "object" ? label("Kaydı doğrulayamadık. Yenileyip kontrol et.", "Couldn’t confirm the save. Refresh to check.", "Ruajtja nuk u konfirmua. Rifresko për të kontrolluar.", "Salvare neconfirmată. Reîncarcă pentru verificare.")
         : label("Rota yüklenemedi. Tekrar dene.", "Couldn’t load route. Try again.", "Itinerari nuk u ngarkua. Provo përsëri.", "Traseul nu s-a încărcat. Reîncearcă.")}</p>}
       {!route && !problem && <span className="button-loader dark" role="status" />}
       {route?.revision === 0 && (route.role === "owner"
@@ -240,7 +269,8 @@ export function ItineraryEditor({ request, DateField, trip, label, dateText, hea
               ? label("Yeni durak olarak düzenle", "Edit as a new stop", "Ndrysho si ndalesë të re", "Editează ca oprire nouă")
               : label("Taslağı düzenlemeye devam et", "Continue editing draft", "Vazhdo të ndryshosh draftin", "Continuă editarea schiței")}</button>
             : <small>{label("Rotada 80 durak var. Yeni durak için yer aç.", "80 stops reached. Make room for a new stop.", "Ka 80 ndalesa. Liro vend për një tjetër.", "Ai 80 de opriri. Fă loc pentru una nouă.")}</small>)}
-          {draft.id && !conflict && <button type="button" className="danger-wide" disabled={saving} onClick={() => window.confirm(remove + " · " + draft.title + "?") && void write(route.stops.filter(stop => stop.id !== draft.id))}>{remove}</button>}
+          {draft.id && !conflict && <button type="button" className="danger-wide" disabled={saving} onClick={() => window.confirm(remove + " · " + draft.title + "?") &&
+            void write(route.stops.filter(stop => stop.id !== draft.id), {id: draft.id, day: draft.day, title: draft.title.trim(), removing: true})}>{remove}</button>}
           <button type="button" className="secondary-wide" disabled={saving} onClick={() => { setDraft(null); setProblem(null); }}>{cancel}</button>
         </form>}
       </>}

@@ -99,11 +99,26 @@ test('Old tokens, different owners and other screens cannot finish a pending fli
 const homeSource=readFileSync('mobile/src/screens/HomeScreen.tsx','utf8');
 const homeAst=ts.createSourceFile('HomeScreen.tsx',homeSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let effect;
 function findEffect(node){if(ts.isCallExpression(node)&&node.expression.getText(homeAst)==='useEffect'&&node.arguments[0]?.getText(homeAst).includes('listCockpitTrips'))effect=node.arguments[0].getText(homeAst);ts.forEachChild(node,findEffect);}findEffect(homeAst);assert.ok(effect);
-async function homeFixture({owner='owner-a',failure=false,cleanup=false,offline=false}={}){
+async function homeFixture({owner='owner-a',failure=false,cleanup=false,offline=false,closeDuringRefresh=false}={}){
  const completed=[],trips=[],states=[],cached=[],requests=[],reads=[];let resolve,reject;const pending=new Promise((yes,no)=>{resolve=yes;reject=no;});
- const {run}=evaluate(`export const run=${effect};`,{offline,ownerId:owner,accessToken:owner?'token':undefined,refreshToken:8,onRefreshSettled:token=>completed.push(token),listCockpitTrips:id=>{requests.push(id);return pending},cacheTripList:(id,rows)=>cached.push([id,rows]),readOfflineTrips:id=>{reads.push(id);return [{id:'saved'}]},nextHomeJourney:rows=>rows[0]||null,localIsoDate:()=> '2026-11-02',setTrip:v=>trips.push(typeof v==='function'?v(trips.at(-1)):v),setTripRequest:v=>states.push(v)});
- const stop=run();if(cleanup)stop();if(failure)reject(Error('offline'));else resolve([{id:'trip-a'}]);await pending.catch(()=>{});await new Promise(done=>setImmediate(done));return{completed,trips,states,cached,reads,requests};
+ const closedDuringRead={current:null};
+ const {run}=evaluate(`export const run=${effect};`,{closedDuringRead,offline,ownerId:owner,accessToken:owner?'token':undefined,refreshToken:8,onRefreshSettled:token=>completed.push(token),listCockpitTrips:id=>{requests.push(id);return pending},cacheTripList:(id,rows)=>cached.push([id,rows]),readOfflineTrips:id=>{reads.push(id);return [{id:'saved'}]},nextHomeJourney:rows=>rows[0]||null,localIsoDate:()=> '2026-11-02',setTrip:v=>trips.push(typeof v==='function'?v(trips.at(-1)):v),setTripRequest:v=>states.push(v)});
+ const stop=run();
+ if(cleanup)stop();
+ if(closeDuringRefresh)closedDuringRead.current=new Set(['trip-a']);
+ if(failure)reject(Error('offline'));
+ else resolve(closeDuringRefresh?[{id:'trip-a'},{id:'trip-b'}]:[{id:'trip-a'}]);
+ await pending.catch(()=>{});await new Promise(done=>setImmediate(done));
+ return{completed,trips,states,cached,reads,requests};
 }
+test('Completing a trip during pull refresh keeps the other trip on Home and in the offline cache',async()=>{
+ const latest=await homeFixture({closeDuringRefresh:true});
+ assert.deepEqual(latest.completed,[8]);
+ assert.equal(latest.states[0].state,'ready');
+ assert.equal(latest.trips[0].value.id,'trip-b');
+ assert.deepEqual(latest.trips[0].rows,[{id:'trip-b'}]);
+ assert.deepEqual(latest.cached,[['owner-a',[{id:'trip-b'}]]]);
+});
 test('Home flight completion follows success, failure and local guest loading without false success claims',async()=>{
  const success=await homeFixture();assert.deepEqual(success.completed,[8]);assert.equal(success.states[0].state,'ready');assert.deepEqual(success.cached,[['owner-a',[{id:'trip-a'}]]]);
  const failure=await homeFixture({failure:true});assert.deepEqual(failure.completed,[8]);assert.equal(failure.states[0].state,'error');

@@ -1,0 +1,26 @@
+/* A long unbroken city name must not widen every row in the listbox. */
+.airport-field > label,
+.airport-field .airport-field-options,
+.airport-field .airport-field-options button,
+.airport-field .airport-field-selected > span {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.airport-field :is(.airport-field-options, .airport-field-selected) :is(strong, small) {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.airport-field :is(.airport-field-options, .airport-field-selected) strong em,
+.airport-field .airport-field-selected > svg {
+  flex: none;
+}
+
+.airport-field .airport-field-options .airport-retry {
+  place-items: center;
+  min-height: 44px;
+  color: var(--theme-link, #004fca);
+  background: var(--theme-soft, #edf5f8);
+  font-weight: 700;
+}

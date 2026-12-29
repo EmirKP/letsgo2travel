@@ -39,10 +39,11 @@ function mount(mode = 'flight', managed = false) {
     '../lib/dates': { localIsoDate: () => '2028-01-01' }, '../lib/i18n': { useI18n: () => i18n },
     '../data/countries': { COUNTRY_LIST: [] },
     '../lib/localeFormatting': { localTimeZoneLabel(zone) { calls.zones++; return zone; } },
-    '../lib/cockpitForm': { normalizePnr: value => value, flightTimes() {
+    '../lib/cockpitForm': { revealRejectedTripDate: () => false, normalizePnr: value => value, flightTimes() {
       calls.times++; return { departure: { ok: true }, arrival: { ok: true } };
     } },
     '../lib/cockpitEdit': {
+      personalOnlyLegacyFlight: () => false,
       cockpitEditForm: () => ({ mode, flightPnr: '', originAirport: { timeZone: 'Europe/Istanbul' }, airport: { timeZone: 'Europe/Paris' } }),
       cockpitEditInput: (_, form) => form.flightPnr.length < 3 ? { error: 'Short code' } : { update: {}, error: '' },
       rebaseCockpitEditForm: (_, draft) => draft,

@@ -21,6 +21,11 @@ body:has(.editorial-app) .sheet .country-picker-sheet .country-picker-search > i
   margin: 0 -5px; padding: 5px 5px calc(22px + env(safe-area-inset-bottom)); scroll-padding-block: 6px;
 }
 .country-picker-options > * :is(strong,small) { white-space: normal; overflow-wrap: anywhere; }
+.country-picker-dialog .country-picker-options > [role="option"]:focus-visible {
+  outline: 2px solid var(--theme-link, #0066ff);
+  outline-offset: 2px;
+  scroll-margin-block: 5px;
+}
 
 @container country-picker (height < 370px) {
   .country-picker-dialog > .sheet-handle { display: none; }

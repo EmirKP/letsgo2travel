@@ -88,7 +88,13 @@ export function CityDiscoveryScreen({ onBack, onOpenCity, onOpenCountry, onSearc
     : savedOnly ? label('Kaydettiğin şehirlerde ara', 'Search saved cities', 'Kërko qytete të ruajtura', 'Caută orașe salvate')
       : label('Şehir veya ülke ara', 'Search cities or countries', 'Kërko qytete ose shtete', 'Caută orașe sau țări');
   const showAll = () => { setSavedOnly(false); clear(); };
-  const searchAllCountries = () => { setSavedOnly(false); onSearchAllCountries?.(query.trim()); };
+  // The new all-countries view starts unfiltered. Preserve the country filter
+  // here so Back can still return to the user's saved cities.
+  const searchAllCountries = () => {
+    // A broken saved list must still offer a usable way out.
+    if (savedReadFailed) setSavedOnly(false);
+    onSearchAllCountries?.(query.trim());
+  };
   const recoverCountries = () => {
     if (!onSearchAllCountries) { onBack(); return; }
     setSavedOnly(false); setQuery(''); onSearchAllCountries('');
@@ -138,7 +144,7 @@ export function CityDiscoveryScreen({ onBack, onOpenCity, onOpenCountry, onSearc
       }}/>{query && <button type="button" onClick={clear} aria-label={label('Aramayı temizle', 'Clear search', 'Pastro kërkimin', 'Șterge căutarea')}><Icon name="close" size={18}/></button>}</div>
     {inCountry && onSearchAllCountries && <button className="city-discovery-search-all" type="button" onClick={searchAllCountries}><Icon name="globe" size={17}/>{label('Tüm ülkelerde ara', 'Search all countries', 'Kërko në të gjitha shtetet', 'Caută în toate țările')}<Icon name="chevron" size={15}/></button>}
     {!savedReadFailed && <p className="city-discovery-count" role="status">{showCities ? cityCount(visible.length) : `${countryCount(visibleCountries.length)} · ${cityCount(matching.length)}`}</p>}
-    {!showCities && <ul className="city-discovery-country-list">{visibleCountries.map(country => <li key={country.code}><button type="button" className="city-discovery-country-card" aria-label={country.name} onClick={() => onOpenCountry(country.code)}>
+    {!showCities && <ul className="city-discovery-country-list">{visibleCountries.map(country => <li key={country.code}><button type="button" className="city-discovery-country-card" data-country={country.code} aria-label={country.name} onClick={() => onOpenCountry(country.code)}>
       <span className="city-discovery-country-flag" aria-hidden="true"><CountryFlag code={country.code} label={country.name}/></span>
       <strong>{country.name}</strong><Icon name="chevron" size={17}/>
     </button></li>)}</ul>}

@@ -26,7 +26,15 @@ export async function searchAirports(query: string): Promise<AirportOption[]> {
   const cached = cache.get(key);
   if (cached) return cached;
   const rows = await requestJson<AirportOption[]>(`/api/airports?q=${encodeURIComponent(term)}`, { timeoutMs: 10_000 });
-  const list = Array.isArray(rows) ? rows.filter((row) => /^[A-Z]{3}$/.test(String(row?.iata || ""))) : [];
+  if (!Array.isArray(rows)) throw new Error("Invalid airport search response");
+  const list = rows.filter(row =>
+    typeof row?.iata === "string" && /^[A-Z]{3}$/.test(row.iata)
+    && typeof row.name === "string" && row.name.trim()
+    && typeof row.city === "string" && typeof row.country === "string"
+    && typeof row.countryCode === "string" && (row.timeZone == null || typeof row.timeZone === "string")
+  );
+  // A malformed payload is a retryable failure, not a cached empty search.
+  if (rows.length && !list.length) throw new Error("Invalid airport search results");
   if (cache.size >= CACHE_LIMIT) {
     const oldest = cache.keys().next().value;
     if (oldest !== undefined) cache.delete(oldest);

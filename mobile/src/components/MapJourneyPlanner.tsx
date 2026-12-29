@@ -38,7 +38,8 @@ import { usesOpenJourneyMap } from '../lib/journeyMapRequest';
 import { resumeJourneyDay } from '../lib/journeyProgress';
 import type { JourneyMapProps } from './journeyMapTypes';
 
-type Props = { ownerId?: string | null; accessToken: string; initialCity?: string; initialArea?: JourneyArea; cityRequestId?:number; cityNames?:readonly string[]; initialJourney?: MapJourney; initialDay?:number; initialDayRequestId?:number; tripId?:string; onNotice:(message:string,action?:NoticeAction)=>void; onOpenSaved?:(id?:string)=>void; onClose?:()=>void; onOpenAccount?:()=>void; onUpdateTrip?:(journey:MapJourney)=>Promise<void> };
+export type JourneyLinkGuard = { journeyId: string | undefined; leave: (action: () => void) => void };
+type Props = { ownerId?: string | null; accessToken: string; initialCity?: string; initialArea?: JourneyArea; cityRequestId?:number; cityNames?:readonly string[]; initialJourney?: MapJourney; initialDay?:number; initialDayRequestId?:number; linkGuardRef?:RefObject<JourneyLinkGuard|null>; tripId?:string; onNotice:(message:string,action?:NoticeAction)=>void; onOpenSaved?:(id?:string)=>void; onClose?:()=>void; onOpenAccount?:()=>void; onUpdateTrip?:(journey:MapJourney)=>Promise<void> };
 const groups: DiscoveryGroup[] = ['culture','food','shopping','nature','essentials'];
 const groupNames = { culture:['Kültür','Culture','Kulturë'], food:['Yeme & içme','Food & drink','Ushqim & pije'], shopping:['Alışveriş','Shopping','Blerje'], nature:['Doğa','Nature','Natyrë'], essentials:['İhtiyaçlar','Essentials','Nevoja'] };
 const groupIcons = {culture:'◈',food:'☕',shopping:'◇',nature:'❧',essentials:'＋'};
@@ -170,7 +171,7 @@ export function MapJourneyPlanner(props:Props) {
   return <JourneyEditor key={`${props.ownerId || 'guest'}:${props.initialJourney?.id || (props.initialArea ? `area:${props.initialArea.latitude}:${props.initialArea.longitude}` : props.initialCity || 'draft')}${cityRequest}`} {...props}/>;
 }
 
-function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestId,cityNames,initialJourney,initialDay,initialDayRequestId,tripId,onNotice,onOpenSaved,onClose,onOpenAccount,onUpdateTrip}:Props) {
+function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestId,cityNames,initialJourney,initialDay,initialDayRequestId,linkGuardRef,tripId,onNotice,onOpenSaved,onClose,onOpenAccount,onUpdateTrip}:Props) {
   const activeTrip = useActiveTripContext(ownerId);
   const {copy,locale} = useI18n();
   const owner = ownerId || 'guest';
@@ -218,7 +219,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const [notice,setNotice] = useState('');
-  const [activeDay,setActiveDay] = useState<number|null>(()=>Number.isInteger(initialDay)&&initialDay!>=1&&initialDay!<=(journey?.dayCount||0)?initialDay!:journey?.planning?resumeJourneyDay(ownerId,journey):1);
+  const [activeDay,setActiveDay] = useState<number|null>(()=>Number.isInteger(initialDay)&&initialDay!>=1&&initialDay!<=(journey?.dayCount||0)?initialDay!:journey?resumeJourneyDay(ownerId,journey):1);
   const [presentation,setPresentation]=useState<'preview'|'ready'|'editor'>('ready');
   const useOpenMap = usesOpenJourneyMap();
   const showTour=!!journey?.planning && presentation!=='editor' && !!activeDay;
@@ -695,7 +696,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     returnToList.current=previousTab.current=restorePanel.current=null;
     setRoutes({});setRouteStatus('idle');
     viewport.current=next.center;
-    setJourney(next);setUndo(null);setStep('map');setMapCenter(next.center);setActiveDay(saved&&next.planning?resumeJourneyDay(ownerId,next):1);setPresentation(saved?'ready':'preview');
+    setJourney(next);setUndo(null);setStep('map');setMapCenter(next.center);setActiveDay(saved?resumeJourneyDay(ownerId,next):1);setPresentation(saved?'ready':'preview');
     setSelectedId(null);setFound([]);setSearchMeta('');setKind('');setTab('plan');
     setNotice('');setError('');setSaveStatus('');setPanelHeight(0);
     if(saved){baselineRef.current=next;setBaseline(next);}
@@ -705,6 +706,13 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
     if(!dirty){action();return;}
     promptToSave(action);
   }
+  // External destinations use the same save/discard decision as the back button.
+  // Publish only committed state, including the latest in-progress edits.
+  useLayoutEffect(() => {
+    if (!linkGuardRef) return;
+    linkGuardRef.current = { journeyId: journey?.id, leave: guard };
+    return () => { linkGuardRef.current = null; };
+  });
   function finishClose(discard=false) {
     promptOpener.current=null;
     if(discard){
@@ -812,7 +820,7 @@ function JourneyEditor({ownerId,accessToken,initialCity,initialArea,cityRequestI
       return !durable.error&&durable.items.some(item=>item.id===original.id&&guideSnapshot(item)===guideSnapshot(original));
     };
     // Resuming an unchanged plan should not enqueue a second sync operation.
-    if(showTour&&!dirty&&((onUpdateTrip&&initialJourney?.id===original.id)||isStored()))return true;
+    if(!dirty&&(showTour||!onUpdateTrip)&&((onUpdateTrip&&initialJourney?.id===original.id)||isStored()))return true;
     const saved=await save(false,showTour);
     if(!saved||!alive.current)return false;
     if(savedCurrent.current?.id!==original.id){setNotice(copy('Plan yeni kayıt olarak kaydedildi. Geziyi başlatmak için yeniden dokun.','The plan was saved as a new item. Tap Start again for this saved plan.','Plani u ruajt si regjistrim i ri. Prek Nis përsëri për këtë plan.'));return false;}

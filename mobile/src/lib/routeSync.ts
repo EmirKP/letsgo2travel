@@ -42,6 +42,12 @@ function routeVersion(route: SavedRoutePlan) {
   return { time: routeTime(route), hasMap: Boolean(route.plan.routes[0]?.mapJourney) };
 }
 
+function canReplace(previous: ReturnType<typeof routeVersion> | undefined, route: SavedRoutePlan) {
+  if (previous?.time == null) return true;
+  const incoming = routeVersion(route);
+  return incoming.time !== null && incoming.time >= previous.time && (!previous.hasMap || incoming.hasMap);
+}
+
 async function readAccountRoutes(owner: string, token: string) {
   const rows = await listUserTrips(owner, token, "route_plan");
   // A mixed response is not evidence of any additions or removals for this account.
@@ -108,10 +114,29 @@ export function syncSavedRoutes(owner: string, token: string, active: () => bool
     // Recheck an unexpected omission once before hiding a previously visible
     // route. Normal syncs and newly acknowledged writes need no extra request.
     if (Object.entries(snapshot).some(([id, op]) => op.kind === "save" && !op.pending && !op.newlyUploaded && !remoteIds.has(id))) {
-      rows = await readAccountRoutes(owner, token);
+      const confirmation = await readAccountRoutes(owner, token);
       if (!active()) return;
-      // A route must be missing from both reads before we hide it.
-      for (const row of rows) remoteIds.add(row.clientKey);
+      // Either list can be incomplete. Keep new plans and the freshest valid
+      // edit from both reads, not just their IDs. Only use the confirmation
+      // to replay an explicit delete against a reappearing server record.
+      const combined = new Map<string, UserTripData>();
+      for (const row of rows) {
+        if (!row.clientKey) continue;
+        const op = snapshot[row.clientKey];
+        if (op?.kind !== "delete" || op.observedOnly) combined.set(row.clientKey, row);
+      }
+      for (const row of confirmation) {
+        if (!row.clientKey) continue;
+        remoteIds.add(row.clientKey);
+        const earlier = combined.get(row.clientKey);
+        const previous = earlier && remoteRoute(earlier);
+        if (previous) {
+          const next = remoteRoute(row);
+          if (!next || !canReplace(routeVersion(previous), next)) continue;
+        }
+        combined.set(row.clientKey, row);
+      }
+      rows = [...combined.values()];
     }
     const box = readRouteOutbox(owner);
     for (const [id, operation] of Object.entries(snapshot)) {
@@ -134,10 +159,7 @@ export function syncSavedRoutes(owner: string, token: string, active: () => bool
       } else if (!operation?.pending && operation?.revision === snapshot[route.id]?.revision) {
         // Missing snapshots may be followed by an older page after reconnect.
         const previous = operation?.kind === "save" ? routeVersion(operation.route) : operation?.lastSeen;
-        if (previous?.time != null) {
-          const incoming = routeVersion(route);
-          if (incoming.time === null || incoming.time < previous.time || (previous.hasMap && !incoming.hasMap)) continue;
-        }
+        if (!canReplace(previous, route)) continue;
         box[route.id] = { kind: "save", route, revision: operation?.revision || `remote:${row.id}`, pending: false };
       }
     }

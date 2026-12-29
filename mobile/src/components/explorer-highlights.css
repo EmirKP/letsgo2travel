@@ -13,26 +13,31 @@
 .editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-card-head strong { font-size: 1.1rem; }
 .editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-card .explorer-stats {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  row-gap: 7px;
-  margin: 14px 0 12px;
+  row-gap: 6px;
+  margin: 10px -3px 9px;
 }
 .editorial-app .profile-screen.reference-profile.profile-polished .explorer-card .explorer-stats > div {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: center;
-  gap: 1px 5px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1px;
+  padding-inline: 1px;
+  text-align: center;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-stats > div:nth-child(3n) { border-right: 0; }
 .editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-stats span {
   font-size: .75rem;
+  max-width: 100%;
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 .editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-card .explorer-stats strong { font-size: 1.22rem; font-variant-numeric: tabular-nums; }
 .editorial-app .screen.profile-screen.reference-profile.profile-polished .explorer-card .explorer-verification-note {
   color: #fff;
+  text-wrap: balance;
   font-size: .8rem;
   margin: 0 0 7px;
   opacity: 1;

@@ -33,22 +33,23 @@ function hookHost() {
   return {react,render(fn){for(let i=0;i<20;i++){cursor=0;dirty=false;effects=[];tree=fn();effects.forEach(e=>e());if(!dirty)return tree;}throw Error('Render loop');},dispose(){slots.forEach(s=>s?.cleanup?.());}};
 }
 const fixture = overrides => ({id:'a1',origin_code:'IST',destination_code:'LHR',origin_label:'Istanbul',destination_label:'London',departure_date:'2099-01-01',created_at:'2026-10-01',is_active:true,status:'active',notify_email:true,notify_push:false,...overrides});
-function harness(storage, supportsReturnDates = false) {
+function harness(storage, supportsReturnDates = false, options = {}) {
   const host=hookHost(), requests=[], notices=[], timers=new Map(); let timerId=0;
   const call=(kind,...args)=>{const task=deferred();requests.push({kind,args,...task});return task.promise;};
   const copy=(_,en)=>en;
   class ApiError extends Error {}
   const api={ApiError,requestJson:async()=>({data:{price_alert_email:true,price_alert_push:false,comments:true,replies:true,follows:true}}),listAlerts:token=>call('list',token),deleteAlert:(...a)=>call('delete',...a),restoreAlert:(...a)=>call('restore',...a),updateAlert:(...a)=>call('patch',...a),createAlert:(...a)=>call('create',...a)};
   const listAlerts=api.listAlerts;
-  api.listAlerts=(token,supported)=>{supported?.(supportsReturnDates);return listAlerts(token);};
+  api.listAlerts=(token,supported,signal)=>{supported?.(supportsReturnDates);const response=listAlerts(token);requests.at(-1).signal=signal;return response;};
+  if(options.preferences)api.requestJson=options.preferences;
   const {PriceAlertsScreen}=load('mobile/src/screens/PriceAlertsScreen.tsx',{
     '../lib/alertWindow':load('mobile/src/lib/alertWindow.ts',{'./dates':load('mobile/src/lib/dates.ts',{})},{localStorage:storage}),
     react:{...host.react, lazy:()=> 'FlightFareMap', Suspense:'Suspense'},'react/jsx-runtime':{jsx,jsxs:jsx},
     '../components/AirportField':{AirportField:'AirportField'},'../components/DateTimeField':{DateTimeField:'DateTimeField'},'../components/Icon':{Icon:'Icon'},'../components/TravelToolArtwork':{TravelToolArtwork:'TravelToolArtwork'},'../components/PageHero':{PageHero:'PageHero'},
-    '../lib/api':api,'../components/NotificationPreferences':{NotificationPreferences:'NotificationPreferences'},'../lib/dates':load('mobile/src/lib/dates.ts',{}),'../lib/push':{enablePushForUser:async()=>({ok:true}),isPushAvailable:()=>false},
+    '../lib/api':api,'../components/NotificationPreferences':{NotificationPreferences:'NotificationPreferences'},'../lib/dates':load('mobile/src/lib/dates.ts',{}),'../lib/push':{enablePushForUser:options.enablePush|| (async()=>({ok:true})),isPushAvailable:()=>!!options.enablePush},
     '../lib/localeFormatting':{formatAppDate:(date)=>date.toISOString()},'../lib/i18n':{useI18n:()=>({copy,dateLocale:'en-GB',locale:'en'})},'../lib/locale':{translateCopy:(_,__,en)=>en},
   },{AbortController,window:{setTimeout:(fn)=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id)}});
-  const props={user:{id:'owner'},accessToken:'token',onOpenAccount(){},onNotice:msg=>notices.push(msg)};
+  const props={user:{id:'owner'},accessToken:'token',online:options.online,onOpenAccount(){},onNotice:msg=>notices.push(msg)};
   let tree;
   const h={requests,notices,render(next={}){Object.assign(props,next);tree=host.render(()=>PriceAlertsScreen(props));return tree;},get tree(){return tree;},async settle(){await tick();return h.render();},dispose:()=>host.dispose(),expire(){for(const fn of timers.values())fn();h.render();}};
   h.render(); return h;
@@ -556,4 +557,182 @@ test('Lost restore acknowledgement keeps the refreshed authoritative row in eith
       assert.equal(h.requests.filter(request => request.kind === 'restore').length, 1);
     } finally { h.dispose(); }
   }
+});
+
+test('A malformed native GET never reports a successful empty list or changes the advertised date support',async()=>{
+  let payload;
+  const {listAlerts}=load('mobile/src/lib/api.ts',{
+    './locale':{translateCopy:(_,tr,en)=>en},'./i18n':{localeFromStorage:()=> 'en'},
+    './config':{config:{apiBaseUrl:'https://example.test'}},
+    './capacitor':{isNativePlatform:()=>true,plugin:()=>({request:async()=>({status:200,data:payload})})},
+  },{window:{setTimeout,clearTimeout}});
+  const features=[],read=()=>listAlerts('local',value=>features.push(value));
+  for(const data of [null,{},'error',[null],[{}],[fixture(),fixture()],[fixture({origin_code:null})],[fixture({destination_label:{}})]]){
+    payload={data,supportsReturnDates:true};
+    await assert.rejects(read());
+  }
+  assert.deepEqual(features,[]);
+  payload={data:[fixture(),fixture({id:'cancelled',status:'cancelled'})],supportsReturnDates:true};
+  assert.equal((await read()).length,1);
+  payload={data:[]};assert.equal((await read()).length,0);
+  assert.deepEqual(features,[true,false]);
+});
+
+test('Offline launch makes no reads or false empty claim, reconnect only refreshes lists and preferences',async()=>{
+  const reads=[];
+  const h=harness(undefined,false,{online:false,preferences:async(_path,options)=>{reads.push(options);return {data:{price_alert_email:true,price_alert_push:true}};}});
+  try{
+    assert.equal(h.requests.length,0);
+    assert.equal(reads.length,0);
+    assert.doesNotMatch(text(h.tree),/No price alerts yet/);
+    assert.match(text(h.tree),/offline/i);
+    flexibleForm(h);
+    assert.equal(nodes(h.tree).find(n=>n.props?.type==='submit').props.disabled,true);
+    submit(h);assert.equal(h.requests.length,0);
+    h.render({online:true});
+    assert.deepEqual(h.requests.map(r=>r.kind),['list']);assert.equal(reads.length,1);
+    h.requests[0].resolve([fixture()]);await h.settle();
+    assert.equal(nodes(h.tree).find(n=>n.type==='AirportField').props.value.iata,'IST');
+    assert.ok(button(h.tree,'Pause'));
+    assert.equal(h.notices.length,0);
+  }finally{h.dispose();}
+});
+
+test('Going offline cancels reads, keeps the last list and prevents stale callbacks from replaying a mutation',async()=>{
+  const h=await ready({destination_label:'Last confirmed'});
+  try{
+    button(h.tree,'Refresh').props.onClick();h.render();const previous=h.requests.at(-1);
+    h.render({online:false});
+    assert.equal(previous.signal?.aborted,true);
+    for(const name of ['Pause','Delete alert','Refresh'])assert.equal(button(h.tree,name).props.disabled,true,name);
+    assert.match(text(h.tree),/Last confirmed/);
+    h.render({online:true});const next=h.requests.at(-1);
+    assert.notEqual(next,previous);
+    next.resolve([fixture({destination_label:'Current city'})]);await h.settle();
+    previous.resolve([fixture({destination_label:'Ignored'})]);await h.settle();
+    assert.match(text(h.tree),/Current city/);assert.doesNotMatch(text(h.tree),/Ignored/);
+    assert.deepEqual(h.requests.map(r=>r.kind),['list','list','list']);
+  }finally{h.dispose();}
+});
+
+test('A fresh credential is used for both successful creation refresh and ambiguous multi-date reconciliation',async()=>{
+  for(const success of [true,false]){
+    const h=await ready();
+    try{
+      flexibleForm(h);authorize(h);submit(h);
+      const write=h.requests.at(-1);assert.equal(write.kind,'create');
+      h.render({accessToken:'rotated'});
+      const prior=h.requests.at(-1);
+      if(success)write.resolve({success:true,createdDates:[day(0),day(1),day(2)]});
+      else write.reject(Error('lost acknowledgement'));
+      await h.settle();
+      const read=h.requests.at(-1);
+      assert.equal(read.kind,'list');assert.equal(read.args[0],'rotated');
+      assert.equal(prior.signal.aborted,true);
+      read.resolve([0,1,2].map(i=>fixture({id:'new'+i,departure_date:day(i)})));await h.settle();
+      prior.resolve([]);await h.settle();
+      assert.equal(nodes(h.tree).filter(n=>n.type==='article').length,3);
+      assert.equal(h.requests.filter(r=>r.kind==='create').length,1);
+      assert.equal(h.notices.length,1);
+    }finally{h.dispose();}
+  }
+});
+
+test('Changing owner or closing before a delayed channel opt-in never writes for the previous screen',async()=>{
+  for(const dispose of [true,false]){
+    const task=deferred();let readToken;
+    const h=harness(undefined,false,{enablePush:getToken=>{readToken=getToken;return task.promise;}});
+    h.requests[0].resolve([fixture()]);await h.settle();
+    channelField(h.tree,1).props.onChange({target:{checked:true}});h.render();
+    assert.equal(readToken(),'token');
+    if(dispose)h.dispose();else h.render({user:{id:'two'},accessToken:'token-two'});
+    const tokenAfter=readToken();
+    task.resolve({ok:true});await tick();
+    assert.equal(h.requests.filter(r=>r.kind==='patch').length,0);
+    assert.equal(tokenAfter,'');
+    assert.equal(h.notices.length,0);
+    if(!dispose)h.dispose();
+  }
+});
+
+test('Delayed pause or undo success cannot notify another account after exit',async()=>{
+  for(const undo of [false,true]){
+    const h=await ready();
+    if(undo){
+      button(h.tree,'Delete alert').props.onClick();h.requests.at(-1).resolve({success:true});await h.settle();
+    }
+    button(h.tree,undo?'Undo':'Pause').props.onClick();h.render();h.dispose();
+    h.requests.at(-1).resolve({success:true});await tick();
+    assert.deepEqual(h.notices,[]);
+  }
+});
+
+test('An unconfirmed successful HTTP status cannot commit the local pause, delete or undo',async()=>{
+  for(const op of ['Pause','Delete alert','Undo']){
+    const h=await ready();
+    try{
+      if(op==='Undo'){
+        button(h.tree,'Delete alert').props.onClick();h.requests.at(-1).resolve({success:true});await h.settle();
+      }
+      button(h.tree,op).props.onClick();h.requests.at(-1).resolve({success:false});await h.settle();
+      assert.equal(!!button(h.tree,'Pause'),op!=='Undo',op);
+      assert.equal(button(h.tree,'Undo'),undefined);
+      assert.equal(h.notices.length,0);
+      assert.ok(nodes(h.tree).some(n=>n.props?.role==='alert'));
+    }finally{h.dispose();}
+  }
+});
+
+test('A known single-date duplicate is explained before consuming a request, and changing the date unblocks it',async()=>{
+  const h=await ready({departure_date:day(0)});
+  try{
+    flexibleForm(h);button(h.tree,'One day').props.onClick();h.render();
+    assert.match(text(h.tree),/Already tracked/);
+    submit(h);assert.equal(h.requests.length,1);
+    nodes(h.tree).find(n=>n.type==='DateTimeField').props.onChange(day(3));h.render();
+    submit(h);assert.equal(h.requests.at(-1).kind,'create');
+    assert.equal(h.requests.at(-1).args[0].departureDate,day(3));
+  }finally{h.dispose();}
+});
+
+test('Undo restores the exact device chart after confirmation, including the user’s prior clear cutoff',async()=>{
+  for(const clear of [false,true])for(const concurrentRead of [false,true]){
+    const values=new Map();
+    const h=harness({getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)});
+    const scan=n=>fixture({last_checked_at:new Date(n*10000).toISOString(),last_checked_price:1200+n});
+    try{
+      h.requests[0].resolve([scan(1)]);await h.settle();
+      button(h.tree,'Refresh').props.onClick();h.requests.at(-1).resolve([scan(2)]);await h.settle();
+      if(clear){button(h.tree,'Clear history on this device').props.onClick();h.render();}
+      const before=[...values.values()][0];
+      button(h.tree,'Delete alert').props.onClick();h.requests.at(-1).resolve({success:true});await h.settle();
+      assert.equal(values.size,0);
+      button(h.tree,'Undo').props.onClick();h.render();const undo=h.requests.at(-1);
+      assert.equal(values.size,0,'Undone samples must wait for confirmation');
+      if(concurrentRead){
+        h.render({accessToken:'renewed'});
+        h.requests.at(-1).resolve([scan(2)]);await h.settle();
+        assert.equal([...values.values()][0],before);
+      }
+      undo.resolve({success:true});await h.settle();
+      assert.equal([...values.values()][0],before);
+      button(h.tree,'Refresh').props.onClick();h.requests.at(-1).resolve([scan(2)]);await h.settle();
+      assert.equal([...values.values()][0],before);
+      assert.equal(nodes(h.tree).filter(n=>n.type==='circle').length,clear?0:2);
+    }finally{h.dispose();}
+  }
+});
+
+test('Failed undo never restores a deleted local chart by itself',async()=>{
+  const values=new Map();
+  const h=harness({getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)});
+  try{
+    h.requests[0].resolve([fixture({last_checked_at:'2026-02-02T12:00:00Z',last_checked_price:1200})]);await h.settle();
+    assert.equal(values.size,1);
+    button(h.tree,'Delete alert').props.onClick();h.requests.at(-1).resolve({success:true});await h.settle();
+    button(h.tree,'Undo').props.onClick();h.requests.at(-1).reject(Error('failed'));await h.settle();
+    assert.equal(values.size,0);
+    button(h.tree,'Refresh').props.onClick();h.requests.at(-1).resolve([]);await h.settle();
+    assert.equal(values.size,0);
+  }finally{h.dispose();}
 });

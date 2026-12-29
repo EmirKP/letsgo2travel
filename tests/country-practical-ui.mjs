@@ -82,7 +82,7 @@ function harness({ country = 'TR', locale: initialLocale = 'en', assistant = fal
     '../hooks/useCurrentTime': { useCurrentTime: () => now },
     '../lib/localeFormatting': load('mobile/src/lib/localeFormatting.ts', {}, { Intl: fakeIntl }),
     '../lib/i18n': i18n,
-    '../lib/native': { openExternal: url => { external.push(url); return openExternal(url); } },
+    '../lib/native': { canOpenShareSheet: () => true, shareGestureExpired: () => false, openExternal: url => { external.push(url); return openExternal(url); } },
     '../lib/travelAssistant': { directionsUrl: address => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`, locateForTravel: async () => { throw Error('Unexpected location request during emergency-information inspection'); } },
     './Icon': { Icon: 'Icon' },
   };
@@ -388,6 +388,50 @@ test('Emergency service restrictions remain attached to their numbers in all thr
     assert.match(text(byClass(h.tree(), 'country-fact-numbers')), simNote);
     assert.match(text(byClass(h.tree(), 'country-fact-numbers')), /112.*911/); h.unmount();
   }
+});
+
+test('Emergency source errors preserve dialing links and support a single retry in place', async () => {
+  let finish;
+  const h = harness({ safetyOnly: true, country: 'CA', openExternal: () => new Promise(done => { finish = done; }) });
+  const source = () => find(byClass(h.tree(), 'ta-evidence'), 'a');
+  const numbers = () => nodes(h.tree()).filter(n => n.props.href?.startsWith('tel:')).map(n => n.props.href);
+  const click = () => {
+    let prevented = false;
+    source().props.onClick({ preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    h.render();
+  };
+  try {
+    const before = numbers();
+    assert.ok(before.length);
+    click(); click();
+    assert.deepEqual(h.external, [source().props.href]);
+    assert.equal(source().props['aria-busy'], true);
+    finish(false); await tick(); h.render();
+    assert.equal(source().props['aria-busy'], false);
+    assert.match(text(byClass(h.tree(), 'ta-source-error')), /could not open/i);
+    assert.deepEqual(numbers(), before);
+    click(); finish(true); await tick(); h.render();
+    assert.equal(h.external.length, 2);
+    assert.equal(byClass(h.tree(), 'ta-source-error'), undefined);
+  } finally { h.unmount(); }
+});
+
+test('Emergency sources ignore late failures across country changes and unmount', async () => {
+  let fail;
+  const h = harness({ safetyOnly: true, country: 'TR', openExternal: () => new Promise((_, reject) => { fail = reject; }) });
+  function activate() {
+    find(byClass(h.tree(), 'ta-evidence'), 'a').props.onClick({ preventDefault() {} });
+    h.render();
+  }
+  activate();
+  h.render({ country: 'CA' });
+  fail(Error('closed')); await tick(); h.render();
+  assert.equal(byClass(h.tree(), 'ta-source-error'), undefined);
+  activate(); h.unmount();
+  const count = h.stateUpdates();
+  fail(Error('dismissed')); await tick();
+  assert.equal(h.stateUpdates(), count);
 });
 
 test('Emergency mode retains localized geographic and service limitations when numeric contacts are available', () => {

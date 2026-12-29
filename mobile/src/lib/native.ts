@@ -110,7 +110,19 @@ export async function hapticSuccess() {
   }
 }
 
-export async function shareContent(params: { title: string; text: string; url?: string }) {
+function hasNativeShare() {
+  return typeof window !== "undefined" && isNativePlatform() && typeof plugin("Share")?.share === "function";
+}
+
+export function canOpenShareSheet() {
+  return hasNativeShare() || (typeof navigator !== "undefined" && typeof navigator.share === "function");
+}
+
+export function shareGestureExpired() {
+  return !hasNativeShare() && typeof navigator !== "undefined" && navigator.userActivation?.isActive === false;
+}
+
+export async function shareContent(params: { title: string; text: string; url?: string }, options: { clipboardFallback?: boolean } = {}) {
   const share = plugin("Share");
   if (isNativePlatform() && share?.share) {
     try {
@@ -130,10 +142,6 @@ export async function shareContent(params: { title: string; text: string; url?: 
     }
   }
 
-  try {
-    await navigator.clipboard.writeText([params.text, params.url].filter(Boolean).join("\n"));
-    return true;
-  } catch {
-    return false;
-  }
+  if (options.clipboardFallback === false) return false;
+  return copySupportText([params.text, params.url].filter(Boolean).join("\n"));
 }

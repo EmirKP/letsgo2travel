@@ -32,7 +32,7 @@ function host(){
     useEffect(fn,deps){const i=cursor++,old=slots[i];if(!old||deps.some((value,j)=>!Object.is(value,old.deps[j]))){slots[i]={...old,deps};effects.push(()=>{old?.cleanup?.();slots[i].cleanup=fn();});}},
   },render(fn,attach){for(let i=0;i<20;i++){cursor=0;dirty=false;effects=[];const tree=fn();attach?.(tree);effects.forEach(effect=>effect());if(!dirty)return tree;}throw Error('Render loop');},dispose(){slots.forEach(slot=>slot?.cleanup?.());}};
 }
-function harness({store=storage(),initialLocale='en',signedIn=false,guestAllowed=true,regionName=code=>code}={}){
+function harness({store=storage(),initialLocale='en',ownerId=null,signedIn=Boolean(ownerId),guestAllowed=true,regionName=code=>code}={}){
   const hooks=host(),completed=[],completionOptions=[],listeners=new Map(),doc={activeElement:null};let locale=initialLocale,tree,buttons=[],theme='system';
   const prefs=load('mobile/src/lib/onboardingPreferences.ts',{}, {window:{localStorage:store}});
   const passports={PASSPORTS:{TR:'',DE:'',AL:''},passportStatus:()=> 'unknown'};
@@ -43,7 +43,7 @@ function harness({store=storage(),initialLocale='en',signedIn=false,guestAllowed
     react:hooks.react,'react/jsx-runtime':{jsx,jsxs:jsx},'./Icon':{Icon:'Icon'},'./WelcomeArtwork':{WelcomeArtwork:'WelcomeArtwork'},'./TravelToolArtwork':{TravelToolArtwork:'TravelToolArtwork'},'../lib/useTheme':{useTheme:()=>({preference:theme,setPreference:value=>{theme=value;store.setItem('l2t-theme',value);}})},'./BrandMark':{BrandMark:'BrandMark'},'./LanguagePicker':{LanguageFlag:'LanguageFlag'},'../lib/locale':{APP_LOCALES:['tr','en','sq']},'../lib/onboardingPreferences':prefs,'./CountryPicker':{CountryPicker:'CountryPicker'},'../lib/localeFormatting':{appRegionName:regionName},'../../../lib/country-intelligence/passports':passports,'../lib/passportPreference':passportPreference,
     '../lib/i18n':{useI18n:()=>({locale,setLocale:value=>{locale=value;store.setItem('l2t-language-v1',value);},copy:(tr,en,sq)=>locale==='tr'?tr:locale==='sq'?sq:en})},
   },{document:doc});
-  const h={prefs,passportPreference,completed,completionOptions,store,doc,listeners,get buttons(){return buttons;},get tree(){return tree;},render(){tree=hooks.render(()=>Onboarding({signedIn,guestAllowed,onComplete:(destination,options)=>{completed.push(destination);completionOptions.push(options);}}),value=>{
+  const h={prefs,passportPreference,completed,completionOptions,store,doc,listeners,get buttons(){return buttons;},get tree(){return tree;},render(){tree=hooks.render(()=>Onboarding({ownerId,signedIn,guestAllowed,onComplete:(destination,options)=>{completed.push(destination);completionOptions.push(options);}}),value=>{
     value.props.ref.current=root;
     nodes(value).find(node=>node.type==='h1').props.ref.current=heading;
     byClass(value,'welcome-body').props.ref.current={scrollTop:0};
@@ -225,6 +225,35 @@ test('Optional passport asks for both fields and persists the selected travel do
     assert.deepEqual(JSON.parse(JSON.stringify(h.passportPreference.readPassportPreference())),{country:'TR',type:'special'});
     assert.equal(h.completed.length,1);
   }finally{h.dispose();}
+});
+
+test('Setup reads and writes the current account passport without replacing the guest choice',()=>{
+  const store=storage({'l2t:passport-preference.v1':JSON.stringify({country:'TR',type:'ordinary'})});
+  function open(ownerId) {
+    const h=harness({store,ownerId});
+    for(let i=0;i<4;i++)h.click('Continue');
+    return h;
+  }
+  const country=h=>nodes(h.tree).find(node=>node.type==='CountryPicker').props;
+  const type=h=>nodes(h.tree).find(node=>node.type==='select').props;
+  const a=open('alpha');
+  try {
+    assert.equal(country(a).value,'');
+    assert.equal(type(a).value,'');
+    country(a).onChange('DE');a.render();
+    type(a).onChange({target:{value:'service'}});a.render();
+    a.click('Start exploring');
+    assert.equal(a.completed.length,1);
+  } finally {a.dispose();}
+  for(const [owner,issuer,document] of [['beta','',''],[null,'TR','ordinary'],['alpha','DE','service']]) {
+    const h=open(owner);
+    try {
+      assert.equal(country(h).value,issuer);
+      assert.equal(type(h).value,document);
+      h.click('Choose passport later');
+      assert.equal(h.completed.length,1);
+    } finally {h.dispose();}
+  }
 });
 
 test('Skipping an unfinished passport choice preserves a saved document and never invents nationality',()=>{

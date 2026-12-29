@@ -25,7 +25,7 @@ type SplitCity = { id:string; label:string; row:typeof CITY_BENCHMARKS[number] }
 
 function NightDistribution({ options, first, second, nights, preferences, extras, rate, money, target, difference, onPrepare }: {
   options: SplitCity[]; first: SplitCity; second: SplitCity; nights: number;
-  preferences: PersonalBudgetPreferences; extras: number; rate: number;
+  preferences: PersonalBudgetPreferences; extras: number | null; rate: number;
   money: Intl.NumberFormat; target: number | null; difference: (value:number)=>string;
   onPrepare?: (selection: BudgetSelection[], amount: number) => void;
 }) {
@@ -34,6 +34,9 @@ function NightDistribution({ options, first, second, nights, preferences, extras
   const [expanded, expand] = useState(false);
   const [extraCities, setExtraCities] = useState<string[]>([]);
   const [choices, setChoices] = useState(new Map<string, number>());
+  // Keep the itinerary while a decimal amount is incomplete. Never quote or
+  // save with a missing cost, even if the previous amount was valid.
+  if (extras === null) return null;
   const cities = [first, second, ...extraCities.flatMap(id=>options.find(city=>city.id===id)??[])];
   const available = options.filter(city=>!cities.some(selected=>city.id===selected.id));
   const allocation = expanded ? allocateNights(nights, cities.map(city=>city.id), choices) : [];
@@ -45,7 +48,7 @@ function NightDistribution({ options, first, second, nights, preferences, extras
     setChoices(new Map());
   };
   const nightsText = (n:number) => t(n+" gece",n+(n===1?" night":" nights"),n+(n===1?" natë":" net"),n+(n===1?" noapte":" nopți"));
-  return <details className="bc-split" onToggle={event=>{event.stopPropagation();expand(event.currentTarget.open)}}>
+  return <details className="bc-split" open={expanded} onToggle={event=>{event.stopPropagation();expand(event.currentTarget.open)}}>
     <summary>{t("Geceleri şehirlere dağıt","Split nights across cities","Ndaj netët sipas qyteteve","Împarte nopțile între orașe")}</summary>
     {expanded && (nights<2 ? <p>{t(
       "İki şehirde konaklamak için süreyi en az 3 gün seç.",
@@ -105,7 +108,8 @@ function NightDistribution({ options, first, second, nights, preferences, extras
 export function BudgetComparison({ preferences, currency, rate, initialCity, ownerId, quote, onPrepareCockpitBudget }: Props) {
   const { locale } = useI18n();
   const t = (tr: string, en: string, sq: string, ro: string) => ({ tr, en, sq, ro })[locale];
-  const [open, setOpen] = useState(false);
+  // Lazy-mount once. Closing the disclosure must not remove the nightly draft.
+  const [showCities, setShowCities] = useState(false);
   const [showCountries, setShowCountries] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   // Keep session-only drafts separate per currency, including the offline GBP fallback.
@@ -122,16 +126,16 @@ export function BudgetComparison({ preferences, currency, rate, initialCity, own
     onPrepareCockpitBudget?.(intent);
   };
   const money = useMemo(() => new Intl.NumberFormat(locale, { style: "currency", currency, maximumFractionDigits: 2, minimumFractionDigits: 0 }), [currency, locale]);
-  const options = useMemo(() => open ? CITY_BENCHMARKS.flatMap(row => {
+  const options = useMemo(() => showCities ? CITY_BENCHMARKS.flatMap(row => {
     const budget = personalTripBudget(row, preferences);
     return budget ? [{ id: row.id, row, label: budgetCityLabel(row, locale), budget, partial: budget.partial }] : [];
-  }).sort((a, b) => a.label.localeCompare(b.label, locale)) : [], [preferences, open, locale]);
-  const cities = inputs ? options.map(city => {
+  }).sort((a, b) => a.label.localeCompare(b.label, locale)) : [], [preferences, showCities, locale]);
+  const cities = options.map(city => {
     const key=currency+"-"+city.id;
     const manual = cityBudgetFields(draft, overrides[key]);
     const local = budgetComparisonInputs(manual, people);
     return {...city,key,local,manual,...comparisonTotal(city.budget,rate,local?.extras ?? 0)};
-  }) : [];
+  });
   const first = cities.find(city => city.id === (chosen[0] || initialCity)) ?? cities[0];
   const second = cities.find(city => city.id === chosen[1] && city.id !== first?.id) ?? cities.find(city => city.id !== first?.id);
   const target = inputs?.target;
@@ -153,9 +157,9 @@ export function BudgetComparison({ preferences, currency, rate, initialCity, own
         <CountryBudgetComparison preferences={preferences} rate={rate} money={money} initialCity={initialCity} extras={inputs?.extras ?? null}/>
       </Suspense>}
     </details>
-    <details className="bc-comparison" onToggle={event => setOpen(event.currentTarget.open)}>
+    <details className="bc-comparison" onToggle={event => { if (event.currentTarget.open) setShowCities(true); }}>
     <summary>{t("Uçuş ve ek giderlerle karşılaştır", "Compare with flights and extras", "Krahaso me fluturimet dhe shtesat", "Compară cu zboruri și alte costuri")}</summary>
-    {open && <div className="bc-content">
+    {showCities && <div className="bc-content">
       <p>{t("Ortak tutarları gir. Her şehrin altında o şehre özel fiyat belirleyebilirsin.", "Enter shared costs, then adjust prices under each city.", "Vendos kostot e përbashkëta dhe ndrysho çmimet për çdo qytet.", "Introdu costurile comune, apoi ajustează prețurile fiecărui oraș.")}</p>
       <div className="bc-grid">{controls.map(([name, label]) =>
         <label key={name}><span>{label} · {currency}</span>
@@ -204,10 +208,12 @@ export function BudgetComparison({ preferences, currency, rate, initialCity, own
             </button>}
           </div>)}
         </div>
-        <NightDistribution key={first.id+"-"+second.id+"-"+first.budget.nights}
+      </>}
+      {first && second && <NightDistribution key={first.id+"-"+second.id+"-"+first.budget.nights}
           options={options} first={first} second={second} nights={first.budget.nights}
-          preferences={preferences} extras={inputs.extras} rate={rate} money={money} target={inputs.target} difference={difference}
-          onPrepare={onPrepareCockpitBudget && ((stays, amount) => prepare(stays, draft, amount))}/>
+          preferences={preferences} extras={inputs?.extras ?? null} rate={rate} money={money} target={inputs?.target ?? null} difference={difference}
+          onPrepare={inputs && onPrepareCockpitBudget ? (stays, amount) => prepare(stays, draft, amount) : undefined}/>}
+      {inputs && first && second && <>
         {saveFailed && <p role="alert">{t("Tutar doğrulanamadı. Kuru ve giderleri kontrol edip tekrar dene.", "Check the exchange rate and costs, then try again.", "Kontrollo kursin dhe shpenzimet, pastaj provo sërish.", "Verifică rata de schimb și costurile, apoi încearcă din nou.")}</p>}
         <p>{t("Tahminler canlı teklif değildir. Boş bıraktığın tutarlar eklenmez.", "Estimates are not live offers. Empty fields are excluded.", "Vlerësimet nuk janë oferta aktuale. Fushat bosh nuk përfshihen.", "Estimările nu sunt oferte în timp real. Câmpurile goale sunt excluse.")}</p>
       </>}

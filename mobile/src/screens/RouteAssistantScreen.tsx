@@ -105,7 +105,7 @@ export function RouteAssistantScreen({ onNotice, onNavigate, onOpenSavedRoutes, 
     appliedMapRequest.current = mapRequestId;
     if (mapRequestId > 0) setMapPlannerOpen(true);
   }, [mapRequestId]);
-  const passport = usePassportPreference();
+  const passport = usePassportPreference(ownerId);
   const selectedPassport = { passportCountry: passport.country, passportType: passport.type };
   const [form, setForm] = useState<PlannerInput>(() => signInDraft?.form || withWelcomeInterests(placeName ? { ...INITIAL, mode: "fixed" } : INITIAL));
   const [plannerTab, setPlannerTab] = useState<"plan" | "ready" | "preferences">("plan");

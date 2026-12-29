@@ -1,5 +1,5 @@
 import { translateTuple } from "../lib/locale";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Coordinates, Place } from '../../../lib/travel-assistant/types';
 import type { OfflineMapPack } from '../../../lib/travel-assistant/offline-map';
 import { CATEGORY_LABELS, distanceKm } from '../../../lib/travel-assistant/places';
@@ -13,6 +13,7 @@ import type { OpenMapPack } from '../lib/openMapOffline';
 import { useActiveTripContext } from '../lib/activeTripContext';
 import { openExternal } from '../lib/native';
 import { isNativePlatform, nativePlatform } from '../lib/capacitor';
+import { useJourneyVisible } from '../lib/journeyVisibility';
 import { knownJourneyArea } from '../lib/mapJourneyClient';
 import { Sheet } from './Sheet';
 import { Icon } from './Icon';
@@ -33,8 +34,10 @@ function revealMapControl(target:HTMLElement|undefined|null,block:ScrollLogicalP
 }
 const pointOf=(p:Coordinates)=>({latitude:p.latitude,longitude:p.longitude});
 const inRegion=(point:Coordinates,bounds:OpenMapPack['bounds'])=>point.latitude>=bounds.south&&point.latitude<=bounds.north&&point.longitude>=bounds.west&&point.longitude<=bounds.east;
+const outsideRegion=(p:Coordinates,pack:OpenMapPack|null,legacy:OfflineMapPack|null)=>Boolean(pack&&!inRegion(p,pack.bounds)||legacy&&distanceKm(legacy.center,p)>1.5);
 export function TravelMap({ownerId,destinationCountry='',initialSection='map',nearbySearch,onNearbySearchHandled}:{ownerId?:string|null;destinationCountry?:string;initialSection?:TravelMapSection;nearbySearch?:{id:number;query:string;center:Coordinates;category?:Place['category'];label?:string};onNearbySearchHandled?:(id:number)=>void}){
   const {copy,locale}=useI18n(),trip=useActiveTripContext(ownerId);
+  const foreground=useJourneyVisible();
   const [initial]=useState(()=>{
     const tripArea=knownJourneyArea(trip?.city||'');
     const tripCountry=tripArea&&'country' in tripArea&&typeof tripArea.country==='string'?tripArea.country:trip?.countryCode;
@@ -43,8 +46,14 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
     if(tripArea&&(!destinationCountry||tripCountry===destinationCountry))return tripArea;
     return TRAVEL_CENTRES.find(c=>c.country===destinationCountry)||TRAVEL_CENTRES[0];
   });
-  const [center,setCenter]=useState<Coordinates>(()=>pointOf(initial)),[areaLabel,setAreaLabel]=useState(initial.name),[mapCenter,setMapCenter]=useState<Coordinates>(()=>pointOf(initial));
+  const [center,setCenter]=useState<Coordinates>(()=>pointOf(initial)),[areaName,setAreaLabel]=useState<string|null>(initial.name),[mapCenter,setMapCenter]=useState<Coordinates>(()=>pointOf(initial));
+  const areaLabel=areaName??copy('Konumum','My location','Vendndodhja ime');
   const [section,setSection]=useState<TravelMapSection>(initialSection),[view,setView]=useState<'map'|'list'>('map'),[category,setCategory]=useState(initialSection==='needs'?'pharmacy':initialSection==='embassies'?'embassy':'all');
+  const exploring=section!=='saved'&&section!=='offline';
+  const canvasVisible=exploring&&view==='map';
+  // While mounted, "center" is a camera command. A pan updates only
+  // mapCenter. Remember the actual viewport before recreating a canvas.
+  useEffect(()=>{if(!canvasVisible)setCenter(mapCenter);},[canvasVisible,mapCenter]);
   const [embassyCountry,setEmbassyCountry]=useState(destinationCountry),[citizenship,setCitizenship]=useState(''),[embassyContactsOpen,setEmbassyContactsOpen]=useState(initialSection==='embassies');
   const embassyCountryEdited=useRef(false);
   const [query,setQuery]=useState(''),[areaResults,setAreaResults]=useState<MapAreaResult[]>([]),[places,setPlaces]=useState<MapPlace[]>([]),[selected,setSelected]=useState<MapPlace|null>(null);
@@ -67,15 +76,32 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
   }
   const wasOnline = useRef(online);
   useEffect(() => {
-    const resumed = !wasOnline.current && online;
-    wasOnline.current = online;
+    if (!online) { wasOnline.current = false; return; }
+    // Defer loading the heavier renderer until the app is visible again.
+    if (!foreground || !navigator.onLine) return;
+    const resumed = !wasOnline.current;
+    wasOnline.current = true;
     if (!resumed || !appleUnavailable) return;
     // Retry once on reconnect, without closing or replacing an active download.
     setTilePlaces([]);
     if (!pack && !legacy) setCenter(pointOf(mapCenter));
     setAppleUnavailable(false);
-  }, [online, appleUnavailable, pack, legacy, mapCenter]);
-  const [location,setLocation]=useState<Coordinates|null>(null),[watching,setWatching]=useState(false),[locationBusy,setLocationBusy]=useState(false),[locationError,setLocationError]=useState(''),[focusRequest,setFocusRequest]=useState(0);
+  }, [foreground, online, appleUnavailable, pack, legacy, mapCenter]);
+  const [location,setLocation]=useState<Coordinates|null>(null),[watching,setWatching]=useState(false),[locationBusy,setLocationBusy]=useState(false),[locationIssue,setLocationIssue]=useState<''|'outside'|'denied'|'unavailable'|'failed'>(''),[focusRequest,setFocusRequest]=useState(0);
+  const locationError=locationIssue==='denied'
+    ? copy('Konum izni verilmedi. Şehir arayarak devam edebilirsin.','Location permission was not granted. You can search for a city.','Leja e vendndodhjes nuk u dha. Mund të kërkosh qytet.')
+    : locationIssue==='failed'
+    ? copy('Konum alınamadı. Şehir seçebilir veya yeniden deneyebilirsin.','Location could not be found. Choose a city or retry.','Vendndodhja nuk u gjet. Zgjidh qytet ose provo sërish.')
+    : locationIssue==='unavailable'
+    ? copy('Konum bu cihazda kullanılamıyor.','Location is unavailable on this device.','Vendndodhja nuk është e disponueshme.')
+    : locationIssue==='outside'&&(pack||legacy)
+    ? copy('Konumun bu indirme alanının dışında. Başka bir bölge aç.','Your location is outside this download. Open another region.','Vendndodhja është jashtë kësaj zone. Hap një zonë tjetër.') : '';
+  // The result list still has live distances and a Stop button. The library
+  // and downloads do not. Neither may keep an invisible high-accuracy watch.
+  const canTrack=foreground&&exploring;
+  const trackingArea=useRef({pack,legacy});
+  const panRevision=useRef(0);
+  useEffect(()=>{trackingArea.current={pack,legacy};},[pack,legacy]);
   const [pinMode,setPinMode]=useState(false),[pendingPin,setPendingPin]=useState<Coordinates|null>(null),[pinName,setPinName]=useState(''),[pinError,setPinError]=useState('');
   const [routeMode,setRouteMode]=useState<'walking'|'driving'>('walking'),[route,setRoute]=useState<MapDirections|null>(null),[routeBusy,setRouteBusy]=useState(false),[routeError,setRouteError]=useState(''),[routeOrigin,setRouteOrigin]=useState<Coordinates|null>(null);
   const searchController=useRef<AbortController|null>(null),routeController=useRef<AbortController|null>(null),serial=useRef(0),manualArea=useRef(false);
@@ -104,9 +130,33 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
     // its own controller/serial guards until completion or explicit navigation.
     return()=>{active=false;};
   },[nearbySearch]);
-  useEffect(()=>{setSection(initialSection);if(initialSection==='needs')setCategory('pharmacy');if(initialSection==='embassies'){setCategory('embassy');setEmbassyContactsOpen(true);}},[initialSection]);
+  useEffect(()=>{
+    if(!nearbySearch&&busy&&(initialSection==='saved'||initialSection==='offline'))cancelSearch();
+    setSection(initialSection);
+    if(initialSection==='needs')setCategory('pharmacy');
+    if(initialSection==='embassies'){setCategory('embassy');setEmbassyContactsOpen(true);}
+  },[initialSection]);
   useEffect(()=>{if(destinationCountry&&!embassyCountryEdited.current)setEmbassyCountry(destinationCountry);},[destinationCountry]);
-  useEffect(()=>{const update=()=>{setSaved(readSavedPlaces(ownerId));setPins(readPersonalMapPins(ownerId));};update();const a=subscribeSavedPlaces(update,ownerId),b=subscribePersonalMapPins(update,ownerId);return()=>{a();b();};},[ownerId]);
+  useEffect(()=>{
+    const updateSaved=()=>setSaved(readSavedPlaces(ownerId));
+    const updatePins=()=>{
+      // The pin store also listens for device-wide resets. Those events
+      // often concern other data. Preserve the canvas array when unchanged.
+      const next=readPersonalMapPins(ownerId);
+      setPins(previous=>{
+        if(previous.error!==next.error||previous.items.length!==next.items.length)return next;
+        return previous.items.every((pin,i)=>{
+          const other=next.items[i];
+          return pin.id===other.id&&pin.name===other.name&&pin.note===other.note&&pin.inDay===other.inDay
+            &&pin.createdAt===other.createdAt&&pin.destinationCode===other.destinationCode
+            &&pin.latitude===other.latitude&&pin.longitude===other.longitude;
+        })?previous:next;
+      });
+    };
+    updateSaved();updatePins();
+    const stopSaved=subscribeSavedPlaces(updateSaved,ownerId),stopPins=subscribePersonalMapPins(updatePins,ownerId);
+    return()=>{stopSaved();stopPins();};
+  },[ownerId]);
   useEffect(()=>{
     const update=()=>setOnline(navigator.onLine);
     // The webview may miss connectivity events while the app is backgrounded.
@@ -122,6 +172,10 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
       window.document?.removeEventListener('visibilitychange',resume);
     };
   },[]);
+  // Some native resumes have no corresponding DOM visibility or online event.
+  // Settle the controls before painting the restored map, even if the
+  // WebView defers normal effects for several frames.
+  useLayoutEffect(()=>{if(foreground)setOnline(navigator.onLine);},[foreground]);
   useEffect(()=>()=>{searchController.current?.abort();routeController.current?.abort();serial.current++;},[]);
   useEffect(()=>{
     if(!destinationCountry||TRAVEL_CENTRES.some(c=>c.country===destinationCountry)||manualArea.current)return;
@@ -137,16 +191,63 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
     return()=>{active=false;};
   },[destinationCountry]);
   useEffect(()=>{
-    if(!watching)return;if(!navigator.geolocation){setLocationError(copy('Konum bu cihazda kullanılamıyor.','Location is unavailable on this device.','Vendndodhja nuk është e disponueshme.'));setWatching(false);return;}
-    setLocationBusy(true);let first=true;let active=true;
-    const id=navigator.geolocation.watchPosition(p=>{if(!active)return;const c={latitude:p.coords.latitude,longitude:p.coords.longitude};if(!Number.isFinite(c.latitude)||!Number.isFinite(c.longitude)||Math.abs(c.latitude)>90||Math.abs(c.longitude)>180)return;const outside=pack&&!inRegion(c,pack.bounds);setLocation(c);setLocationBusy(false);setLocationError(outside?copy('Konumun bu indirme alanının dışında. Başka bir bölge aç.','Your location is outside this download. Open another region.','Vendndodhja është jashtë kësaj zone. Hap një zonë tjetër.'):'');if(first){first=false;manualArea.current=true;if(!outside){setCenter(c);setMapCenter(c);if(!pack&&!legacy)setAreaLabel(copy('Konumum','My location','Vendndodhja ime'));}setFocusRequest(v=>v+1);}},e=>{if(!active)return;setLocationBusy(false);setWatching(false);setLocationError(e.code===1?copy('Konum izni verilmedi. Şehir arayarak devam edebilirsin.','Location permission was not granted. You can search for a city.','Leja e vendndodhjes nuk u dha. Mund të kërkosh qytet.'):copy('Konum alınamadı. Şehir seçebilir veya yeniden deneyebilirsin.','Location could not be found. Choose a city or retry.','Vendndodhja nuk u gjet. Zgjidh qytet ose provo sërish.'));},{enableHighAccuracy:true,timeout:15000,maximumAge:15000});
-    return()=>{active=false;navigator.geolocation.clearWatch(id);};
-  },[watching,copy,pack,legacy]);
+    if(!watching)return;
+    const stop=()=>{
+      setLocationBusy(false);
+      setWatching(false);
+      setLocation(null);
+    };
+    if(!canTrack){stop();setLocationIssue('');return;}
+    if(!navigator.geolocation){
+      stop();
+      setLocationIssue('unavailable');
+      return;
+    }
+    setLocationBusy(true);
+    const requestedAt=serial.current,cameraAtStart=panRevision.current;
+    let first=true,active=true;
+    const fail=(error?:GeolocationPositionError)=>{
+      if(!active)return;
+      active=false;
+      stop();
+      setLocationIssue(error?.code===1?'denied':'failed');
+    };
+    const update=({coords}:GeolocationPosition)=>{
+      if(!active)return;
+      const c=pointOf(coords);
+      if(!Number.isFinite(c.latitude)||!Number.isFinite(c.longitude)||Math.abs(c.latitude)>90||Math.abs(c.longitude)>180){fail();return;}
+      const {pack,legacy}=trackingArea.current;
+      const outside=outsideRegion(c,pack,legacy);
+      setLocation(previous=>previous?.latitude===c.latitude&&previous.longitude===c.longitude?previous:c);
+      setLocationBusy(false);
+      setLocationIssue(outside?'outside':'');
+      if(!first)return;
+      first=false;
+      // A newer city or POI choice owns the camera even if the GPS provider
+      // is only now delivering its first fix. Still show the live dot.
+      if(requestedAt!==serial.current||cameraAtStart!==panRevision.current||outside)return;
+      manualArea.current=true;
+      setCenter(c);
+      setMapCenter(c);
+      if(!pack&&!legacy)setAreaLabel(null);
+      setFocusRequest(v=>v+1);
+    };
+    try {
+      const id=navigator.geolocation.watchPosition(update,fail,{enableHighAccuracy:true,timeout:15000,maximumAge:15000});
+      return()=>{active=false;navigator.geolocation.clearWatch(id);};
+    } catch {fail();}
+  },[watching,canTrack]);
+  const hasLocation=!!location;
+  useEffect(()=>{
+    // Directions belong to the chosen origin. Do not display a GPS line as a
+    // manual route after Stop or keep fetching directions in a hidden tab.
+    if((!exploring&&routeBusy)||(routeOrigin&&routeFromLocation!==hasLocation))resetRoute();
+  },[exploring,routeBusy,routeOrigin,routeFromLocation,hasLocation]);
   // MapKit displays its own labels, but doesn't publish the vector tiles that
   // populate the list on the open map. Seed only the initial public city centre.
   // Never move the camera or replace a later user search, GPS fix or selection.
   useEffect(() => {
-    if (!useApple || !online || nearbySearch || section !== 'map' || category !== 'all' ||
+    if (!foreground || watching || !useApple || !online || !navigator.onLine || nearbySearch || section !== 'map' || category !== 'all' ||
         location || manualArea.current || serial.current || places.length || selected ||
         (destinationCountry && !TRAVEL_CENTRES.some(city => city.country === destinationCountry))) return;
     const controller = new AbortController();
@@ -160,13 +261,14 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
       setStale(Boolean(result.stale));
     }).catch(() => { /* Optional markers. Explicit search retains its own retry UI. */ });
     return () => controller.abort();
-  }, [useApple, online, nearbySearch, section, category, location, places.length, selected, destinationCountry, initial]);
+  }, [foreground, watching, useApple, online, nearbySearch, section, category, location, places.length, selected, destinationCountry, initial]);
   const allSaved=useMemo(()=>[...saved.items.map(i=>i.place),...pins.items.map(personalPinPlace)],[saved.items,pins.items]);
   const shown=useMemo(()=>{
+    if(!exploring)return [];
     const primary=places.filter(p=>distanceKm(mapCenter,p)<=3&&(category==='all'||p.category===category||category==='store'&&['boutique','craft','gift','market'].includes(p.category)));
     const source=pack?.places||legacy?.places||(primary.length?primary:tilePlaces.filter(p=>distanceKm(mapCenter,p)<=3));const nearbySaved=allSaved.filter(p=>pack?inRegion(p,pack.bounds):distanceKm(mapCenter,p)<=5);const list=[...source,...nearbySaved,...(selected?[selected]:[])];const seen=new Set<string>();
-    return list.filter(p=>{if(seen.has(p.id))return false;seen.add(p.id);return(category==='all'||p.category===category||category==='store'&&['boutique','craft','gift'].includes(p.category))&&(section!=='saved'||allSaved.some(s=>s.id===p.id));});
-  },[pack,legacy,places,tilePlaces,allSaved,selected,category,section,mapCenter]);
+    return list.filter(p=>{if(seen.has(p.id))return false;seen.add(p.id);return category==='all'||p.category===category||category==='store'&&['boutique','craft','gift'].includes(p.category);});
+  },[pack,legacy,places,tilePlaces,allSaved,selected,category,exploring,mapCenter]);
   const rows=useMemo(()=>view==='list' ? shown.slice(0,listLimit).map(p=>({
     p,distance:distanceKm(location||mapCenter,p).toFixed(1),
   })) : [],[view,shown,listLimit,location,mapCenter]);
@@ -179,11 +281,31 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
       revealMapControl(row);
     });
   }
+  // A native selection can request a frame before React has committed the
+  // newly selected card. Wait for both, in either order.
+  const pendingDetail=useRef<(()=>void)|null>(null);
+  useLayoutEffect(()=>{
+    const pending=pendingDetail.current;
+    pendingDetail.current=null;
+    pending?.();
+  });
   function showDetail(){
-    requestAnimationFrame(()=>{
+    const previousFocus=window.document?.activeElement;
+    const revision=serial.current;
+    const focus=()=>{
       const card=detailRef.current;
-      card?.querySelector('button')?.focus({preventScroll:true});
+      if(!card?.isConnected||revision!==serial.current)return;
+      // A delayed map frame must not send an Enter intended for Directions
+      // to the Close button after the user has already moved focus.
+      const active=card.ownerDocument.activeElement;
+      if(active&&active!==card.ownerDocument.body&&active!==previousFocus)return;
+      card.querySelector('button')?.focus({preventScroll:true});
       revealMapControl(card,'start');
+    };
+    requestAnimationFrame(()=>{
+      if(revision!==serial.current)return;
+      if(detailRef.current?.isConnected)focus();
+      else pendingDetail.current=focus;
     });
   }
   function closeDetail(){
@@ -211,10 +333,11 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
     }
   },[route,routeError]);
   const nameOf=(p:Place)=>p.name||translateTuple(locale, CATEGORY_LABELS[p.category])||copy('İşaret','Pin','Shenjë');
-  const outsideOpenRegion=(p:Coordinates)=>Boolean(pack&&!inRegion(p,pack.bounds)||legacy&&distanceKm(legacy.center,p)>1.5);
+  const outsideOpenRegion=(p:Coordinates)=>outsideRegion(p,pack,legacy);
   const saveErrorText=copy('Kaydedilemedi. Depolamayı ve kayıt sınırını kontrol et; önceki kayıtların korunuyor.','Could not save. Check storage and the saved-place limit; previous records are intact.','Nuk u ruajt. Kontrollo ruajtjen dhe kufirin; regjistrimet e mëparshme mbeten.');
   async function searchArea(target=mapCenter,nextCategory=category,text=''){
     if(!online){setSearchError(copy('Yeni yer aramak için internet gerekir. İndirilen bölgeyi veya kayıtlarını açabilirsin.','Searching for new places needs internet. Open a downloaded region or your saved places.','Kërkimi i vendeve të reja kërkon internet. Hap zonën e shkarkuar ose vendet e ruajtura.'));return;}
+    const cameraAtStart=panRevision.current;
     setListLimit(listPageSize);returnRow.current=null;
     searchController.current?.abort();const controller=new AbortController();searchController.current=controller;const request=++serial.current;setBusy(true);setSearchError('');setAreaResults([]);setLastSearch({center:pointOf(target),category:nextCategory,text});
     try{
@@ -226,14 +349,17 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
       if(result.status==='rejected'&&(!areas||areas.status==='rejected'||!(areas.value as MapAreaResult[]).length))throw result.reason;
       if(result.status==='rejected')setSearchError(copy('Arama sonuçları hazır; yakındaki yerler alınamadı. Bir sonuç seçebilir veya aramayı yeniden deneyebilirsin.','Search results are ready, but nearby places could not load. Choose a result or retry the search.','Rezultatet e kërkimit janë gati, por vendet pranë nuk u ngarkuan. Zgjidh një rezultat ose provo sërish kërkimin.'));
       else if(areas?.status==='rejected')setSearchError(copy('Arama önerileri alınamadı. Haritayı kullanabilir veya yeniden deneyebilirsin.','Search suggestions could not load. Use the map or retry the search.','Sugjerimet e kërkimit nuk u ngarkuan. Përdor hartën ose provo sërish kërkimin.'));
-      setPack(null);setLegacy(null);setCenter(target);setSection('map');setNotice('');
+      // Keep useful results near the new viewport, without snapping the
+      // camera back to the position used by a slow area search.
+      if(cameraAtStart===panRevision.current)setCenter(target);
+      setPack(null);setLegacy(null);setSection('map');setNotice('');
     }catch(e){if(request===serial.current&&!controller.signal.aborted){const delay=e&&typeof e==='object'&&'retryAfter'in e&&typeof e.retryAfter==='number'?e.retryAfter:0;setSearchError((e instanceof Error&&e.message==='busy'?copy('Arama şu anda yoğun. Biraz sonra yeniden dene.','Search is busy. Please retry shortly.','Kërkimi është i zënë. Provo pak më vonë.'):copy('Yerler alınamadı. Haritayı kullanabilir, kayıtlarını açabilir veya yeniden deneyebilirsin.','Places could not load. Use the map, open saved places, or retry.','Vendet nuk u ngarkuan. Përdor hartën, vendet e ruajtura ose provo sërish.'))+(delay?copy(` ${delay} saniye sonra yeniden dene.`,` Retry in ${delay} seconds.`,` Provo sërish pas ${delay} sekondash.`):''));}}
     finally{if(request===serial.current)setBusy(false);}
   }
   // A newer tab, place or download choice owns the view, even when a provider
   // finishes an earlier search after that choice.
   function cancelSearch(keepResults=false){searchController.current?.abort();searchController.current=null;serial.current++;setBusy(false);setAreaResults([]);setSearchError('');if(!keepResults){setLimited(false);setStale(false);}}
-  function resetRoute(){routeController.current?.abort();setRouteBusy(false);setRoute(null);setRouteError('');}
+  function resetRoute(){routeController.current?.abort();routeController.current=null;setRouteBusy(false);setRoute(null);setRouteError('');setRouteOrigin(null);setRouteFromLocation(false);}
   async function searchEmbassyAddress(address:string,forDirections=false){
     const addressQuery=address.normalize('NFC').replace(/\s+/g,' ').replace(/\p{Cc}/gu,'').trim().slice(0,80).trimEnd();
     setQuery(addressQuery);setCategory('embassy');setEmbassyContactsOpen(false);setSelected(null);resetRoute();
@@ -286,7 +412,26 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
     const origin=location||selectedOrigin||mapCenter;setRouteOrigin(origin);setRouteFromLocation(!!location);
     try{const data=await getMapDirections(origin,p,mode,locale,c.signal);if(!c.signal.aborted)setRoute(data);}catch{if(!c.signal.aborted)setRouteError(copy('Bu yol tarifi alınamadı. Diğer ulaşım türünü seçebilir veya yeniden deneyebilirsin.','Directions could not load. Try the other travel mode or retry.','Udhëzimet nuk u ngarkuan. Provo mënyrën tjetër ose sërish.'));}finally{if(!c.signal.aborted)setRouteBusy(false);}
   }
-  function locate(){setLocationError('');if(!watching)setWatching(true);else if(location){if(pack&&(location.latitude<pack.bounds.south||location.latitude>pack.bounds.north||location.longitude<pack.bounds.west||location.longitude>pack.bounds.east)){setLocationError(copy('Konumun bu indirme alanının dışında. Başka bir bölge aç.','Your location is outside this download. Open another region.','Vendndodhja është jashtë kësaj zone. Hap një zonë tjetër.'));return;}setCenter(location);setFocusRequest(v=>v+1);}}
+  function moved(point:Coordinates){
+    // Initial renderer callbacks can repeat the requested camera even when
+    // the user hasn't panned. Ignore sub-five-metre rounding in either point.
+    if((!manualArea.current||busy||(watching&&!location))&&distanceKm(mapCenter,point)>0.005&&distanceKm(center,point)>0.005){
+      manualArea.current=true;
+      panRevision.current++;
+    }
+    setMapCenter(prev=>prev.latitude===point.latitude&&prev.longitude===point.longitude?prev:point);
+  }
+  function locate(){
+    setLocationIssue('');
+    if(busy)cancelSearch(true);
+    if(!watching){setWatching(true);return;}
+    if(!location)return;
+    if(outsideOpenRegion(location)){setLocationIssue('outside');return;}
+    manualArea.current=true;
+    setCenter(location);setMapCenter(location);
+    if(!pack&&!legacy)setAreaLabel(null);
+    setFocusRequest(v=>v+1);
+  }
   const appleData = (!pack && !legacy && areaSource === 'apple') || areaResults.some(a => a.source === 'apple') || shown.some(p => p.id.startsWith('apple/'));
   const openData = shown.some(p => !p.id.startsWith('apple/') && !p.id.startsWith('personal/')) || areaResults.some(a => a.source === 'openstreetmap');
   return <section className="um-shell" aria-label={copy('Harita','Map','Harta')}>
@@ -315,7 +460,7 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
           action?.focus({preventScroll:true});
           revealMapControl(action);
         });
-        return;}setPendingPin(p);setPinName(name||'');setPinError('');setPinMode(false);}} onMove={point=>setMapCenter(prev=>prev.latitude===point.latitude&&prev.longitude===point.longitude?prev:point)}/></Suspense><button type="button" className={`um-locate${watching?' active':''}`} onClick={locate} disabled={locationBusy} aria-label={copy('Konumuma dön','My location','Vendndodhja ime')} title={copy('Konumuma dön','My location','Vendndodhja ime')} aria-pressed={watching}>{locationBusy?<span className="button-loader dark"/>:<Icon name="compass" size={22}/>}</button></div>{!pack&&!legacy&&<button className="um-search-area" type="button" disabled={busy||!online} onClick={()=>void searchArea()}><Icon name="search" size={16}/>{busy?copy('Yerler aranıyor…','Finding places…','Po kërkohen vendet…'):copy('Bu bölgede ara','Search this area','Kërko në këtë zonë')}</button>}</>:<>
+        return;}setPendingPin(p);setPinName(name||'');setPinError('');setPinMode(false);}} onMove={moved}/></Suspense><button type="button" className={`um-locate${watching?' active':''}`} onClick={locate} disabled={locationBusy} aria-label={copy('Konumuma dön','My location','Vendndodhja ime')} title={copy('Konumuma dön','My location','Vendndodhja ime')} aria-pressed={watching}>{locationBusy?<span className="button-loader dark"/>:<Icon name="compass" size={22}/>}</button></div>{!pack&&!legacy&&<button className="um-search-area" type="button" disabled={busy||!online} onClick={()=>void searchArea()}><Icon name="search" size={16}/>{busy?copy('Yerler aranıyor…','Finding places…','Po kërkohen vendet…'):copy('Bu bölgede ara','Search this area','Kërko në këtë zonë')}</button>}</>:<>
         <div className="um-results-list" ref={listRef}>{rows.map(({p,distance})=><button type="button" key={p.id} data-place-id={p.id} onClick={e=>{
           choosePlace(p);
           if(e?.currentTarget)returnRow.current={id:p.id,top:e.currentTarget.getBoundingClientRect().top,center:mapCenter};
@@ -328,7 +473,7 @@ export function TravelMap({ownerId,destinationCountry='',initialSection='map',ne
       </div>}
     <div className="um-toolbar"><button type="button" onClick={()=>{setPickingOrigin(false);setPinMode(v=>!v);setSection('map');setView('map');setNotice('');}} aria-pressed={pinMode}><Icon name="plus" size={17}/>{copy('İşaret ekle','Add pin','Shto shenjë')}</button></div>
     {locationError&&<p className="um-notice" role="status">{locationError}</p>}
-    {watching&&<div className="um-location-state"><span className="um-status-dot"/>{copy('Konum haritada izleniyor','Location is shown live','Vendndodhja shfaqet drejtpërdrejt')}<button type="button" onClick={()=>{setWatching(false);setLocationBusy(false);setLocation(null);}}>{copy('Durdur','Stop','Ndalo')}</button></div>}
+    {watching&&<div className="um-location-state"><span className="um-status-dot"/>{copy('Konum haritada izleniyor','Location is shown live','Vendndodhja shfaqet drejtpërdrejt')}<button type="button" onClick={()=>{setWatching(false);setLocationBusy(false);setLocation(null);setLocationIssue('');}}>{copy('Durdur','Stop','Ndalo')}</button></div>}
       {!pack&&!legacy&&tilePlaces.length>0&&!places.some(p=>distanceKm(mapCenter,p)<=3&&(category==='all'||p.category===category))&&<p className="um-footnote">{copy('Haritada yüklü OpenStreetMap yerleri gösteriliyor. Kaynak güncelleme tarihi ve çalışma saatleri bilinmiyor.','Showing OpenStreetMap places from the loaded map. Source update dates and opening hours are unknown.','Shfaqen vendet OpenStreetMap nga harta e ngarkuar. Data e burimit dhe oraret nuk dihen.')}</p>}
       {!busy&&!searchError&&!areaResults.length&&shown.length===0&&<p className="um-empty">{copy('Yerleri görmek için bu bölgede ara veya bir şehir adı yaz.','Search this area or enter a city to see places.','Kërko në këtë zonë ose shkruaj qytet për të parë vendet.')}</p>}
       {limited&&<p className="um-footnote">{copy('Bu bölgede kaynağın sağladığı sınırlı sonuçlar gösteriliyor. Kategori veya isimle daraltabilirsin.','Showing the limited results supplied for this area. Narrow by category or name.','Shfaqen rezultate të kufizuara. Kufizo sipas kategorisë ose emrit.')}</p>}

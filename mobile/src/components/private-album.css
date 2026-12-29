@@ -8,7 +8,28 @@
 .mt-private-header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
 .mt-private-header input[hidden] { display:none; }
 .mt-private-trip { display:grid;gap:5px;margin:12px 0 7px;font-weight:600;font-size:14px;min-width:0 }
-.mt-private-trip select { width:100%;min-width:0;min-height:44px;padding:8px 12px;font-size:16px;border-radius:12px;color:inherit;background:var(--mt-surface,var(--card));border:1px solid var(--mt-edge,currentColor);text-overflow:ellipsis }
+.mt-private-trip select { width:100%;min-width:0;min-height:44px;padding:8px 12px;font-size:16px;border-radius:12px;color:inherit;background:var(--mt-surface,var(--theme-surface,#fff));border:1px solid var(--mt-edge,var(--theme-border,currentColor));text-overflow:ellipsis }
+/* Keep the native picker, but avoid WebKit's grey inset on both album sheets. */
+@media (forced-colors: none) {
+  .mt-private-trip select {
+    grid-area: 2 / 1;
+    -webkit-appearance: none;
+    appearance: none;
+    padding-inline-end: 38px;
+  }
+  .mt-private-trip::after {
+    content: "";
+    grid-area: 2 / 1;
+    place-self: center end;
+    margin-inline-end: 16px;
+    width: 7px;
+    height: 7px;
+    border: solid var(--theme-link, currentColor);
+    border-width: 0 2px 2px 0;
+    transform: translateY(-2px) rotate(45deg);
+    pointer-events: none;
+  }
+}
 .mt-private-header button {
   display:inline-flex;
   align-items:center;
@@ -43,6 +64,19 @@
 }
 .mt-private-viewer .sheet-body>img { display:block; width:100%; max-height:46dvh; object-fit:contain; border-radius:14px; }
 .mt-private-viewer .sheet-body>p { font-size:16px; line-height:1.5; }
+.mt-private-viewer .sheet-body>.mt-private-notice {
+  margin:12px 0;
+  padding:10px 12px;
+  border-radius:12px;
+  color:var(--theme-danger,#9f4242);
+  background:var(--theme-danger-bg,#fff3f3);
+  font-size:14px;
+  line-height:1.4;
+}
+.mt-private-notice:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+@media (max-height:680px) {
+  .mt-private-viewer .sheet-body>img.mt-private-small { max-height:18dvh; }
+}
 .mt-private-viewer .mt-private-delete {
   width:100%; min-height:48px; margin-top:12px;
   border:0; border-radius:14px;

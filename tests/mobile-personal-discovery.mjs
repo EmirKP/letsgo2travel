@@ -36,6 +36,7 @@ function loader(globals = {}, imports = {}) {
    if (name === '../hooks/useTravelDay') return {useTravelDay:()=>null};
    if (name === '../lib/offlineTrips') return {cacheTripList:()=>true,readOfflineTrips:()=>[],forgetOfflineTrip:()=>{}};
    if (name === '../components/TravelDay') return {TravelDay:'TravelDay'};
+   if (name === '../components/TravelOfferCard') return {TravelOfferCard:'TravelOfferCard'};
    if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'fragment' };
    if (name === '../components/CityPhotoCredits' || name === './CityPhotoCredits') return { CityPhotoCredits: 'CityPhotoCredits' };
    if (name.endsWith('.css')) return {};
@@ -245,6 +246,27 @@ function journeyHub({ trips = [], ...initial } = {}) {
  return { h, d, calls, tripReads, snapshotWrites, tree, travelSelection: load('mobile/src/lib/travelSelection.ts') };
 }
 
+test('Transfer retains the offline guide selection, respects manual edits and drops stale airport data on the next request',()=>{
+ const first={iata:'SAW',city:'Istanbul'},second={iata:'IST',city:'Istanbul'};
+ const {h,tree}=journeyHub({initialTool:'airport',initialAirport:first,toolRequestId:20});
+ const field=screen=>find(screen,'AirportField',p=>p.label==='Transfer airport').props;
+ const delay=screen=>find(screen,'input',p=>p.min==='0'&&p.max==='1440').props;
+ try {
+  assert.equal(field(tree).value,first);
+  assert.equal(delay(tree).value,'');
+  field(tree).onChange(second);
+  assert.equal(field(h.render({toolRequestId:20})).value,second);
+  delay(h.render()).onChange({target:{value:'22'}});
+  find(h.render(),'input',p=>p.name==='connectionMinimum').props.onChange({target:{value:'63'}});
+  assert.equal(delay(h.render()).value,'22');
+  const next=h.render({toolRequestId:21});
+  assert.equal(field(next).value,first);
+  assert.equal(delay(next).value,'');
+  assert.equal(find(next,'input',p=>p.name==='connectionMinimum').props.value,'');
+  assert.equal(field(h.render({toolRequestId:22,initialAirport:undefined})).value,null);
+ } finally { h.dispose(); }
+});
+
 test("A matching arrival updates the transfer time until manual override and clears on expiry", () => {
  const update = {airport:'IST',minutes:35,updatedAt:'2026-12-21T11:00:00Z',actual:false};
  const {h,tree}=journeyHub({initialTool:"airport",arrivalUpdate:update});
@@ -273,6 +295,8 @@ test("An airline connection minimum follows changes to arrival time and resets a
  airport(tree).props.onChange({iata:'IST',city:'Istanbul'});
  setMinimum('100');
  assert.match(text(h.render()),/Beyond your minimum \(min\) · 10/);
+ assert.match(text(h.render({arrivalUpdate:{...update,minutes:20}})),/Exactly at your minimum/);
+ assert.doesNotMatch(text(h.render()),/Beyond your minimum/);
  assert.match(text(h.render({arrivalUpdate:{...update,minutes:30}})),/Short of your minimum \(min\) · 10.*High connection risk/);
  setMinimum('1441');
  assert.match(text(h.render()),/Enter whole minutes/);

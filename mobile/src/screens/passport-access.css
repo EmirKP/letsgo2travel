@@ -1,4 +1,7 @@
-.editorial-app .screen.passport-polished { gap:18px; }
+.editorial-app .screen.passport-polished { display:grid;grid-template-columns:minmax(0,1fr);gap:14px; }
+.passport-choice-actions { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;column-gap:12px;margin-top:6px; }
+.passport-choice-actions>.ci-text-button { min-height:44px;overflow-wrap:anywhere;white-space:normal; }
+.passport-choice-actions>.ci-text-button:last-child:not(:only-child) { color:var(--theme-muted,#65748a); }
 .passport-page-heading { display:flex;align-items:center;gap:12px;margin:2px 0; }
 .passport-page-heading>span { display:grid;place-items:center;flex:none;width:48px;height:54px;border-radius:15px;background:var(--theme-soft,#edf5ff);color:var(--theme-link,#0066ff); }
 .passport-page-heading h1 { margin:0;color:var(--theme-ink,#173653);font-size:26px;line-height:1.2; }

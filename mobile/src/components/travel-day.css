@@ -10,20 +10,23 @@
 .td-abstract {background:radial-gradient(ellipse 70% 100% at 90% 120%,#ffca52,transparent 70%),linear-gradient(155deg,#034acb,#339efa 74%)}
 .td-trail {position:absolute;inset:auto 0 38px auto;width:67%;max-height:76%;z-index:-1;opacity:.85}
 .td-meta,.td-words,.td-days,.td-row,.td-weather {display:flex;align-items:center}
-.td-meta {justify-content:space-between;flex-wrap:wrap;gap:8px 12px;font-size:14px;font-weight:640;text-shadow:0 1px 5px #02214866;font-variant-numeric:tabular-nums}
+/* Keep the date and itinerary still while the weather chip is loading. */
+.td-meta {justify-content:space-between;flex-wrap:wrap;gap:8px 12px;font-size:14px;font-weight:640;text-shadow:0 1px 5px #02214866;font-variant-numeric:tabular-nums;min-height:calc(14px + max(19px,1.23em))}
 .td-weather {background:#061c3bd9;font-size:13px;gap:6px;padding:7px 12px;border-radius:24px;max-width:68%}
 .td-weather svg {color:#ffda39;flex-shrink:0}
 .td-weather span {font-weight:530;color:#e9f3ff}
 .td-words {align-items:flex-start;flex-direction:column;gap:6px;text-shadow:0 2px 12px #06193460}
 .td-words p {font-size:clamp(17px,4.5vw,23px);font-weight:560;margin:0;color:white;letter-spacing:-.025em}
-.reference-home .td-words h1 {display:flex;gap:.28em;align-items:center;margin:0;font-size:clamp(38px,11.8vw,63px);line-height:1.04;letter-spacing:-.055em;font-weight:800;color:white;max-width:100%}
+.reference-home .td-words h1 {display:flex;gap:.28em;align-items:center;margin:0;font-size:clamp(38px,11.8vw,63px);line-height:1.16;letter-spacing:-.055em;font-weight:800;color:white;max-width:100%}
 .td-name {min-width:0;overflow-wrap:anywhere;text-wrap:balance}
 .td-flag {flex:none;display:inline-flex;align-items:center}
 .td-words h1 .country-flag {display:inline-block;width:.65em;height:.45em;border-radius:4px;box-shadow:0 2px 8px #0002}
 .reference-home .td-hero[data-name-size=long] h1 {font-size:clamp(30px,8.7vw,52px);letter-spacing:-.035em}
-.reference-home .td-hero[data-name-size=wide] h1 {font-size:clamp(27px,7.55vw,46px);letter-spacing:-.03em;line-height:1.09}
+.reference-home .td-hero[data-name-size=wide] h1 {font-size:clamp(27px,7.55vw,46px);letter-spacing:-.03em}
+.reference-home .td-hero[data-name-size=compact] h1 {font-size:clamp(22px,7.1vw,43px);letter-spacing:-.035em;line-height:1.12}
 .td-abstract[data-name-size] .td-trail {width:54%;bottom:28px;opacity:.85;--trail-fade:linear-gradient(to right,transparent 57%,#000 89%);-webkit-mask-image:var(--trail-fade);mask-image:var(--trail-fade)}
 .td-abstract[data-name-size] .td-words h1 {max-width:79%}
+.td-abstract[data-name-size=compact] .td-words h1 {max-width:88%}
 .td-days {gap:6px;font-size:15px;margin-top:5px;line-height:1.35;flex-wrap:wrap}
 .td-days strong {font-weight:760;color:#ffdc45}
 .td-days>span {color:#f3f7ff;font-weight:540}
@@ -52,6 +55,10 @@
 .td-progress circle {fill:none;stroke:var(--rh-border);stroke-width:5;stroke-linecap:round}
 .td-progress circle+circle {stroke:var(--rh-blue)}
 .td-progress small {font-size:13px;color:var(--rh-muted);font-weight:620}
+.td-progress>span {white-space:nowrap;line-height:1.1}
+.td-progress[data-digits="2"] {width:3.55em}
+.td-progress[data-digits="3"] {width:5.1em;font-size:.9rem}
+.td-progress[data-digits="3"] small {font-size:.75rem}
 .td-calendar {background:var(--rh-soft);border-radius:18px}
 .reference-home .td-go,.td-budget-form .td-go {display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:53px;border:0;border-radius:16px;padding:12px 18px;background:#ffda21;color:#092144;font-size:17px;letter-spacing:-.025em;font-weight:760;line-height:1.3;cursor:pointer}
 .td-go svg {flex:none}
@@ -108,6 +115,8 @@
    scroll, and the shared highlights keep their rehearsal layout. */
 .sheet.td-closure {display:flex;flex-direction:column;max-height:min(var(--sheet-max-height),calc(var(--visual-height,100dvh) - max(12px,env(safe-area-inset-top))))}
 .sheet.td-closure>:is(.sheet-handle,.sheet-header) {flex:none}
+.sheet.td-closure .sheet-header .icon-button {flex:none;min-width:44px;min-height:44px}
+.sheet.td-closure .sheet-header h2 {min-width:0;overflow-wrap:anywhere}
 .sheet.td-closure>.sheet-body {display:flex;flex-direction:column;min-height:0;max-height:none;padding:0}
 .td-closure .td-finish {display:flex;flex-direction:column;min-height:0;padding:0;gap:0}
 .td-finish-details,.td-finish-actions {
@@ -126,6 +135,7 @@
 .td-finish-note[aria-hidden=true],.td-finish-note>span[aria-hidden=true] {visibility:hidden}
 .td-closure .td-finish-cover {min-height:clamp(144px,22dvh,200px)}
 .td-closure .td-finish-cover>div {flex:none}
+.td-closure .td-finish-cover strong {font-size:clamp(23px,7vw,34px);line-height:1.16;text-wrap:balance}
 @media(max-height:500px) {
   .sheet.td-closure {max-height:calc(var(--visual-height,100dvh) - max(12px,env(safe-area-inset-top)))}
   .td-finish-details,.td-finish-actions {gap:8px;padding-block:8px}

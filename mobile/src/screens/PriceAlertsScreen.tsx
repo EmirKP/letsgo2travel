@@ -22,6 +22,7 @@ const FlightFareMap = lazy(() => import("../components/FlightFareMap"));
 type PriceAlertsScreenProps = {
   user: AuthUser | null;
   accessToken: string;
+  online?: boolean;
   onOpenAccount: () => void;
   onNotice: (message: string) => void;
 };
@@ -103,8 +104,9 @@ function hasAlertChannel(alert: FlightAlert) {
   return alert.notify_email !== false || alert.notify_push === true;
 }
 
-export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }: PriceAlertsScreenProps) {
+export function PriceAlertsScreen({ user, accessToken, online = true, onOpenAccount, onNotice }: PriceAlertsScreenProps) {
   const { copy, dateLocale, locale } = useI18n();
+  const ownerId = user?.id;
   const label = (tr: string, en: string, sq: string, ro: string) => locale === "ro" ? ro : copy(tr, en, sq);
   const [alerts, setAlerts] = useState<FlightAlert[]>([]);
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
@@ -129,29 +131,43 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
   const approval = JSON.stringify([user?.id, form.origin?.iata, form.destination?.iata, form.targetPrice, form.notifyEmail, form.notifyPush, days, fixedDeparture, firstDate, datePlan.pending]);
   const limitExceeded = datePlan.pending.length > datePlan.available;
   const outOfRange = datePlan.dates.some(date => date > localIsoDate(730));
-  const blocked = invalidReturn || (days > 1 && Boolean(singleReturn || loadError || outOfRange || limitExceeded || !datePlan.pending.length));
+  const singleDuplicate = days === 1 && datePlan.dates.length === 1 && !datePlan.pending.length;
+  const blocked = !online || invalidReturn || singleDuplicate || limitExceeded
+    || (days > 1 && Boolean(singleReturn || loadError || outOfRange || !datePlan.pending.length));
   const storeHistory = useCallback((next: PriceHistory) => {
-    if (!user?.id) return;
+    if (!ownerId) return;
     historyCache.current = next;
     setHistory(next);
-    setHistoryTemporary(!savePriceHistory(user.id, next));
-  }, [user]);
+    setHistoryTemporary(!savePriceHistory(ownerId, next));
+  }, [ownerId]);
   const [pushBusy, setPushBusy] = useState(false);
-  const [undoDelete, setUndoDelete] = useState<{ alert: FlightAlert; expiresAt: number } | null>(null);
+  const [undoDelete, setUndoDelete] = useState<{ alert: FlightAlert; series?: PriceHistory[string]; expiresAt: number } | null>(null);
+  const restoringSeries = useRef<{id: string; series: PriceHistory[string]} | null>(null);
   const [preferences, setPreferences] = useState<SocialNotificationPreferences | null>(null);
   const [preferencesError, setPreferencesError] = useState(false);
   const [preferencesAttempt, setPreferencesAttempt] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
+  const helpRef = useRef<HTMLParagraphElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const focusForm = useRef(false);
   const loadGeneration = useRef(0);
+  const listController = useRef<AbortController | null>(null);
   const mutationLock = useRef(false);
+  const pushLock = useRef(false);
   const deletedIds = useRef(new Set<string>());
   const priceFormat = useMemo(() => new Intl.NumberFormat(dateLocale), [dateLocale]);
 
-  const getToken = useCallback(() => accessToken, [accessToken]);
+  const liveToken = useRef("");
+  useEffect(() => {
+    liveToken.current = ownerId && online ? accessToken : "";
+    return () => { liveToken.current = ""; };
+  }, [accessToken, online, ownerId]);
 
   useEffect(() => {
+    if (!online) return;
     const controller = new AbortController();
     setPreferences(null); setPreferencesError(false);
-    if (accessToken) void requestJson<{data: SocialNotificationPreferences}>("/api/country-community/social/preferences", {
+    if (ownerId && accessToken) void requestJson<{data: SocialNotificationPreferences}>("/api/country-community/social/preferences", {
       headers: {Authorization: `Bearer ${accessToken}`}, signal: controller.signal,
     }).then(result => {
       if (controller.signal.aborted) return;
@@ -159,7 +175,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
       setPreferences(result.data);
     }).catch(() => { if (!controller.signal.aborted) setPreferencesError(true); });
     return () => controller.abort();
-  }, [accessToken, preferencesAttempt]);
+  }, [accessToken, online, ownerId, preferencesAttempt]);
 
   const channelLabel = (kind: "email" | "push") => {
     const label = kind === "email" ? copy("E-posta", "Email") : copy("Telefon bildirimi", "Phone notification");
@@ -167,45 +183,86 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
       ? `${label} · ${copy("genel ayarlarda kapalı", "muted in settings", "çaktivizuar te cilësimet")}` : label;
   };
 
+  const cancelList = useCallback(() => {
+    loadGeneration.current += 1;
+    listController.current?.abort();
+    listController.current = null;
+  }, []);
   const load = useCallback(async () => {
-    const generation = ++loadGeneration.current;
-    if (!user || !accessToken) {
+    cancelList();
+    const generation = loadGeneration.current;
+    if (!ownerId || !accessToken) {
       setSupportsReturnDates(false);
       setAlerts([]);
+      setLoadedFor(null);
       setLoadError("");
       setActionError("");
       setLoading(false);
       return;
     }
+    if (!online) {
+      setLoading(false);
+      setLoadError("");
+      return;
+    }
+    const controller = new AbortController();
+    listController.current = controller;
     setLoading(true);
     setLoadError("");
     try {
       const next = await listAlerts(accessToken, supported => {
         if (generation === loadGeneration.current) setSupportsReturnDates(supported);
-      });
+      }, controller.signal);
       if (generation !== loadGeneration.current) return;
       const visible = next.filter((alert) => !deletedIds.current.has(alert.id));
-      setLoadedFor(user.id);
+      setLoadedFor(ownerId);
       setAlerts(visible);
-      storeHistory(observePrices(historyCache.current ?? readPriceHistory(user.id), visible));
+      const previous = historyCache.current ?? readPriceHistory(ownerId);
+      const restoring = restoringSeries.current;
+      // Only the rows confirmed by this list survive observePrices. A read
+      // during Undo can thereby recover a chart even if the write reply is lost.
+      const source = restoring && !previous[restoring.id] ? { ...previous, [restoring.id]: restoring.series } : previous;
+      storeHistory(observePrices(source, visible));
+      if (!mutationLock.current) restoringSeries.current = null;
       return visible;
     } catch (requestError) {
       if (generation === loadGeneration.current) setLoadError(errorText(requestError, copy("Fiyat alarmların yüklenemedi.", "Your price alerts could not be loaded."), locale));
     } finally {
-      if (generation === loadGeneration.current) setLoading(false);
+      if (generation === loadGeneration.current) { listController.current = null; setLoading(false); }
     }
-  }, [accessToken, copy, locale, user, storeHistory]);
+  }, [accessToken, cancelList, copy, locale, online, ownerId, storeHistory]);
 
+  const latestLoad = useRef(load);
   useEffect(() => {
+    latestLoad.current = load;
     void load();
-    return () => { loadGeneration.current += 1; };
-  }, [load]);
+    return cancelList;
+  }, [cancelList, load]);
+
+  // The retry button disappears during the read. Move keyboard focus once
+  // before it unmounts, never after a late response while the user is typing.
+  const retryList = (trigger?: HTMLButtonElement) => {
+    if (trigger && trigger.ownerDocument.activeElement === trigger) listRef.current?.focus({preventScroll:true});
+    void load();
+  };
+  useEffect(() => {
+    if (formOpen && focusForm.current) {
+      focusForm.current = false;
+      formRef.current?.querySelector<HTMLElement>("input:enabled, button:enabled")?.focus();
+    }
+  }, [formOpen]);
 
   useEffect(() => {
     deletedIds.current.clear();
     setUndoDelete(null);
-    return () => { ownerSession.current += 1; historyCache.current = null; };
-  }, [user?.id]);
+    setBusy(""); setPushBusy(false);
+    return () => {
+      ownerSession.current += 1;
+      mutationLock.current = false; pushLock.current = false;
+      restoringSeries.current = null;
+      historyCache.current = null;
+    };
+  }, [ownerId]);
 
   useEffect(() => {
     if (!undoDelete) return;
@@ -214,29 +271,34 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
   }, [undoDelete]);
 
   const beginMutation = useCallback((id: string) => {
-    if (!accessToken || mutationLock.current) return false;
+    if (!accessToken || liveToken.current !== accessToken || mutationLock.current || pushLock.current) return false;
     mutationLock.current = true;
     // A list request started before this change must not overwrite it.
-    loadGeneration.current += 1;
+    cancelList();
     setLoading(false);
     setBusy(id);
     setActionError("");
     return true;
-  }, [accessToken]);
+  }, [accessToken, cancelList]);
 
-  const endMutation = useCallback(() => {
+  const endMutation = useCallback((session: number) => {
+    if (session !== ownerSession.current) return;
     mutationLock.current = false;
     setBusy("");
   }, []);
 
   const requestPushOptIn = useCallback(async () => {
+    const session = ownerSession.current;
+    const getToken = () => session === ownerSession.current && liveToken.current === accessToken ? accessToken : "";
+    if (!getToken() || pushLock.current || mutationLock.current) return false;
     if (!isPushAvailable()) {
       onNotice(copy("Telefon bildirimleri yalnızca uygulamanın cihaz sürümünde açılabilir. E-posta ile devam edebilirsin.", "Phone notifications are available only in the installed app. You can continue with email."));
       return false;
     }
-    setPushBusy(true);
+    pushLock.current = true; setPushBusy(true);
     try {
       const result = await enablePushForUser(getToken);
+      if (!getToken()) return false;
       if (result.ok) return true;
       if (result.reason === "denied") {
         onNotice(copy("Bildirim izni verilmedi. E-posta bildirimleri çalışmaya devam eder; izni cihaz ayarlarından açabilirsin.", "Notification permission was denied. Email alerts will continue; enable permission in device settings."));
@@ -245,9 +307,9 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
       }
       return false;
     } finally {
-      setPushBusy(false);
+      if (session === ownerSession.current) { pushLock.current = false; setPushBusy(false); }
     }
-  }, [copy, getToken, onNotice]);
+  }, [accessToken, copy, onNotice]);
 
   const toggleFormPush = async (checked: boolean) => {
     if (!checked) {
@@ -260,10 +322,8 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
       return;
     }
     setActionError("");
-    setForm((current) => ({ ...current, notifyPush: true }));
     const enabled = await requestPushOptIn();
-    // İzin verilmezse kutu geri kapatılır; form e-posta ile gönderilebilir.
-    if (!enabled) setForm((current) => ({ ...current, notifyPush: false }));
+    if (enabled) setForm((current) => ({ ...current, notifyPush: true }));
   };
 
   const toggleFormEmail = (checked: boolean) => {
@@ -277,7 +337,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
 
   const submitAlert = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!user || !accessToken || busy || loading) return;
+    if (!user || !accessToken || busy || loading || pushBusy || !online) return;
     const validation = formError(form, locale);
     if (validation) {
       setActionError(validation);
@@ -312,7 +372,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
       setFormOpen(false);
       if (days === 1) onNotice(responseNotice(result, copy("Fiyat alarmın kuruldu.", "Your price alert is active."), locale, true));
       else onNotice(responseNotice(result, label("Kurulan alarm sayısı", "Alerts created", "Njoftime të krijuara", "Alerte create") + ": " + dates.length, locale));
-      await load();
+      await latestLoad.current();
     } catch (requestError) {
       if (session !== ownerSession.current) return;
       const failure = requestError instanceof ApiError && requestError.status === 429
@@ -322,7 +382,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
       else {
         // A lost response may hide a committed batch. Only report the dates
         // the list confirms, then ask for consent again for any remainder.
-        const latest = await load();
+        const latest = await latestLoad.current();
         if (session !== ownerSession.current) return;
         if (!latest) setActionError(failure);
         else {
@@ -340,7 +400,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
         }
       }
     } finally {
-      endMutation();
+      endMutation(session);
     }
   };
 
@@ -351,19 +411,23 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
     failNotice: string,
   ) => {
     if (!beginMutation(alert.id)) return;
+    const session = ownerSession.current;
     try {
       const result = await updateAlert(alert.id, body, accessToken);
+      if (session !== ownerSession.current) return;
+      if (result.success !== true) throw Error("Unconfirmed alert update");
       // A refresh started during the PATCH may still hold its earlier snapshot.
-      loadGeneration.current += 1;
+      cancelList();
       setLoading(false);
       setAlerts((current) => current.map((item) => item.id === alert.id ? { ...item, ...body, ...(body.is_active === undefined ? {} : { status: body.is_active ? "active" : "paused" }) } : item));
       onNotice(responseNotice(result, notice, locale));
     } catch (requestError) {
+      if (session !== ownerSession.current) return;
       // İstek başarısızsa ekrandaki doğrulanmış son listeyi koru. Kullanıcı
       // isterse üstteki Yenile düğmesiyle sunucudan yeniden eşitleyebilir.
       setActionError(errorText(requestError, failNotice, locale));
     } finally {
-      endMutation();
+      endMutation(session);
     }
   };
 
@@ -414,45 +478,61 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
 
   const removeAlert = useCallback(async (alert: FlightAlert) => {
     if (!beginMutation(alert.id)) return;
+    const session = ownerSession.current;
+    const previousSeries = historyCache.current?.[alert.id];
     try {
-      await deleteAlert(alert.id, accessToken);
+      const result = await deleteAlert(alert.id, accessToken);
+      if (session !== ownerSession.current) return;
+      if (result.success !== true) throw Error("Unconfirmed alert deletion");
       deletedIds.current.add(alert.id);
+      const series = historyCache.current?.[alert.id] ?? previousSeries;
+      if (restoringSeries.current?.id === alert.id) restoringSeries.current = null;
       if (historyCache.current?.[alert.id]) {
         const next = { ...historyCache.current };
         delete next[alert.id];
         storeHistory(next);
       }
       setAlerts((current) => current.filter((item) => item.id !== alert.id));
-      setUndoDelete({ alert, expiresAt: Date.now() + 6_000 });
+      setUndoDelete({ alert, series, expiresAt: Date.now() + 6_000 });
     } catch (requestError) {
+      if (session !== ownerSession.current) return;
       setActionError(errorText(requestError, copy("Alarm silinemedi.", "The alert could not be deleted."), locale));
     } finally {
-      endMutation();
+      endMutation(session);
     }
   }, [accessToken, beginMutation, copy, endMutation, locale, storeHistory]);
 
   const undoRemoveAlert = useCallback(async () => {
     if (!undoDelete || Date.now() >= undoDelete.expiresAt || !beginMutation(undoDelete.alert.id)) return;
+    const session = ownerSession.current;
     const alert = undoDelete.alert;
+    restoringSeries.current = undoDelete.series ? {id: alert.id, series: undoDelete.series} : null;
     setUndoDelete(null);
     // The server may commit even if the response is lost. Any subsequent fresh
     // GET is authoritative; never keep a local tombstone over a restore attempt.
     deletedIds.current.delete(alert.id);
     const active = alert.is_active !== false && !isPastLocalDate(alert.departure_date);
     try {
-      await restoreAlert(alert.id, active, accessToken);
+      const result = await restoreAlert(alert.id, active, accessToken);
+      if (session !== ownerSession.current) return;
+      if (result.success !== true) throw Error("Unconfirmed alert restore");
       // A refresh during restore may still hold the earlier deleted state.
-      loadGeneration.current += 1;
+      cancelList();
       setLoading(false);
       deletedIds.current.delete(alert.id);
-      setAlerts((current) => [{ ...alert, is_active: active, status: active ? "active" : "paused" }, ...current.filter((item) => item.id !== alert.id)]);
+      if (undoDelete.series && !historyCache.current?.[alert.id]) {
+        storeHistory({ ...historyCache.current, [alert.id]: undoDelete.series });
+      }
+      restoringSeries.current = null;
+      setAlerts((current) => [{ ...alert, ...current.find(item => item.id === alert.id), is_active: active, status: active ? "active" : "paused" }, ...current.filter((item) => item.id !== alert.id)]);
       onNotice(copy("Alarm geri alındı.", "Alert restored.", "Njoftimi u rikthye."));
     } catch (requestError) {
+      if (session !== ownerSession.current) return;
       setActionError(errorText(requestError, copy("Alarm geri alınamadı. Listeyi yenileyip tekrar kontrol et.", "The alert could not be restored. Refresh the list to check its status.", "Njoftimi nuk u rikthye. Rifresko listën për të kontrolluar gjendjen."), locale));
     } finally {
-      endMutation();
+      endMutation(session);
     }
-  }, [accessToken, beginMutation, copy, endMutation, locale, onNotice, undoDelete]);
+  }, [accessToken, beginMutation, cancelList, copy, endMutation, locale, onNotice, storeHistory, undoDelete]);
 
   if (!user || !accessToken) {
     return <div className="screen alerts-screen">
@@ -467,22 +547,31 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
   }
 
   const mapped = loadedFor === user.id ? fareChecks(alerts, history, localIsoDate(0)) : [];
+  const cannotWrite = !online || Boolean(busy) || pushBusy;
   return <div className="screen alerts-screen">
     <PageHero scene="city" title={copy("Fiyat Alarmlarım", "Price Alerts")} subtitle={copy("Takip ettiğin rotalar, tek bir yerde.", "Your tracked routes, all in one place.")} />
 
     <div className="alerts-toolbar">
-      <button type="button" className="primary-button" disabled={Boolean(busy) || loading} onClick={() => { setFormOpen((open) => !open); setActionError(""); setConfirmed(""); }}>
+      <button type="button" className="primary-button" aria-expanded={formOpen} disabled={Boolean(busy) || loading || pushBusy} onClick={() => { setFormOpen((open) => !open); setActionError(""); setConfirmed(""); }}>
         <Icon name={formOpen ? "close" : "plus"} size={18} /> {formOpen ? copy("Formu kapat", "Close form") : copy("Alarm kur", "Create alert")}
       </button>
-      <button type="button" className="secondary-button" disabled={loading || Boolean(busy)} onClick={() => void load()}>
+      <button type="button" className="secondary-button" disabled={!online || loading || Boolean(busy)} onClick={event => retryList(event?.currentTarget)}>
         {loading ? <span className="button-loader dark" /> : <Icon name="refresh" size={17} />} {copy("Yenile", "Refresh")}
       </button>
     </div>
 
-    <p className="alert-refresh-help">{copy("Yenile, kayıtlı alarmları ve son fiyat kontrolünü getirir. Yeni fiyatlar günlük olarak kontrol edilir.", "Refresh loads saved alerts and their last price check. New prices are checked daily.", "Rifresko ngarkon njoftimet e ruajtura dhe kontrollin e fundit. Çmimet e reja kontrollohen çdo ditë.")}</p>
+    {online ? <p className="alert-refresh-help" ref={helpRef} tabIndex={-1}>{copy("Yenile, kayıtlı alarmları ve son fiyat kontrolünü getirir. Yeni fiyatlar günlük olarak kontrol edilir.", "Refresh loads saved alerts and their last price check. New prices are checked daily.", "Rifresko ngarkon njoftimet e ruajtura dhe kontrollin e fundit. Çmimet e reja kontrollohen çdo ditë.")}</p>
+      : <p className="alert-refresh-help" role="status">{label("Çevrimdışısın. Bağlanınca alarm listesi yenilenecek.", "You're offline. Your alerts will refresh when you reconnect.", "Je jashtë linje. Njoftimet do të rifreskohen kur të rilidhesh.", "Ești offline. Alertele se vor actualiza la reconectare.")}</p>}
 
-    {preferencesError && <div className="info-box" role="alert"><p>{copy("Genel bildirim tercihleri alınamadı. Kanal durumunu doğrulamak için tekrar dene.", "Notification preferences could not load. Retry to check delivery channels.", "Preferencat e njoftimeve nuk u ngarkuan. Provo sërish për të kontrolluar kanalet.")}</p><button type="button" className="secondary-button" onClick={() => setPreferencesAttempt(value => value + 1)}>{copy("Tekrar dene", "Retry", "Provo sërish")}</button></div>}
-    {preferences && (!preferences.price_alert_email || !preferences.price_alert_push) && <details className="alert-global-preferences">
+    {online && preferencesError && <div className="info-box alert-preferences-error" role="alert">
+      <p>{copy("Genel bildirim tercihleri alınamadı. Kanal durumunu doğrulamak için tekrar dene.", "Notification preferences could not load. Retry to check delivery channels.", "Preferencat e njoftimeve nuk u ngarkuan. Provo sërish për të kontrolluar kanalet.")}</p>
+      <button type="button" className="secondary-button" onClick={event => {
+        const trigger = event?.currentTarget;
+        if (trigger && trigger.ownerDocument.activeElement === trigger) helpRef.current?.focus({preventScroll:true});
+        setPreferencesAttempt(value => value + 1);
+      }}>{copy("Tekrar dene", "Retry", "Provo sërish")}</button>
+    </div>}
+    {online && preferences && (!preferences.price_alert_email || !preferences.price_alert_push) && <details className="alert-global-preferences">
       <summary><Icon name="bell" size={19}/><span>{copy("Genel bildirim tercihlerini kontrol et", "Check notification settings", "Kontrollo cilësimet e njoftimeve")}</span><Icon name="chevron" size={16}/></summary>
       <p>{copy("Genel ayarlarda kapalı bir kanal bu alarmda seçili olsa da bildirim göndermez. Tercihini buradan değiştirebilirsin.", "A globally muted channel will not send notifications, even when selected on an alert. You can change your preference here.", "Një kanal i çaktivizuar te cilësimet nuk dërgon njoftime, edhe kur është zgjedhur këtu. Mund ta ndryshosh më poshtë.")}</p>
       <NotificationPreferences accessToken={accessToken} onSaved={setPreferences}/>
@@ -490,10 +579,10 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
 
     {undoDelete && <div className="alert-undo" role="status">
       <span>{copy("Alarm silindi.", "Alert deleted.", "Njoftimi u fshi.")}</span>
-      <button type="button" disabled={Boolean(busy)} onClick={() => void undoRemoveAlert()}>{copy("Geri al", "Undo", "Zhbëj")}</button>
+      <button type="button" disabled={cannotWrite} onClick={() => void undoRemoveAlert()}>{copy("Geri al", "Undo", "Zhbëj")}</button>
     </div>}
 
-    {formOpen && <form className="form-card alert-form" onSubmit={submitAlert} inert={busy === "create"}>
+    {formOpen && <form ref={formRef} className="form-card alert-form" onSubmit={submitAlert} inert={busy === "create"}>
       <AirportField label={copy("Nereden", "From")} required value={form.origin} onChange={(origin) => setForm({ ...form, origin })} />
       <AirportField label={copy("Nereye", "To")} required value={form.destination} onChange={(destination) => setForm({ ...form, destination })} />
       <div className="form-grid two stack-narrow">
@@ -519,6 +608,8 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
         <div style={{flexWrap:"wrap"}}>{(singleReturn ? [1] : [1, 2, 3, 5, 7]).map(n => <button key={n} type="button" aria-pressed={n === days} onClick={() => { setDays(n); setConfirmed(""); setActionError(""); }}>
           {n === 1 ? label("Tek gün", "One day", "Një ditë", "O zi") : n + " " + label("gün", "days", "ditë", "zile")}
         </button>)}</div>
+        {singleDuplicate && <strong role="status">{label("Zaten kayıtlı", "Already tracked", "E regjistruar", "Deja urmărită")}</strong>}
+        {days === 1 && limitExceeded && <strong role="status">{label("Kalan alarm hakkı", "Available slots", "Vende të lira", "Locuri disponibile")}: {datePlan.available}</strong>}
         {days > 1 && <div aria-live="polite" className="alert-window-preview">
           <small>{label("Her tarih için ayrı alarm kurulur. Seçtiğin aralık tek deneme sayılır. Saatte en fazla 3 deneme yapabilirsin.", "Each date gets its own alert. The whole range counts as one of three attempts per hour.", "Çdo datë ka njoftim më vete. I gjithë intervali llogaritet si një nga tri përpjekjet në orë.", "Fiecare dată are propria alertă. Întregul interval contează ca una dintre cele trei încercări pe oră.")}</small>
           {datePlan.dates.map(date => <span key={date}>{formatDate(date, dateLocale)}
@@ -531,9 +622,14 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
       </fieldset>
       <fieldset className="alert-channels" aria-describedby="alert-channel-help">
         <legend>{copy("Bildirim kanalları · en az biri zorunlu", "Notification channels · choose at least one")}</legend>
-        <label><input type="checkbox" checked={form.notifyEmail} onChange={(event) => toggleFormEmail(event.target.checked)} /> {channelLabel("email")}</label>
-        <label><input type="checkbox" checked={form.notifyPush} disabled={pushBusy} onChange={(event) => void toggleFormPush(event.target.checked)} /> {channelLabel("push")}</label>
-        <p className="alert-push-note" id="alert-channel-help">{copy("En az bir kanal açık kalmalı.", "At least one channel must stay on.")}{form.notifyPush && preferences?.price_alert_push === false ? copy(" Telefon bildirimleri genel ayarlarda kapalı; bildirim almak için oradan açmalısın.", " Phone notifications are muted in settings; enable them there to receive alerts.", " Njoftimet në telefon janë të çaktivizuara në cilësime; aktivizoji atje për të marrë njoftime.") : copy(" Telefon bildirimi için genel tercihin ve cihaz iznin açık olmalı.", " Phone notifications require your general preference and device permission to be enabled.", " Njoftimet në telefon kërkojnë që preferenca e përgjithshme dhe leja e pajisjes të jenë aktive.")}</p>
+        <label><input type="checkbox" checked={form.notifyEmail} disabled={pushBusy} onChange={(event) => toggleFormEmail(event.target.checked)} /> {channelLabel("email")}</label>
+        <label><input type="checkbox" checked={form.notifyPush} disabled={cannotWrite} onChange={(event) => void toggleFormPush(event.target.checked)} /> {channelLabel("push")}</label>
+        <p className="alert-push-note" id="alert-channel-help">
+          {copy("En az bir kanal açık kalmalı.", "At least one channel must stay on.")}{" "}
+          {(form.notifyPush && preferences?.price_alert_push === false
+            ? copy(" Telefon bildirimleri genel ayarlarda kapalı; bildirim almak için oradan açmalısın.", " Phone notifications are muted in settings; enable them there to receive alerts.", " Njoftimet në telefon janë të çaktivizuara në cilësime; aktivizoji atje për të marrë njoftime.")
+            : copy(" Telefon bildirimi için genel tercihin ve cihaz iznin açık olmalı.", " Phone notifications require your general preference and device permission to be enabled.", " Njoftimet në telefon kërkojnë që preferenca e përgjithshme dhe leja e pajisjes të jenë aktive.")).trim()}
+        </p>
       </fieldset>
       {days > 1 && !blocked && form.origin && form.destination && <label className="alert-batch-confirm">
         <input type="checkbox" checked={confirmed === approval} onChange={event => setConfirmed(event.target.checked ? approval : "")} />
@@ -550,9 +646,11 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
       <Icon name="alert" size={19} />
       <div>
         <strong>{alerts.length ? copy("Liste yenilenemedi", "List could not refresh") : copy("Alarmlar yüklenemedi", "Alerts could not be loaded")}</strong>
-        <p>{loadError}{alerts.length ? copy(" Ekrandaki son kayıtların korunuyor.", " Your most recent items remain on screen.") : copy(" Bağlantını kontrol edip tekrar dene.", " Check your connection and try again.")}</p>
+        <p>{loadError !== copy("Fiyat alarmların yüklenemedi.", "Your price alerts could not be loaded.") && loadError + " "}
+          {(alerts.length ? copy(" Ekrandaki son kayıtların korunuyor.", " Your most recent items remain on screen.") : copy(" Bağlantını kontrol edip tekrar dene.", " Check your connection and try again.")).trim()}
+        </p>
       </div>
-      <button type="button" className="secondary-button" disabled={loading} onClick={() => void load()}>
+      <button type="button" className="secondary-button" disabled={loading || cannotWrite} onClick={event => retryList(event?.currentTarget)}>
         {loading ? <span className="button-loader dark" /> : <Icon name="refresh" size={16} />} {copy("Tekrar dene", "Try again")}
       </button>
     </div>}
@@ -561,7 +659,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
     {mapped.length > 0 && !formOpen && <Suspense fallback={null}>
       <FlightFareMap key={user.id} checks={mapped}/>
     </Suspense>}
-    <div className="saved-list alert-list" aria-busy={loading}>
+    <div className="saved-list alert-list" ref={listRef} role="region" aria-label={copy("Fiyat Alarmlarım", "Price Alerts")} tabIndex={-1} aria-busy={loading}>
       {loading && !alerts.length
         ? <div className="skeleton-list" role="status" aria-label={copy("Fiyat alarmları yükleniyor", "Loading price alerts")}><div /><div /></div>
         : alerts.length ? alerts.map((alert) => {
@@ -582,7 +680,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
                 {alert.return_date && <small>{formatDate(alert.return_date, dateLocale)} {label("dönüş", "return", "kthim", "întoarcere")}</small>}
                 <strong>{alert.origin_label || alert.origin_code} ({alert.origin_code}) → {alert.destination_label || alert.destination_code} ({alert.destination_code})</strong>
               </div>
-              <button type="button" disabled={Boolean(busy)} onClick={() => void removeAlert(alert)} aria-label={copy("Alarmı sil", "Delete alert")}><Icon name="trash" size={18} /></button>
+              <button type="button" disabled={cannotWrite} onClick={() => void removeAlert(alert)} aria-label={copy("Alarmı sil", "Delete alert")}><Icon name="trash" size={18} /></button>
             </div>
             <div className="alert-metrics">
               <div><span>{copy("Hedef", "Target")}</span><strong>{alert.target_price ? fare(alert.target_price) : copy(`%${alert.threshold_percent || 5} düşüş`, `${alert.threshold_percent || 5}% drop`, `${alert.threshold_percent || 5}% ulje`)}</strong></div>
@@ -612,7 +710,7 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
                   <time dateTime={new Date(point.at).toISOString()}>{formatDateTime(new Date(point.at).toISOString(), dateLocale)}</time>
                   <strong>{fare(point.price)}</strong>
                 </li>)}</ol>
-                <button type="button" disabled={Boolean(busy) || loading} onClick={() => storeHistory({ ...history, [alert.id]: { currency, points: [], clearedThrough: points[points.length - 1].at } })}>
+                <button type="button" disabled={Boolean(busy) || loading} onClick={() => storeHistory({ ...history, [alert.id]: { currency, clearedThrough: points[points.length - 1].at, points: [] } })}>
                   {label("Geçmişi bu cihazdan sil", "Clear history on this device", "Fshi historikun në këtë pajisje", "Șterge istoricul de pe acest dispozitiv")}
                 </button>
               </>}
@@ -624,18 +722,18 @@ export function PriceAlertsScreen({ user, accessToken, onOpenAccount, onNotice }
             {expired && <p className="alert-expired-note">{copy("Gidiş tarihi geçti. Bu alarm için fiyat takibi sona erdi.", "The departure date has passed. Price tracking has ended for this alert.", "Data e nisjes ka kaluar. Ndjekja e çmimit ka përfunduar për këtë njoftim.")}</p>}
             {!expired && <fieldset className="alert-channels compact">
               <legend className="sr-only">{copy("Bu alarmın bildirim kanalları", "Notification channels for this alert")}</legend>
-              <label><input type="checkbox" checked={alert.notify_email !== false} disabled={Boolean(busy) || pushBusy} onChange={(event) => toggleEmailChannel(alert, event.target.checked)} /> {channelLabel("email")}</label>
-              <label><input type="checkbox" checked={alert.notify_push === true} disabled={Boolean(busy) || pushBusy} onChange={(event) => void togglePushChannel(alert, event.target.checked)} /> {channelLabel("push")}</label>
+              <label><input type="checkbox" checked={alert.notify_email !== false} disabled={cannotWrite} onChange={(event) => toggleEmailChannel(alert, event.target.checked)} /> {channelLabel("email")}</label>
+              <label><input type="checkbox" checked={alert.notify_push === true} disabled={cannotWrite} onChange={(event) => void togglePushChannel(alert, event.target.checked)} /> {channelLabel("push")}</label>
             </fieldset>}
-            {!expired && <button type="button" className="secondary-wide" disabled={Boolean(busy) || pushBusy} onClick={() => toggleActive(alert)}>
+            {!expired && <button type="button" className="secondary-wide" disabled={cannotWrite} onClick={() => toggleActive(alert)}>
               {busy === alert.id ? <span className="button-loader dark" /> : <Icon name={paused ? "check" : "close"} size={17} />} {paused ? copy("Başlat", "Resume") : copy("Durdur", "Pause")}
             </button>}
           </article>;
-        }) : !loadError && !actionError ? <div className="empty-state compact">
+        }) : online && !formOpen && !loadError && !actionError ? <div className="empty-state compact">
           <span className="alert-state-artwork"><TravelToolArtwork kind="alerts" size={80} /></span>
           <strong>{copy("Henüz fiyat alarmın yok", "No price alerts yet")}</strong>
           <p>{copy("Bir rota ve gidiş tarihi seç; fiyat hedefe inince e-posta veya telefon bildirimiyle haber verelim.", "Choose a route and departure date; we'll notify you when the fare reaches your target.")}</p>
-          <button type="button" className="primary-wide" onClick={() => setFormOpen(true)}><Icon name="plus" size={17} /> {copy("İlk alarmını kur", "Create your first alert")}</button>
+          <button type="button" className="primary-wide" onClick={event => { focusForm.current = event?.detail === 0; setFormOpen(true); }}><Icon name="plus" size={17} /> {copy("İlk alarmını kur", "Create your first alert")}</button>
         </div> : null}
     </div>
   </div>;

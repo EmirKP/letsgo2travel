@@ -32,7 +32,7 @@ test('Shared route survives switching tabs, checks concurrent edits and rechecks
   const errors = [], writes = [];
   const roles = { owner:'owner', editor:'editor' };
   let revision = 1, stops = [{ id:'s1', title:'Louvre', day:trip.startDate }], editorReads = 0;
-  let pendingRead, pendingSave, unavailable = false;
+  let pendingRead, pendingSave, unavailable = false, loseReply = false;
   async function open(engine, who) {
     const browser = await engine.launch();
     t.after(() => browser.close());
@@ -72,6 +72,7 @@ test('Shared route survives switching tabs, checks concurrent edits and rechecks
         // a demotion. The old role must never re-enable editing on return.
         const accepted = {role:roles[who],revision,stops};
         if (pendingSave) await pendingSave.promise;
+        if (loseReply) { loseReply = false; return fail(503); }
         return data(accepted);
       }
       return roles[who] ? data({role:roles[who],revision,stops}) : fail(403);
@@ -197,4 +198,98 @@ test('Shared route survives switching tabs, checks concurrent edits and rechecks
   assert.deepEqual(writes,[{who:'owner',revision:1},{who:'editor',revision:2}]);
   assert.deepEqual(errors,[]);
   t.diagnostic('One delayed save across a tab change respected the latest viewer role. No external requests or page errors.');
+  const ownerPanel = owner.locator('.shared-itinerary');
+  const refreshOwner = () => ownerPanel.getByRole('button',{name:'Yenile'}).click();
+  await refreshOwner();
+  await ownerPanel.getByText('Louvre • öğle',{exact:true}).waitFor();
+  await ownerPanel.getByRole('button',{name:'Durak ekle'}).click();
+  await title(owner).fill('Orsay');
+  loseReply = true;
+  await save(owner).click();
+  await ownerPanel.getByText('Kaydı doğrulayamadık. Yenileyip kontrol et.').waitFor();
+  await refreshOwner();
+  await ownerPanel.getByText('Orsay',{exact:true}).waitFor();
+  if (await save(owner).isVisible()) {
+    await save(owner).click();
+    await owner.waitForFunction(() => document.querySelectorAll('.shared-route-stop').length === 3);
+  }
+  t.diagnostic('Accepted Orsay entries after response loss and refresh: ' + stops.filter(stop=>stop.title==='Orsay').length);
+  assert.equal(stops.filter(stop=>stop.title==='Orsay').length,1);
+  assert.equal(await title(owner).count(),0);
+  assert.equal(await ownerPanel.getByRole('alert').count(),0);
+  assert.deepEqual(writes,[{who:'owner',revision:1},{who:'editor',revision:2},{who:'owner',revision:3}]);
+  assert.deepEqual(errors,[]);
+});
+
+test('A token refresh keeps the local draft private, and switching trips or accounts discards it', async t => {
+  const bundle = await build({
+    stdin: { loader: 'tsx', resolveDir: resolve('mobile'), contents: `
+      import { createRoot } from 'react-dom/client';
+      import { SharedItinerary } from './src/components/SharedItinerary';
+      import { I18nProvider } from './src/lib/i18n';
+      const root = createRoot(document.getElementById('root'));
+      window.openFixture = ({user,token,id}) => root.render(<I18nProvider>
+        <SharedItinerary key={user} accessToken={token} trip={{id,startDate:'2027-06-10',endDate:'2027-06-12'}}
+          label={(_,en)=>en} dateText={day=>day} />
+      </I18nProvider>);
+    ` },
+    bundle:true, write:false, jsx:'automatic', target:'es2022', minify:true, loader:{'.css':'empty'},
+    define:{'process.env.NODE_ENV':'"production"'},
+  });
+  const other = '00000000-1111-4222-8333-000000000001';
+  for (const engine of [webkit,chromium]) {
+    const browser=await engine.launch();
+    try {
+      const page=await browser.newPage({viewport:{width:320,height:720},serviceWorkers:'block',reducedMotion:'reduce'});
+      const errors=[],reads=[];
+      let pause;
+      page.setDefaultTimeout(6000);
+      page.on('pageerror',error=>errors.push(error.message));
+      await page.route('**/*',async route=>{
+        const request=route.request(),url=new URL(request.url());
+        if(url.href===origin+'/')return route.fulfill({contentType:'text/html',body:'<div id="root"></div>'});
+        const token=request.headers().authorization,id=url.searchParams.get('tripId');
+        if(url.origin!==origin||url.pathname!==api+'/itinerary'||request.method()!=='GET'||
+           !['Bearer a1','Bearer a2','Bearer b1'].includes(token)||![trip.id,other].includes(id)){
+          errors.push('Unexpected '+request.method()+' '+url.pathname);
+          return route.abort();
+        }
+        reads.push([token,id]);
+        if(pause)await pause.promise;
+        const title=token==='Bearer b1'?'Viewer route':id===trip.id?'Paris':'Berlin';
+        return route.fulfill({json:{data:{role:token==='Bearer b1'?'viewer':'editor',revision:1,
+          stops:[{id:'s1',title,day:trip.startDate}]}}});
+      });
+      await page.goto(origin);
+      await page.addScriptTag({content:bundle.outputFiles[0].text});
+      const render=(user,token,id)=>page.evaluate(props=>window.openFixture(props),{user,token,id});
+      const expand=()=>page.getByRole('button',{name:'Shared route +'}).click();
+      const input=page.getByLabel('Stop name');
+      await render('first','a1',trip.id);
+      await expand();
+      await page.getByRole('button',{name:'Edit Paris'}).click();
+      await input.fill('Unsent local change');
+      pause=Promise.withResolvers();
+      try {
+        const check=page.waitForRequest(req=>req.headers().authorization==='Bearer a2');
+        await render('first','a2',trip.id);await check;
+        assert.equal(await input.count(),0,'Do not show a stale draft until the new session confirms permissions');
+        assert.equal(await page.locator('.shared-route-stop').count(),0);
+      } finally {pause.resolve();pause=null;}
+      assert.equal(await input.inputValue(),'Unsent local change');
+      await render('first','a2',other);
+      await expand();
+      await page.getByRole('button',{name:'Edit Berlin'}).click();
+      assert.equal(await input.inputValue(),'Berlin');
+      await input.fill('For the first account only');
+      await render('second','b1',other);
+      await expand();
+      await page.getByText('Viewer route',{exact:true}).waitFor();
+      assert.equal(await input.count(),0);
+      assert.equal(await page.getByRole('button',{name:/Edit|Add stop/}).count(),0);
+      assert.deepEqual(reads,[['Bearer a1',trip.id],['Bearer a2',trip.id],['Bearer a2',other],['Bearer b1',other]]);
+      assert.deepEqual(errors,[]);
+      t.diagnostic(engine.name()+': user and trip transitions isolated, four reads, zero writes.');
+    } finally {await browser.close();}
+  }
 });

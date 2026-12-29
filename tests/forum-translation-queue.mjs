@@ -5,14 +5,31 @@ import vm from 'node:vm';
 import ts from 'typescript';
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 class ApiError extends Error { constructor(status,payload=null){super('Request failed');this.status=status;this.payload=payload;} }
-function harness(){
+function harness(navigator={onLine:true}){
  const timers=new Map(),requests=[];let timerId=0,time=0;
  const result={exports:{}};
  const code=ts.transpileModule(readFileSync('mobile/src/lib/communityTranslation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- vm.runInNewContext(`(function(require,module,exports){${code}\n})`,{AbortController,Date,Map,Set,setTimeout(fn){timers.set(++timerId,fn);return timerId;},clearTimeout(id){timers.delete(id);}})(name=>{assert.equal(name,'./api');return{ApiError,requestJson(){throw Error('default queue unused');}};},result,result.exports);
+ vm.runInNewContext(`(function(require,module,exports){${code}\n})`,{navigator,AbortController,Date,Map,Set,setTimeout(fn){timers.set(++timerId,fn);return timerId;},clearTimeout(id){timers.delete(id);}})(name=>{assert.equal(name,'./api');return{ApiError,requestJson(){throw Error('default queue unused');}};},result,result.exports);
  const queue=result.exports.createCommunityTranslationQueue((items,locale,token,signal)=>new Promise((resolve,reject)=>requests.push({items,locale,token,signal,resolve,reject})),()=>time);
  return{queue,requests,flush(){const pending=[...timers.values()];timers.clear();pending.forEach(fn=>fn());},advance(ms){time+=ms;},resolve(i){const req=requests[i];req.resolve({targetLanguage:req.locale,translations:req.items.map(item=>({id:item.id,translation:`translated ${item.text}`,...(item.title?{title:`translated ${item.title}`}:{})}))});},input(text='Merhaba',locale='en',token='token'){return{text,locale,accessToken:token};}};
 }
+test('offline uses successful cached translations but does not dispatch new or pending text, including just before a batch starts',async()=>{
+ const network={onLine:true},h=harness(network);
+ let cached,waiting,newText;
+ h.queue.subscribe(h.input('Stored'),()=>{});h.flush();h.resolve(0);await tick();
+ h.queue.subscribe(h.input('Waiting'),value=>waiting=value);
+ network.onLine=false;
+ h.queue.subscribe(h.input('Stored'),value=>cached=value);
+ h.queue.subscribe(h.input('Another'),value=>newText=value);
+ h.flush();assert.equal(h.requests.length,1);assert.equal(cached.text,'translated Stored');
+ assert.equal(waiting.retryOnReconnect,true);assert.equal(newText.retryOnReconnect,true);
+ network.onLine=true;
+ h.queue.subscribe(h.input('Waiting'),value=>waiting=value,true);
+ h.queue.subscribe(h.input('Another'),value=>newText=value,true);
+ h.flush();assert.equal(h.requests.length,2);assert.equal(h.requests[1].items.length,2);
+ h.resolve(1);await tick();assert.equal(waiting.status,'ready');assert.equal(newText.status,'ready');h.queue.clear();
+});
+
 test('visible duplicates share work, batches cap six texts and concurrency is limited to two',async()=>{
  const h=harness(),received=[],stops=[];
  for(let i=0;i<13;i++)stops.push(h.queue.subscribe(h.input(`Text ${i}`),result=>received.push(result)));
@@ -21,6 +38,19 @@ test('visible duplicates share work, batches cap six texts and concurrency is li
  h.resolve(0);await tick();h.flush();assert.equal(h.requests.length,3);assert.equal(h.requests[2].items.length,1);assert.equal(received.length,7);
  h.resolve(1);h.resolve(2);await tick();assert.equal(received.length,14);stops.forEach(stop=>stop());
  let cached;const stop=h.queue.subscribe(h.input('Text 0'),result=>cached=result);assert.equal(cached.status,'ready');h.flush();assert.equal(h.requests.length,3);stop();h.queue.clear();
+});
+
+test('a whitespace-only title is omitted consistently and cannot invalidate other translations in the same batch',async()=>{
+ const h=harness(),seen=[];
+ const same=h.input('An answer','ro');
+ h.queue.subscribe({...same,title:'   '},value=>seen.push(value));
+ h.queue.subscribe(same,value=>seen.push(value));
+ h.queue.subscribe({...h.input('Another entry','ro'),title:'A real title'},value=>seen.push(value));
+ h.flush();assert.equal(h.requests.length,1);assert.equal(h.requests[0].items.length,2);
+ assert.equal(Object.hasOwn(h.requests[0].items[0],'title'),false);
+ h.resolve(0);await tick();assert.equal(seen.length,3);
+ assert.ok(seen.every(value=>value.status==='ready'));
+ assert.equal(seen[2].title,'translated A real title');h.queue.clear();
 });
 test('batch character budget, text edits and target languages have independent cached results',async()=>{
  const h=harness(),results=[];

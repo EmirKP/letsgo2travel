@@ -5,8 +5,9 @@ import { DateTimeField } from "./DateTimeField";
 import { Sheet } from "./Sheet";
 import { COUNTRY_LIST } from "../data/countries";
 import { alpha2FromAlpha3 } from "../data/countryIso";
-import { cockpitEditForm, cockpitEditInput, cockpitEditTimeZone, rebaseCockpitEditForm } from "../lib/cockpitEdit";
-import { flightTimes, normalizeFlightNumber, normalizePnr } from "../lib/cockpitForm";
+import { cockpitEditForm, cockpitEditInput, cockpitEditTimeZone, personalOnlyLegacyFlight, rebaseCockpitEditForm } from "../lib/cockpitEdit";
+import { flightTimes, normalizeFlightNumber, normalizePnr, revealRejectedTripDate } from "../lib/cockpitForm";
+import { airportZoneOptions } from "../../../lib/airport-time-zones";
 import { localIsoDate } from "../lib/dates";
 import { useI18n } from "../lib/i18n";
 import { localTimeZoneLabel } from "../lib/localeFormatting";
@@ -23,7 +24,8 @@ export function CockpitTripEditor({ trip, busy, error, conflict, onReload, onSav
   const [form, setForm] = useState(() => cockpitEditForm(trip));
   const [validation, setValidation] = useState<{ message: string } | null>(null);
   const [review, setReview] = useState(false);
-  const baseline = useRef(form);
+  const [baseline, setBaseline] = useState(form);
+  const [editZones, setEditZones] = useState(false);
   const pending = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
@@ -62,21 +64,31 @@ export function CockpitTripEditor({ trip, busy, error, conflict, onReload, onSav
   // Editing PNR or airline text changes neither the DST candidates nor the
   // hundreds of zone options. Only rebuild them for relevant field changes.
   const manualFlight = form.mode === "flight" && !trip.flightLookupManaged;
+  const scheduleRequired = manualFlight && !personalOnlyLegacyFlight(baseline, form);
   const ambiguities = useMemo(() => manualFlight ? flightTimes({
     ...form, departureUtc: undefined, arrivalUtc: undefined,
   }) : null, [manualFlight, form.originAirport, form.airport, form.startDate, form.departureTime, form.arrivalDate, form.arrivalTime]);
   const setTimeZone = useCallback((key: "originAirport" | "airport", zone: string) => {
-    const original = baseline.current;
-    setForm(current => cockpitEditTimeZone(trip, original, current, key, zone));
-  }, [trip]);
+    setEditZones(true);
+    setForm(current => cockpitEditTimeZone(trip, baseline, current, key, zone));
+  }, [trip, baseline]);
+  const missingZone = Boolean((form.originAirport && !form.originAirport.timeZone) || (form.airport && !form.airport.timeZone));
+  const showZones = editZones || missingZone;
+  const zoneSummary = useMemo(() => {
+    if (!manualFlight || (!form.originAirport && !form.airport) || missingZone) return null;
+    return (["originAirport", "airport"] as const).map(key => {
+      const airport = form[key];
+      return airport?.timeZone && <span key={key}><b>{airport.iata}</b> {localTimeZoneLabel(airport.timeZone, locale, airport.city)}</span>;
+    });
+  }, [manualFlight, missingZone, form.originAirport, form.airport, locale]);
   const zoneOptions = useMemo(() => {
-    if (!manualFlight) return null;
-    const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : ["UTC", "Europe/Istanbul", "Europe/Tirane", "Europe/London"];
+    if (!manualFlight || !showZones) return null;
+    const zones = airportZoneOptions();
     const options = (airport: typeof form.airport) => airport && [...new Set([airport.timeZone, ...zones])]
       .filter((zone): zone is string => Boolean(zone))
       .map(zone => <option key={zone} value={zone}>{localTimeZoneLabel(zone, locale, zone === airport.timeZone ? airport.city : undefined)}</option>);
     return { originAirport: options(form.originAirport), airport: options(form.airport) };
-  }, [manualFlight, form.originAirport?.timeZone, form.originAirport?.city, form.airport?.timeZone, form.airport?.city, locale]);
+  }, [manualFlight, showZones, form.originAirport, form.airport, locale]);
   const zoneFields = useMemo(() => zoneOptions && (["originAirport", "airport"] as const).map(key => {
     const airport = form[key];
     if (!airport) return null;
@@ -97,6 +109,7 @@ export function CockpitTripEditor({ trip, busy, error, conflict, onReload, onSav
     <form ref={formRef} className="cockpit-ticket-import cockpit-edit-form" onChange={() => { if (validation && !error) setValidation(null); }} onSubmit={async event => {
       event.preventDefault();
       if (pending.current || busy || conflict) return;
+      if (revealRejectedTripDate(event.currentTarget)) return;
       const result = cockpitEditInput(trip, form, locale);
       setReview(false);
       setValidation(result.error ? { message: result.error } : null);
@@ -110,18 +123,18 @@ export function CockpitTripEditor({ trip, busy, error, conflict, onReload, onSav
         try {
           const latest = await onReload(trip);
           if (!latest) return;
-          const previous = baseline.current, next = cockpitEditForm(latest);
-          setForm(current => rebaseCockpitEditForm(previous, current, next));
-          baseline.current = next; setValidation(null); setReview(true);
+          const next = cockpitEditForm(latest);
+          setForm(current => rebaseCockpitEditForm(baseline, current, next));
+          setBaseline(next); setValidation(null); setReview(true);
         } finally { pending.current = false; }
       }}>{copy("Güncel kaydı yükle", "Reload latest record", "Ngarko regjistrimin e fundit")}</button></div>}
       {conflict && alert}
       {review && !conflict && <p ref={reviewRef} tabIndex={-1} role="status">{copy("Güncel kayıt yüklendi. Değiştirmediğin alanlar sunucudan yenilendi; kendi değişikliklerin korundu. Aşağıdaki alanları kontrol edip kaydet.", "Latest record loaded. Untouched fields were refreshed; your own edits were kept. Review the fields below, then save.", "Regjistrimi i fundit u ngarkua. Fushat e paprekura u rifreskuan; ndryshimet e tua u ruajtën. Kontrollo fushat më poshtë, pastaj ruaj.")}</p>}
       {trip.flightLookupManaged ? <p>{copy("Uçuş bilgileri sağlayıcıdan gelir. Bitiş tarihini ve kendi rezervasyon kodunu düzenleyebilirsin.", "Flight details come from the provider. You can edit the end date and your booking code.", "Të dhënat e fluturimit vijnë nga ofruesi. Mund të ndryshosh datën e përfundimit dhe kodin e rezervimit.")}</p> : <>
-        {form.mode === "flight" ? <>
+        {form.mode === "flight" ? <fieldset className="cockpit-edit-airports" disabled={busy}>
           <AirportField label={copy("Kalkış havalimanı", "Departure airport", "Aeroporti i nisjes")} value={form.originAirport} onChange={originAirport => setForm(current => ({ ...current, originAirport, departureUtc: undefined }))}/>
           <AirportField label={copy("Varış havalimanı", "Arrival airport", "Aeroporti i mbërritjes")} value={form.airport} onChange={airport => setForm(current => ({ ...current, airport, destinationCountry: airport?.country || "", destinationCode: airport?.countryCode || "", destinationCity: airport?.city || "", arrivalUtc: undefined }))}/>
-        </> : <>
+        </fieldset> : <>
           <CountryPicker label={copy("Ülke", "Country", "Shteti")} placeholder={copy("Ülke seç", "Choose a country", "Zgjidh shtetin")} disabled={busy} value={form.countryAlpha3} options={countries} onChange={code => {
             const country = COUNTRY_LIST.find(item => item.alpha3 === code);
             setForm(current => ({ ...current, countryAlpha3: code, destinationCountry: country ? countryName(code, country.name) : "", destinationCode: alpha2FromAlpha3(code) }));
@@ -130,14 +143,25 @@ export function CockpitTripEditor({ trip, busy, error, conflict, onReload, onSav
         </>}
         <DateTimeField type="date" label={copy("Başlangıç", "Start date", "Data e fillimit")} value={form.startDate} max={localIsoDate(730)} required disabled={busy} onChange={startDate => setForm(current => ({ ...current, startDate, departureUtc: undefined }))}/>
         {form.mode === "flight" && <>
-          <DateTimeField type="time" label={copy("Kalkış · yerel saat", "Departure · local time", "Nisja · ora lokale")} value={form.departureTime} required disabled={busy} onChange={departureTime => setForm(current => ({ ...current, departureTime, departureUtc: undefined }))}/>
-          <DateTimeField type="date" label={copy("Varış tarihi", "Arrival date", "Data e mbërritjes")} value={form.arrivalDate} max={localIsoDate(730)} required disabled={busy} onChange={arrivalDate => setForm(current => ({ ...current, arrivalDate, arrivalUtc: undefined }))}/>
-          <DateTimeField type="time" label={copy("Varış · yerel saat", "Arrival · local time", "Mbërritja · ora lokale")} value={form.arrivalTime} required disabled={busy} onChange={arrivalTime => setForm(current => ({ ...current, arrivalTime, arrivalUtc: undefined }))}/>
+          <DateTimeField type="time" label={copy("Kalkış · yerel saat", "Departure · local time", "Nisja · ora lokale")} value={form.departureTime} required={scheduleRequired} disabled={busy} onChange={departureTime => setForm(current => ({ ...current, departureTime, departureUtc: undefined }))}/>
+          <DateTimeField type="date" label={copy("Varış tarihi", "Arrival date", "Data e mbërritjes")} value={form.arrivalDate} max={localIsoDate(730)} required={scheduleRequired} disabled={busy} onChange={arrivalDate => setForm(current => ({ ...current, arrivalDate, arrivalUtc: undefined }))}/>
+          <DateTimeField type="time" label={copy("Varış · yerel saat", "Arrival · local time", "Mbërritja · ora lokale")} value={form.arrivalTime} required={scheduleRequired} disabled={busy} onChange={arrivalTime => setForm(current => ({ ...current, arrivalTime, arrivalUtc: undefined }))}/>
+          {zoneSummary && <button type="button" className="cockpit-edit-zones" disabled={busy} aria-expanded={showZones} onClick={() => setEditZones(value => !value)}>
+            <strong>{copy("Saat dilimleri", "Time zones", "Zonat kohore")}</strong>
+            {!showZones && zoneSummary}
+          </button>}
           {zoneFields}
           {ambiguities && (["departure", "arrival"] as const).map(key => {
             const result = ambiguities[key];
             if (result.ok !== false || result.reason !== "ambiguous") return null;
-            return <label key={key}>{copy("Biletindeki UTC saati", "UTC time on your ticket", "Ora UTC në biletën tënde")}<select value={key === "departure" ? form.departureUtc || "" : form.arrivalUtc || ""} disabled={busy} onChange={event => setForm(current => ({ ...current, [key === "departure" ? "departureUtc" : "arrivalUtc"]: event.target.value }))}><option value="">{copy("Seç", "Choose", "Zgjidh")}</option>{result.candidates?.map(instant => <option key={instant} value={instant}>{instant}</option>)}</select></label>;
+            const leg = key === "departure" ? copy("Kalkış", "Departure", "Nisja") : copy("Varış", "Arrival", "Mbërritja");
+            const field = key === "departure" ? "departureUtc" : "arrivalUtc";
+            return <label key={key}>{leg + " · " + copy("Biletindeki UTC saati", "UTC time on your ticket", "Ora UTC në biletën tënde")}
+              <select value={form[field] || ""} disabled={busy} onChange={event => setForm(current => ({ ...current, [field]: event.target.value }))}>
+                <option value="">{copy("Seç", "Choose", "Zgjidh")}</option>
+                {result.candidates?.map(instant => <option key={instant} value={instant}>{instant.slice(0, 10)} · {instant.slice(11, 16)} UTC</option>)}
+              </select>
+            </label>;
           })}
           <label>{copy("Uçuş numarası", "Flight number", "Numri i fluturimit")}<input value={form.flightNumber} maxLength={8} disabled={busy} onChange={event => setForm(current => ({ ...current, flightNumber: normalizeFlightNumber(event.target.value) }))}/></label>
           <label>{copy("Havayolu", "Airline", "Kompania ajrore")}<input value={form.airline} maxLength={80} disabled={busy} onChange={event => setForm(current => ({ ...current, airline: event.target.value }))}/></label>

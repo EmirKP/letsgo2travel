@@ -22,7 +22,7 @@ type Weather=TravelNowResult['weather'];
 const readings=new Map<string,{at:number;weather:Weather}>();
 const loading=new Map<string,Promise<Weather>>();
 const interval=20*60_000;
-function useDayWeather(view:TravelDayView,refresh?:number,example?:Weather){
+function useDayWeather(view:TravelDayView,offline:boolean,refresh?:number,example?:Weather){
   const {locale}=useI18n();
   // Only the destination area, rounded to ~10 km when there is no catalog match.
   const center=example?undefined:view.city?.center||view.plan?.center;
@@ -32,24 +32,34 @@ function useDayWeather(view:TravelDayView,refresh?:number,example?:Weather){
   const [value,setValue]=useState<{id:string;weather:Weather}>();
   const slot=Math.floor(view.now/interval);
   useEffect(()=>{
-    if(lat===undefined||lon===undefined||document.hidden)return;
+    if(lat===undefined||lon===undefined)return;
+    // A reconnect must not join a request from a lost connection.
+    if(offline){loading.delete(id);return;}
     let current=true;
-    const last=readings.get(id);
-    if(last&&Date.now()>=last.at&&Date.now()-last.at<interval&&!refresh){
-      setValue({id,weather:last.weather});return;
-    }
-    const op=loading.get(id)||getTravelNow({latitude:lat,longitude:lon,interest:'culture',budget:'flexible',locale})
-      .then(({data})=>{
-        const w=data.weather;
-        if(!w||!Number.isFinite(w.temperature)||!Number.isFinite(w.weatherCode)||!w.timeZone||!w.localTime)throw Error('no-weather');
-        if(readings.size>=8)readings.delete(readings.keys().next().value!);
-        readings.set(id,{at:Date.now(),weather:w});
-        return w;
-      }).finally(()=>loading.delete(id));
-    loading.set(id,op);
-    void op.then(weather=>{if(current)setValue({id,weather});}).catch(()=>{if(current)setValue(undefined);});
-    return ()=>{current=false;};
-  },[id,lat,lon,locale,refresh,slot]);
+    const load=()=>{
+      if(document.hidden)return;
+      document.removeEventListener('visibilitychange',load);
+      const last=readings.get(id);
+      if(last&&Date.now()>=last.at&&Date.now()-last.at<interval&&!refresh){
+        setValue({id,weather:last.weather});return;
+      }
+      const op:Promise<Weather> = loading.get(id)||getTravelNow({latitude:lat,longitude:lon,interest:'culture',budget:'flexible',locale})
+        .then(({data})=>{
+          const w=data.weather;
+          if(!w||!Number.isFinite(w.temperature)||!Number.isFinite(w.weatherCode)||!w.timeZone||!w.localTime)throw Error('no-weather');
+          if(loading.get(id)!==op)return w;
+          if(readings.size>=8)readings.delete(readings.keys().next().value!);
+          readings.set(id,{at:Date.now(),weather:w});
+          return w;
+        }).finally(()=>{if(loading.get(id)===op)loading.delete(id);});
+      loading.set(id,op);
+      void op.then(weather=>{if(current)setValue({id,weather});}).catch(()=>{if(current)setValue(undefined);});
+    };
+    // A reconnect while the app is in the background must resume on return.
+    if(document.hidden)document.addEventListener('visibilitychange',load);
+    else load();
+    return ()=>{current=false;document.removeEventListener('visibilitychange',load);};
+  },[id,lat,lon,locale,refresh,slot,offline]);
   if(example)return example;
   if(!value||value.id!==id)return;
   const weather=value.weather;
@@ -59,13 +69,14 @@ function useDayWeather(view:TravelDayView,refresh?:number,example?:Weather){
 }
 
 type Props={view:TravelDayView;user:AuthUser|null;owner?:string|null;refresh?:number;onFinish:()=>void;onPack?:()=>void;cached?:boolean;
+  offline?:boolean;
   example?:{weather:Weather;pocket:{currency:string;limit:number;spent:number};nextLabel:string};
   onOpenDay?:(intent:JourneyGuideIntent)=>void;onTrip:(id:string)=>void;onPlans:()=>void};
-export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh,onFinish,onPack,example,cached}:Props){
+export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh,onFinish,onPack,example,cached,offline=false}:Props){
   const {locale,dateLocale,copy}=useI18n();
   const t=(tr:string,en:string,sq:string,ro:string)=>locale==='ro'?ro:copy(tr,en,sq);
   const {plan,city,trip,day,total,intent,stops,next,done,active,started,complete,flight,walk}=view;
-  const weather=useDayWeather(view,refresh,example?.weather);
+  const weather=useDayWeather(view,offline,refresh,example?.weather);
   const {upcoming,departure,returning,tomorrow}=view;
   const preparing=upcoming!==undefined||!!departure;
   const local=preparing&&departure?tripClock(view.now,departure.zone):view.local;
@@ -79,7 +90,8 @@ export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh,onFi
   const code=city?.countryCode||trip?.destinationCode;
   const photo=city?.heroPhoto||city?.photo;
   const destination=view.name||t('Gezim','My trip','Udhëtimi im','Călătoria mea');
-  const nameSize=destination.length>24?'wide':destination.length>12?'long':undefined;
+  const longest=Math.max(...destination.split(/[\s-]+/u).map(word=>word.length));
+  const nameSize=longest>=14?'compact':destination.length>24?'wide':destination.length>12||longest>=10?'long':undefined;
   const date=(iso:string)=>formatAppDate(new Date(iso+'T12:00:00'),dateLocale,{day:'numeric',month:'short'});
   const dayLabel=t(day+'. gün','Day '+day,'Dita '+day,'Ziua '+day);
   const remaining=view.end?Math.round((Date.parse(view.end)-Date.parse(local.date))/86400000):null;
@@ -148,7 +160,7 @@ export function TravelDay({view,user,owner,onOpenDay,onTrip,onPlans,refresh,onFi
             <h2>{headline}</h2>
             {view.unreadable&&<p role="status">{t('İlerleme okunamadı.','Progress unavailable.','Ecuria nuk u lexua.','Progres indisponibil.')}</p>}
           </div>
-          {stops.length>0&&!view.unreadable?<div className="td-progress" role="img" aria-label={complete+' / '+stops.length+' '+t('durak tamamlandı','stops completed','ndalesa të përfunduara','opriri încheiate')}>
+          {stops.length>0&&!view.unreadable?<div className="td-progress" data-digits={String(stops.length).length} role="img" aria-label={complete+' / '+stops.length+' '+t('durak tamamlandı','stops completed','ndalesa të përfunduara','opriri încheiate')}>
             <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><circle cx="32" cy="32" r="28" pathLength="100" strokeDasharray="100" strokeDashoffset={100-100*complete/stops.length}/></svg>
             {done?<Icon name="check" size={22}/>:<span>{complete}<small>/{stops.length}</small></span>}
           </div>:<span className="td-calendar"><Icon name="calendar" size={24}/></span>}

@@ -108,9 +108,32 @@ enum ShareInbox {
         return pending.sorted { $0.createdAt > $1.createdAt }
     }
 
-    static func remove(_ id: String, owner: String) throws {
-        guard try items(for: owner).contains(where: { $0.id == id }) else { return }
-        try delete(owner + "/" + id)
+    static func matchesReview(_ item: Item, id: String, owner: String, createdAt: Int64?) throws -> Bool {
+        guard item.owner == owner, item.id == id else { throw Failure.invalid }
+        return createdAt == nil || createdAt == item.createdAt
+    }
+
+    @discardableResult
+    static func remove(_ id: String, owner: String, createdAt: Int64? = nil) throws -> Bool {
+        guard try current() == owner else { throw Failure.ownerChanged }
+        var fields = try query("links", owner + "/" + id)
+        fields[kSecReturnData as String] = true
+        fields[kSecReturnPersistentRef as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(fields as CFDictionary, &result)
+        if status == errSecItemNotFound { return true }
+        guard status == errSecSuccess, let row = result as? [String: Any],
+              let bytes = row[kSecValueData as String] as? Data,
+              let reference = row[kSecValuePersistentRef as String] as? Data else { throw Failure.unavailable }
+        let item = try JSONDecoder().decode(Item.self, from: bytes)
+        guard try matchesReview(item, id: id, owner: owner, createdAt: createdAt) else { return false }
+        guard try current() == owner else { throw Failure.ownerChanged }
+        // A re-share can use the same account key. Delete just the keychain
+        // record whose data we inspected, never a replacement at that key.
+        let target: [String: Any] = [kSecValuePersistentRef as String: reference]
+        let deletion = SecItemDelete(target as CFDictionary)
+        guard deletion == errSecSuccess || deletion == errSecItemNotFound else { throw Failure.unavailable }
+        return true
     }
 
     static func clear(owner: String) throws {

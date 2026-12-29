@@ -36,3 +36,16 @@ test('private keychain stays first, dedicated group shared with extension only',
   assert.doesNotMatch(read('TravelShare/ShareViewController.swift'),/UIApplication\.shared|URLSession|pasteboard/i);
   for(const name of ['TravelShare','PrepCalendar']) assert.ok(read('App/MainViewController.swift').includes('registerPluginInstance('+name+'Plugin())'));
 });
+
+test('iOS matches the reviewed creation time and deletes only the inspected keychain record, not a new copy at the same key',()=>{
+  const plugin=read('App/TravelSharePlugin.swift');
+  const inbox=read('TravelShare/ShareInbox.swift');
+  assert.match(plugin,/call\.getValue\("createdAt"\)/);
+  assert.match(plugin,/ShareInbox\.remove\(id, owner: owner, createdAt: createdAt\)/);
+  assert.match(plugin,/"changed"/);
+  const method=inbox.slice(inbox.indexOf('static func remove('),inbox.indexOf('static func clear('));
+  assert.match(method,/createdAt: Int64\? = nil/);
+  assert.match(inbox,/func matchesReview\([\s\S]*guard item\.owner == owner, item\.id == id[\s\S]*return createdAt == nil \|\| createdAt == item\.createdAt/);
+  assert.match(method,/current\(\) == owner[\s\S]*kSecReturnPersistentRef[\s\S]*SecItemCopyMatching[\s\S]*kSecValuePersistentRef[\s\S]*guard try matchesReview\(item, id: id, owner: owner, createdAt: createdAt\)[\s\S]*current\(\) == owner[\s\S]*kSecValuePersistentRef as String: reference[\s\S]*SecItemDelete/);
+  assert.doesNotMatch(method,/try delete\(/);
+});

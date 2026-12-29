@@ -1,7 +1,7 @@
 import { regionBounds } from '../../../lib/maps/open-map-resources';
 import type { Coordinates } from '../../../lib/travel-assistant/types';
 import type { MapJourney } from './mapJourney';
-import type { OpenMapPackSummary } from './openMapOffline';
+import type { OpenMapDownload, OpenMapPackSummary } from './openMapOffline';
 import { normalizeSearchText } from './searchText';
 
 export type TravelPackRequest = { journeyId?: string; tripId?: string; day?: number };
@@ -54,6 +54,28 @@ export function travelArea(today: Coordinates[], whole: Coordinates[]) {
     if (all && all.count === whole.length) return { points:whole, area:all, wholeTrip:true };
   }
   return { points:today, area:areaForStops(today), wholeTrip:false };
+}
+
+/** Count stops covered by any readable square. One downloaded region can
+ * serve several stops, and a day can span several independently saved maps. */
+export function travelPackCoverage(today: Coordinates[], whole: Coordinates[], regions?: OpenMapDownload[] | null) {
+  const { points, area, wholeTrip } = travelArea(today, whole);
+  const maps = (regions ?? []).filter((item): item is OpenMapPackSummary => !('unavailable' in item));
+  const single = matchingPack(points, maps);
+  const used = new Set<OpenMapPackSummary>();
+  const missing = points.filter(point => {
+    const map = single ?? maps.find(item => containsPoint(item.bounds, point));
+    if (map) used.add(map);
+    return !map;
+  });
+  const covered = points.length - missing.length;
+  return {
+    wholeTrip, total: points.length, covered,
+    bytes: Array.from(used).reduce((sum, map) => sum + map.bytes, 0),
+    saved: covered > 0 && !missing.length,
+    // Never repeat the first square for a partially downloaded day.
+    area: covered ? areaForStops(missing) : area,
+  };
 }
 
 type City = { names: string[]; countryCode: string; center: Coordinates };

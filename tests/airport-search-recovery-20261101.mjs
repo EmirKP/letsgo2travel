@@ -41,7 +41,7 @@ const compiled = ts.transpileModule(componentSource, {
 
 // Execute the actual AirportField and its event closures. Only React scheduling,
 // document/timers, and the airport transport are controlled; no real API writes.
-function fixture(locale = 'en') {
+function fixture(locale = 'en', firstInput = '') {
   const slots = [], jobs = new Map(), listeners = new Map(), calls = [], selected = [];
   let cursor = 0, effects = [], dirty, nextJob = 0, tree, disposed = false;
   const changed = (a, b) => !a || !b || a.length !== b.length || b.some((value, i) => !Object.is(value, a[i]));
@@ -77,6 +77,7 @@ function fixture(locale = 'en') {
     if (name === 'react') return react;
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx };
     if (name === './Icon') return { Icon: 'Icon' };
+    if (name === './airport-field.css') return {};
     if (name === '../lib/i18n') return { useI18n: () => ({ copy: (...args) => locales.translateCopy(locale, ...args), locale }) };
     if (name === '../../../lib/airport-lifecycle') return loadLocaleModule('lib/airport-lifecycle.ts');
     if (name === '../lib/airports') return {
@@ -96,6 +97,11 @@ function fixture(locale = 'en') {
     for (let pass = 0; pass < 12; pass++) {
       cursor = 0; effects = []; dirty = false; tree = loadedModule.exports.AirportField(props);
       tree.props.ref.current = { contains: target => target === 'inside' };
+      if (firstInput) {
+        // WebKit may let the user type between commit and passive mount effects.
+        input().props.onChange({ target: { value: firstInput } });
+        firstInput = '';
+      }
       effects.forEach(effect => effect());
       if (!dirty) return tree;
     }
@@ -221,6 +227,18 @@ test('Active pending airport search exposes its existing status in all four loca
   }
 });
 
+test('An immediate first input survives the mount effect and is selectable without refocusing', async () => {
+  const h = fixture('en', 'Rome');
+  try {
+    assert.equal(h.input().props['aria-expanded'], true);
+    h.startRequest();
+    await h.respond(0, [airports.rome]);
+    assert.equal(h.options().length, 1);
+    assert.equal(h.press('Enter'), true);
+    assert.deepEqual(h.selected, [airports.rome]);
+  } finally { h.dispose(); }
+});
+
 test('Selected-airport replacement, current empty results and external selection leave no stale selectable list', async () => {
   const h = fixture();
   try {
@@ -230,6 +248,9 @@ test('Selected-airport replacement, current empty results and external selection
     await h.respond(1, [airports.rome]);
     assert.equal(h.input(), undefined); assert.equal(h.options().length, 0);
     h.render({ value: null }); assert.equal(h.options().length, 0);
+    assert.equal(h.input().props.value, '');
+    h.focus();
+    assert.equal(h.input().props['aria-expanded'], false);
   } finally { h.dispose(); }
 });
 
@@ -256,6 +277,21 @@ for (const locale of ['tr', 'en', 'sq', 'ro']) test(`Verified historical airport
       assert.equal(h.calls.length, 1, 'Metadata display adds no lookup or policy requests');
     } finally { h.dispose(); }
   }
+});
+
+test('Code-only saved flights do not repeat IATA codes or orphaned separators', () => {
+  const h = fixture();
+  try {
+    for (const [iata, city, country, subline] of [
+      ['JFK', '', '', ''], ['LAX', 'Los Angeles', 'United States', 'United States'],
+    ]) {
+      const tree = h.render({ value: { iata, name: iata, city, country, countryCode: '' } });
+      const selected = nodes(tree).find(node => node.props?.className === 'airport-field-selected');
+      assert.equal(text(selected).split(iata).length, 2);
+      assert.equal(selected.props['aria-label'].split(iata).length, 2);
+      assert.deepEqual(nodes(selected).filter(node => node.type === 'small').map(text), subline ? [subline] : []);
+    }
+  } finally { h.dispose(); }
 });
 
 test('Preloaded historical origin without a country keeps its identity and gets the canonical fallback annotation', () => {

@@ -17,6 +17,7 @@ const { outputFiles } = await build({
   define:{ __L2T_CONFIG__:JSON.stringify({supabaseUrl:origin,supabaseAnonKey:'local-only'}), 'process.env.NODE_ENV':'"production"' },
   stdin:{ loader:'tsx',resolveDir:resolve('mobile'),contents:`
     import { createRoot } from 'react-dom/client';
+    import { flushSync } from 'react-dom';
     import { I18nProvider } from './src/lib/i18n';
     import { PrivateAlbum } from './src/components/PrivateAlbum';
     import { flushFavorites } from './src/lib/favoriteSync';
@@ -34,10 +35,51 @@ const { outputFiles } = await build({
       }
     };
     const journeys = [{id:'p',title:'Paris',startDate:'2026-12-01'},{id:'r',title:'Roma',startDate:null}];
-    createRoot(document.getElementById('root')).render(<I18nProvider><PrivateAlbum owner={owner} journeys={journeys}/></I18nProvider>);
+    const root = createRoot(document.getElementById('root'));
+    window.qa.album = (account, ids = ['p','r']) => flushSync(() => {
+      root.render(<I18nProvider><PrivateAlbum key={account ? 'user:'+account : 'guest'} owner={account}
+        journeys={journeys.filter(trip => ids.includes(trip.id))}/></I18nProvider>);
+    });
+    window.qa.album(owner);
   `},
 });
 const script = outputFiles.find(f=>f.path.endsWith('.js')).text;
+
+async function album(page, account, ids) {
+  await page.evaluate(([account,ids])=>qa.album(account,ids),[account,ids]);
+  await page.locator('.mt-private-header button:enabled').waitFor();
+}
+
+async function addCopies(page,count=1) {
+  await page.locator('.mt-private input').evaluate((input,count)=>{
+    const data=new DataTransfer(),canvas=document.createElement('canvas');
+    const brush=canvas.getContext('2d');
+    for(let index=0;index<count;index++) {
+      brush.fillStyle='hsl('+(24*index+160)+' 75% 45%)';
+      brush.fillRect(0,0,canvas.width,canvas.height);
+      const bytes=Uint8Array.from(atob(canvas.toDataURL('image/jpeg').split(',')[1]),c=>c.charCodeAt(0));
+      data.items.add(new File([bytes],'test-'+index+'.jpg',{type:'image/jpeg'}));
+    }
+    input.files=data.files;
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+  },count);
+  await page.locator('.mt-private-header button:enabled').waitFor();
+}
+
+// Fail exactly one transaction in the local album. All other operations
+// exercise the browser's own IndexedDB, including transactions that commit.
+async function denyNext(page, mode='readonly') {
+  await page.evaluate(mode=>{
+    const create=IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction=function(...args) {
+      if(this.name==='l2t-private-album-v1' && args[1]===mode) {
+        IDBDatabase.prototype.transaction=create;
+        throw new DOMException('Fixture temporarily unavailable','InvalidStateError');
+      }
+      return create.apply(this,args);
+    };
+  },mode);
+}
 
 for (const engine of ['chromium','webkit']) test(engine + ' · isolated mobile storage', async t => {
   const browser = await engines[engine].launch();
@@ -55,7 +97,10 @@ for (const engine of ['chromium','webkit']) test(engine + ' · isolated mobile s
       return route.abort();
     }
     if (offline) return route.abort('internetdisconnected');
-    if (req.method()==='GET') return route.fulfill({json:[{id:owner,wishlist_countries:countries}]});
+    if (req.method()==='GET') {
+      assert.match(url.searchParams.get('select'),/wishlist_countries,visited_countries/);
+      return route.fulfill({json:[{id:owner,wishlist_countries:countries,visited_countries:[]}]});
+    }
     if (++writes > 1) return route.fulfill({status:403,json:{error:'fixture denied retry'}});
     countries = req.postDataJSON().wishlist_countries;
     return route.abort('connectionreset'); // Accepted remotely, but the acknowledgement was lost.
@@ -196,6 +241,176 @@ for (const engine of ['chromium','webkit']) test(engine + ' · isolated mobile s
     const reopened = await open(locale);
     assert.equal(await reopened.locator('.mt-private-grid button').count(),0);
     await reopened.close();
+  });
+  await t.test('Unlisted trips remain distinguishable from unassigned copies and can be unlinked',async()=>{
+    const page=await open();
+    try {
+      await album(page,'old-trip');
+      await page.locator('.mt-private select').selectOption('p');
+      await page.locator('.mt-private-header button:enabled').waitFor();
+      await addCopies(page);
+      for(const ids of [['r'],[]]) {
+        await album(page,null);
+        assert.equal(await page.locator('.mt-private-grid button').count(),0);
+        await album(page,'old-trip',ids);
+        await page.locator('.mt-private-grid button').click();
+        const link=page.locator('[role=dialog] select');
+        assert.equal(await link.inputValue(),'p');
+        assert.match(await link.locator('option:checked').innerText(),/unavailable/i);
+        if(!ids.length) await link.selectOption('');
+        else await page.keyboard.press('Escape');
+        await page.locator('[role=dialog]').waitFor({state:'detached'});
+        await page.locator('.mt-private-header button:enabled').waitFor();
+      }
+      await album(page,'old-trip');
+      assert.equal(await page.locator('.mt-private-grid button').count(),1);
+      await page.locator('.mt-private select').selectOption('p');
+      await page.locator('.mt-private-header button:enabled').waitFor();
+      assert.equal(await page.locator('.mt-private-grid button').count(),0);
+    } finally { await page.close(); }
+  });
+  for(const all of [false,true]) await t.test('A failed refresh cannot display deleted '+(all?'album copies':'photo'),async()=>{
+    const page=await open();
+    try {
+      await album(page,'delete-'+all);
+      await addCopies(page,2);
+      const tiles=page.locator('.mt-private-grid button');
+      assert.equal(await tiles.count(),2);
+      if(all) await page.locator('.mt-private-clear').click();
+      else {
+        await tiles.first().click();
+        await page.locator('[role=dialog] .mt-private-delete').click();
+      }
+      await denyNext(page);
+      await page.locator('[role=alertdialog] .mt-private-delete').click();
+      const retry=page.locator('.mt-private [role=alert] button');
+      await retry.waitFor();
+      assert.equal(await tiles.count(),0,'do not show unverified or deleted copies');
+      assert.equal(await page.locator('.mt-private-header button').isEnabled(),false);
+      await retry.click();
+      await page.locator('.mt-private-header button:enabled').waitFor();
+      assert.equal(await tiles.count(),all?0:1);
+    } finally { await page.close(); }
+  });
+  await t.test('Retry after a failed Show more reads the requested page without dropping existing thumbnails',async()=>{
+    const page=await open();
+    try {
+      await album(page,'pagination');
+      await addCopies(page,10);
+      const tiles=page.locator('.mt-private-grid button');
+      assert.equal(await tiles.count(),9);
+      await denyNext(page);
+      await page.getByRole('button',{name:'Show more'}).click();
+      const retry=page.locator('.mt-private [role=alert] button');
+      await retry.waitFor();
+      assert.equal(await tiles.count(),9);
+      await retry.click();
+      await page.locator('.mt-private-header button:enabled').waitFor();
+      assert.equal(await tiles.count(),10);
+      assert.equal(await page.locator('.mt-private [role=alert]').count(),0);
+    } finally { await page.close(); }
+  });
+  await t.test('Denied reassignment keeps the photo open and retryable in its original trip',async()=>{
+    const page=await open();
+    try {
+      await album(page,'assignment');
+      await page.locator('.mt-private select').selectOption('p');
+      await page.locator('.mt-private-header button:enabled').waitFor();
+      await addCopies(page);
+      await page.locator('.mt-private-grid button').click();
+      const link=page.locator('[role=dialog] select');
+      await denyNext(page,'readwrite');
+      await link.selectOption('r');
+      await page.locator('[role=alert]').first().waitFor();
+      assert.equal(await link.count(),1);
+      assert.equal(await link.inputValue(),'p');
+      assert.equal(await link.isEnabled(),true);
+      await link.selectOption('r');
+      await page.locator('[role=dialog]').waitFor({state:'detached'});
+      await page.locator('.mt-private-header button:enabled').waitFor();
+      assert.equal(await page.locator('.mt-private-grid button').count(),0);
+      await page.locator('.mt-private select').selectOption('r');
+      await page.locator('.mt-private-grid button').waitFor();
+      assert.equal(await page.locator('[role=alert]').count(),0);
+    } finally { await page.close(); }
+  });
+  await t.test('Opening a photo with Enter and cancelling removal returns focus to the same tile',async()=>{
+    const page=await open();
+    try {
+      await album(page,'focus');
+      await addCopies(page,2);
+      const tile=page.locator('.mt-private-grid button').last();
+      await tile.focus();
+      await page.keyboard.press('Enter');
+      const remove=page.locator('[role=dialog] .mt-private-delete');
+      await remove.focus();
+      await page.keyboard.press('Enter');
+      const cancel=page.locator('[role=alertdialog] .secondary-wide');
+      await cancel.focus();
+      await page.keyboard.press('Enter');
+      await remove.waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('[role=dialog]').waitFor({state:'detached'});
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      assert.ok(await tile.evaluate(el=>document.activeElement===el));
+    } finally { await page.close(); }
+  });
+  await t.test('A denied removal stays in confirmation and can be cancelled without losing the photo',async()=>{
+    const page=await open();
+    try {
+      await album(page,'cancel');
+      await addCopies(page);
+      await page.locator('.mt-private-grid button').click();
+      await page.locator('[role=dialog] .mt-private-delete').click();
+      await denyNext(page,'readwrite');
+      await page.locator('[role=alertdialog] .mt-private-delete').click();
+      await page.locator('[role=alertdialog] .mt-private-notice[role=alert]:focus').waitFor();
+      assert.equal(await page.locator('[role=alertdialog] [role=alert]').count(),2);
+      assert.equal(await page.locator('[role=alertdialog]').count(),1);
+      await page.locator('[role=alertdialog] .secondary-wide').click();
+      assert.equal(await page.locator('[role=dialog] img').count(),1);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.mt-private-grid button').count(),1);
+      assert.equal(await page.locator('.mt-private [role=alert]').count(),0);
+    } finally { await page.close(); }
+  });
+  await t.test('A rejected import does not depend on re-reading the gallery before the user can retry',async()=>{
+    const page=await open();
+    try {
+      await album(page,'failed-batch');
+      await denyNext(page);
+      await page.locator('.mt-private input').setInputFiles({name:'invalid.jpg',mimeType:'image/jpeg',buffer:Buffer.from('invalid')});
+      await page.locator('.mt-private [role=alert]').first().waitFor();
+      await page.locator('.mt-private-header button:enabled').waitFor();
+      assert.equal(await page.locator('.mt-private [role=alert]').count(),1);
+      assert.equal(await page.locator('.mt-private [role=alert] button').count(),0);
+    } finally { await page.close(); }
+  });
+  await t.test('Photo retry opens the selected copy and a missing active trip cannot silently receive new files',async()=>{
+    const page=await open();
+    try {
+      await album(page,'missing-group');
+      const filter=page.locator('.mt-private select');
+      await filter.selectOption('p');
+      await page.locator('.mt-private-header button:enabled').waitFor();
+      await addCopies(page,2);
+      await page.evaluate(()=>qa.album('missing-group',['r']));
+      assert.equal(await filter.inputValue(),'p');
+      assert.match(await filter.locator('option:checked').innerText(),/unavailable/i);
+      assert.equal(await page.locator('.mt-private-header button').isEnabled(),false);
+      await filter.selectOption('');
+      await page.locator('.mt-private-header button:enabled').waitFor();
+      await denyNext(page);
+      await page.locator('.mt-private-grid button').last().click();
+      await page.locator('.mt-private [role=alert] button:focus').click();
+      const viewer=page.locator('[role=dialog]');
+      await viewer.waitFor();
+      assert.equal(await viewer.locator('select').inputValue(),'p');
+      assert.equal(await page.locator('.mt-private [role=alert]').count(),0);
+      await album(page,'other-owner');
+      assert.equal(await viewer.count(),0);
+      assert.equal(await page.locator('.mt-private-grid button').count(),0);
+    } finally { await page.close(); }
   });
   assert.deepEqual(errors,[]);
 });

@@ -12,6 +12,18 @@
 .tmd-packs .tmd-warning { flex:1 0 100%; }
 .tmd-open-pack > .button-loader { flex:none; width:17px; height:17px; border-color:currentColor; border-right-color:transparent; }
 .tmd-open-pack[aria-busy=true] { opacity:1; color:var(--theme-link,#0056d8); }
+.tmd-downloads .tmd-open-pack[data-unavailable]:disabled { opacity:1; color:var(--theme-muted,#53647c); }
+/* WebKit may retain inherited light colours in the already mounted form
+   after a theme switch. Bind these controls to the active palette directly. */
+:root[data-theme="dark"] .tmd-open-pack:not([data-unavailable]):not([aria-busy=true]),
+:root[data-theme="dark"] .tmd-open-pack:not([data-unavailable]) strong,
+:root[data-theme="dark"] .tmd-region strong,
+:root[data-theme="dark"] .tmd-radius legend,
+:root[data-theme="dark"] .tmd-radius button[aria-pressed=false] { color:var(--theme-ink); }
+:root[data-theme="dark"] .tmd-open-pack > svg:first-child,
+:root[data-theme="dark"] .tmd-region > svg { color:var(--theme-link); }
+:root[data-theme="dark"] .tmd-limit span,
+:root[data-theme="dark"] .tmd-remove > svg { color:var(--theme-muted); }
 .tmd-heading h3, .tmd-progress, .tmd-status, .tmd-confirm strong, .tmd-confirm button { overflow-wrap:anywhere; }
 .tmd-heading > span, .tmd-open-pack > svg { flex-shrink:0; }
 .tmd-delete-sheet .tmd-confirm { padding:0; border:0; background:transparent; color:var(--theme-ink,#17334f); }

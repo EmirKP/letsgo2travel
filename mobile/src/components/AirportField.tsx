@@ -3,6 +3,7 @@ import { Icon } from "./Icon";
 import { airportTitle, searchAirports, type AirportOption } from "../lib/airports";
 import { useI18n } from "../lib/i18n";
 import { airportLifecycle } from "../../../lib/airport-lifecycle";
+import "./airport-field.css";
 
 // Mobil havalimanı seçici: kullanıcı şehir, ülke, havalimanı adı veya
 // IATA koduyla arar; IATA bilmek zorunda değildir. Sonuç satırı ad,
@@ -83,11 +84,19 @@ export function AirportField({ label, value, onChange, placeholder, required = f
   const { copy } = useI18n();
   const lifecycleLabel = copy("Artık kapalı · tarihî havalimanı", "Now closed · historical airport", "Tani i mbyllur · aeroport historik");
   const selectedLifecycle = value ? airportLifecycle(value.iata, value.countryCode) : null;
+  // Older flight records may only contain the airport code, repeated as its name.
+  const selectedTitle = value ? airportTitle(value)?.trim() || value.iata : "";
+  const selectedCode = value && selectedTitle.toUpperCase() !== value.iata ? value.iata : "";
+  const selectedDetail = value ? [value.name, value.country]
+    .map(part => part?.trim())
+    .filter(part => part && part !== selectedTitle && part.toUpperCase() !== value.iata)
+    .join(" · ") : "";
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<{ query: string; requestId: number; rows: AirportOption[] } | null>(null);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
   const generation = useRef(0);
   const currentQuery = useRef("");
@@ -110,11 +119,18 @@ export function AirportField({ label, value, onChange, placeholder, required = f
   }, [open, activeIndex]);
 
   useEffect(() => {
+    // WebKit can deliver the first input before the mount effect runs.
+    // An older (empty) render must not dismiss the newly typed query.
+    const term = query.trim();
+    if (!value && term !== currentQuery.current) return;
     // Alan temizlendiğinde veya seçim yapıldığında da önceki ağ cevabını
     // geçersiz kıl; geç gelen sonuç kapatılmış listeyi yeniden açmasın.
     const requestId = ++generation.current;
-    const term = query.trim();
     if (value || term.length < 2) {
+      if (value) {
+        currentQuery.current = "";
+        setQuery("");
+      }
       setResult(null);
       wantsOpen.current = false;
       setOpen(false);
@@ -150,10 +166,10 @@ export function AirportField({ label, value, onChange, placeholder, required = f
       window.clearTimeout(timer);
       if (generation.current === requestId) generation.current += 1;
     };
-  }, [query, value]);
+  }, [query, value, retry]);
 
   useEffect(() => {
-    const closeFromOutside = (event: PointerEvent) => {
+    const closeFromOutside = (event: PointerEvent | FocusEvent) => {
       if (!wrapperRef.current?.contains(event.target as Node)) {
         wantsOpen.current = false;
         setOpen(false);
@@ -161,7 +177,11 @@ export function AirportField({ label, value, onChange, placeholder, required = f
       }
     };
     document.addEventListener("pointerdown", closeFromOutside);
-    return () => document.removeEventListener("pointerdown", closeFromOutside);
+    document.addEventListener("focusin", closeFromOutside);
+    return () => {
+      document.removeEventListener("pointerdown", closeFromOutside);
+      document.removeEventListener("focusin", closeFromOutside);
+    };
   }, []);
 
   const selectOption = (option: AirportOption) => {
@@ -188,11 +208,21 @@ export function AirportField({ label, value, onChange, placeholder, required = f
     setActiveIndex(options.length ? 0 : -1);
   };
 
+  const retrySearch = () => {
+    if (!failed || loading || currentQuery.current !== query.trim()) return;
+    wantsOpen.current = true;
+    inputRef.current?.focus({ preventScroll: true });
+    setFailed(false);
+    setLoading(true);
+    setRetry(attempt => attempt + 1);
+  };
+
   const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent?.isComposing) {
       if (event.key === "Escape") event.stopPropagation();
       return;
     }
+    if (event.key === "Tab" && open && failed && !event.shiftKey) return;
     if (event.key === "Tab" || event.key === "Escape") {
       if (event.key === "Escape" && open) {
         event.preventDefault();
@@ -203,7 +233,11 @@ export function AirportField({ label, value, onChange, placeholder, required = f
       setActiveIndex(-1);
       return;
     }
-    if (event.key === "Enter" && open && !options.length) event.preventDefault();
+    if (event.key === "Enter" && open && !options.length) {
+      event.preventDefault();
+      retrySearch();
+      return;
+    }
     if (!options.length || (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter")) return;
     if (event.key === "Enter") {
       if (open && activeIndex >= 0) {
@@ -245,11 +279,11 @@ export function AirportField({ label, value, onChange, placeholder, required = f
                 if (document.activeElement === document.body) inputRef.current?.focus();
               });
             }}
-            aria-label={`${copy(`${airportTitle(value)} seçimini değiştir`, `Change ${airportTitle(value)} selection`, `Ndrysho zgjedhjen ${airportTitle(value)}`)}${selectedLifecycle ? `. ${lifecycleLabel}` : ""}`}
+            aria-label={`${label}. ${copy(`${selectedTitle} seçimini değiştir`, `Change ${selectedTitle} selection`, `Ndrysho zgjedhjen ${selectedTitle}`)}${selectedCode ? ` · ${selectedCode}` : ""}${selectedLifecycle ? `. ${lifecycleLabel}` : ""}`}
           >
             <span>
-              <strong>{airportTitle(value)} <em style={{ whiteSpace: "nowrap" }}>{value.iata}</em></strong>
-              <small>{value.name} · {value.country}</small>
+              <strong>{selectedTitle}{selectedCode && <em style={{ whiteSpace: "nowrap" }}>{selectedCode}</em>}</strong>
+              {selectedDetail && <small>{selectedDetail}</small>}
               {selectedLifecycle && <small>{lifecycleLabel}</small>}
             </span>
             <Icon name="close" size={16} />
@@ -262,7 +296,7 @@ export function AirportField({ label, value, onChange, placeholder, required = f
             role="combobox"
             aria-autocomplete="list"
             aria-expanded={open}
-            aria-controls={listId}
+            aria-controls={open ? listId : undefined}
             aria-activedescendant={open && activeIndex >= 0 ? `${listId}-option-${activeIndex}` : undefined}
             aria-required={required}
             aria-invalid={!!error}
@@ -303,14 +337,27 @@ export function AirportField({ label, value, onChange, placeholder, required = f
           onPointerDown={() => { keyboardMove.current = false; }}
           onWheel={() => { keyboardMove.current = false; }}
           id={listId}
-          role="listbox"
+          role={failed ? "group" : "listbox"}
           aria-busy={loading || undefined}
           aria-label={copy(`${label} sonuçları`, `${label} results`, `Rezultatet për ${label}`)}
         >
           {loading && !options.length && <p className="airport-field-note" role="status">{copy("Aranıyor…", "Searching…")}</p>}
-          {failed && !loading && <p className="airport-field-note">{copy("Arama şu an yapılamadı. Bağlantını kontrol edip tekrar yaz.", "Search is unavailable. Check your connection and try again.")}</p>}
+          {failed && !loading && <>
+            <p className="airport-field-note" role="status">{copy("Arama şu an yapılamadı. Bağlantını kontrol edip tekrar dene.", "Search is unavailable. Check your connection and try again.")}</p>
+            <button type="button" className="airport-retry" onClick={retrySearch}
+              onKeyDown={event => {
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                inputRef.current?.focus({ preventScroll: true });
+                wantsOpen.current = false;
+                setOpen(false);
+              }}>
+              {copy("Tekrar dene", "Try again", "Provo përsëri")}
+            </button>
+          </>}
           {!loading && !failed && !options.length && query.trim().length >= 2 && (
-            <p className="airport-field-note">{copy("Sonuç yok. Şehir veya havalimanı adıyla dene.", "No results. Try a city or airport name.")}</p>
+            <p className="airport-field-note" role="status">{copy("Sonuç yok. Şehir veya havalimanı adıyla dene.", "No results. Try a city or airport name.")}</p>
           )}
           {options.map((option, index) => (
             <button

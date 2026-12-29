@@ -81,6 +81,26 @@ test('Multi-city quotes bind the exact party, manual costs, selected destination
   }
 });
 
+test('A failed multi-city save can be retried unchanged, reopened and never read by a second account', async () => {
+  const h=harness(), api=h.load('mobile/src/lib/cockpitJourney.ts');
+  const budget=comparisonFixture(h).save(), copy=structuredClone(budget);
+  h.fail(new Error('offline'));
+  await assert.rejects(api.saveCockpitJourney(owner,tripId,'FIXTURE',budget,null),/offline/);
+  assert.deepEqual(structuredClone(budget),copy);
+  h.fail(null);
+  const stored={...row(),budget_snapshot:copy};
+  h.reply([stored]);
+  await api.saveCockpitJourney(owner,tripId,'FIXTURE',budget,null);
+  assert.deepEqual(structuredClone(h.calls[1].options.body.budget_snapshot),copy);
+  const fresh=harness(), next=fresh.load('mobile/src/lib/cockpitJourney.ts');
+  fresh.reply([stored]);
+  const reopened=await next.readCockpitJourney(owner,tripId,'FIXTURE');
+  assert.deepEqual(reopened.budget,copy);
+  await assert.rejects(next.readCockpitJourney(other,tripId,'OTHER'),e=>e.status===502);
+  await assert.rejects(next.saveCockpitJourney(other,tripId,'OTHER',budget,null),e=>e.status===400);
+  assert.equal(fresh.calls.length,2,'The other account cannot send the previous budget');
+});
+
 test('A backend returning only the original city fields cannot report a saved multi-city budget', async () => {
   const h=harness(), api=h.load('mobile/src/lib/cockpitJourney.ts');
   const budget=comparisonFixture(h).save();

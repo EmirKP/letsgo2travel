@@ -1,4 +1,34 @@
 .screen.alerts-screen .saved-card-head { grid-template-columns: 56px minmax(0, 1fr) 44px; }
+.screen.alerts-screen .saved-card-head strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+.alerts-screen :is(.alert-list, .alert-refresh-help):focus-visible {
+  outline: 2px solid var(--theme-link, #1467d5);
+  outline-offset: 3px;
+  border-radius: 10px;
+}
+.alerts-screen :is(.alert-load-error, .alert-preferences-error) > button.secondary-button {
+  min-height: 44px;
+  max-width: none;
+  white-space: normal;
+  overflow-wrap: normal;
+}
+@media (max-width: 520px) {
+  .alerts-screen :is(.alert-load-error, .alert-preferences-error) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+  }
+  .alerts-screen .alert-preferences-error > p,
+  .alerts-screen :is(.alert-load-error, .alert-preferences-error) > button.secondary-button {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+}
 .editorial-app:not(.view-home) .screen.alerts-screen .alert-card-artwork {
   width: 56px;
   height: 56px;
@@ -68,6 +98,7 @@
   font-weight: 650;
 }
 .alerts-screen .alert-window button[aria-pressed=true] { background: #075bd1; border-color: #075bd1; color: #fff; }
+.alerts-screen .alert-window > strong { display: block; margin-top: 8px; font-size: .9rem; }
 .alert-window-preview { display: grid; gap: 6px; margin-top: 10px; font-size: .9rem; line-height: 1.45; }
 .alert-window-preview span, .alert-history li {
   display: flex;

@@ -97,6 +97,18 @@ test('Moves across DST, read-back and removal require optimistic dates and an ex
   assert.deepEqual(loadLinks(scope),[]);
   assert.throws(()=>storeLink(scope,link,null),/stale-link/);
 });
+test('Updating a linked day preserves the other tasks and their reading order',async t=>{
+  fixture(t);
+  await createLinkedTask(scope,'home',task,'en');
+  await createLinkedTask(scope,'home',{...task,kind:'prepare'},'en');
+  const [first,second]=loadLinks(scope);
+  await syncTask(scope,first,'move',first.date,'2027-04-01');
+  const updated=loadLinks(scope);
+  assert.deepEqual(updated.map(row=>row.kind),['check','prepare']);
+  assert.equal(updated[0].date,'2027-04-01');
+  assert.deepEqual(updated[1],second);
+});
+
 test('Unlink during an in-flight response cannot restore a removed link',async t=>{
   const {bridge}=fixture(t);
   await createLinkedTask(scope,'home',task,'sq');

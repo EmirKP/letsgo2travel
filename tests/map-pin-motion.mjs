@@ -28,7 +28,7 @@ function fixture() {
   };
   const store = {
     subscribePersonalMapPins(fn) { listener = fn; },
-    readPersonalMapPins() { calls.reads++; return {items:[...items]}; },
+    readPersonalMapPins() { calls.reads++; return calls.blocked ? { items: [], error: 'unavailable' } : {items:[...items]}; },
     updatePersonalMapPin(id, patch) {
       if (calls.full) throw Error('full');
       calls.writes++;
@@ -138,6 +138,23 @@ test('Failed writes preserve the draft, retry refreshes once and other changes a
   assert.equal(app.calls.writes, 1);
   app.refresh();
   assert.equal(app.calls.reads, reads + 2);
+});
+
+test('A failed read preserves the open draft and a rename in another window survives note-only editing', () => {
+  const app = fixture();
+  app.click('tml-edit');
+  app.updateNote('My draft');
+  app.calls.blocked = true;
+  app.refresh(); app.render();
+  assert.equal(app.part('textarea').value, 'My draft');
+  app.calls.blocked = false;
+  app.items[0] = { ...app.items[0], name: 'Other window', inDay: true };
+  app.refresh(); app.render();
+  app.submit();
+  assert.equal(app.items[0].name, 'Other window');
+  assert.equal(app.items[0].note, 'My draft');
+  assert.equal(app.items[0].inDay, true);
+  assert.equal(app.calls.writes, 1);
 });
 
 test('Undo replaces the removed row and restores its position, including after pagination', () => {

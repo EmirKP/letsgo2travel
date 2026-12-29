@@ -10,13 +10,32 @@ export type OpenMapPack = {
   version: 1; id: string; name: string; center: Coordinates; bounds: ReturnType<typeof regionBounds>;
   radiusKm: number; createdAt: string; bytes: number; resourceCount: number; tileCount: number;
   style: StyleSpecification; places: Place[]; resources: { url: string; data: ArrayBuffer }[];
+  /** Includes dynamic glyph ranges discovered in tile labels. Older packs lack this list. */
+  requiredAssets?: string[];
 };
-export type OpenMapPackSummary = Omit<OpenMapPack, 'resources' | 'style' | 'places'>;
+export type OpenMapPackSummary = Omit<OpenMapPack, 'resources' | 'style' | 'places' | 'requiredAssets'>;
+export type OpenMapDownload = OpenMapPackSummary | { id: string; name: string; unavailable: true };
 const DB_NAME = 'letsgo2travel-open-map-v1', STORE = 'regions';
 let database: Promise<IDBDatabase> | undefined;
+let connected: IDBDatabase | undefined;
 const memory = new Map<string, OpenMapPack>();
 const eventName = 'l2t-open-map-packs';
 export function subscribeOpenMapPacks(listener: () => void) { window.addEventListener(eventName, listener); return () => window.removeEventListener(eventName, listener); }
+function invalidate(connection: IDBDatabase) {
+  if (connected !== connection) return;
+  connected = undefined;
+  database = undefined;
+  regionsInFlight = undefined;
+  memory.clear();
+}
+function transaction(connection: IDBDatabase, mode: IDBTransactionMode = 'readonly') {
+  try { return connection.transaction(STORE, mode); }
+  catch {
+    invalidate(connection);
+    connection.close?.();
+    throw new Error('storage_unavailable');
+  }
+}
 function db() {
   if (!database) {
     const opening = new Promise<IDBDatabase>((resolve, reject) => {
@@ -24,7 +43,14 @@ function db() {
     const request = indexedDB.open(DB_NAME, 1);
     let abandoned = false;
     request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: 'id' });
-    request.onsuccess = () => { if (abandoned) request.result.close?.(); else resolve(request.result); };
+    request.onsuccess = () => {
+      const connection = request.result;
+      if (abandoned) { connection.close?.(); return; }
+      connected = connection;
+      connection.onclose = () => invalidate(connection);
+      connection.onversionchange = () => { invalidate(connection); connection.close(); };
+      resolve(connection);
+    };
     request.onerror = request.onblocked = () => { abandoned = true; reject(new Error('storage_unavailable')); };
     });
     const attempt = opening.catch(() => {
@@ -95,6 +121,16 @@ function glyphPlan(style: StyleSpecification) {
     }
   }};
 }
+function styleAssets(style: StyleSpecification, fonts: Map<string, Set<number>>) {
+  const assets = new Set<string>();
+  if (style.glyphs) for (const [font, ranges] of fonts) for (const start of ranges) {
+    assets.add(style.glyphs.replace('{fontstack}', encodeURIComponent(font)).replace('{range}', `${start}-${start+255}`));
+    if (assets.size > OPEN_MAP_MAX_RESOURCES) throw new Error('area_too_large');
+  }
+  if (typeof style.sprite === 'string') for (const suffix of ['.json','.png','@2x.json','@2x.png']) assets.add(style.sprite + suffix);
+  return [...assets];
+}
+
 function validPack(value: unknown): value is OpenMapPack {
   if (!object(value) || value.version !== 1 || typeof value.id !== 'string' || typeof value.name !== 'string' || value.name.length > 100 || !object(value.center) || !object(value.bounds) || typeof value.createdAt !== 'string' || !Number.isFinite(Date.parse(value.createdAt)) || !Array.isArray(value.resources) || !Array.isArray(value.places) || value.places.length > 250 || !validStyle(value.style)) return false;
   let expected;
@@ -110,44 +146,77 @@ function validPack(value: unknown): value is OpenMapPack {
     seen.add(safe); bytes += resource.data.byteLength;
     if (bytes > OPEN_MAP_MAX_BYTES) return false;
   }
-  return bytes === value.bytes;
+  if (bytes !== value.bytes || !seen.has(OPEN_MAP_STYLE)) return false;
+  // Matching totals alone cannot prove that every required street tile is
+  // present. Reconstruct coverage from the saved style and region bounds.
+  try {
+    const tiles = new Set<string>();
+    for (const source of Object.values(value.style.sources)) {
+      if (source.type !== 'vector' || !source.tiles) return false;
+      for (const tile of regionTiles(expected, source.tiles[0])) {
+        if (!seen.has(tile)) return false;
+        tiles.add(tile);
+      }
+    }
+    if (tiles.size !== value.tileCount) return false;
+    const hasAsset = (asset: unknown) => {
+      const url = allowedOpenMapUrl(asset);
+      return url !== null && seen.has(url);
+    };
+    if (value.requiredAssets !== undefined && (!Array.isArray(value.requiredAssets)
+      || value.requiredAssets.length > OPEN_MAP_MAX_RESOURCES || !value.requiredAssets.every(hasAsset))) return false;
+    return styleAssets(value.style, glyphPlan(value.style).fonts).every(hasAsset);
+  } catch { return false; }
 }
-let regionsInFlight: Promise<OpenMapPackSummary[]> | undefined;
-export function listOpenMapPacks() {
+let regionsInFlight: { ready: Promise<OpenMapPackSummary[]>; all: Promise<OpenMapDownload[]> } | undefined;
+export function listOpenMapPacks(): Promise<OpenMapPackSummary[]>;
+export function listOpenMapPacks(includeUnavailable: true): Promise<OpenMapDownload[]>;
+export function listOpenMapPacks(includeUnavailable = false) {
   // Plans and the travel sheet may be observing the same change. Never issue
   // two full storage scans together and never reuse results across mutations.
   if (!regionsInFlight) {
-    const operation = readRegionSummaries();
-    regionsInFlight = operation;
-    const release = () => { if (regionsInFlight === operation) regionsInFlight = undefined; };
-    void operation.then(release, release);
+    const all = readRegionSummaries();
+    const ready = all.then(rows => rows.filter((row): row is OpenMapPackSummary => !('unavailable' in row)));
+    regionsInFlight = { ready, all };
+    const release = () => { if (regionsInFlight?.all === all) regionsInFlight = undefined; };
+    void ready.then(release, release);
   }
-  return regionsInFlight;
+  return includeUnavailable ? regionsInFlight.all : regionsInFlight.ready;
 }
-async function readRegionSummaries(): Promise<OpenMapPackSummary[]> {
+async function readRegionSummaries(): Promise<OpenMapDownload[]> {
   const database = await db();
   // A region can hold 50 MB. Validate one at a time in a single read-only
   // transaction instead of cloning all tile buffers into a getAll() result.
   return new Promise((resolve, reject) => {
-    const tx = database.transaction(STORE);
+    const tx = transaction(database);
     const store = tx.objectStore(STORE);
     const keys = store.getAllKeys();
     const items: OpenMapPackSummary[] = [];
+    const unavailable: OpenMapDownload[] = [];
     const fail = () => reject(new Error('storage_unavailable'));
     tx.onabort = tx.onerror = keys.onerror = fail;
+    tx.oncomplete = () => {
+      for (const [id, cached] of memory) {
+        if (!items.some(item => item.id === id && item.createdAt === cached.createdAt && item.bytes === cached.bytes)) memory.delete(id);
+      }
+      resolve([...items.sort((a,b) => b.createdAt.localeCompare(a.createdAt)), ...unavailable]);
+    };
     keys.onsuccess = () => {
       let index = 0;
       const next = () => {
-        if (index === keys.result.length) {
-          resolve(items.sort((a,b) => b.createdAt.localeCompare(a.createdAt)));
-          return;
-        }
+        if (index === keys.result.length) return;
         const id = keys.result[index++];
         const request = store.get(id);
         request.onerror = fail;
         request.onsuccess = () => {
           const pack: unknown = request.result;
           if (validPack(pack) && pack.id === id) items.push(summary(pack));
+          else if (typeof id === 'string') {
+            // Unreadable rows still occupy a storage slot. Only Downloads can
+            // request their labels, never their style, places or tile bytes.
+            const name = object(pack) && typeof pack.name === 'string' ? pack.name.trim().slice(0,100) : '';
+            unavailable.push({ id, name: name || id.slice(0,100), unavailable: true });
+          }
           next();
         };
       };
@@ -155,13 +224,13 @@ async function readRegionSummaries(): Promise<OpenMapPackSummary[]> {
     };
   });
 }
-export async function readOpenMapPack(id: string): Promise<OpenMapPack | null> {
-  if (memory.has(id)) return memory.get(id)!;
+export async function readOpenMapPack(id: string, fresh = false): Promise<OpenMapPack | null> {
+  if (!fresh && memory.has(id)) return memory.get(id)!;
   const database = await db();
   return new Promise((resolve,reject) => {
-    const r=database.transaction(STORE).objectStore(STORE).get(id);
-    r.onsuccess=()=>{ const p=r.result as unknown; if (!validPack(p) || p.id !== id) { resolve(null); return; } memory.clear(); memory.set(id,p); resolve(p); };
-    r.onerror=()=>reject(new Error('storage_unavailable'));
+    const tx=transaction(database),r=tx.objectStore(STORE).get(id);
+    tx.oncomplete=()=>{ const p=r.result as unknown; if (!validPack(p) || p.id !== id) { memory.delete(id); resolve(null); return; } memory.clear(); memory.set(id,p); resolve(p); };
+    tx.onerror=tx.onabort=r.onerror=()=>reject(new Error('storage_unavailable'));
   });
 }
 async function persist(pack: OpenMapPack, signal: AbortSignal) {
@@ -170,7 +239,7 @@ async function persist(pack: OpenMapPack, signal: AbortSignal) {
   signal.throwIfAborted();
   if (!validPack(pack)) throw new Error('invalid_map_pack');
   await new Promise<void>((resolve,reject) => {
-    const tx=database.transaction(STORE,'readwrite'),store=tx.objectStore(STORE),r=store.getAllKeys(); let full=false;
+    const tx=transaction(database,'readwrite'),store=tx.objectStore(STORE),r=store.getAllKeys(); let full=false;
     const abort=()=>{ try { tx.abort(); } catch { /* A completed transaction is already atomic. */ } };
     const done=(error?:unknown)=>{ signal.removeEventListener('abort',abort); if(error)reject(error);else resolve(); };
     signal.addEventListener('abort',abort,{once:true});
@@ -183,9 +252,26 @@ async function persist(pack: OpenMapPack, signal: AbortSignal) {
   memory.delete(pack.id);
   window.dispatchEvent(new Event(eventName));
 }
-export async function deleteOpenMapPack(id: string) {
+export async function deleteOpenMapPack(id: string, expected?: OpenMapDownload) {
   const database=await db();
-  await new Promise<void>((resolve,reject)=>{const t=database.transaction(STORE,'readwrite');t.objectStore(STORE).delete(id);t.oncomplete=()=>resolve();t.onerror=()=>reject(new Error('storage_unavailable'));});
+  await new Promise<void>((resolve,reject)=>{
+    const tx=transaction(database,'readwrite'), store=tx.objectStore(STORE);
+    let changed = false;
+    tx.oncomplete=()=>resolve();
+    tx.onerror=tx.onabort=()=>reject(new Error(changed ? 'pack_changed' : 'storage_unavailable'));
+    if (!expected) { store.delete(id); return; }
+    // A confirmation may have been open while a different tab replaced the
+    // region. Check the same record atomically before issuing the deletion.
+    const check=store.get(id);
+    check.onsuccess=()=>{
+      const current: unknown = check.result;
+      if (current === undefined) return;
+      const matches = 'unavailable' in expected ? !validPack(current)
+        : object(current) && current.createdAt === expected.createdAt;
+      if (expected.id !== id || !matches) { changed = true; tx.abort(); return; }
+      store.delete(id);
+    };
+  });
   regionsInFlight = undefined;
   memory.delete(id);window.dispatchEvent(new Event(eventName));
 }
@@ -302,12 +388,10 @@ export async function downloadOpenMapRegion(input:{center:Coordinates;name:strin
       }
     };
     await pool([...new Set(tileUrls)],work);
-    const assets:string[]=[];
-    if(style.glyphs)for(const [font,ranges]of glyphs.fonts)for(const start of ranges)assets.push(style.glyphs.replace('{fontstack}',encodeURIComponent(font)).replace('{range}',`${start}-${start+255}`));
-    if(typeof style.sprite==='string')for(const suffix of ['.json','.png','@2x.json','@2x.png'])assets.push(style.sprite+suffix);
-    await pool([...new Set(assets)],take);signal.throwIfAborted();
+    const assets=styleAssets(style,glyphs.fonts);
+    await pool(assets,take);signal.throwIfAborted();
     const places=[...new Map([...input.places.filter(place=>validPlace(place,bounds)),...tilePlaces.values()].map(place=>[place.id,place])).values()].slice(0,250);
-    const pack:OpenMapPack={version:1,id:`${center.latitude.toFixed(3)}:${center.longitude.toFixed(3)}:${radiusKm}`,name:input.name.trim().slice(0,100)||'Harita',center:{...center},bounds,radiusKm,createdAt:new Date().toISOString(),bytes:total,resourceCount:resources.size,tileCount,style,places,resources:[...resources].map(([url,data])=>({url,data}))};
+    const pack:OpenMapPack={version:1,id:`${center.latitude.toFixed(3)}:${center.longitude.toFixed(3)}:${radiusKm}`,name:input.name.trim().slice(0,100)||'Harita',center:{...center},bounds,radiusKm,createdAt:new Date().toISOString(),bytes:total,resourceCount:resources.size,tileCount,style,places,requiredAssets:assets,resources:[...resources].map(([url,data])=>({url,data}))};
     await persist(pack,signal);return summary(pack);
   }finally{input.signal.removeEventListener('abort',abort);controller.abort();}
 }

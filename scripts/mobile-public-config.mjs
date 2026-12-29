@@ -9,6 +9,39 @@ function first(env, ...names) {
   return names.map((name) => String(env[name] || "").trim()).find(Boolean) || "";
 }
 
+// Public storefronts only. No arbitrary redirect, per-user attribution, URL
+// credentials, deep links or non-public build settings in the mobile bundle.
+function travelOfferOptions(env) {
+  const options = {};
+  for (const [field, key, host] of [
+    ["VITE_AIRALO_OFFER_URL", "airaloAffiliateUrl", "airalo.com"],
+    ["VITE_GYG_OFFER_URL", "getYourGuideAffiliateUrl", "getyourguide.com"],
+  ]) {
+    const value = first(env, field);
+    if (!value) continue;
+    if (value === "off") {
+      options[key] = "";
+      continue;
+    }
+    try {
+      const url = new URL(value);
+      if (value.length > 2048 || !/^https:\/\/[a-z\d.-]+(?:[/?]|$)/i.test(value) ||
+          /[\s\\#]/.test(value) || url.protocol !== "https:" || url.username || url.password || url.port ||
+          ![host, "www." + host].includes(url.hostname) || !/^\/(?:[\w-]+\/)*[\w-]*$/.test(url.pathname)) {
+        throw Error();
+      }
+      const allowed = new Set(["partner_id", "affiliate_id", "aid", "cmp", "utm_source", "utm_campaign", "utm_medium", "ref"]);
+      for (const [param, token] of url.searchParams) {
+        if (!allowed.delete(param) || !/^[\w-]{1,80}$/.test(token)) throw Error();
+      }
+      options[key] = url.href;
+    } catch {
+      fail(field, "yalnız onaylı sağlayıcının herkese açık HTTPS mağaza bağlantısı veya off olabilir.");
+    }
+  }
+  return Object.keys(options).length ? { travelOffers: options } : {};
+}
+
 function origin(value, field, production) {
   let url;
   try { url = new URL(value); } catch { fail(field, "geçerli bir URL olmalı."); }
@@ -69,5 +102,5 @@ export function resolveMobilePublicConfig(env, { production = true } = {}) {
         || !claims.origin.split(',').every(value=>/^\*?\.?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/i.test(value.trim()))) throw new Error();
     } catch { fail("VITE_APPLE_MAPS_TOKEN", "yalnız alan adıyla sınırlanmış MapKit JS tokenı olabilir; özel anahtar veya Server API tokenı kullanılamaz."); }
   }
-  return { apiBaseUrl, travelAssistantApiBaseUrl, supabaseUrl, supabaseAnonKey, supportEmail, appleAuthEnabled: appleAuth !== "false", appleMapsToken };
+  return { apiBaseUrl, travelAssistantApiBaseUrl, supabaseUrl, supabaseAnonKey, supportEmail, appleAuthEnabled: appleAuth !== "false", appleMapsToken, ...travelOfferOptions(env) };
 }

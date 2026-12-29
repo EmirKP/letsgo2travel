@@ -1,6 +1,6 @@
 import { isIOSNative, plugin } from "./capacitor";
 import { formatJourneyTime, journeyDayStops, scheduleJourneyDay, type MapJourney } from "./mapJourney";
-import { nextJourneyStopId, clearJourneyProgressOwner, journeyProgressIsActive, readJourneyProgress, type JourneyProgress } from "./journeyProgress";
+import { nextJourneyStopId, clearJourneyProgressOwner, journeyProgressIsActive, readStoredJourneyProgress, type JourneyProgress } from "./journeyProgress";
 
 type NativeJourneySurface = {
   isAvailable?:()=>Promise<{available?:boolean}>;
@@ -63,9 +63,12 @@ export function syncJourneyLiveActivity(ownerId:string|null|undefined,journey:Ma
     if(currentOwner!==expected||request!==generation)return{available:false,active:false,reason:"owner-changed"};
     // A queued callback must not revive an ended guide or replace a newer
     // explicit start for the same day. Read the authoritative manual progress.
-    let current:JourneyProgress;
-    try{current=readJourneyProgress(ownerId,journey,day);}catch{return{available:true,active:false,reason:"failed"};}
-    if(current.startedAt!==progress.startedAt)return{available:true,active:false,reason:"session-changed"};
+    let current:JourneyProgress|undefined;
+    try{current=readStoredJourneyProgress(ownerId).find(item=>item.journeyId===journey.id&&item.day===day);}
+    catch{return{available:true,active:false,reason:"failed"};}
+    const stops=journeyDayStops(journey,day);
+    if(!current||current.startedAt!==progress.startedAt||current.stopIds.length!==stops.length
+      ||current.stopIds.some((id,i)=>id!==stops[i].id))return{available:true,active:false,reason:"session-changed"};
     const payload=journeyActivityPayload(journey,day,current,language,tripId);
     if(!payload){await native()?.endJourneyActivity?.({ownerId:expected,journeyId:journey.id,day});return{available:true,active:false};}
     try{const result=await native()?.syncJourneyActivity?.(payload);return{available:true,active:result?.active===true};}

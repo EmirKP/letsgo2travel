@@ -33,7 +33,13 @@ function harness(options = {}) {
     listOpenMapPacks: async () => { state.lists++; if (state.listFails) throw Error('storage_unavailable'); return [...state.packs]; },
     subscribeOpenMapPacks: listener => { listeners.add(listener); return () => listeners.delete(listener); },
     readOpenMapPack: async id => { state.reads.push(id); if (options.read) return options.read(id); return state.packs.find(pack => pack.id === id) ? { ...state.packs.find(pack => pack.id === id), places: [], style: {}, resources: [] } : null; },
-    deleteOpenMapPack: async id => { state.deletes.push(id); if (state.deleteFails) throw Error('storage_unavailable'); state.packs = state.packs.filter(pack => pack.id !== id); listeners.forEach(listener => listener()); },
+    deleteOpenMapPack: async (id,expected) => {
+      state.deletes.push(id);
+      if (state.deleteFails) throw Error('storage_unavailable');
+      if (options.beforeDelete) options.beforeDelete(expected,state);
+      state.packs = state.packs.filter(pack => pack.id !== id);
+      listeners.forEach(listener => listener());
+    },
     downloadOpenMapRegion: input => new Promise((resolve, reject) => {
       const request = { input, reject, resolve: pack => { state.packs = [pack, ...state.packs.filter(previous => previous.id !== pack.id)]; listeners.forEach(listener => listener()); resolve(pack); } };
       state.requests.push(request); input.signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')));
@@ -90,6 +96,93 @@ test('Cancellation and failed retry preserve previous maps and never claim succe
   assert.match(text(app.tree), /exceeds 50 MB/); assert.equal(app.state.packs[0].id, 'a'); assert.ok(app.button('Retry download'));
   app.click('Retry download'); app.state.requests[2].resolve(summary('b', 'New region')); await app.flush();
   assert.equal(app.state.packs.length, 2); assert.match(text(app.tree), /New region downloaded/); app.dispose();
+});
+
+test('Losing connectivity stops an in-flight transfer and allows an explicit new attempt without losing the previous map',async()=>{
+  const app=harness({packs:[summary()]});
+  try{
+    await app.flush();
+    app.click('Download this region');
+    const first=app.state.requests[0];
+    app.render({online:false});await app.flush();
+    assert.equal(first.input.signal.aborted,true);
+    assert.equal(app.button('Retry download').props.disabled,true);
+    assert.match(text(app.tree),/Download could not finish/);
+    assert.equal(app.state.packs[0].name,'Paris');
+    app.render({online:true});await app.flush();
+    assert.equal(app.state.requests.length,1);
+    app.click('Retry download');
+    app.state.requests[1].resolve(summary('b','Second region'));await app.flush();
+    assert.equal(app.state.packs.length,2);
+    assert.match(text(app.tree),/Second region downloaded/);
+  }finally{app.dispose();}
+});
+
+test('Incomplete map rows are clearly marked and cannot open, while explicit removal frees one of three slots',async()=>{
+  const app=harness({packs:[summary(),summary('b','Rome'),{id:'c',name:'Old town',unavailable:true}]});
+  try{
+    await app.flush();
+    assert.match(text(app.tree),/This map could not be opened/);
+    const row=nodes(app.tree).find(n=>n.props?.className==='tmd-open-pack'&&text(n).includes('Old town'));
+    assert.equal(row.props.disabled,true);
+    row.props.onClick();await app.flush();
+    assert.equal(app.state.reads.length,0);
+    assert.equal(app.button('Download this region').props.disabled,true);
+    app.click('Remove download Old town');app.click('Cancel');
+    assert.equal(app.state.deletes.length,0);
+    app.click('Remove download Old town');app.click('Remove download');await app.flush();
+    assert.deepEqual(app.state.deletes,['c']);
+    assert.equal(app.button('Download this region').props.disabled,false);
+    assert.equal(app.state.packs[0].name,'Paris');
+  }finally{app.dispose();}
+});
+
+test('When another tab repairs a map the old confirmation closes and lists the new download without deleting it',async()=>{
+  const damaged={id:'r',name:'Old town',unavailable:true};
+  let expected;
+  const app=harness({packs:[damaged],beforeDelete:(previous,state)=>{
+    expected=previous;
+    state.packs=[summary('r','New town')];
+    throw Error('pack_changed');
+  }});
+  try{
+    await app.flush();
+    app.click('Remove download Old town');app.click('Remove download');await app.flush();
+    assert.equal(expected,damaged);
+    assert.equal(nodes(app.tree).some(n=>n.props?.role==='alertdialog'),false);
+    assert.match(text(app.tree),/The new download was kept/);
+    assert.ok(app.button('Remove download New town'));
+    assert.equal(app.state.packs.length,1);
+    assert.equal(app.state.requests.length,0);
+  }finally{app.dispose();}
+});
+
+test('When a map disappears in another tab a fresh open releases the obsolete slot',async()=>{
+  const app=harness({packs:[summary(),summary('b','Rome'),summary('c','Milan')]});
+  try{
+    await app.flush();
+    assert.equal(app.button('Download this region').props.disabled,true);
+    app.state.packs=app.state.packs.slice(1);
+    nodes(app.tree).find(n=>n.props?.className==='tmd-open-pack').props.onClick();
+    await app.flush();
+    assert.equal(app.state.opens.length,0);
+    assert.match(text(app.tree),/This map could not be opened/);
+    assert.equal(nodes(app.tree).filter(n=>n.props?.className==='tmd-open-pack').length,2);
+    assert.equal(app.button('Download this region').props.disabled,false);
+  }finally{app.dispose();}
+});
+
+test('When another tab fills the last slot an unsuccessful download refreshes the full region list',async()=>{
+  const app=harness({packs:[summary(),summary('b','Rome')]});
+  try{
+    await app.flush();
+    app.click('Download this region');
+    app.state.packs.push(summary('c','Milan'));
+    app.state.requests[0].reject(Error('pack_limit'));await app.flush();
+    assert.match(text(app.tree),/Milan/);
+    assert.equal(app.button('Retry download').props.disabled,true);
+    assert.equal(app.state.requests.length,1);
+  }finally{app.dispose();}
 });
 
 test('Downloaded-map deletion requires explicit confirmation and a failed delete can be retried', async () => {

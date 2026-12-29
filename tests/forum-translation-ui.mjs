@@ -43,6 +43,49 @@ test('viewport gate defers provider work for off-screen rows and cleans observat
  }finally{h.dispose();}assert.equal(h.subscriptions[0].cancelled,true);
 });
 
+test('a slow question stays operable during pending translation and never reuses the old body after edit',()=>{
+ const h=harness();
+ try{
+  h.advance(1200);
+  const button=nodes(h.tree).find(node=>node.type==='button');
+  assert.ok(button,'open question without waiting for the translation service');
+  assert.match(text(button),/Yeni soruMerhaba gezgin/);
+  button.props.onClick();assert.equal(h.opened,1);
+  h.render({text:'Yeni içerik',title:'Başlık'});
+  h.resolve(0,{status:'ready',text:'Ignored translation',title:'Old question'});
+  assert.doesNotMatch(text(h.tree),/Merhaba|Ignored|Old question/);
+  h.advance(1200);
+  assert.match(text(h.tree),/BaşlıkYeni içerik/);
+  h.resolve(1,{status:'ready',text:'New body',title:'New topic'});
+  assert.match(text(h.tree),/New topicNew body/);
+  assert.doesNotMatch(text(h.tree),/Yeni içerik|Translating/);
+ }finally{h.dispose();}
+});
+
+test('returning to a mounted translated row keeps it readable without starting new work after cache expiry',()=>{
+ const h=harness({viewport:true});
+ const scroll=visible=>{h.observers[0].callback([{isIntersecting:visible}]);h.render();};
+ try{
+  scroll(true);h.resolve(0,{status:'ready',text:'First result',title:'Question'});
+  scroll(false);h.advance(601000);scroll(true);
+  assert.equal(h.subscriptions.length,1);assert.match(text(h.tree),/First result/);
+ }finally{h.dispose();}
+});
+
+test('scrolling away and returning cannot reset the two-retry cap on the same failed row',()=>{
+ const h=harness({viewport:true});
+ const scroll=visible=>{h.observers.at(-1).callback([{isIntersecting:visible}]);h.render();};
+ try{
+  scroll(true);
+  for(let i=0;i<3;i++){h.resolve(i,{status:'failed',retryAt:5000,retryOnReconnect:true});h.online();}
+  assert.equal(h.subscriptions.length,3);
+  scroll(false);h.advance(61000);scroll(true);h.online();
+  assert.equal(h.subscriptions.length,3);assert.match(text(h.tree),/Merhaba gezgin/);
+  h.render({text:'New text'});scroll(true);
+  assert.equal(h.subscriptions.length,4);
+ }finally{h.dispose();}
+});
+
 test('temporary failures recover on reconnect or backoff with a strict two-retry cap and no extra controls',()=>{
  const h=harness();try{
   h.resolve(0,{status:'failed',retryAt:60000,retryOnReconnect:true});h.online();assert.equal(h.subscriptions.length,2);assert.equal(h.subscriptions[1].retry,true);

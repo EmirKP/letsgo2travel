@@ -104,6 +104,76 @@ function routeFixture(sharedBrowser = browser(), overrides = {}) {
   const load = modules({ "./supabaseData": api }, sharedBrowser);
   return { ...sharedBrowser, load, remote, calls, api, store: load("mobile/src/lib/storage.ts"), box: load("mobile/src/lib/routeOutbox.ts"), sync: load("mobile/src/lib/routeSync.ts") };
 }
+const routeKey = "l2t.mobile.saved-routes.v1";
+function refuseReadOnce(storage, target) {
+  const original = storage.getItem;
+  storage.getItem = key => {
+    if (key !== target) return original(key);
+    storage.getItem = original;
+    throw new Error("Temporary read failure");
+  };
+}
+await test("route: a read failure between delete confirmation and the write cannot clear other plans", () => {
+  for (const owner of [null, "A"]) {
+    const f = routeFixture(), key = routeKey + (owner ? ".user-A" : ".guest");
+    const before = JSON.stringify([route("keep-plan"),route("remove-plan")]);
+    f.localStorage.setItem(key, before);
+    assert.equal(f.store.readSavedLibrarySnapshot(owner).routes.items.length, 2);
+    refuseReadOnce(f.localStorage, key);
+    assert.throws(() => f.store.deleteRoutePlan("remove-plan", owner), /Temporary read failure/);
+    assert.equal(f.localStorage.getItem(key), before);
+    assert.equal(f.localStorage.getItem("l2t.mobile.route-outbox.v1.A"), null);
+    assert.deepEqual(plain(f.store.deleteRoutePlan("remove-plan", owner)), [route("keep-plan")]);
+    assert.deepEqual(plain(routeFixture(f).store.getSavedRoutePlans(owner)), [route("keep-plan")]);
+  }
+});
+await test("route: first opening an upgraded guest library never erases an unreadable legacy copy", () => {
+  const records = JSON.stringify([route("legacy-guest")]);
+  for (const raw of [records, "{broken", "{}", ""]) {
+    const f = routeFixture();
+    f.localStorage.setItem(routeKey, raw);
+    if (raw === records) refuseReadOnce(f.localStorage, routeKey);
+    assert.equal(f.store.getGuestDataSummary().routes, 0);
+    assert.equal(f.localStorage.getItem(routeKey), raw);
+    assert.equal(f.localStorage.getItem(routeKey + ".guest"), null);
+    if (raw === records) {
+      assert.equal(f.store.getGuestDataSummary().routes, 1);
+      assert.equal(f.localStorage.getItem(routeKey + ".guest"), raw);
+      assert.equal(f.localStorage.getItem(routeKey), null);
+    }
+  }
+});
+await test("route: importing requires readable collections on both sides before the first account write", () => {
+  const bases = [routeKey, "l2t.mobile.favorite-destinations.v1", "l2t.mobile.visited-countries.v1"];
+  for (const base of bases) for (const suffix of [".user-A", ".guest"]) {
+    const f=routeFixture();
+    for (const id of bases) for (const scope of ["A","guest"]) {
+      const item = id === routeKey ? route("plan-for-"+scope) : {alpha3:scope==="A"?"FRA":"ITA",name:"example",createdAt:route().createdAt};
+      f.localStorage.setItem(id+(scope==="A"?".user-A":".guest"),JSON.stringify([item]));
+    }
+    const snapshot=()=>Array.from({length:f.localStorage.length},(_,i)=>f.localStorage.getItem(f.localStorage.key(i)));
+    const before=snapshot();
+    refuseReadOnce(f.localStorage,base+suffix);
+    assert.throws(()=>f.store.importGuestDataForUser("A"), /Temporary read failure/);
+    assert.deepEqual(snapshot(),before);
+    assert.equal(f.store.importGuestDataForUser("A").added.total,3);
+    assert.equal(f.store.importGuestDataForUser("A").added.total,0);
+    assert.equal(f.store.getGuestDataSummary().total,3);
+    assert.equal(f.store.getSavedRoutePlans("A").length,2);
+    assert.equal(f.store.getSavedRoutePlans("B").length,0);
+  }
+});
+await test("route: merging into a temporarily unreadable guest retry queue must preserve outstanding work", () => {
+  const f=routeFixture(), key="l2t.mobile.guest-data-web-sync.v1.user-A";
+  f.store.queuePendingGuestDataSync("A",["pending-plan"],true);
+  const before=f.localStorage.getItem(key);
+  refuseReadOnce(f.localStorage,key);
+  assert.throws(()=>f.store.queuePendingGuestDataSync("A",["next-plan"],false), /Temporary read failure/);
+  assert.equal(f.localStorage.getItem(key),before);
+  const merged=f.store.queuePendingGuestDataSync("A",["next-plan"],false);
+  assert.deepEqual(plain(merged.routeIds),["pending-plan","next-plan"]);
+  assert.equal(merged.profile,true);
+});
 await test("route: offline save survives restart and uses the original plan snapshot", async () => {
   const io = browser(), fixture = routeFixture(io, { upsertUserTrip: async () => { throw new Error("offline"); } });
   const input = route(); fixture.store.saveRoutePlan(input, "A"); input.input.origin = "Changed form";
@@ -264,6 +334,25 @@ await test("route: inconsistent list pages cannot take turns hiding different sa
   await f.sync.syncSavedRoutes("A", "token");
   assert.equal(reads, 2);
   assert.deepEqual(plain(f.store.getSavedRoutePlans("A").map(item => item.id).sort()), ["first-route", "second-route"]);
+});
+await test("route: a second incomplete list cannot discard a new plan or roll back an edit from the first", async () => {
+  const f=routeFixture();
+  const row=(id,hour)=>({
+    id:"remote-"+id,userId:"A",clientKey:id,
+    tripData:{saved_at:route().createdAt,plan:{routes:[{name:id,mapJourney:{updatedAt:"2026-12-20T"+hour+":00:00Z"}}]}},
+  });
+  f.api.listUserTrips=async()=>[row("known-plan",10),row("changed-plan",10)];
+  await f.sync.syncSavedRoutes("A","token");
+  let calls=0;
+  f.api.listUserTrips=async()=>++calls===1
+    ? [row("new-plan",11),row("changed-plan",12)]
+    : [row("known-plan",10),row("changed-plan",11)];
+  await f.sync.syncSavedRoutes("A","token");
+  assert.equal(calls,2);
+  const saved=routeFixture(f).store.getSavedRoutePlans("A");
+  assert.deepEqual(plain(saved.map(item=>item.id).sort()),["changed-plan","known-plan","new-plan"]);
+  assert.equal(saved.find(item=>item.id==="changed-plan").plan.routes[0].mapJourney.updatedAt,"2026-12-20T12:00:00Z");
+  assert.equal(f.calls.length,0);
 });
 await test("route: stopping an old account while a list confirmation is pending preserves both accounts", async () => {
   const f = routeFixture(), held = deferred(), saved = route("first-account");
@@ -450,12 +539,63 @@ await test("events: PredictHQ timezone-agnostic and predicted starts never sched
   const events = await load("lib/travel-events.ts").predictHqEvents(search);
   assert.deepEqual(plain(events.map(item => item.timePrecision)), ["exact", "date", "date"]);
 });
+await test("inbox: the newest read survives reloading a full history on the correct account", () => {
+  const io = browser();
+  const storage = modules({},io)("mobile/src/lib/storage.ts");
+  storage.markNotificationsRead(Array.from({length:120},(_,i)=>"archived-"+i),"A");
+  const latest = storage.markNotificationsRead(["archived-119","just-opened"],"A");
+  const reloaded = modules({},io)("mobile/src/lib/storage.ts");
+  assert.deepEqual(plain(reloaded.getReadNotificationIds("A")),plain(latest));
+  assert.equal(latest.length,120);
+  assert.ok(latest.includes("just-opened"));
+  assert.ok(latest.includes("archived-119"));
+  assert.equal(new Set(latest).size,120);
+  assert.equal(reloaded.getReadNotificationIds("B").length,0);
+  assert.equal(reloaded.getReadNotificationIds(null).length,0);
+});
 function reminderFixture() {
   const io = browser(), calls = []; let listener, failCancel = false, permissions = 0;
   const native = { checkPermissions: async () => { permissions++; return { display: "granted" }; }, schedule: async value => calls.push(["schedule", value]), cancel: async value => { calls.push(["cancel", value]); if (failCancel) throw new Error("native unavailable"); } };
   const load = modules({ "./capacitor": { isNativePlatform: () => true, plugin: () => native, addPluginListener: async (_plugin, _event, fn) => { listener = fn; return { remove: async () => { listener = null; } }; } } }, io);
   return { ...io, calls, native, reminders: load("mobile/src/lib/eventReminders.ts"), registry: () => JSON.parse(io.localStorage.getItem("l2t.mobile.event-reminders.v1") || "[]"), setFail: value => { failCancel = value; }, permissions: () => permissions, tap: value => listener?.(value) };
 }
+await test("reminder: startup waits for the account before cleaning up native reminders", async () => {
+  const source = readFileSync("mobile/src/App.tsx", "utf8");
+  const file = ts.createSourceFile("App.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let effect;
+  function visit(node) {
+    if (ts.isCallExpression(node) && node.expression.getText(file) === "useEffect" && node.arguments[0].getText(file).includes("startEventReminderMaintenance(")) effect = node.getText(file);
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  assert.ok(effect);
+  const f = reminderFixture();
+  await f.reminders.scheduleEventReminder(event(), "tr", "A");
+  const seen = [];
+  let cleanup, deps;
+  function useEffect(run, next) {
+    if (deps && next.every((v,i)=>deps[i]===v)) return;
+    cleanup?.(); deps=next; cleanup=run();
+  }
+  const render = async (ownerId, loading, recoveryPending=false) => {
+    vm.runInNewContext(effect, {useEffect, auth:{loading,recoveryPending}, ownerId,
+      startEventReminderMaintenance(owner) { seen.push(owner); return f.reminders.startEventReminderMaintenance(owner); }});
+    await settle();
+  };
+  try {
+    await render(null, true);
+    assert.equal(f.registry().length, 1);
+    await render("A", false, true);
+    assert.deepEqual(seen, []);
+    await render("A", false);
+    assert.deepEqual(seen, ["A"]);
+    await render(null, true);
+    assert.equal(f.registry().length, 1);
+    await render(null, false);
+    assert.deepEqual(seen, ["A", null]);
+    assert.equal(f.registry().length, 0);
+  } finally { cleanup?.(); }
+});
 await test("reminder: unknown, postponed and past events make no permission or native calls", async () => {
   const f = reminderFixture();
   for (const invalid of [event({ timePrecision: "date" }), event({ timePrecision: undefined }), event({ status: "postponed" }), event({ startsAt: "2026-01-01T00:00:00Z" })]) assert.equal((await f.reminders.scheduleEventReminder(invalid, "tr", "A")).ok, false);

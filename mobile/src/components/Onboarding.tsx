@@ -25,14 +25,14 @@ const interestDetails: Record<WelcomeInterest, { artwork: WelcomeArtworkKind; en
   "Macera": { artwork: "adventure", en: "Adventure", sq: "Aventurë" },
 };
 
-export function Onboarding({ onComplete, signedIn = false, guestAllowed = true }: { onComplete: (destination?: WelcomeIntent, options?: { guest: boolean }) => void | Promise<void>; signedIn?: boolean; guestAllowed?: boolean }) {
+export function Onboarding({ ownerId, onComplete, signedIn = false, guestAllowed = true }: { ownerId?: string | null; onComplete: (destination?: WelcomeIntent, options?: { guest: boolean }) => void | Promise<void>; signedIn?: boolean; guestAllowed?: boolean }) {
   const { locale, setLocale, pendingLocale, failedLocale, copy } = useI18n();
   const { preference, setPreference } = useTheme();
   const [step, setStep] = useState(0);
   const [direction, setDirection] = useState<"start" | "next" | "back">("start");
   const lastTap = useRef<{ step: number; x: number; y: number; at: number } | null>(null);
   const [preferences, setPreferences] = useState(readWelcomePreferences);
-  const [passport, setPassport] = useState(readPassportPreference);
+  const [passport, setPassport] = useState(() => readPassportPreference(ownerId));
   const [passportChanged, setPassportChanged] = useState(false);
   const [passportError, setPassportError] = useState(false);
   const [completion, setCompletion] = useState<"idle" | "pending" | "failed">("idle");
@@ -109,7 +109,7 @@ export function Onboarding({ onComplete, signedIn = false, guestAllowed = true }
     if (finished.current) return;
     if (!skipPassport && passportChanged) {
       if (!hasPassportPreference(passport)) return;
-      if (!savePassportPreference(passport.country, passport.type)) { setPassportError(true); return; }
+      if (!savePassportPreference(passport.country, passport.type, ownerId)) { setPassportError(true); return; }
     }
     finished.current = true;
     saveWelcomePreferences(preferences);
@@ -142,13 +142,18 @@ export function Onboarding({ onComplete, signedIn = false, guestAllowed = true }
         {step === 1 && <div className="welcome-theme-list" role="group" aria-labelledby="welcome-title">{themes.map(item => <button type="button" key={item.id} aria-pressed={preference === item.id} onClick={() => setPreference(item.id)}><span className={`welcome-theme-preview is-${item.id}`} aria-hidden="true"><i/><span/><span/><b/></span><span className="welcome-theme-copy"><strong>{item.title}</strong><small>{item.text}</small></span><span className="welcome-selection" aria-hidden="true">{preference === item.id && <Icon name="check" size={17}/>}</span></button>)}</div>}
         {last && <div className="welcome-passport-fields">
           <CountryPicker value={passport.country} options={passportOptions} label={copy("Pasaportu düzenleyen ülke", "Passport issuing country", "Shteti që lëshon pasaportën")} placeholder={copy("Ülke seç", "Choose country", "Zgjidh shtetin")} onChange={country => { setPassport(current => ({ ...current, country })); setPassportChanged(true); setPassportError(false); }} />
-          <label className="welcome-passport-type">{copy("Pasaport türü", "Passport type", "Lloji i pasaportës")}<select value={passport.type} onChange={event => { setPassport(current => ({ ...current, type: event.target.value })); setPassportChanged(true); setPassportError(false); }}>
-            <option value="">{copy("Tür seç", "Choose type", "Zgjidh llojin")}</option>
-            <option value="ordinary">{copy("Umuma mahsus (normal)", "Ordinary (regular)", "E zakonshme")}</option>
-            <option value="special">{copy("Hususi", "Special", "Speciale")}</option>
-            <option value="service">{copy("Hizmet", "Service", "Shërbimi")}</option>
-            <option value="diplomatic">{copy("Diplomatik", "Diplomatic", "Diplomatike")}</option>
-          </select></label>
+          <label className="welcome-passport-type">{copy("Pasaport türü", "Passport type", "Lloji i pasaportës")}
+            <span className="welcome-type-field">
+              <select value={passport.type} onChange={event => { setPassport(current => ({ ...current, type: event.target.value })); setPassportChanged(true); setPassportError(false); }}>
+                <option value="">{copy("Tür seç", "Choose type", "Zgjidh llojin")}</option>
+                <option value="ordinary">{copy("Umuma mahsus (normal)", "Ordinary (regular)", "E zakonshme")}</option>
+                <option value="special">{copy("Hususi", "Special", "Speciale")}</option>
+                <option value="service">{copy("Hizmet", "Service", "Shërbimi")}</option>
+                <option value="diplomatic">{copy("Diplomatik", "Diplomatic", "Diplomatike")}</option>
+              </select>
+              <Icon name="chevron" size={19}/>
+            </span>
+          </label>
           <p>{copy("Bu seçim vatandaşlığını veya yaşadığın ülkeyi değiştirmez. Pasaport numarası ya da belge istemiyoruz. Daha sonra Profil → Pasaport tercihim bölümünden değiştirebilirsin.", "This does not set your citizenship or country of residence. No passport number or document is needed. Change it later in Profile → My passport preference.", "Kjo zgjedhje nuk cakton shtetësinë apo vendbanimin. Nuk kërkojmë numër ose dokument pasaporte. Ndryshoje më vonë te Profili → Preferenca ime e pasaportës.")}</p>
           {!hasPassportPreference(passport) && <p className="welcome-passport-hint">{copy("Şimdi geçersen bir pasaport varsaymayız; giriş koşulları doğrulama gerektirir.", "If you skip, we won't assume a passport; entry conditions will need verification.", "Nëse e kalon, nuk supozojmë pasaportë; kushtet e hyrjes do të kërkojnë verifikim.")}</p>}
         </div>}

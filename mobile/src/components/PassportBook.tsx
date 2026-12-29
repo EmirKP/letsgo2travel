@@ -77,9 +77,17 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
   const [pending,setPending]=useState(false);
   const [notice,say]=useState('');
   const [selected,select]=useState<Selection|null>(null);
+  // PassportEntry remounts the book for each account. Keep unsaved text only
+  // for this open book, without rerendering the entire page on every keystroke.
+  const drafts=useRef(new Map<string,string>());
   // Derive from the current owner's live records. A deleted proof must never
   // survive as a verified label on a local or manually added country.
   const award=(selected?.source==='proof'?proofs:seals)?.find(row=>row.code===selected?.code);
+  const draftKey=selected&&award?[selected.source,award.code,award.date].join(':'):'';
+  const writeDraft=(value:string)=>{
+    if(value)drafts.current.set(draftKey,value);
+    else drafts.current.delete(draftKey);
+  };
   // The server sorts same-day visits by country. The newest stamp can be
   // on another page even when its verification just finished.
   const index=award?entries.indexOf(award.code):-1;
@@ -89,6 +97,8 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
   const [audible,setAudible]=useState(false);
   const audio=useRef<AudioContext|null>(null);
   const [removing,askRemove]=useState(false);
+  const cancelRemove=useRef<HTMLButtonElement>(null);
+  const removeButton=useRef<HTMLButtonElement>(null);
   const alive=useRef(true);
   const mute=()=>{
     const context=audio.current;
@@ -115,6 +125,13 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
     find(false);highlight(null);
     if(target!==page&&book.current?.contains(document.activeElement))book.current.focus({preventScroll:true});
     reverse(target<page);go(target);askRemove(false);select(null);play(false);say('');
+  };
+  const flip=(to:number)=>{
+    if(to>=0&&to<=pages&&to!==page)turn(to);
+  };
+  const closeStamp=()=>{
+    book.current?.querySelector<HTMLButtonElement>('button.dp-gps[aria-pressed="true"]')?.focus();
+    turn(page);
   };
   const openStamp=(item:Selection,animate:boolean,target=page)=>{
     find(false);highlight(null);
@@ -144,12 +161,12 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
     const last=event.changedTouches[0];
     if(!last||!start||event.touches.length)return;
     const dx=last.clientX-start.x,dy=last.clientY-start.y;
-    if(Math.abs(dx)>42&&Math.abs(dx)>Math.abs(dy)*1.5)turn(page+(dx>0?-1:1));
+    if(Math.abs(dx)>42&&Math.abs(dx)>Math.abs(dy)*1.5)flip(page+(dx>0?-1:1));
   };
   const storageError=t('Damga kaydına erişilemiyor.','Stamp storage unavailable.','Vulat nuk mund të ruhen.','Ștampilele nu pot fi salvate.');
   const check=async()=>{
     if(pending||!seals||verification?.busy)return;
-    setPending(true);say('');select(null);play(false);
+    setPending(true);say('');askRemove(false);play(false);
     let result:VisitSeal|null;
     try{result=await locateVisit()}catch{
       if(alive.current){say(t('Konum alınamadı. Konum iznini kontrol et.','Check location access and try again.','Kontrollo lejen e vendndodhjes.','Verifică accesul la locație.'));setPending(false)}
@@ -170,7 +187,13 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
   };
   const remove=()=>{
     if(!award||selected?.source!=='local')return;
-    try{setSeals(updateVisitSeal(ownerId,award,true));turn(1);window.dispatchEvent(new Event('l2t:storage-change'))}
+    try{
+      setSeals(updateVisitSeal(ownerId,award,true));
+      writeDraft('');
+      turn(page);
+      book.current?.focus();
+      window.dispatchEvent(new Event('l2t:storage-change'));
+    }
     catch{say(storageError)}
   };
   const cityTitle=t('Şehirler','Cities','Qytetet','Orașe');
@@ -178,6 +201,7 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
   const local=t('Konum damgası','Location stamp','Vulë vendndodhjeje','Ștampilă de locație');
   const verified=t('Konumla doğrulandı','Location verified','Verifikuar me vendndodhje','Locație verificată');
   const isProof=selected?.source==='proof';
+  const canSwitchStamp=award&&(isProof?seals:proofs)?.some(row=>row.code===award.code);
   const celebrating=Boolean(playing&&award);
   const stopPress=()=>{play(false);book.current?.focus({preventScroll:true})};
   const coverTitle=t('Kapak','Cover','Kopertina','Copertă');
@@ -204,8 +228,8 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
       <div ref={book} className="dp-book" tabIndex={0} role="group" aria-label={title}
         onKeyDown={e=>{
           if(e.metaKey||e.ctrlKey||e.altKey)return;
-          if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();turn(page+(e.key==='ArrowLeft'?-1:1))}
-          else if(e.key==='Home'||e.key==='End'){e.preventDefault();turn(e.key==='Home'?0:pages)}
+          if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();flip(page+(e.key==='ArrowLeft'?-1:1))}
+          else if(e.key==='Home'||e.key==='End'){e.preventDefault();flip(e.key==='Home'?0:pages)}
         }}
         onTouchStart={e=>{touch.current=e.touches.length===1?{x:e.touches[0].clientX,y:e.touches[0].clientY}:null}}
         onTouchMove={drag} onTouchCancel={e=>{touch.current=null;e.currentTarget.style.removeProperty('--leaf-turn')}} onTouchEnd={swipe}>
@@ -225,11 +249,11 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
           <div className="dp-seals">
             {cityPage<0?entries.slice((page-1)*4,page*4).map(code=>{
               const proof=proofs.find(row=>row.code===code);
-              const stamp=proof||seals?.find(s=>s.code===code);
               const active=award?.code===code;
+              const stamp=active?award:proof||seals?.find(s=>s.code===code);
               const found=match?.key==='country:'+code||undefined;
               const pressing=active&&celebrating;
-              const badge=proof?verified:confirmed.has(code)?t('Onaylı ziyaret','Approved visit','Vizitë e miratuar','Vizită aprobată'):stamp?local:t('Elle eklendi','Added manually','Shtuar manualisht','Adăugată manual');
+              const badge=active&&!isProof?local:proof?verified:confirmed.has(code)?t('Onaylı ziyaret','Approved visit','Vizitë e miratuar','Vizită aprobată'):stamp?local:t('Elle eklendi','Added manually','Shtuar manualisht','Adăugată manual');
               const face=<><span className="dp-mark" onAnimationStart={event=>{
                 if(pressing&&event.animationName==='dp-print')strikeStamp(audio.current);
               }}><CountryFlag code={code}/><b>{code}</b></span>
@@ -278,16 +302,28 @@ export default function PassportBook({title,ownerId,codes,approved,verification,
           <button type="button" className="dp-replay" disabled={celebrating} aria-label={t('Damga animasyonunu tekrar oynat','Replay stamp animation','Riluaj animacionin e vulës','Reia animația ștampilei')}
             onClick={()=>{if(selected)openStamp(selected,true)}}><Icon name="refresh" size={19}/></button>
         </div>
-        {isProof&&seals?.some(row=>row.code===award.code)&&<button type="button" onClick={()=>openStamp({code:award.code,source:'local'},false)}>
-          {t('Cihazdaki damgayı göster','View device stamp','Shfaq vulën në pajisje','Vezi ștampila de pe dispozitiv')}
+        {canSwitchStamp&&<button type="button" onClick={()=>openStamp({code:award.code,source:isProof?'local':'proof'},false)}>
+          {isProof?t('Cihazdaki damgayı göster','View device stamp','Shfaq vulën në pajisje','Vezi ștampila de pe dispozitiv'):
+            t('Doğrulanmış damgayı göster','View verified stamp','Shfaq vulën e verifikuar','Vezi ștampila verificată')}
         </button>}
         {add&&!codes.includes(award.code)&&!proofs.some(row=>row.code===award.code)&&<button type="button" onClick={()=>add(award.code)}>
           {t('Profilimdeki haritaya ekle','Add to my profile map','Shto te harta e profilit','Adaugă pe harta profilului')}
         </button>}
-        {!isProof&&<button type="button" onClick={()=>removing?remove():askRemove(true)}>{removing?t('Damgayı silmeyi onayla','Confirm removal','Konfirmo fshirjen','Confirmă ștergerea'):t('Cihazdaki damgayı sil','Delete device stamp','Fshi vulën në pajisje','Șterge ștampila de pe dispozitiv')}</button>}
-        <button type="button" onClick={()=>turn(page)}>{t('Kapat','Close','Mbyll','Închide')}</button>
+        {!isProof&&<button ref={removeButton} type="button" className="dp-remove" data-confirm={removing} disabled={pending} onClick={()=>{
+          if(removing){remove();return}
+          askRemove(true);
+          cancelRemove.current?.focus();
+        }}>
+          <Icon name="trash" size={15}/>
+          {removing?t('Damgayı silmeyi onayla','Confirm removal','Konfirmo fshirjen','Confirmă ștergerea'):
+            t('Cihazdaki damgayı sil','Delete device stamp','Fshi vulën në pajisje','Șterge ștampila de pe dispozitiv')}
+        </button>}
+        <button ref={cancelRemove} type="button" onClick={removing?()=>{askRemove(false);removeButton.current?.focus()}:closeStamp}>
+          {removing?t('Vazgeç','Cancel','Anulo','Renunță'):t('Kapat','Close','Mbyll','Închide')}
+        </button>
       </div>}
-      {award&&<StampActions key={selected?.source+award.code+award.date} ownerId={ownerId} stamp={award} country={name(award.code)} verified={isProof} card={card}/>}
+      {award&&<StampActions key={draftKey} ownerId={ownerId} stamp={award} country={name(award.code)} verified={isProof} card={card}
+        readDraft={()=>drafts.current.get(draftKey)??''} writeDraft={writeDraft}/>}
       {typeof AudioContext!=='undefined'&&<label className="dp-sound"><input type="checkbox" checked={audible} onChange={event=>{
         if(event.currentTarget.checked){
           audio.current=prepareStampSound(audio.current);

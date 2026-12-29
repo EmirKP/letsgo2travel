@@ -21,12 +21,14 @@ test('Social post to place review in four languages, with intercepted synthetic 
     bundle:true, write:false, jsx:'automatic',outdir:'out',
     stdin:{resolveDir:resolve('mobile'),loader:'tsx',contents:`
       import {createRoot} from 'react-dom/client';
-      import {SocialPlaceImport} from './src/components/SocialPlaceImport';
+      import {ImportFields, SocialPlaceImport} from './src/components/SocialPlaceImport';
       import './src/components/map-journey-planner.css';
       const root = createRoot(document.getElementById('app'));
+      window.incoming=item=>root.render(<div className="mj-social-import"><ImportFields incoming={item} locale="en"
+        localPlaces={()=>[]} openMap={false} onPick={place=>window.picks.push(place)}/></div>);
       window.show=(locale,openMap=false)=>{
         window.picks=[];
-        root.render(<section className="mj-workspace">
+        root.render(<section className="mj-workspace" data-open-map={String(openMap)}>
           <SocialPlaceImport key={locale} locale={locale} openMap={openMap} center={{latitude:41,longitude:29}}
             localPlaces={()=>[window.localPlace]} onPick={place=>window.picks.push(place)}/>
         </section>);
@@ -173,6 +175,87 @@ test('Social post to place review in four languages, with intercepted synthetic 
     await page.getByRole('button',{name:'Paylaşım bağlantısı ve açıklaması'}).click();
     assert.equal(await raw.inputValue(),instagram);
     assert.equal(await input.inputValue(),'Müze, İstanbul');
+    const restore = page.locator('button').filter({hasText:'Topkapı Sarayı İstanbul'});
+    assert.equal(await restore.count(),1);
+    await restore.press('Enter');
+    assert.equal(await input.inputValue(),'Topkapı Sarayı İstanbul');
+    assert.equal(calls.length,before+1);
+    await input.fill('@private');
+    await page.getByRole('button',{name:'Paylaşım bağlantısı ve açıklaması'}).click();
+    assert.doesNotMatch(await page.locator('form').innerText(),/@private/);
+    await page.getByRole('button',{name:'Video',exact:true}).press('Enter');
+    assert.equal(await input.inputValue(),'@private');
+    assert.equal(await submit.isDisabled(),true);
+    await toggle.click();
+    await toggle.click();
+    assert.equal(await raw.inputValue(),'');
+    assert.equal(await restore.count(),0);
+    assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+    assert.deepEqual(errors,[]);
+  });
+  await t.test('Choosing a local match ends the pending search, including late errors',async()=>{
+    await page.evaluate(()=>window.show('en'));
+    await toggle.click();
+    await raw.fill('📍 Başçarşı\n'+instagram);
+    const pending=Promise.withResolvers(),started=Promise.withResolvers();
+    reply=()=>{started.resolve();return pending.promise;};
+    await submit.click();
+    await started.promise;
+    await results.first().click();
+    const stopped=await submit.isEnabled();
+    pending.resolve({status:503,json:{code:'offline'}});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(stopped,true);
+    assert.equal(await page.getByRole('alert').count(),0);
+    assert.equal((await picks()).length,1);
+    assert.equal((await picks())[0].name,'Başçarşı');
+    assert.deepEqual(errors,[]);
+  });
+  await t.test('A different tagged venue is selectable even if the link already supplies a name',async()=>{
+    const before=calls.length;
+    await raw.fill('📍 Demo Museum\nhttps://maps.apple.com/place?name=Another+Museum');
+    assert.equal(await input.inputValue(),'Another Museum');
+    const choices=page.locator('.mj-import-labels button');
+    assert.deepEqual(await choices.allTextContents(),['Another Museum','Demo Museum']);
+    await choices.last().press('Enter');
+    assert.equal(await input.inputValue(),'Demo Museum');
+    await choices.first().click();
+    assert.equal(await input.inputValue(),'Another Museum');
+    assert.equal(calls.length,before);
+    assert.deepEqual(errors,[]);
+  });
+  await t.test('Switching map providers keeps reviewed text and cancels old results',async()=>{
+    const pending=Promise.withResolvers(),started=Promise.withResolvers();
+    reply=()=>{started.resolve();return pending.promise;};
+    await input.fill('Demo Museum');
+    await submit.click();
+    await started.promise;
+    await page.evaluate(()=>window.show('en',true));
+    await page.locator('[data-open-map=true]').waitFor();
+    const stopped=await submit.isEnabled();
+    pending.resolve({json:{data:responses}});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(stopped,true);
+    assert.equal(await input.inputValue(),'Demo Museum');
+    assert.equal(await results.count(),0);
+    reply=()=>({json:{data:[...responses,place]}});
+    await submit.click();
+    await results.first().waitFor();
+    assert.equal(calls.at(-1).openMap,'1');
+    assert.equal(await results.count(),1);
+    assert.deepEqual(errors,[]);
+  });
+  await t.test('Native map and caption labels stay separate and never trigger search on selection',async()=>{
+    const before=calls.length;
+    await page.evaluate(()=>window.incoming({id:'sample',platform:'Apple Maps',createdAt:1,
+      suggestion:'Demo Museum',linkSuggestion:'Another Museum',caption:'📍 Demo Museum'}));
+    await raw.waitFor({state:'detached'});
+    assert.equal(await input.inputValue(),'Demo Museum');
+    const choices=page.locator('.mj-import-labels button');
+    assert.deepEqual(await choices.allTextContents(),['Another Museum','Demo Museum']);
+    await choices.first().press('Enter');
+    assert.equal(await input.inputValue(),'Another Museum');
+    assert.equal(calls.length,before);
     assert.deepEqual(errors,[]);
   });
 });

@@ -27,11 +27,11 @@ import { flightSelectionDeadline } from "../../../lib/flight-progress";
 import type { TicketFields } from "../lib/ticketText";
 import { COUNTRY_LIST } from "../data/countries";
 import { alpha2FromAlpha3, alpha3FromAlpha2 } from "../data/countryIso";
-import { airportTimeZone } from "../../../lib/airport-time-zones";
+import { airportTimeZone, airportZoneOptions } from "../../../lib/airport-time-zones";
 import { zonedParts } from "../../../lib/zoned-time";
 import { searchAirports, type AirportOption } from "../lib/airports";
 import { clampLocalDate, flightArrivalDateBounds, localIsoDate } from "../lib/dates";
-import { flightTimes, normalizeFlightNumber, normalizePnr, tripFormError } from "../lib/cockpitForm";
+import { flightTimes, normalizeFlightNumber, normalizePnr, revealRejectedTripDate, tripFormError } from "../lib/cockpitForm";
 import { endAllFlightActivities, PROVIDER_ACTIVITY_MIN_RETENTION_MS, syncFlightReminders } from "../lib/liveActivity";
 import { createId } from "../lib/id";
 import { useI18n } from "../lib/i18n";
@@ -286,7 +286,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
   useLayoutEffect(() => { scanRef.current = scan; }, [scan]);
   const [selectedTripId, setSelectedTripId] = useState(() => user?.id ? readActiveTripContext(user.id)?.tripId || "" : "");
   const [airportGuideCode, setAirportGuideCode] = useState("");
-  const [transferRequest, setTransferRequest] = useState<{ code: string; id: number; tripId?: string } | null>(null);
+  const [transferRequest, setTransferRequest] = useState<{ airport?: AirportOption; id: number; tripId?: string } | null>(null);
   const [savedTripId, setSavedTripId] = useState("");
   const selector = useRef<HTMLDivElement>(null);
   const saveNotice = useRef<HTMLDivElement>(null);
@@ -597,7 +597,16 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
   const earliestStart = form.mode === "flight" && departureZone ? zonedParts(clock, departureZone).date : localIsoDate(0);
   const arrivalBounds = flightArrivalDateBounds(form.startDate, form.endDate);
   const earliestArrival = arrivalBounds.min;
-  const availableZones = useMemo(() => Intl.supportedValuesOf("timeZone"), []);
+  const needsZonePicker = formOpen && manualFlight && form.mode === "flight" && [form.originAirport, form.airport].some((item, index) =>
+    item && (editTicket || !(index === 0 ? departureZone : arrivalZone)) && !airportTimeZone(item.iata));
+  const zoneChoices = useMemo(() => {
+    if (!needsZonePicker) return null;
+    const zones = new Set(airportZoneOptions());
+    // The device may format an alias without listing it as canonical.
+    if (departureZone) zones.add(departureZone);
+    if (arrivalZone) zones.add(arrivalZone);
+    return [...zones].map(value => <option key={value} value={value}>{localTimeZoneLabel(value, locale)}</option>);
+  }, [needsZonePicker, departureZone, arrivalZone, locale]);
   // Only wall-clock inputs influence DST ambiguity. PNR, airline and checklist
   // keystrokes must not repeat the two time-zone searches.
   const { originAirport, airport, startDate, departureTime, arrivalDate, arrivalTime } = form;
@@ -634,6 +643,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
     event.preventDefault();
     const session = captureSession();
     if (!session || busy || loading || pendingCreate.current?.userId === session.userId) return;
+    if (revealRejectedTripDate(event.currentTarget)) return;
     if (matchedFlight && !matchedFlight.progress && Date.parse(matchedFlight.departureAt) <= Date.now()) {
       setError(pastDepartureMessage);
       return;
@@ -1027,7 +1037,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
           value={form.airport}
           onChange={(airport) => {
             if (!airport) {
-              setForm({ ...form, airport: null, arrivalUtc: undefined });
+              setForm({ ...form, airport: null, destinationCity: "", destinationCountry: "", destinationCode: "", countryAlpha3: "", arrivalUtc: undefined });
               return;
             }
             // Havalimanı seçimi ülke, şehir ve ISO kodunu OTOMATİK doldurur.
@@ -1035,7 +1045,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
               ...form,
               airport,
               arrivalUtc: undefined,
-              destinationCity: airport.city || form.destinationCity,
+              destinationCity: airport.city || "",
               destinationCountry: airport.country,
               destinationCode: airport.countryCode,
               countryAlpha3: "",
@@ -1085,7 +1095,7 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
           const airport = form[field];
           const zone = index === 0 ? departureZone : arrivalZone;
           const label = index === 0 ? copy("Kalkış saat dilimi", "Departure time zone") : copy("Varış saat dilimi", "Arrival time zone");
-          return airport && (editTicket || !zone) && <label key={field}>{label}{airportTimeZone(airport.iata) ? <span>{localTimeZoneLabel(zone, locale, airport.city)}</span> : <select required value={zone} onChange={event => setForm({ ...form, [field]: { ...airport, timeZone: event.target.value }, [field === "originAirport" ? "departureUtc" : "arrivalUtc"]: undefined })}><option value="">{copy("Biletteki şehrin saat dilimini seç", "Choose the time zone of the ticket city")}</option>{availableZones.map(value => <option key={value} value={value}>{localTimeZoneLabel(value, locale)}</option>)}</select>}</label>;
+          return airport && (editTicket || !zone) && <label key={field}>{label}{airportTimeZone(airport.iata) ? <span>{localTimeZoneLabel(zone, locale, airport.city)}</span> : <select required value={zone} onChange={event => setForm({ ...form, [field]: { ...airport, timeZone: event.target.value }, [field === "originAirport" ? "departureUtc" : "arrivalUtc"]: undefined })}><option value="">{copy("Biletteki şehrin saat dilimini seç", "Choose the time zone of the ticket city")}</option>{zoneChoices}</select>}</label>;
         })}
       </div>}
       {form.mode === "flight" && !areFlightFieldsSupported() && <p className="form-hint">{copy("Uçuş detayları (IATA/uçuş no) sunucu güncellemesi tamamlanana kadar kaydedilmeyebilir; diğer bilgiler güvenle saklanır.", "Flight details (IATA/flight number) may not save until the server update is complete; other details remain safe.")}</p>}
@@ -1204,9 +1214,9 @@ export function CockpitScreen({ user, accessToken, focusTripId, onFocusHandled, 
       </Sheet>
       {editingTrip && <CockpitTripEditor key={editingTrip.id} trip={editingTrip} busy={Boolean(busy)} error={editError} conflict={editConflict} onReload={reloadTripForEdit} onSave={saveTripEdits} onClose={() => setEditingTrip(null)}/>}
       <Sheet open={Boolean(airportGuideCode)} title={copy("Uçuşunun havalimanı", "Your flight's airport", "Aeroporti i fluturimit")} size="large" onClose={() => setAirportGuideCode("")}>
-        {airportGuideCode && <Suspense fallback={<p role="status">{copy("Havalimanı bilgileri açılıyor…", "Opening airport information…", "Po hapet informacioni i aeroportit…")}</p>}><AirportGuideScreen initialAirportCode={airportGuideCode} onNotice={onNotice} onOpenTransfer={() => { setTransferRequest({ code: airportGuideCode, id: Date.now(), tripId: selectedTrip?.id }); setAirportGuideCode(""); }}/></Suspense>}
+        {airportGuideCode && <Suspense fallback={<p role="status">{copy("Havalimanı bilgileri açılıyor…", "Opening airport information…", "Po hapet informacioni i aeroportit…")}</p>}><AirportGuideScreen initialAirportCode={airportGuideCode} onNotice={onNotice} onOpenTransfer={airport => { setTransferRequest({ airport, id: Date.now(), tripId: selectedTrip?.id }); setAirportGuideCode(""); }}/></Suspense>}
       </Sheet>
-      {transferRequest && <Suspense fallback={<p role="status">{copy("Aktarma yardımcısı açılıyor…", "Opening transfer assistant…", "Po hapet ndihmësi i tranzitit…")}</p>}><JourneyToolsHub key={transferRequest.id} hideOverview initialAirportCode={transferRequest.code}
-        arrivalUpdate={selectedTrip && selectedTrip.id === transferRequest.tripId ? transferArrival(selectedTrip, transferRequest.code, clock) : null} initialTool="airport" user={user} ownerId={userId} accessToken={accessToken} onOpenAccount={onOpenAccount} onNotice={onNotice} onNavigate={() => {}}/></Suspense>}
+      {transferRequest && <Suspense fallback={<p role="status">{copy("Aktarma yardımcısı açılıyor…", "Opening transfer assistant…", "Po hapet ndihmësi i tranzitit…")}</p>}><JourneyToolsHub key={transferRequest.id} hideOverview initialAirport={transferRequest.airport}
+        arrivalUpdate={selectedTrip && selectedTrip.id === transferRequest.tripId && transferRequest.airport ? transferArrival(selectedTrip, transferRequest.airport.iata, clock) : null} initialTool="airport" user={user} ownerId={userId} accessToken={accessToken} onOpenAccount={onOpenAccount} onNotice={onNotice} onNavigate={() => {}}/></Suspense>}
   </div>;
 }

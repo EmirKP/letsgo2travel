@@ -27,7 +27,7 @@
 .tp-planner .tp-options button[aria-pressed="true"] { background: #075dd4; color: #fff; }
 .tp-options svg { flex-shrink: 0; }
 .tp-planner p { font-size: .84rem; line-height: 1.5; margin: 0; color: var(--theme-muted); }
-.tp-planner p[role="alert"] { color: var(--theme-error, #b43338); }
+.tp-planner p[role="alert"] { color: var(--theme-danger, #b43338); }
 .tp-planner .tp-field { gap: 6px; font-size: .9rem; font-weight: 650; }
 .tp-field :is(input,textarea,select) {
   width: 100%;

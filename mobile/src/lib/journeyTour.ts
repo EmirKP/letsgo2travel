@@ -6,6 +6,7 @@ import { isIOSNative, isNativePlatform, plugin } from './capacitor';
 import { usesOpenJourneyMap } from './journeyMapRequest';
 import { openExternal } from './native';
 import { movement } from './tourNavigation';
+import { useJourneyVisible } from './journeyVisibility';
 
 function reduceMotion() { return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false; }
 
@@ -70,15 +71,13 @@ export function useTourPlayback(autoPlay:boolean, hasPath:boolean, suspended:boo
   const [paused,setPaused]=useState(false);
   const [clock]=useState(createPreviewClock);
   const elapsed=useRef(0);
-  const [visible,setVisible]=useState(()=>document.visibilityState!=='hidden');
+  const visible=useJourneyVisible();
   const conserve=useMapPower(visible&&!suspended);
   useEffect(()=>{
     const media=window.matchMedia?.('(prefers-reduced-motion: reduce)');
     const change=()=>setReduced(reduceMotion());
-    const visibility=()=>setVisible(document.visibilityState!=='hidden');
-    document.addEventListener('visibilitychange',visibility);
     media?.addEventListener?.('change',change);
-    return ()=>{document.removeEventListener('visibilitychange',visibility);media?.removeEventListener?.('change',change);};
+    return ()=>media?.removeEventListener?.('change',change);
   },[]);
   const running=playing && !disabled && !reduced && !conserve && mapReady!==false;
   const waiting=!mapReady || !hasPath;
@@ -116,14 +115,14 @@ export function useTourPlayback(autoPlay:boolean, hasPath:boolean, suspended:boo
 export function useTourLocation(active:boolean,visible:boolean,scope:string,session?:string|null,conserve=false,target?:Coordinates & {id:string}) {
   const [tracking,setTracking]=useState('');
   const [fix,setFix]=useState<{scope:string;point:Coordinates;heading?:number;accuracy:number;at:number;approached?:string}>();
-  const published=useRef<{measurement:string;fix:NonNullable<typeof fix>} | null>(null);
+  const published=useRef<{measurement:string;fix:NonNullable<typeof fix>;last:Parameters<typeof movement>[0];latestAt:number} | null>(null);
   const destination=useRef(target);
   useEffect(()=>{destination.current=target;},[target]);
   const [distance,setDistance]=useState({scope:'',meters:0});
   const measurement=scope+':'+(session||'');
   const [failed,setFailed]=useState(false);
   const [focusKey,setFocusKey]=useState(0);
-  const enabled=active && visible && tracking===scope;
+  const enabled=active && visible && tracking===measurement;
   const location=enabled && fix?.scope===scope ? fix.point : undefined;
   useEffect(()=>{
     if(!enabled){
@@ -132,11 +131,14 @@ export function useTourLocation(active:boolean,visible:boolean,scope:string,sess
     }
     // Switching power policy replaces the watch, not the walk. Carry only a
     // still-valid fix from this session, with its original expiry and focus.
-    let sent=published.current?.measurement===measurement?published.current.fix:undefined;
-    if(sent && Date.now()-sent.at>=30000)sent=undefined;
+    // A stationary reading may refresh expiry without triggering a render.
+    // Count the first segment after a power change from the last walk sample.
+    const retained=published.current?.measurement===measurement && Date.now()-published.current.latestAt<30000
+      ? published.current : undefined;
+    let sent=retained?.fix;
     if(!sent){published.current=null;setFix(undefined);}
     let disposed=false, first=!sent, watch:number|undefined,stale:number|undefined;
-    let last:Parameters<typeof movement>[0],bearing=sent?.heading,latest=sent?.at??0;
+    let last=retained?.last,bearing=sent?.heading,latest=retained?.latestAt??0;
     let armed:string|undefined,approached=sent?.approached;
     const expire=()=>{
       if(disposed)return;
@@ -163,6 +165,7 @@ export function useTourLocation(active:boolean,visible:boolean,scope:string,sess
         const sample={latitude,longitude,at,accuracy};
         const delta=movement(last,sample);
         if(delta!=='still')last=sample;
+        if(published.current){published.current.latestAt=at;published.current.last=last;}
         if(delta&&delta!=='still'){
           bearing=delta.heading;
           setDistance(prev=>({scope:measurement,meters:(prev.scope===measurement?prev.meters:0)+delta.meters}));
@@ -189,7 +192,7 @@ export function useTourLocation(active:boolean,visible:boolean,scope:string,sess
             && distanceKm(sent.point,sample)*1000<(conserve?5:2.5))return;
         }
         sent={scope,point:{latitude,longitude},heading:bearing,accuracy,at,approached};
-        published.current={measurement,fix:sent};
+        published.current={measurement,fix:sent,last,latestAt:at};
         setFix(sent);
         if(first){first=false;setFocusKey(k=>k+1);}
       },lost,{enableHighAccuracy:!conserve,timeout:16000,maximumAge:conserve?15000:10000});
@@ -197,9 +200,9 @@ export function useTourLocation(active:boolean,visible:boolean,scope:string,sess
     return ()=>{disposed=true;window.clearTimeout(stale);if(watch!==undefined)navigator.geolocation.clearWatch(watch);};
   },[enabled,scope,measurement,conserve]);
   return {enabled,location,focusKey,failed,approaching:!!location && !conserve && !!target && fix?.approached===target.id,
-    heading:location?fix?.heading:undefined,accuracy:location?fix?.accuracy:undefined,
+    heading:location?fix?.heading:undefined,accuracy:location?fix?.accuracy:undefined,measuredAt:location?fix?.at:undefined,
     walkedMeters:distance.scope===measurement?Math.round(distance.meters):0,
-    toggle:()=>{setFailed(false);setTracking(enabled?'':scope);},
+    toggle:()=>{setFailed(false);setTracking(enabled?'':measurement);},
     recenter:()=>setFocusKey(k=>k+1)};
 }
 

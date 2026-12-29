@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { createAppDateFormatter, formatAppDate } from '../lib/localeFormatting';
 import { DATE_LOCALES } from '../lib/locale';
@@ -6,8 +6,8 @@ import type { JourneyPlace } from '../lib/mapJourney';
 import { usePlaceRoute } from './usePlaceRoute';
 import { usesOpenJourneyMap } from '../lib/journeyMapRequest';
 import { readSavedPlaces, saveTravelPlace } from '../lib/savedPlaces';
-import { placeLabels } from '../lib/socialPlaceImport';
-import { LINK_LIFETIME, type IncomingPlace } from '../lib/travelShare';
+import { placeChoices, placeLabels } from '../lib/socialPlaceImport';
+import { LINK_LIFETIME, shareKey, type IncomingPlace } from '../lib/travelShare';
 import { ImportFields } from './SocialPlaceImport';
 import { JourneyMap } from './JourneyMap';
 import { Sheet } from './Sheet';
@@ -21,8 +21,6 @@ type Props = {
   onCreate: () => void;
   onFinish: (id: string, routeId?: string, bookmarked?: boolean, keepLink?: boolean) => void;
 };
-
-const shareKey = (item: IncomingPlace) => item.id + ':' + item.createdAt;
 
 export default function TravelShareSheet(props: Props) {
   const [id, setId] = useState(props.items[0].id);
@@ -52,11 +50,21 @@ function PlaceReview({ item, items, title, ownerId, onSelect, onClose, onCreate,
   const route = usePlaceRoute(ownerId, true);
   const { journey } = route;
   const [place, setPlace] = useState<JourneyPlace | null>(null);
-  const [multiple] = useState(() => placeLabels(item.caption).length > 1);
+  const [multiple] = useState(() => placeChoices(item.caption, item.linkSuggestion || item.suggestion).length > 1);
   const [keepLink, setKeepLink] = useState(multiple);
   const [alreadySaved, setAlreadySaved] = useState(false);
   const [error, setError] = useState('');
   const [discarding, setDiscarding] = useState(false);
+  const removeButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const wasDiscarding = useRef(false);
+  useLayoutEffect(() => {
+    // Both views replace the focused control. Keep keyboard focus inside
+    // the sheet and make the non-destructive choice the default.
+    if (discarding) cancelButton.current?.focus();
+    else if (wasDiscarding.current) removeButton.current?.focus();
+    wasDiscarding.current = discarding;
+  }, [discarding]);
   const labels = useMemo(() => {
     const format = createAppDateFormatter(DATE_LOCALES[locale], { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' });
     return items.map(entry => [
@@ -72,8 +80,16 @@ function PlaceReview({ item, items, title, ownerId, onSelect, onClose, onCreate,
   function bookmark() {
     if (!place) return;
     try {
-      const saved = saveTravelPlace(place, ownerId);
-      if (saved.error || !saved.items.some(entry => entry.place.id === place.id)) throw new Error('unavailable');
+      // “Done” acknowledges an existing bookmark. It must not recreate one
+      // deleted elsewhere while the review was still on screen.
+      const saved = alreadySaved ? readSavedPlaces(ownerId) : saveTravelPlace(place, ownerId);
+      if (saved.error) throw new Error('unavailable');
+      if (!saved.items.some(entry => entry.place.id === place.id)) {
+        if (!alreadySaved) throw new Error('unavailable');
+        setAlreadySaved(false);
+        setError(t('Bu yer artık kayıtlı değil. Yeniden eklemek için kaydet.', 'This place is no longer saved. Save it again to add it back.', 'Ky vend nuk është më i ruajtur. Ruaje sërish për ta shtuar.', 'Acest loc nu mai este salvat. Salvează-l din nou pentru a-l adăuga.'));
+        return;
+      }
       onFinish(item.id, undefined, true, keepLink);
     } catch (cause) {
       setError(cause instanceof Error && cause.message === 'full'
@@ -95,7 +111,7 @@ function PlaceReview({ item, items, title, ownerId, onSelect, onClose, onCreate,
         {discarding ? <>
           <p>{t('Bu paylaşım cihazdan kaldırılsın mı?', 'Remove this shared item from this device?', 'Ta heq këtë ndarje nga pajisja?', 'Elimini această distribuire de pe dispozitiv?')}</p>
           <button type="button" className="primary-wide" onClick={() => onFinish(item.id)}>{remove}</button>
-          <button type="button" className="secondary-wide" onClick={() => setDiscarding(false)}>{cancel}</button>
+          <button type="button" ref={cancelButton} className="secondary-wide" onClick={() => setDiscarding(false)}>{cancel}</button>
         </> : <>
           {route.choice}
           <section className="mj-social-import">
@@ -110,7 +126,7 @@ function PlaceReview({ item, items, title, ownerId, onSelect, onClose, onCreate,
           {!route.choice && <button type="button" className="secondary-wide" onClick={onCreate}>{t('Rota oluştur', 'Create a route', 'Krijo itinerar', 'Creează un traseu')}</button>}
           <p>{t('Bağlantının silineceği tarih', 'Link expires', 'Lidhja skadon më', 'Linkul expiră la')} · {expires}</p>
           <button type="button" className="secondary-wide" onClick={onClose}>{t('Daha sonra', 'Later', 'Më vonë', 'Mai târziu')}</button>
-          <button type="button" className="share-remove" onClick={() => setDiscarding(true)}>{remove}</button>
+          <button type="button" ref={removeButton} className="share-remove" onClick={() => setDiscarding(true)}>{remove}</button>
         </>}
       </div>
     </div>

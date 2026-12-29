@@ -340,14 +340,28 @@ async function safely<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 
-function normalizeProfile(row: ProfileRow): UserProfileData | null {
-  const id = safeString(row.id, 80);
-  if (!id) return null;
+// A partial success must not erase the cached passport or acknowledge a
+// pending edit. Older profiles legitimately stored an empty array as null.
+function confirmedCountryList(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 250 ||
+      value.some(item => typeof item !== "string" || !item.trim() || item.trim().length > 16)) {
+    throw new SupabaseDataError("service_unavailable", 502);
+  }
+  return safeStringList(value);
+}
+
+function normalizeProfile(rows: ProfileRow[], owner: string): UserProfileData | null {
+  if (!Array.isArray(rows) || rows.length > 1) throw new SupabaseDataError("service_unavailable", 502);
+  if (!rows.length) return null;
+  const row = rows[0];
+  if (typeof row?.id !== "string" || row.id.toLowerCase() !== owner.toLowerCase()) {
+    throw new SupabaseDataError("service_unavailable", 502);
+  }
   return {
-    id,
+    id: owner,
     username: nullableString(row.username, 40),
-    wishlistCountries: safeStringList(row.wishlist_countries),
-    visitedCountries: safeStringList(row.visited_countries),
+    wishlistCountries: row.wishlist_countries === null ? [] : confirmedCountryList(row.wishlist_countries),
+    visitedCountries: row.visited_countries === null ? [] : confirmedCountryList(row.visited_countries),
     optInLeaderboard: row.opt_in_leaderboard === true,
   };
 }
@@ -527,7 +541,7 @@ export async function getUserProfile(userId: string, accessToken: string) {
     const rows = await requestJson<ProfileRow[]>(dataUrl("profiles", params), {
       headers: dataHeaders(accessToken),
     });
-    return rows[0] ? normalizeProfile(rows[0]) : null;
+    return normalizeProfile(rows, userId);
   });
 }
 
@@ -564,9 +578,16 @@ export async function updateUserProfile(userId: string, update: UserProfileUpdat
       headers: dataHeaders(accessToken, "return=representation"),
       body,
     });
-    const profile = rows[0] ? normalizeProfile(rows[0]) : null;
+    const profile = normalizeProfile(rows, userId);
     if (!profile && expectedWishlist !== undefined) throw new SupabaseDataError("conflict", 409);
     if (!profile) throw new SupabaseDataError("not_found", 404);
+    // A stale representation is neither a confirmed save nor a refusal.
+    if ((body.username !== undefined && profile.username !== body.username)
+      || (body.opt_in_leaderboard !== undefined && rows[0].opt_in_leaderboard !== body.opt_in_leaderboard)
+      || (Array.isArray(body.visited_countries) && (profile.visitedCountries.length !== body.visited_countries.length ||
+        body.visited_countries.some(id => !profile.visitedCountries.includes(id))))) {
+      throw new SupabaseDataError("service_unavailable", 502);
+    }
     return profile;
   });
 }
@@ -628,6 +649,8 @@ export async function mergeUserProfileCountries(
 ) {
   assertUserId(userId);
   return safely(async () => {
+    const wishlist = safeStringList(wishlistCountries);
+    const visited = safeStringList(visitedCountries);
     const rows = await requestJson<Array<{
       wishlist_countries?: unknown;
       visited_countries?: unknown;
@@ -637,15 +660,20 @@ export async function mergeUserProfileCountries(
       method: "POST",
       headers: dataHeaders(accessToken),
       body: {
-        p_wishlist: safeStringList(wishlistCountries),
-        p_visited: safeStringList(visitedCountries),
+        p_wishlist: wishlist,
+        p_visited: visited,
       },
     });
+    if (!Array.isArray(rows) || rows.length !== 1 || !rows[0]) throw new SupabaseDataError("service_unavailable", 502);
     const row = rows[0];
-    if (!row) throw new SupabaseDataError("not_found", 404);
+    const savedWishlist = confirmedCountryList(row.wishlist_countries);
+    const savedVisits = confirmedCountryList(row.visited_countries);
+    if (wishlist.some(id => !savedWishlist.includes(id)) || visited.some(id => !savedVisits.includes(id))) {
+      throw new SupabaseDataError("service_unavailable", 502);
+    }
     return {
-      wishlistCountries: safeStringList(row.wishlist_countries),
-      visitedCountries: safeStringList(row.visited_countries),
+      wishlistCountries: savedWishlist,
+      visitedCountries: savedVisits,
       wishlistAdded: Math.max(0, Number(row.wishlist_added) || 0),
       visitedAdded: Math.max(0, Number(row.visited_added) || 0),
     };
@@ -681,8 +709,17 @@ export async function listUserTrips(userId: string, accessToken: string, mobileK
     const seen = new Set<string>();
     for (;;) {
       const page = await requestJson<UserTripRow[]>(dataUrl("user_trips", params), { headers:dataHeaders(accessToken) });
+      // Native HTTP can return "" for an empty body. Only [] confirms an
+      // empty collection, including on the second reconciliation read.
+      if (!Array.isArray(page)) throw new SupabaseDataError("service_unavailable", 503);
       let added = 0;
       for (const row of page) {
+        // Plans reads this list directly as well as through route sync. Reject
+        // a mixed or incomplete page before deduplication can hide a bad row.
+        if (!row || row.user_id !== userId ||
+          !(Number.isSafeInteger(row.id) || (typeof row.id === "string" && row.id.trim()))) {
+          throw new SupabaseDataError("service_unavailable", 503);
+        }
         const key = String(row.id);
         if (!seen.has(key)) { seen.add(key); rows.push(row); added++; }
       }

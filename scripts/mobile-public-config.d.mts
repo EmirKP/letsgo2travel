@@ -7,6 +7,7 @@ export function resolveMobilePublicConfig(
   supabaseUrl: string;
   supabaseAnonKey: string;
   supportEmail: string;
+  travelOffers?: { airaloAffiliateUrl?: string; getYourGuideAffiliateUrl?: string };
   appleAuthEnabled: boolean;
   appleMapsToken: string;
 };

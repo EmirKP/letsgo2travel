@@ -206,6 +206,117 @@ test('Only one explicit, unambiguous stay is accepted, in all four languages',()
   }
 });
 
+test('Hotel import handles Turkish uppercase and non-breaking hyphens without copying a PIN or password', () => {
+  const upper = reservation.hotelReservationFields('OTEL ADI: Örnek Han\nOTEL ADRESİ: Örnek Yol 5\nGİRİŞ TARİHİ: 2027-03-21\nÇIKIŞ TARİHİ: 2027-03-24\nPİN: 0000');
+  assert.equal(upper?.hotelName,'Örnek Han');
+  assert.equal(upper.address,'Örnek Yol 5');
+  assert.equal(upper.checkIn,'2027-03-21');
+  assert.equal(upper.checkOut,'2027-03-24');
+  const english = reservation.hotelReservationFields('Hotel: Example\nCheck‑in: 2027-03-21\nCheck‑out: 2027-03-24');
+  assert.equal(english.checkIn,upper.checkIn);
+  assert.equal(english.checkOut,upper.checkOut);
+  for (const privateLabel of ['PİN','ŞİFRE','şifre','PIN','password','parolă','fjalëkalim']) {
+    assert.equal(reservation.hotelReservationFields('Hotel: Example '+privateLabel+' 0000'),null,privateLabel);
+    assert.equal(reservation.hotelReservationFields('Hotel: Example\nAdres: Sokak '+privateLabel+' 0000'),null,privateLabel);
+  }
+  assert.equal(reservation.hotelReservationFields('Hotel: Example PİN0000'),null);
+  assert.equal(reservation.hotelReservationFields('OTEL ADI: A\nHotel: B'),null);
+  assert.equal(reservation.hotelReservationFields('Hotel: A\nGİRİŞ: 2027-07-21\nÇIKIŞ: 2027-07-19'),null);
+  assert.equal(reservation.hotelReservationFields('OTEL ADI: A\nGİRİŞ: 03/04/2027').checkIn,'');
+});
+
+test('Writing a note while preparing a hotel import keeps the source, title, trip and note until explicit save', async () => {
+  const h = editor('en');
+  try {
+    let view = h.render({ownerId:'a',trips});
+    click(view,'Create my personal card'); view=h.render();
+    const paste = find(view,'textarea',p=>p.ref).props.ref;
+    paste.current = {value:'Hotel: Example\nAddress: Example Road\nCheck-in: 2027-06-14\nCheck-out: 2027-06-16'};
+    change(view,'name','Custom'); change(view,'trip','rome-june'); change(view,'note','Bring the map');
+    view=h.render();
+    const fill = find(view,'button',p=>text(p.children)==='Fill draft');
+    assert.ok(fill,'manual notes must not discard a pasted confirmation');
+    await fill.props.onClick(); view=h.render();
+    assert.equal(paste.current.value,'');
+    assert.equal(h.data.size,0);
+    assert.ok(find(view,'small',p=>p.role==='status' && p.tabIndex===-1));
+    submit(view);
+    const saved=h.api.readPersonalTravelCards('a').items[0];
+    assert.equal(saved.reservationNote,'Bring the map\nCheck-in 2027-06-14 · Check-out 2027-06-16');
+    assert.equal(saved.title,'Custom');
+    assert.equal(saved.tripId,'rome-june');
+    assert.equal(saved.address,'Example Road');
+  } finally { h.dispose(); }
+});
+
+test('A mismatched hotel, address or oversized note leaves the existing draft and source untouched', async () => {
+  for (const [suffix,value] of [['hotel','Other hotel'],['address','Other address'],['note','n'.repeat(1000)]]) {
+    const h = editor('en');
+    try {
+      let view=h.render({ownerId:'a'});
+      click(view,'Create my personal card');view=h.render();
+      const source='Hotel: Example\nAddress: Example Road\nCheck-in: 2027-06-14';
+      const paste=find(view,'textarea',p=>p.ref).props.ref;
+      paste.current={value:source};
+      change(view,suffix,value);view=h.render();
+      const fill=find(view,'button',p=>text(p.children)==='Fill draft');
+      assert.ok(fill);
+      await fill.props.onClick();view=h.render();
+      assert.ok(find(view,'p',p=>p.role==='alert'));
+      assert.equal(nodes(view).find(n=>n.props?.id==='personal-card-'+suffix).props.value,value);
+      assert.equal(paste.current.value,source);
+      assert.equal(h.data.size,0);
+    } finally { h.dispose(); }
+  }
+});
+
+test('When both sources are selected the attached file can be cleared without reading it or losing the paste', async () => {
+  const h=editor('en');
+  try {
+    let view=h.render({ownerId:'a'});
+    click(view,'Create my personal card');view=h.render();
+    const field=find(view,'input',p=>p.type==='file').props.ref;
+    const paste=find(view,'textarea',p=>p.ref).props.ref;
+    let reads=0;
+    field.current={files:[{name:'example.eml',size:12,arrayBuffer(){reads++;}}],set value(v){assert.equal(v,'');this.files=[];}};
+    paste.current={value:'Hotel: Example'};
+    await find(view,'button',p=>text(p.children)==='Fill draft').props.onClick();
+    view=h.render();
+    assert.ok(find(view,'p',p=>p.role==='alert'));
+    click(view,'Remove file');view=h.render();
+    assert.equal(field.current.files.length,0);
+    assert.equal(paste.current.value,'Hotel: Example');
+    await find(view,'button',p=>text(p.children)==='Fill draft').props.onClick();
+    assert.equal(find(h.render(),'input',p=>p.id==='personal-card-hotel').props.value,'Example');
+    assert.equal(reads,0);
+    assert.equal(h.data.size,0);
+  } finally { h.dispose(); }
+});
+
+test('A file that finishes reading after switching accounts cannot populate or save the new draft', async () => {
+  const h=editor('en');
+  try {
+    let view=h.render({ownerId:'a'});
+    click(view,'Create my personal card');view=h.render();
+    const bytes=new TextEncoder().encode('Hotel: Example');
+    let finish;
+    const pending=new Promise(resolve=>{finish=resolve;});
+    const field=find(view,'input',p=>p.type==='file').props.ref;
+    field.current={files:[{name:'example.txt',size:bytes.length,arrayBuffer:()=>pending}]};
+    const reading=find(view,'button',p=>text(p.children)==='Fill draft').props.onClick();
+    view=h.render();
+    assert.equal(find(view,'form').props.inert,true);
+    submit(view);
+    view=h.render({ownerId:'b'});
+    click(view,'Create my personal card');view=h.render();
+    change(view,'name','Second draft');
+    finish(bytes.buffer);await reading;view=h.render();
+    assert.equal(find(view,'input',p=>p.id==='personal-card-name').props.value,'Second draft');
+    assert.equal(find(view,'input',p=>p.id==='personal-card-hotel').props.value,'');
+    assert.equal(h.data.size,0);
+  } finally { h.dispose(); }
+});
+
 test('A general card can link to an actual trip and change that link without duplicating its notes', () => {
   const h = editor();
   const original = h.api.savePersonalTravelCard('a', { ...draft, tripId: null }).items[0];

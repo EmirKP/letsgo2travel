@@ -168,6 +168,8 @@ test('App rejects a profile completion across an owner change, even when the ori
 });
 
 function plansHarness({ raw = '{}', saved = [], cloud = [], places = [], pins = [], favourites = [], legacy = { status: 'ready', count: 0 }, packs = [], section = 'all' } = {}) {
+  // The provider keeps its copy function stable between renders in one locale.
+  const language = { locale: 'en', dateLocale: 'en-GB', countryName: (_code, fallback) => fallback, copy: (_tr, en) => en };
   const host = hooks(true), writes = [], navigation = [], openedCountries = [], openedDestinations = [], listeners = new Map();
   let stored = raw;
   const storage = { getItem: () => stored, setItem: (...args) => writes.push(['set', ...args]), removeItem: (...args) => writes.push(['remove', ...args]) };
@@ -175,7 +177,7 @@ function plansHarness({ raw = '{}', saved = [], cloud = [], places = [], pins = 
   const component = name => ({ [name]: name });
   const imports = {
     react: { ...host.react, lazy: loader => `Lazy:${loader.toString()}` }, 'react/jsx-runtime': { jsx, jsxs: jsx },
-    '../lib/i18n': { useI18n: () => ({ locale: 'en', dateLocale: 'en-GB', countryName: (_code, fallback) => fallback, copy: (_tr, en) => en }) },
+    '../lib/i18n': { useI18n: () => language },
     '../lib/locale': { translateCopy: (_locale, _tr, en) => en }, '../lib/localeFormatting': { formatAppDate: () => '30 Oct 2026' }, '../../../lib/event-time': {},
     ...Object.fromEntries(['Icon', 'TravelToolArtwork', 'TravelReadinessCard', 'CountryFlag', 'Sheet', 'LazyOverlay', 'TripCollaborationHub', 'PersonalTravelCards', 'RouteBudgetAnalysis', 'RouteTranslation'].map(name => [`../components/${name}`, component(name)])),
     '../data/countryIso': { alpha2FromAlpha3: alpha3 => ({ THA: 'TH', FRA: 'FR' })[alpha3] || '' }, '../data/artwork': { destinationArtwork: () => 'fixture.webp' }, '../data/discovery': { DISCOVERY_DESTINATIONS: [] },
@@ -192,6 +194,33 @@ function plansHarness({ raw = '{}', saved = [], cloud = [], places = [], pins = 
   host.start(TripsScreen, { ownerId: 'owner-a', user: { id: 'owner-a' }, accessToken: 'fixture-token', initialSection: section, onNavigate: value => navigation.push(value), onNotice() {}, onOpenAccount() {}, onOpenDestination: value => openedDestinations.push(value), onOpenCountryMap: value => openedCountries.push(value) });
   return { host, writes, navigation, openedCountries, openedDestinations, get raw() { return stored; }, set raw(value) { stored = value; }, async settle() { await tick(); return host.render(); } };
 }
+
+test('Plans overview counts saved routes in a single pass without building a hidden search index', async t => {
+  const count = 160;
+  let localReads = 0, cloudReads = 0, details = 0;
+  const saved = Array.from({length:count}, (_,index) => ({
+    get id(){ localReads++; return 'route-' + index; },
+    createdAt:'2026-12-25',
+    get plan(){ details++; return {routes:[{name:'Paris',country:'France'}]}; },
+  }));
+  const cloud = Array.from({length:count}, (_,index) => ({
+    id:index + 1, mobileKind:'route_plan', title:'Paris',
+    get clientKey(){ cloudReads++; return 'route-' + (index + 80); },
+  }));
+  const raw = JSON.stringify({'route-175':{kind:'delete',pending:true,revision:'removing'}});
+  const h = plansHarness({saved, cloud, raw});
+  try {
+    await h.settle();
+    localReads = cloudReads = details = 0;
+    const tree = await h.settle();
+    const card = find(tree,'button',props=>props['data-section']==='routes');
+    assert.match(text(card), /239/);
+    t.diagnostic('160 local + 160 cloud rows, 239 visible, ' + (localReads + cloudReads) + ' ID reads, ' + details + ' detail reads');
+    assert.ok(localReads + cloudReads <= count * 5, 'Plan ID reads in one overview render: ' + (localReads + cloudReads));
+    assert.equal(details, 0, 'The overview needs only the count');
+    assert.deepEqual(h.writes, []);
+  } finally { h.host.dispose(); }
+});
 
 test('Plans handles corrupt strict outbox locally without deleting or queueing data, and Read again safely recovers', async () => {
   for (const corrupt of ['{broken', '[]', '{"bad":{"kind":"delete","pending":true}}']) {

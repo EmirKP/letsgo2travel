@@ -20,7 +20,8 @@
 .tml-pin-editor { display: grid; gap: 7px; margin: 10px 0; }
 .tml-pin-editor > label { font-size: 12px; font-weight: 700; }
 .tml-pin-editor > input, .tml-pin-editor > textarea { min-width: 0; width: 100%; min-height: 44px; padding: 9px 11px; border: 1px solid var(--theme-border, #d4e1f1); border-radius: 10px; background: var(--theme-surface, #fff); color: var(--theme-ink, #132b49); font: inherit; font-size: 16px; }
-.tml-pin-editor > div > button[type="submit"] { background: #0066ff; color: #fff; padding-inline: 14px; }
+.tml-pin-editor > div > button:is([type="submit"], .tml-replace) { background: #0066ff; color: #fff; padding-inline: 14px; }
+.tml-pin-editor .tml-latest { display: block; margin-top: 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .tml-undo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 10px; margin: 8px 0; border-radius: 10px; background: var(--theme-soft, #eef5ff); font-size: 12px; }
 .tml-provider-library { min-width: 0; border-top: 1px solid var(--theme-border, #dce6f3); padding-top: 17px; }
 .tml-provider-library .ta-panel.tsp-panel { margin: 0; border: 0; padding: 0; box-shadow: none; background: transparent; }

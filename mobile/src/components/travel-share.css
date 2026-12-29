@@ -13,6 +13,12 @@
   overflow-wrap: anywhere; text-align: start;
 }
 .share-places .share-form label { gap: 6px; font-weight: 650; }
+.share-place-review { display: grid; gap: 3px; }
+.share-place-review h3 { margin: 0; font-size: 19px; line-height: 1.3; }
+.share-places .share-change-place {
+  justify-self: start; color: var(--theme-link, #0755be); background: none;
+  text-align: start; border: none; padding: 0 4px; font-size: 15px; font-weight: 650;
+}
 .share-places .share-form .share-keep {
   display:flex; gap:10px; align-items:center; min-height:44px;
   font-size:14px; line-height:1.4; cursor:pointer;
@@ -24,7 +30,13 @@
 .share-places .share-form select {
   width: 100%; max-width: 100%; min-width: 0; min-height: 48px;
   border: 1px solid var(--mj-line); border-radius: 13px; color: var(--mj-ink);
-  background-color: var(--mj-bg); font-size: 16px; padding: 8px 12px;
+  -webkit-appearance: none; appearance: none;
+  background: linear-gradient(45deg, transparent 45%, currentColor 46% 66%, transparent 67%) right 20px center / 7px 7px no-repeat,
+    linear-gradient(-45deg, transparent 45%, currentColor 46% 66%, transparent 67%) right 14px center / 7px 7px no-repeat var(--mj-bg);
+  font-size: 16px; padding: 8px 40px 8px 12px; text-overflow: ellipsis;
+}
+@media (forced-colors: active) {
+  .share-places .share-form select { appearance: auto; background: Field; padding-right: 12px; }
 }
 .share-places .mj-social-import { margin: 0; padding-top: 12px; }
 .share-places .share-remove { border: 0; color: var(--mj-muted); background: none; font-weight: 600; }

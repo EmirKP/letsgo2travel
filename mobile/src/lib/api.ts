@@ -264,14 +264,29 @@ export type AlertMutationResponse = {
   emailConfirmation?: boolean | null;
 };
 
-export async function listAlerts(accessToken: string, onReturnDates?: (supported: boolean) => void) {
+export async function listAlerts(accessToken: string, onReturnDates?: (supported: boolean) => void, signal?: AbortSignal) {
   const result = await requestJson<{ data: FlightAlert[]; supportsReturnDates?: boolean }>("/api/flight-alerts", {
     headers: { Authorization: `Bearer ${accessToken}` },
+    signal,
   });
-  onReturnDates?.(result.supportsReturnDates === true);
+  // An empty array is authoritative. A truncated or unrelated 200 response
+  // must not erase the last confirmed fares or their notification history.
+  if (!Array.isArray(result?.data)) throw new Error("Invalid alert list");
   // Older servers returned soft-deleted rows. Keep them hidden during a
   // staggered mobile/API rollout as well.
-  return Array.isArray(result.data) ? result.data.filter((alert) => alert.status !== "cancelled") : [];
+  const rows = result.data.filter(alert => alert?.status !== "cancelled");
+  const ids = new Set<string>();
+  for (const alert of rows) {
+    if (typeof alert?.id !== "string" || !alert.id.trim() || ids.has(alert.id)
+      || typeof alert.origin_code !== "string" || typeof alert.destination_code !== "string"
+      || typeof alert.departure_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(alert.departure_date)
+      || [alert.origin_label, alert.destination_label, alert.return_date, alert.last_error_message].some(value => value != null && typeof value !== "string")) {
+      throw new Error("Invalid alert row");
+    }
+    ids.add(alert.id);
+  }
+  onReturnDates?.(result.supportsReturnDates === true);
+  return rows;
 }
 
 export async function createAlert(input: CreateAlertInput, accessToken: string) {
@@ -519,9 +534,10 @@ export async function getVisaEntryRule(country: string, destination = "") {
   return result.data;
 }
 
-export async function getVisaAppointmentNotifications(accessToken: string) {
+export async function getVisaAppointmentNotifications(accessToken: string, signal?: AbortSignal) {
   const result = await requestJson<{ notifications?: VisaAppointmentNotification[] }>("/api/visa-appointments", {
     headers: { Authorization: `Bearer ${accessToken}` },
+    signal,
     timeoutMs: 12_000,
   });
   return Array.isArray(result.notifications) ? result.notifications : [];

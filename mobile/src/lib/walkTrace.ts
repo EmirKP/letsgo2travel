@@ -1,11 +1,12 @@
 type Point = {latitude:number;longitude:number};
 export type Snapshot = Point & { at:number; start:boolean };
 export const MAX_SAMPLES = 1800;
+export const MAX_TRACE_ACCURACY = 35;
 
 // Only approximate fixes are kept in this in-memory recording. No second
 // position watch or background task. Break the line after gaps or jumps.
 export function appendFix(samples:Snapshot[], point:Point, accuracy:number|undefined, at:number) {
-  if(samples.length>=MAX_SAMPLES || accuracy==null || !Number.isFinite(accuracy) || accuracy<0 || accuracy>35 ||
+  if(samples.length>=MAX_SAMPLES || accuracy==null || !Number.isFinite(accuracy) || accuracy<0 || accuracy>MAX_TRACE_ACCURACY ||
      !Number.isFinite(at) || !Number.isFinite(point.latitude) || Math.abs(point.latitude)>90 ||
      !Number.isFinite(point.longitude) || Math.abs(point.longitude)>180) return false;
   const latitude=Math.round(point.latitude*10000)/10000;
@@ -17,6 +18,12 @@ export function appendFix(samples:Snapshot[], point:Point, accuracy:number|undef
   if(last && gap<10 && seconds<60)return false;
   samples.push({latitude,longitude,at,start:!last||seconds>60||gap>seconds*6+20});
   return true;
+}
+
+// The native bridge accepts just a segment flag and rounded coordinates.
+// Keep measurement time local to the recorder.
+export function traceRows(samples:readonly Snapshot[]) {
+  return samples.map(p=>[p.start?1:0,p.latitude.toFixed(4),p.longitude.toFixed(4)].join(',')).join('\n');
 }
 
 export function traceFile(samples:readonly Snapshot[]) {

@@ -2,7 +2,7 @@ import { formatAppDate } from "../lib/localeFormatting";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { DateTimeField } from "./DateTimeField";
 
-import { readJournal, writeJournal, validJournalDraft, type JournalEntry } from "../lib/travelJournal";
+import { isJournalStorageKey, readJournal, writeJournal, validJournalDraft, type JournalEntry } from "../lib/travelJournal";
 import { travelRecap, readSafetyTrips, saveSafetyTrips, type SafetyTrip } from "../lib/journeyTools";
 import { CountryFlag } from "./CountryFlag";
 import { Icon, type IconName } from "./Icon";
@@ -68,7 +68,7 @@ function readJournalState(ownerId?: string | null): JournalReadState {
   catch { return { entries: [], readError: true }; }
 }
 
-export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId, accessToken, onNavigate, onNotice, onOpenAccount, onEditVisitedCountries, tripOptions, hideOverview = false, initialAirportCode, arrivalUpdate }: {
+export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId, accessToken, onNavigate, onNotice, onOpenAccount, onEditVisitedCountries, tripOptions, hideOverview = false, initialAirport, arrivalUpdate }: {
   initialTool?: ToolId;
   toolRequestId?: number;
   user: AuthUser | null;
@@ -78,7 +78,7 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
   onEditVisitedCountries?: () => void;
   tripOptions?: readonly SafetyTrip[];
   hideOverview?: boolean;
-  initialAirportCode?: string;
+  initialAirport?: AirportOption;
   arrivalUpdate?: { airport: string; minutes: number; updatedAt: string; actual: boolean } | null;
   onNavigate: (view: ViewId) => void;
   onNotice: (message: string) => void;
@@ -97,7 +97,7 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
   const [journalTripId, setJournalTripId] = useState("");
   const [mood, setMood] = useState("✨");
   const [selectedMapCountry, setSelectedMapCountry] = useState<string | null>(null);
-  const [transferAirport, setTransferAirport] = useState<AirportOption | null>(null);
+  const [transferAirport, setTransferAirport] = useState<AirportOption | null>(initialAirport ?? null);
   const [transferMinutes, setTransferMinutes] = useState("120");
   const [manualDelay, setManualDelay] = useState<string | null>(null);
   const [connectionMinimum, setConnectionMinimum] = useState("");
@@ -105,12 +105,14 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
   const [separateTickets, setSeparateTickets] = useState(false);
   const [terminalChange, setTerminalChange] = useState(false);
   const [safetyTripId, setSafetyTripId] = useState("");
+  // A guide already holds the chosen airport. Carry it across offline, with
+  // no second search that could race a manual change in this sheet.
   useEffect(() => {
-    if (!initialAirportCode) return;
-    let live = true;
-    void import("../lib/airports").then(module => module.searchAirports(initialAirportCode)).then(items => { if (live) setTransferAirport(items.find(item => item.iata === initialAirportCode) || null); }).catch(() => { /* Keep manual airport selection. */ });
-    return () => { live = false; };
-  }, [initialAirportCode]);
+    if (initialTool !== "airport") return;
+    setTransferAirport(initialAirport ?? null);
+    setManualDelay(null);
+    setConnectionMinimum("");
+  }, [initialTool, initialAirport, toolRequestId]);
   const visited = useMemo(() => getVisitedCountries(ownerId), [ownerId, active]);
   const visitedCodes = useMemo(() => new Set(visited.map((item) => item.alpha3)), [visited]);
 
@@ -120,9 +122,16 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
   }, [ownerId]);
   useEffect(() => {
     reloadJournal();
+    const changedInAnotherTab = (event: StorageEvent) => {
+      if (isJournalStorageKey(event.key, ownerId)) reloadJournal();
+    };
     window.addEventListener("l2t:journal-change", reloadJournal);
-    return () => window.removeEventListener("l2t:journal-change", reloadJournal);
-  }, [reloadJournal]);
+    window.addEventListener("storage", changedInAnotherTab);
+    return () => {
+      window.removeEventListener("l2t:journal-change", reloadJournal);
+      window.removeEventListener("storage", changedInAnotherTab);
+    };
+  }, [reloadJournal, ownerId]);
 
   useEffect(() => {
     let live = true;
@@ -173,7 +182,9 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
     if (busy || !window.confirm(copy("Bu anıyı silmek istiyor musun?", "Delete this memory?"))) return;
     try {
       const current = readJournal(ownerId);
-      writeJournal(ownerId,{entries:current.entries.filter(item => item.id !== entry.id),deleted:[...current.deleted.filter(item => item.id !== entry.id),{id:entry.id,remoteId:entry.remoteId}]});
+      const latest = current.entries.find(item => item.id === entry.id);
+      if (!latest) { reloadJournal(); return; }
+      writeJournal(ownerId,{entries:current.entries.filter(item => item.id !== entry.id),deleted:[...current.deleted.filter(item => item.id !== entry.id),{id:entry.id,remoteId:latest.remoteId}]});
       onNotice(copy("Anı silindi; hesap değişikliği bağlantıda tamamlanır.", "Memory deleted; the account change completes when connected."));
     } catch { onNotice(copy("Silme kaydedilemedi; anın korundu.", "Deletion could not be saved; your memory was kept.")); }
   };
@@ -181,7 +192,7 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
   const transferText = (tr: string, en: string, sq: string, ro: string) => locale === "ro" ? ro : copy(tr, en, sq);
   const planned = Number(transferMinutes);
   const latestArrival = arrivalUpdate && transferAirport?.iata === arrivalUpdate.airport ? arrivalUpdate : null;
-  const arrivalDelay = manualDelay ?? (latestArrival ? String(latestArrival.minutes) : initialAirportCode ? "" : "0");
+  const arrivalDelay = manualDelay ?? (latestArrival ? String(latestArrival.minutes) : initialAirport ? "" : "0");
   const delay = Number(arrivalDelay);
   const minimum = connectionMinimum ? Number(connectionMinimum) : null;
   const validTiming = Number.isInteger(planned) && planned >= 1 && planned <= 1440
@@ -192,6 +203,7 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
   const planningBuffer = extraTransferSteps ? 120 : 75;
   const transferLevel = transfer < Math.max(planningBuffer, minimum ?? 0) ? "risk" : "tight";
   const margin = minimum === null ? null : planned - delay - minimum;
+  const waitingForDelay = Boolean(initialAirport && !latestArrival && manualDelay === null);
   const selectedMapName = selectedMapCountry ? countryName(selectedMapCountry, COUNTRY_LIST.find((item) => item.alpha3 === selectedMapCountry)?.name || selectedMapCountry) : "";
 
   const shareYear = async () => {
@@ -249,7 +261,7 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
             : transferText("Tahmini varış", "Estimated arrival", "Mbërritja e parashikuar", "Sosire estimată")}
           {" · AeroDataBox · "}<time dateTime={latestArrival.updatedAt}>{formatAppDate(new Date(latestArrival.updatedAt), dateLocale, {hour:"2-digit",minute:"2-digit",timeZone:"UTC"})} UTC</time>
         </small> : <>
-          <small>{initialAirportCode && !latestArrival
+          <small>{initialAirport && !latestArrival
             ? transferText("Güncel varış verisi yok. Gecikmeyi kendin gir.", "No current arrival data. Enter the delay manually.", "Nuk ka të dhëna të fundit për mbërritjen. Shkruaj vonesën.", "Nu există date actualizate despre sosire. Introdu întârzierea manual.")
             : transferText("Gecikmeyi kendin gir.", "Enter the delay manually.", "Shkruaj vonesën.", "Introdu manual întârzierea.")}</small>
           {latestArrival && <button type="button" className="secondary-wide" onClick={()=>setManualDelay(null)}>
@@ -264,14 +276,17 @@ export function JourneyToolsHub({ initialTool, toolRequestId = 0, user, ownerId,
         <label className="journey-toggle"><span>{copy("Biletlerim ayrı rezervasyonlarda", "My flights are on separate bookings")}</span><input type="checkbox" checked={separateTickets} onChange={event => setSeparateTickets(event.target.checked)} /></label>
         <label className="journey-toggle"><span>{copy("Terminal değiştireceğim", "I must change terminals")}</span><input type="checkbox" checked={terminalChange} onChange={event => setTerminalChange(event.target.checked)} /></label>
       </div>
-      <div role="status" aria-atomic="true">
-        <p><strong>{validTiming
+      <div className="transfer-summary" role="status" aria-atomic="true">
+        <p><strong>{waitingForDelay
+          ? transferText("Kalan süreyi görmek için varış gecikmesini gir. Gecikme yoksa 0 yaz.", "Enter the arrival delay to see the time left. Enter 0 for an on-time flight.", "Shkruaj vonesën në mbërritje për të parë kohën e mbetur. Nëse nuk ka vonesë, shkruaj 0.", "Introdu întârzierea la sosire pentru a vedea timpul rămas. Dacă zborul e la timp, scrie 0.")
+          : validTiming
           ? transferText("Kalan süre (dk)", "Time left (min)", "Koha e mbetur (min)", "Timp rămas (min)") + ": " + transfer
           : transferText("Süreleri tam dakika olarak gir. En fazla 24 saat.", "Enter whole minutes, up to 24 hours.", "Shkruaj minuta të plota, deri në 24 orë.", "Introdu minute întregi, până la 24 de ore.")}</strong></p>
         {validTiming && <div className={`transfer-result ${transferLevel}`}>
           <span><Icon name={transferLevel === "risk" ? "alert" : "clock"} size={24} /></span>
-          <div>{transferAirport && <small>{transferAirport.iata} · {transferAirport.city}</small>}
-            {margin !== null && <strong>{margin < 0
+          <div>{transferAirport && <small>{[transferAirport.iata, transferAirport.city].filter(Boolean).join(" · ")}</small>}
+            {margin === 0 ? <strong>{transferText("Tam asgari süren kadar zamanın var.", "Exactly at your minimum", "Saktësisht në kufirin minimal", "Exact la limita minimă")}</strong>
+              : margin !== null && <strong>{margin < 0
               ? transferText("Girdiğin asgari süreye göre eksik (dk)", "Short of your minimum (min)", "Mungojnë për minimumin tënd (min)", "Sub minimul introdus (min)")
               : transferText("Girdiğin asgari sürenin üzerinde (dk)", "Beyond your minimum (min)", "Mbi minimumin tënd (min)", "Peste minimul introdus (min)")} · {Math.abs(margin)}</strong>}
             <small>{transferText("Planlama için uyarı eşiği (dk)", "Planning warning threshold (min)", "Pragu paralajmërues për planifikim (min)", "Prag de avertizare pentru planificare (min)")} · {Math.max(planningBuffer, minimum ?? 0)}</small>

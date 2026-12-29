@@ -15,6 +15,7 @@ import { homeSearchDestinations } from "../data/homeDestinations";
 import { reconcileProfileCountries } from "../lib/profileCountries";
 import { favoriteVersion, pendingProfileWrites } from "../lib/profileSync";
 import { onAccountResume } from "../lib/accountResume";
+import { destinationCountryMatches } from "../lib/destinationSearch";
 import { normalizeSearchText } from "../lib/searchText";
 import {
   addRecentDestination,
@@ -39,6 +40,18 @@ import "./explore-reference.css";
 import "../components/feature-entry-artwork.css";
 
 const categories = ["Tümü", "Vizesiz", "Şehir", "Deniz", "Uzak rota"] as const;
+const searchLanguages = ["tr", "en", "sq", "ro"] as const;
+
+// A country with a ready itinerary should keep its guide. Only use exact
+// country aliases here, never infer a country from part of a city name.
+function exactCountry(search: string, locale: (typeof searchLanguages)[number]) {
+  for (const country of destinationCountryMatches(search, locale)) {
+    const names = searchLanguages.map(language => normalizeSearchText(appRegionName(country.alpha2, language, country.name)));
+    if (names.includes(search) || country.alpha2.toLowerCase() === search || country.alpha3.toLowerCase() === search) {
+      return { ...country, names };
+    }
+  }
+}
 
 export function ExploreScreen({ initialDestinationCode, initialSearchQuery = "", searchRequestId = 0, ownerId, accessToken, online = true, onNavigate, onSurprise, onBuildRoute, onNotice, onPlanPlace, onOpenCountryGuide, onOpenCountryEvents, savedRouteIds = [], onToggleSaved, onOpenSavedRoute }: {
   initialDestinationCode?: string;
@@ -59,7 +72,7 @@ export function ExploreScreen({ initialDestinationCode, initialSearchQuery = "",
   onOpenSavedRoute?: (destinationCode: string) => void;
 }) {
   const { copy, locale } = useI18n();
-  const preference = usePassportPreference();
+  const preference = usePassportPreference(ownerId);
   const passportSelected = hasPassportPreference(preference);
   const [passportEditorOpen, setPassportEditorOpen] = useState(false);
   const [passportDraft, setPassportDraft] = useState({ country: preference.country, type: preference.type });
@@ -158,9 +171,12 @@ export function ExploreScreen({ initialDestinationCode, initialSearchQuery = "",
   }), [ownerId, accessToken, favoriteBusy]);
 
   const search = normalizeSearchText(query);
+  const searching = Boolean(search);
+  const searchedCountry = useMemo(() => exactCountry(search, locale), [search, locale]);
   const destinations = useMemo(() => DISCOVERY_DESTINATIONS.filter((destination) => {
     if (search) {
-      const names = (["tr", "en", "sq", "ro"] as const).flatMap(language => {
+      if (searchedCountry) return destination.alpha3 === searchedCountry.alpha3;
+      const names = searchLanguages.flatMap(language => {
         const local = localizedDiscovery(destination, language);
         return [local.name, local.country];
       });
@@ -170,28 +186,47 @@ export function ExploreScreen({ initialDestinationCode, initialSearchQuery = "",
     if (category === "Tümü") return true;
     if (category === "Vizesiz") return preferredEntry(preference, alpha2FromAlpha3(destination.alpha3), locale, travelDate).visaFree;
     return destination.tag.toLocaleLowerCase("tr-TR").includes(category.toLocaleLowerCase("tr-TR"));
-  }).map((destination) => ({ ...localizedDiscovery(destination, locale), entry: passportSelected ? preferredEntry(preference, alpha2FromAlpha3(destination.alpha3), locale, travelDate).label : copy('Pasaport seçilmedi', 'Passport not selected', 'Pasaporta nuk është zgjedhur') })), [category, copy, locale, passportSelected, preference.country, preference.type, search, travelDate]);
-  const searchRoutes = useMemo(() => {
-    if (!search) return [];
-    const home = homeSearchDestinations(locale);
-    const homeTr = homeSearchDestinations("tr");
-    const homeEn = homeSearchDestinations("en");
-    const homeSq = homeSearchDestinations("sq");
-    const all = [...home, ...["FCO", "DXB", "BKK"].flatMap(code => {
-      const route = routeByDestinationCode(code, locale);
-      return route ? [route] : [];
-    })];
-    const codes = new Set(DISCOVERY_DESTINATIONS.map(item => item.code));
-    return all.filter(route => {
-      const code = route.destinationCode;
-      if (!code || codes.has(code)) return false;
-      codes.add(code);
-      const tr = homeTr.find(item => item.destinationCode === code) || routeByDestinationCode(code, "tr");
-      const en = homeEn.find(item => item.destinationCode === code) || routeByDestinationCode(code, "en");
-      const sq = homeSq.find(item => item.destinationCode === code) || routeByDestinationCode(code, "sq");
-      return normalizeSearchText([route, tr, en, sq].flatMap(item => item ? [item.name, item.country, item.cityOrRegion] : []).concat(code).join(" ")).includes(search);
+  }).map((destination) => ({ ...localizedDiscovery(destination, locale), entry: passportSelected ? preferredEntry(preference, alpha2FromAlpha3(destination.alpha3), locale, travelDate).label : copy('Pasaport seçilmedi', 'Passport not selected', 'Pasaporta nuk është zgjedhur') })), [category, copy, locale, passportSelected, preference.country, preference.type, search, searchedCountry, travelDate]);
+  // Build the localized route catalogue once per search session rather than
+  // reconstructing its daily plans on each keystroke.
+  const routeIndex = useMemo(() => {
+    if (!searching) return [];
+    const catalogues = searchLanguages.map(language => {
+      const routes = homeSearchDestinations(language);
+      for (const code of ["FCO", "DXB", "BKK"]) {
+        if (routes.some(route => route.destinationCode === code)) continue;
+        const route = routeByDestinationCode(code, language);
+        if (route) routes.push(route);
+      }
+      return new Map(routes.map(route => [route.destinationCode, route]));
     });
-  }, [locale, search]);
+    const codes = new Set(DISCOVERY_DESTINATIONS.map(item => item.code));
+    return [...catalogues[searchLanguages.indexOf(locale)]].flatMap(([code, route]) => {
+      if (!code || codes.has(code)) return [];
+      const variants = catalogues.flatMap(catalogue => catalogue.get(code) || []);
+      const terms = normalizeSearchText([...variants.flatMap(item => [item.name, item.country, item.cityOrRegion]), code].join(" "));
+      return [{ route, terms, countries: variants.map(item => normalizeSearchText(item.country)) }];
+    });
+  }, [locale, searching]);
+  // Match the country first so TR cannot accidentally match airport code JTR.
+  const searchRoutes = routeIndex.filter(item => searchedCountry
+    ? item.countries.some(name => searchedCountry.names.includes(name))
+    : item.terms.includes(search)).map(item => item.route);
+  const routeCount = destinations.length + searchRoutes.length;
+  // Some editorial names differ from the system locale (e.g. Shqipëria
+  // versus Shqipëri). Resolve those labels via the same catalogue record.
+  const guideCountry = useMemo(() => {
+    if (!search || !routeCount) return;
+    if (searchedCountry) return searchedCountry;
+    const destination = DISCOVERY_DESTINATIONS.find(item => searchLanguages.some(language =>
+      normalizeSearchText(localizedDiscovery(item, language).country) === search));
+    if (destination) {
+      const alpha2 = alpha2FromAlpha3(destination.alpha3);
+      return { alpha2, alpha3: destination.alpha3, name: appRegionName(alpha2, locale, destination.country) };
+    }
+    const variants = routeIndex.find(item => item.countries.includes(search))?.countries;
+    return variants?.map(name => exactCountry(name, locale)).find(Boolean);
+  }, [search, routeCount, searchedCountry, locale, routeIndex]);
   const discoveryState = !search ? "idle" : destinations.length ? "ready" : searchRoutes.length ? "route-only" : "empty";
   const passportLabel = plannerPassportLabel({ passportCountry: preference.country, passportType: preference.type }, locale,
     preference.country ? appRegionName(preference.country, locale) : undefined);
@@ -300,7 +335,15 @@ export function ExploreScreen({ initialDestinationCode, initialSearchQuery = "",
 
     <section className="section-block" id="explore-search-results">
       <div className="section-heading"><div><span>{copy("İLHAM PANOSU", "INSPIRATION", "FRYMËZIM")}</span><h2>{search ? copy("Arama sonuçları", "Search results", "Rezultatet e kërkimit") : copy("Sana göre rotalar", "Routes for you", "Itinerare për ty")}</h2></div><small className="favorite-count"><Icon name="heart" size={14} /> {copy("Favori ülkeler", "Favourite countries", "Shtetet e preferuara")}: {favorites.length}</small></div>
-      {search && <p role="status">{copy(`“${query.trim()}” için ${destinations.length + searchRoutes.length} hazır rota bulundu.`, `${destinations.length + searchRoutes.length} ready-made routes found for “${query.trim()}”.`, `U gjetën ${destinations.length + searchRoutes.length} itinerare të gatshme për “${query.trim()}”.`)}</p>}
+      {search && <p role="status">{routeCount === 1
+        ? locale === "ro" ? `S-a găsit un traseu pregătit pentru „${query.trim()}”.` : copy(`“${query.trim()}” için 1 hazır rota bulundu.`, `1 ready-made route found for “${query.trim()}”.`, `U gjet 1 itinerar i gatshëm për “${query.trim()}”.`)
+        : copy(`“${query.trim()}” için ${routeCount} hazır rota bulundu.`, `${routeCount} ready-made routes found for “${query.trim()}”.`, `U gjetën ${routeCount} itinerare të gatshme për “${query.trim()}”.`)}</p>}
+      {guideCountry && onOpenCountryGuide && <button type="button" className="explore-country-guide" onClick={() => onOpenCountryGuide(guideCountry.alpha3)}>
+        <span aria-hidden="true" className="explore-guide-flag"><CountryFlag code={guideCountry.alpha2} label={guideCountry.name} /></span>
+        <strong>{guideCountry.name}</strong>
+        <span className="explore-guide-label">{copy("Ülke rehberi", "Country guide", "Udhëzuesi i shtetit")}</span>
+        <Icon name="chevron" size={16} />
+      </button>}
       <button type="button" className="secondary-wide explore-passport-context" onClick={() => onNavigate("passport")}><span>{copy("Pasaportun", "Your passport", "Pasaporta jote")}:</span><strong>{passportLabel}</strong><span>{copy("Değiştir", "Change", "Ndrysho")}</span></button>
       {!search && <div className="chip-scroll explore-filter" role="group" aria-label={copy("Rotaları kategoriye göre filtrele", "Filter routes by category")}>
         {categories.map((item) => <button type="button" key={item} className={category === item ? "active" : ""} aria-pressed={category === item} onClick={() => setCategory(item)}>{copy(item, ({ "Tümü": "All", "Vizesiz": "Visa-free", "Şehir": "City", "Deniz": "Coast", "Uzak rota": "Long-haul" } as const)[item], ({ "Tümü": "Të gjitha", "Vizesiz": "Pa vizë", "Şehir": "Qytet", "Deniz": "Bregdet", "Uzak rota": "Destinacione të largëta" } as const)[item])}</button>)}

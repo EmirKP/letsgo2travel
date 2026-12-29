@@ -5,16 +5,16 @@ import { formatAppDate } from '../lib/localeFormatting';
 import type { JourneyStop, MapJourney } from '../lib/mapJourney';
 import { moneyCurrencyForCountry, readMoneyPair } from '../lib/moneyPreferences';
 import { languagePair, prepareTranslation, translationLanguageOptions, translationStatus, type TranslationStatus } from '../lib/offlineTranslation';
-import { downloadOpenMapRegion, listOpenMapPacks, type OpenMapPackSummary } from '../lib/openMapOffline';
+import { downloadOpenMapRegion, listOpenMapPacks, type OpenMapDownload } from '../lib/openMapOffline';
 import { loadQuote, storedQuote } from '../lib/travelAssistant';
-import { travelArea, containsPoint, matchingPack } from '../lib/travelPack';
+import { travelPackCoverage } from '../lib/travelPack';
 import { Icon } from './Icon';
 import './travel-pack-downloads.css';
 
 export type PackTool = (tool: 'offline' | 'safety' | 'translate' | 'money', country?: string) => void;
 type PackProps = {
   country: string; plan?: MapJourney; stops: JourneyStop[]; onTool: PackTool;
-  regions: OpenMapPackSummary[] | null | undefined;
+  regions: OpenMapDownload[] | null | undefined;
   busy: boolean; setBusy: (value: boolean) => void;
 };
 
@@ -29,6 +29,16 @@ function useReferenceRate(country: string) {
   const [retry, setRetry] = useState(0);
   const [updating, setUpdating] = useState(false);
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!base) return;
+    const resume = () => { if (!document.hidden) save(storedQuote(base, quote)); };
+    window.addEventListener('pageshow', resume);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      window.removeEventListener('pageshow', resume);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [base, quote]);
   useEffect(() => {
     if (!base || !retry || !navigator.onLine) return;
     let active = true;
@@ -58,7 +68,8 @@ function LanguageModel({country, onTool, busy, setBusy, online}: Pick<PackProps,
   const model = useMemo(() => languagePair(country, locale, translationLanguageOptions()), [country, locale]);
   // Changing the UI language can change the source language without a
   // destination change. Never show the old pair's readiness for the new pair.
-  const [result, setResult] = useState<{model: typeof model; status: TranslationStatus; error?: boolean}>();
+  const [result, setResult] = useState<{model: typeof model; status: TranslationStatus | 'failed'; error?: boolean}>();
+  const [retry, setRetry] = useState(0);
   const status = result?.model === model ? result?.status : undefined;
   const [pendingModel, setPending] = useState<typeof model>();
   const pending = Boolean(model && pendingModel === model);
@@ -66,12 +77,26 @@ function LanguageModel({country, onTool, busy, setBusy, online}: Pick<PackProps,
   const installing = useRef(false);
   useEffect(() => {
     current.current = model;
-    let valid = true;
-    if (model) void translationStatus(model.source, model.target).then(value => {
-      if (valid) setResult({model, status: value});
-    }).catch(() => { if (valid) setResult({model, status:'unsupported'}); });
-    return () => { current.current = null; valid = false; };
-  }, [model]);
+    let revision = 0;
+    const check = () => {
+      if (!model) return;
+      const id = ++revision;
+      setResult(undefined);
+      void translationStatus(model.source, model.target).then(value => {
+        if (id === revision) setResult({model, status: value});
+      }).catch(() => { if (id === revision) setResult({model, status:'failed', error:true}); });
+    };
+    const resume = () => { if (!document.hidden && !installing.current) check(); };
+    window.addEventListener('pageshow', resume);
+    document.addEventListener('visibilitychange', resume);
+    check();
+    return () => {
+      current.current = null;
+      revision++;
+      window.removeEventListener('pageshow', resume);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [model, retry]);
 
   async function install() {
     if (!model || status !== 'supported' || !online || busy || installing.current) return;
@@ -80,7 +105,7 @@ function LanguageModel({country, onTool, busy, setBusy, online}: Pick<PackProps,
     setPending(model);
     try {
       const state = await prepareTranslation(model.source, model.target, locale);
-      if (current.current === model) setResult({model, status: state, error:state !== 'installed'});
+      if (current.current === model) setResult({model, status: state === 'unsupported' ? 'failed' : state, error:state !== 'installed'});
     } catch {
       if (current.current === model) setResult({model, status, error:true});
     } finally {
@@ -90,18 +115,25 @@ function LanguageModel({country, onTool, busy, setBusy, online}: Pick<PackProps,
   }
   if (!model || status === 'unsupported') return null;
   const ready = status === 'installed';
+  const checkFailed = status === 'failed';
   const waiting = !status || pending;
   const download = copy("Dil paketini indir", "Download language pack", "Shkarko paketën e gjuhës");
   const label = !status ? copy("Kontrol ediliyor…", "Checking…", "Po kontrollohet…")
     : pending ? copy("İndiriliyor…", "Downloading…", "Po shkarkohet…")
+    : checkFailed ? copy("Tekrar kontrol et", "Check again", "Kontrollo përsëri")
     : ready ? copy("Çeviri paketi hazır", "Translation ready", "Përkthimi është gati") : download;
   return <>
-    <button type="button" className="pack-language" disabled={!pending && (busy || !status || (!online && !ready))}
+    <button type="button" className="pack-language" disabled={!pending && (busy || !status || (!online && !ready && !checkFailed))}
       aria-busy={waiting} aria-disabled={pending || undefined}
-      onClick={() => { if (!waiting && !busy) { if (ready) onTool('translate', country); else void install(); } }}>
+      onClick={() => {
+        if (waiting || busy) return;
+        if (checkFailed) setRetry(value => value + 1);
+        else if (ready) onTool('translate', country);
+        else void install();
+      }}>
       <Icon name="languages" size={19}/><span>{model.label}
         <small className="pack-line" data-room={download} role="status"><span>{label}</span></small>
-      </span><Icon name={waiting ? 'refresh' : ready ? 'check' : 'cloud'} size={18}/>
+      </span><Icon name={waiting || checkFailed ? 'refresh' : ready ? 'check' : 'cloud'} size={18}/>
     </button>
     {!waiting && result?.error && <p role="alert">{copy("Dil paketi hazırlanamadı.", "Language pack unavailable.", "Paketa e gjuhës nuk është e disponueshme.")}</p>}
   </>;
@@ -109,23 +141,22 @@ function LanguageModel({country, onTool, busy, setBusy, online}: Pick<PackProps,
 
 export function TravelPackDownloads({country, plan, stops, onTool, busy, setBusy, regions}: PackProps) {
   const {copy, locale} = useI18n();
-  const {points, area, wholeTrip} = useMemo(() => travelArea(
-    stops.map(stop => stop.place), plan?.stops.map(stop => stop.place) ?? [],
-  ), [stops, plan]);
+  const {total, covered, area, wholeTrip, saved, bytes} = useMemo(() => travelPackCoverage(
+    stops.map(stop => stop.place), plan?.stops.map(stop => stop.place) ?? [], regions,
+  ), [stops, plan, regions]);
   const rate = useReferenceRate(country);
   const { refresh } = rate;
   const [online, setOnline] = useState(() => navigator.onLine);
   const [progress, setProgress] = useState<{bytes:number; files:number}>();
   const [problem, setProblem] = useState(false);
   const request = useRef<AbortController | null>(null);
-  const saved = useMemo(() => area && regions
-    ? matchingPack(points.filter(point => containsPoint(area.bounds, point)), regions) : undefined, [area, points, regions]);
   const limit = !saved && (regions?.length ?? 0) >= OPEN_MAP_MAX_PACKS;
   const checkingMap = Boolean(area && regions === undefined);
   const needsMap = Boolean(area && !saved && regions && !limit);
   const size = (n: number) => n < 1_000_000 ? Math.ceil(n / 1000) + ' KB'
     : (n / 1_000_000).toLocaleString(locale, {maximumFractionDigits:2}) + ' MB';
-  const unavailable = copy("Harita indirilmedi", "Map not downloaded", "Harta nuk është shkarkuar") + ' · '
+  const unavailable = (covered ? copy("Ek harita", "Additional map", "Hartë shtesë")
+    : copy("Harita indirilmedi", "Map not downloaded", "Harta nuk është shkarkuar")) + ' · '
     + copy("En fazla", "Up to", "Deri në") + ' ' + size(OPEN_MAP_MAX_BYTES);
   const prepareLabel = copy("Haritayla birlikte hazırla", "Prepare with map", "Përgatite me hartë");
   const downloads = copy("İndirilen haritalar", "Downloaded maps", "Hartat e shkarkuara");
@@ -171,7 +202,7 @@ export function TravelPackDownloads({country, plan, stops, onTool, busy, setBusy
     try {
       // Only public open-map tiles. User stops stay in their owner-scoped
       // itinerary and never enter a device-wide region or a provider query.
-      await downloadOpenMapRegion({
+      const written = await downloadOpenMapRegion({
         center:area.center, radiusKm:area.radiusKm, name:copy("Seyahat haritası", "Trip map", "Harta e udhëtimit"), places:[],
         signal:controller.signal, onProgress(bytes, files) {
           if (request.current !== controller || controller.signal.aborted || performance.now() - last < 100) return;
@@ -180,7 +211,10 @@ export function TravelPackDownloads({country, plan, stops, onTool, busy, setBusy
       });
       // Wait for the same validation pass used by Plans. The committed pack
       // alone cannot report readiness if the device cannot reopen it.
-      if (request.current === controller) await listOpenMapPacks();
+      if (request.current === controller && !controller.signal.aborted) {
+        const available = await listOpenMapPacks();
+        if (!available.some(map => map.id === written.id && map.createdAt === written.createdAt)) throw new Error('map_unavailable');
+      }
     } catch {
       if (request.current === controller && !controller.signal.aborted) setProblem(true);
     } finally {
@@ -191,18 +225,21 @@ export function TravelPackDownloads({country, plan, stops, onTool, busy, setBusy
   }
 
   return <>
-    {(area || !online) && <section className="pack-region" data-ready={saved ? true : undefined}>
-      <strong><Icon name={saved ? 'check' : 'map'} size={18}/>{wholeTrip
+    {(total > 0 || !online) && <section className="pack-region" data-ready={saved ? true : undefined}>
+      {total > 0 && <strong><Icon name={saved ? 'check' : 'map'} size={18}/>{wholeTrip
         ? copy("Seyahat haritası", "Trip map", "Harta e udhëtimit")
-        : copy("Günün haritası", "Day map", "Harta e ditës")}</strong>
-      {area && <p>{copy("Harita kapsamı", "Map coverage", "Mbulimi i hartës")} · {saved ? points.filter(p => containsPoint(saved.bounds,p)).length : area.count}/{points.length} {copy("durak", "stops", "ndalesa")}
-        {' · '}<span className="pack-measure">{saved ? size(saved.bytes) : area.radiusKm + ' km'}</span></p>}
-      {area && <p className="pack-line" data-room={unavailable}><span>{saved
+        : copy("Günün haritası", "Day map", "Harta e ditës")}</strong>}
+      {total > 0 && regions && <p>{copy("Harita kapsamı", "Map coverage", "Mbulimi i hartës")} · {covered}/{total} {copy("durak", "stops", "ndalesa")}
+        {covered > 0 && <> · <span className="pack-measure">{size(bytes)}</span></>}</p>}
+      {online && needsMap && area && <p>{copy("Bu indirmeyle", "After download", "Pas shkarkimit")} · {covered+area.count}/{total} {copy("durak", "stops", "ndalesa")}
+        {' · '}<span className="pack-measure">{area.radiusKm} km</span></p>}
+      {total > 0 && <p className="pack-line" data-room={unavailable}><span>{saved
         ? <span role="status">{copy("Bölge haritası cihazında.", "This map is on your device.", "Kjo hartë është në pajisje.")}</span>
         : progress ? <>
         <span role="status">{copy("İndiriliyor…", "Downloading…", "Po shkarkohet…")}</span> {size(progress.bytes)} · {progress.files} {copy("dosya", "files", "skedarë")}
       </> : regions === undefined ? copy("Kontrol ediliyor…", "Checking…", "Po kontrollohet…")
         : regions === null ? copy("İndirilenler okunamadı.", "Downloads could not be read.", "Shkarkimet nuk u lexuan.")
+        : !area ? copy("Harita kullanılamıyor. Aşağıdaki listeyi kullan.", "Map unavailable. Use the list below.", "Harta nuk është e disponueshme. Përdor listën më poshtë.")
         : limit ? copy("3 bölge sınırına ulaştın.", "You have reached the 3-region limit.", "Ke arritur kufirin e 3 zonave.")
         : unavailable}</span></p>}
       {!online && <small>{copy("Çevrimdışısın. Kayıtlarını açabilirsin.", "Offline. You can open saved items.", "Je pa internet. Mund të hapësh të ruajturat.")}</small>}

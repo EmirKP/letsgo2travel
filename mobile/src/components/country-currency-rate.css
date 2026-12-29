@@ -1,0 +1,7 @@
+/* Keep each amount and date together at the larger text size. */
+.country-guide-rate bdi > span,
+.country-guide-rate time {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}

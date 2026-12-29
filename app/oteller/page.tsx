@@ -1,39 +1,25 @@
 import type { Metadata } from "next";
-import { siteSettings, trackedAffiliateUrl } from "@/lib/affiliate";
+import TravelServiceGuide from "@/app/components/TravelServiceGuide";
 
-export const metadata: Metadata = { title: "Otel Bul", description: "Seyahat rotana göre otel ve konaklama seçeneklerini karşılaştır.", alternates: { canonical: "/oteller" } };
-
-const hotelTips = [
-  { title: "Konum", text: "İlk kez gidilen şehirlerde metro, merkez ve güvenli bölge dengesi önemlidir." },
-  { title: "Yorum kalitesi", text: "Sadece puana değil, son yorumların temizlik ve ulaşım detaylarına bakılmalı." },
-  { title: "Esnek iptal", text: "Vize, uçuş saati veya kampanya değişimlerinde ücretsiz iptal avantaj sağlar." },
-];
+export const metadata: Metadata = {
+  title: "Otel Bul",
+  description: "Seyahat rotana göre otel ve konaklama seçeneklerini karşılaştır.",
+  alternates: { canonical: "/oteller" },
+};
 
 export default function HotelsPage() {
   return (
-    <section className="l2t-page l2t-wrap">
-      <div className="l2t-split">
-        <div>
-          <p className="l2t-kicker">Konaklama</p>
-          <h1>Otelini yorum, konum ve fiyat dengesine göre seç</h1>
-          <p className="l2t-lead">Seyahat rotana göre konum, fiyat ve yorum kalitesi açısından en iyi otelleri keşfet ve karşılaştır.</p>
-          <a className="l2t-btn" href={trackedAffiliateUrl({ provider: "booking", url: siteSettings.bookingAffiliateUrl, sourcePage: "hotels_page" })} target="_blank" rel="nofollow sponsored noreferrer">Otelleri karşılaştır</a>
-        </div>
-        <div className="l2t-feature-list">
-          <article><strong>Merkezi bölgeler</strong><span>İlk seyahatte ulaşımı kolay, güvenli ve yorumlu bölgeler öne çıkar.</span></article>
-          <article><strong>Plan ile birlikte</strong><span>Rotanı seçtikten sonra konaklamayı aynı akışta kontrol edebilirsin.</span></article>
-          <article><strong>Affiliate uyumlu CTA</strong><span>Buton dış siteye yönlendirir; satış partner platformunda tamamlanır.</span></article>
-        </div>
-      </div>
-
-      <div className="l2t-comparison-grid">
-        {hotelTips.map((tip) => (
-          <article className="l2t-comparison-card" key={tip.title}>
-            <h3>{tip.title}</h3>
-            <p>{tip.text}</p>
-          </article>
-        ))}
-      </div>
-    </section>
+    <TravelServiceGuide
+      placement="web-partners-booking"
+      category="Konaklama"
+      title="Rotana uygun oteli bul"
+      intro="Konaklayacağın semti seçerken günün ilk ve son duraklarını haritada bul. Ulaşım süresini ve masrafını da hesaba katarak seçenekleri karşılaştır."
+      tips={[
+        ["Semti incele", "En yakın durağa yürüme süresine ve akşam dönüşünde kullanabileceğin ulaşım seçeneklerine bak."],
+        ["Son yorumları oku", "Konaklayacağın oda tipini seçip yakın tarihli yorumlarda temizlik, gürültü ve giriş saatiyle ilgili deneyimleri incele."],
+        ["Toplamı kontrol et", "Vergi ve ek ücretlerle birlikte tüm gecelerin toplamına bak. Ücretsiz iptal varsa son tarihi ve yerel saati not et."],
+      ]}
+      next={["/butce-hesapla", "Seyahat bütçeni hesapla"]}
+    />
   );
 }

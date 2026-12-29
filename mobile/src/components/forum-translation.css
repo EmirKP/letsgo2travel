@@ -1,4 +1,17 @@
-.forum-translation { min-width: 0; }
+.forum-translation { min-width: 0; overflow-wrap: anywhere; }
 .forum-translation .forum-translation-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.forum-translation-loading { min-height: 2.8em; margin: .5em 0; color: var(--muted, #68778e); font-size: .85rem; line-height: 1.5; }
-.forum-translation-fallback { display: block; margin-top: 6px; font-size: .72rem; line-height: 1.4; color: var(--muted, #68778e); }
+.forum-translation-loading { min-height: 2.8em; margin: .5em 0; color: var(--theme-muted, #58677e); font-size: .85rem; line-height: 1.5; }
+.forum-translation-fallback, .forum-translation-pending {
+  display: block;
+  margin: 4px 0 8px;
+  font-size: .75rem;
+  line-height: 1.45;
+  color: var(--theme-muted, #58677e);
+}
+.forum-translation-pending { color: var(--theme-link, #075fbd); }
+.editorial-app.view-community .screen .forum-translation .community-question-open:focus-visible {
+  outline: 3px solid var(--theme-link, #075fbd);
+  outline-offset: 3px;
+  box-shadow: none;
+}
+.forum-translation .community-question-open + span { margin-top: 9px; }

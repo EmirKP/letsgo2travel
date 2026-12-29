@@ -23,7 +23,9 @@ export function tripClock(now:number,zone?:string){
 }
 
 export function visitInTrip(entry:JourneyProgress,startDate?:string,zone?:string){
-  return !startDate||!entry.endedAt||tripClock(Date.parse(entry.endedAt),zone).date>=startDate;
+  // Backgrounded or offline devices may never run the eight-hour expiry timer.
+  const end=entry.endedAt ?? entry.expiresAt;
+  return !startDate||!end||tripClock(Date.parse(end),zone).date>=startDate;
 }
 
 function catalogForTrip(cities:DayCity[],trip:CockpitTrip){
@@ -154,24 +156,40 @@ export function travelDay({now,owner,cities,trip,details,routes,entries,unreadab
 }
 export type TravelDayData=NonNullable<ReturnType<typeof travelDay>>;
 
+let priceFormatter:Intl.NumberFormat|undefined;
+function displayedCents(amount:number){
+  // Use the same two-decimal rounding as the saved itinerary. Scaling a
+  // binary float before rounding can change which side of half a cent it is on.
+  priceFormatter??=new Intl.NumberFormat('en-US',{numberingSystem:'latn',useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2});
+  return Number(priceFormatter.formatToParts(amount).filter(part=>part.type==='integer'||part.type==='fraction').map(part=>part.value).join(''));
+}
+
 export function dayBudget(trip:CockpitTrip,day:string,workspace?:TripCollaborationWorkspace|null,details?:CockpitJourneyDetails|null){
   const days=daysBetween(trip.startDate,trip.endDate)+1;
-  if(!(days>0)||day<trip.startDate||day>trip.endDate)return;
+  const index=daysBetween(trip.startDate,day);
+  if(!(days>0)||!Number.isInteger(index)||index<0||index>=days||atDay(trip.startDate,index)!==day)return;
+  // Divide the rounded trip price once. Give one remaining cent to each
+  // earlier day, following the same convention as shared trip expenses.
+  const share=(amount:number)=>{
+    const total=displayedCents(amount);
+    return Math.floor(total/days)+Number(index<total%days);
+  };
   const target=workspace?.budget;
   if(workspace&&target&&workspace.trip.id===trip.id&&workspace.members.some(m=>m.userId===trip.userId)
     &&Number.isFinite(target.targetAmount)&&target.targetAmount>0&&/^[A-Z]{3}$/.test(target.currency)){
     const today=workspace.expenses.filter(e=>e.spentAt.slice(0,10)===day);
     if(today.some(e=>e.currency!==target.currency||!Number.isFinite(e.amount)||e.amount<0))return;
     const spent=today.reduce((sum,e)=>sum+Math.round(e.amount*100),0);
-    return {kind:'group' as const,currency:target.currency,limit:Math.round(target.targetAmount*100/days),spent};
+    return {kind:'group' as const,currency:target.currency,limit:share(target.targetAmount),spent};
   }
   const b=details?.budget;
   // The legacy display total covers only the base city. The saved comparison
   // includes the actual night split and extras in the same display currency.
-  const amount=b?.comparison ? b.comparison.amount : b?.displayTotal;
-  if(b&&details.ownerId===trip.userId&&details.tripId===trip.id&&amount!=null&&Number.isFinite(amount)&&amount>0
+  const original=b&&!b.comparison&&b.displayTotal===null&&b.exchangeRate===null&&b.sourceCurrency==='GBP';
+  const amount=b?.comparison ? b.comparison.amount : original ? b.estimate.total : b?.displayTotal;
+  if(b&&details.ownerId===trip.userId&&details.tripId===trip.id&&(!b.ownerId||b.ownerId===trip.userId)&&amount!=null&&Number.isFinite(amount)&&amount>0
     &&(!b.comparison||b.comparison.currency===b.displayCurrency)&&!budgetTripContext(b,trip).differs){
-    return {kind:'estimate' as const,currency:b.displayCurrency,limit:Math.round(amount*100/days),spent:0};
+    return {kind:'estimate' as const,currency:original?b.sourceCurrency:b.displayCurrency,limit:share(amount),spent:0};
   }
 }
 

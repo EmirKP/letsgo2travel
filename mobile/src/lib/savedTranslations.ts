@@ -28,7 +28,9 @@ export function readSavedTranslationState(): SavedTranslationState {
   try { raw = usesAndroidDeviceStorage() ? readAndroidDeviceValue("translations") : localStorage.getItem(KEY); }
   catch { return { items: [], error: "unavailable" }; }
   try {
-    if (!raw) return { items: [], error: null };
+    // Missing storage is a fresh install. A present but truncated value
+    // must go through the explicit recovery flow before it can be replaced.
+    if (raw === null) return { items: [], error: null };
     if (new Blob([raw]).size > MAX_BYTES) return { items: [], error: "corrupt" };
     const values: unknown = JSON.parse(raw);
     if (!Array.isArray(values)) return { items: [], error: "corrupt" };
@@ -50,6 +52,16 @@ export function readSavedTranslationState(): SavedTranslationState {
 }
 export function readSavedTranslations(): SavedTranslation[] {
   return readSavedTranslationState().items;
+}
+
+/** Android writes through the native queue. Other stores may change in another window. */
+export function onSavedTranslationsChanged(listener: (state: SavedTranslationState) => void) {
+  if (typeof window === "undefined" || usesAndroidDeviceStorage()) return;
+  const refresh = (event: StorageEvent) => {
+    if (event.key === KEY || event.key === null) listener(readSavedTranslationState());
+  };
+  window.addEventListener("storage", refresh);
+  return () => window.removeEventListener("storage", refresh);
 }
 function writableTranslations() {
   const state = readSavedTranslationState();
@@ -78,10 +90,13 @@ async function persistTranslations(raw: string) {
 }
 
 /** Invoke only after the user confirms removal of all translation cards. */
-export function resetSavedTranslations() {
+export function resetSavedTranslations(options?: { onlyIfCorrupt: boolean }) {
   return changeTranslations(async () => {
+    // A recovery prompt can outlive the damaged data it referred to.
+    if (options?.onlyIfCorrupt && readSavedTranslationState().error !== "corrupt") return false;
     if (usesAndroidDeviceStorage()) await persistTranslations("[]");
     else localStorage.removeItem(KEY);
+    return true;
   });
 }
 

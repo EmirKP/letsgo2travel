@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { passportSummary } from '../lib/memoryPassport';
 import { tripCountdown } from '../lib/explorerGoals';
@@ -17,10 +17,12 @@ import './digital-passport.css';
 
 const PassportBook = lazy(() => import('./PassportBook'));
 
-export function ExplorerLandscape({codes}:{codes:string[]}) {
+// Profile storage updates recreate the array, even if the visited countries are unchanged.
+export const ExplorerLandscape = memo(function ExplorerLandscape({codes}:{codes:string[]}) {
   const {locale,copy,countryName}=useI18n();
   const [failed,setFailed]=useState<string[]>([]);
   const photos=useMemo(()=>{
+    if (!codes.length) return [];
     const directory=cityDirectory(locale,true);
     return codes.flatMap(code=>{
       const countryCode=alpha2FromAlpha3(code);
@@ -32,24 +34,32 @@ export function ExplorerLandscape({codes}:{codes:string[]}) {
     });
   },[codes,locale,countryName,failed]);
   const surface=useRef<HTMLDivElement>(null);
+  const controls=useRef<HTMLDivElement>(null);
   const [at,setAt]=useState(0);
   const [pause,setPause]=useState(false);
   const photo=photos.length ? photos[at%photos.length] : undefined;
   useEffect(()=>{
-    const root=surface.current;
-    if(!root||pause||photos.length<2||typeof IntersectionObserver==='undefined')return;
+    const root=surface.current, line=controls.current;
+    if(!root||!line||pause||photos.length<2||typeof IntersectionObserver==='undefined')return;
     const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
     let visible=false, timer:number|undefined;
     const update=()=>{
       clearInterval(timer);
-      if(visible&&!document.hidden&&!reduced.matches)
+      if(visible&&!document.hidden&&!reduced.matches&&!line.querySelector('details[open]'))
         timer=window.setInterval(()=>setAt(n=>(n+1)%photos.length),6500);
     };
     const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;update()});
     observer.observe(root);
+    line.addEventListener('toggle',update,true);
     document.addEventListener('visibilitychange',update);
     reduced.addEventListener('change',update);
-    return ()=>{clearInterval(timer);observer.disconnect();document.removeEventListener('visibilitychange',update);reduced.removeEventListener('change',update)};
+    return ()=>{
+      clearInterval(timer);
+      observer.disconnect();
+      line.removeEventListener('toggle',update,true);
+      document.removeEventListener('visibilitychange',update);
+      reduced.removeEventListener('change',update);
+    };
   },[pause,photos.length]);
   if(!photo)return null;
   const label=locale==='ro'?'Pauză fotografii':copy('Fotoğrafları duraklat','Pause photos','Ndalo fotot');
@@ -57,12 +67,20 @@ export function ExplorerLandscape({codes}:{codes:string[]}) {
     {photo.photo ? <img key={photo.photo} src={photo.photo} alt="" decoding="async"
       onError={()=>setFailed(previous=>[...previous,photo.photo])}/> :
       <CountryCover code={photo.countryCode} country={photo.country} backdrop/>}
-  </div><div className="exp-photo-line">
+  </div><div className="exp-photo-line" ref={controls} onKeyDown={event=>{
+    if (event.key!=='Escape') return;
+    const details=event.currentTarget.querySelector<HTMLDetailsElement>('details[open]');
+    if (!details?.contains(event.target as Node)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    details.open=false;
+    details.querySelector('summary')?.focus();
+  }}>
     <span>{photo.country}</span>
     <CityPhotoCredits destinations={photos} compact/>
     {photos.length>1&&<button type="button" aria-label={label} aria-pressed={pause} onClick={()=>setPause(!pause)}>{pause?'▶':'Ⅱ'}</button>}
   </div></>;
-}
+},(previous,next)=>previous.codes.length===next.codes.length&&previous.codes.every((code,i)=>code===next.codes[i]));
 
 type Props={
   ownerId?:string|null;codes:string[];approved:TravelVerification[];

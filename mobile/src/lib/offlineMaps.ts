@@ -6,12 +6,15 @@ const KEY = "l2t:offline-street-maps:v1";
 export function readOfflineMaps(): OfflineMapPack[] {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) || "[]");
-    return Array.isArray(v)
-      ? v
-          .slice(0, 3)
-          .map(validateOfflinePack)
-          .filter((p): p is OfflineMapPack => p !== null)
-      : [];
+    if (!Array.isArray(v)) return [];
+    const regions = new Map<string, OfflineMapPack>();
+    for (const row of v.slice(0, 3)) {
+      const pack = validateOfflinePack(row);
+      if (!pack) continue;
+      const kept = regions.get(pack.id);
+      if (!kept || Date.parse(pack.downloadedAt) > Date.parse(kept.downloadedAt)) regions.set(pack.id, pack);
+    }
+    return [...regions.values()];
   } catch {
     return [];
   }
@@ -26,10 +29,11 @@ export function reusableOfflineMap(center: Coordinates, packs: OfflineMapPack[],
 }
 function writablePacks(): OfflineMapPack[] {
   const raw = localStorage.getItem(KEY);
-  if (!raw) return [];
+  if (raw === null) return [];
   try {
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length > 3 || parsed.some(p => !validateOfflinePack(p))) throw new Error('corrupt');
+    if (!Array.isArray(parsed) || parsed.length > 3 || parsed.some(p => !validateOfflinePack(p))
+      || new Set(parsed.map(p => p.id)).size !== parsed.length) throw new Error('corrupt');
     return parsed;
   } catch { throw new Error('corrupt'); }
 }
@@ -43,7 +47,19 @@ export function hasUnreadableOfflineMaps(): boolean {
   catch (error) { return error instanceof Error && error.message === 'corrupt'; }
 }
 /** Call only after the user explicitly confirms removal of all downloaded maps. */
-export function resetOfflineMaps(): void {
+export function resetOfflineMaps(requireDamaged = false): void {
+  if (requireDamaged) {
+    // The recovery prompt may still be open after another window fixed the data.
+    let valid;
+    try { valid = writablePacks(); }
+    catch (error) {
+      if (!(error instanceof Error && error.message === 'corrupt')) throw error;
+    }
+    if (valid) {
+      if (valid.length === 0) return;
+      throw new Error('pack_changed');
+    }
+  }
   localStorage.removeItem(KEY);
 }
 export function saveOfflineMap(pack: OfflineMapPack) {
@@ -61,8 +77,12 @@ export function saveOfflineMap(pack: OfflineMapPack) {
   localStorage.setItem(KEY, value);
   return next;
 }
-export function deleteOfflineMap(id: string) {
-  const next = writablePacks().filter((p) => p.id !== id);
+export function deleteOfflineMap(id: string, expectedDate?: string) {
+  const saved = writablePacks();
+  const current = saved.find(pack => pack.id === id);
+  if (!current) return saved;
+  if (expectedDate !== undefined && current.downloadedAt !== expectedDate) throw new Error('pack_changed');
+  const next = saved.filter((p) => p.id !== id);
   localStorage.setItem(KEY, JSON.stringify(next));
   return next;
 }

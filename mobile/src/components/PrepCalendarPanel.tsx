@@ -119,6 +119,11 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
   });
 
   const available = tasks.filter(task=>!links.some(row=>row.kind===task.kind));
+  // EventKit can return a writable calendar with an empty title. Its identifier
+  // still grants the same actions as any other calendar returned by the check.
+  const calendars = choices.map(({id,title},index)=>({
+    id, title: title.trim() || t('Adsız takvim','Untitled calendar','Kalendar pa emër','Calendar fără nume') + ' ' + (index + 1),
+  }));
   return <details className="tp-group" onToggle={event => { if (!event.currentTarget.open) setConfirm(''); }}>
     <summary>{t('Apple Takvim ile eşitle','Sync with Apple Calendar','Sinkronizo me Apple Calendar','Sincronizează cu Apple Calendar')}</summary>
     <div className="tp-body tp-sync">
@@ -143,7 +148,7 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
         <label className="tp-field">{t('Yeni görevler için takvim','Calendar for new tasks','Kalendari për detyrat e reja','Calendar pentru sarcini noi')}
           <select disabled={busy} value={calendar} onChange={event=>select(event.target.value)}>
             <option value="">{t('Takvim seç','Choose a calendar','Zgjidh kalendarin','Alege calendarul')}</option>
-            {choices.map(row=><option key={row.id} value={row.id}>{row.title}</option>)}
+            {calendars.map(row=><option key={row.id} value={row.id}>{row.title}</option>)}
           </select>
         </label>
         {calendar && available.map(task=><button key={task.kind} type="button" disabled={invalid||busy}
@@ -156,46 +161,59 @@ export function PrepCalendarPanel({scope,tasks,invalid,onDay}:Props) {
           const app = tasks.find(task=>task.kind===link.kind)?.date ?? '';
           const outside = remote[link.key];
           const state = calendarChange(link.date,app,outside);
-          const calendarTitle = choices.find(c=>c.id===link.calendar)?.title;
+          const calendarTitle = calendars.find(c=>c.id===link.calendar)?.title;
+          const taskHint = <span className="sr-only"> · {taskName(link.kind,locale)}</span>;
+          const confirming = confirm === link.key;
           return <li key={link.key}>
             <strong>{taskName(link.kind,locale)}</strong>
             <p>LetsGo2Travel · {format(app)}</p>
             {outside && <p>{calendarTitle} · {format(outside)}</p>}
             {outside==='' && <p role="alert">{t('Etkinlik bulunamadı veya erişilemiyor. Otomatik eklenmeyecek.',
               'Event missing or unavailable. It will not be recreated automatically.', 'Ngjarja mungon ose nuk është e arritshme. Nuk do të rikrijohet automatikisht.', 'Eveniment lipsă sau inaccesibil. Nu va fi recreat automat.')}</p>}
-            {outside==='' && calendarTitle && app===link.date && <button type="button" className="secondary-wide" disabled={busy||invalid}
-              onClick={()=>void repair(link,true)}>
-              {t('Tekrar kontrol et ve eksikse ekle','Check again and add if missing','Kontrollo sërish dhe shto nëse mungon','Verifică din nou și adaugă dacă lipsește')}
-            </button>}
+            {outside==='' && calendarTitle && app && <>
+              {app!==link.date && <p>{calendarTitle} · {t(
+                'Önce eski tarih kontrol edilir. Yeni tarihi daha sonra gönderebilirsin.',
+                'The original day is checked first. You can send the new date afterwards.',
+                'Fillimisht kontrollohet data e vjetër. Pastaj mund të dërgosh datën e re.',
+                'Se verifică întâi data inițială. Apoi poți trimite data nouă.',
+              )}</p>}
+              <button type="button" className="secondary-wide" disabled={busy||invalid}
+                onClick={()=>void repair(link,true)}>
+                {app===link.date
+                  ? t('Tekrar kontrol et ve eksikse ekle','Check again and add if missing','Kontrollo sërish dhe shto nëse mungon','Verifică din nou și adaugă dacă lipsește')
+                  : t(`${format(link.date)} tarihine geri ekle`,`Restore on ${format(link.date)}`,`Rikthe më ${format(link.date)}`,`Restabilește pe ${format(link.date)}`)}
+                {taskHint}
+              </button>
+            </>}
             {outside && alarms[link.key]===true && <small>{t('Takvimde uyarı var','Calendar alert set','Njoftimi u vendos në kalendar','Alertă setată în calendar')}</small>}
             {outside && alarms[link.key]===false && state==='same' && link.date===app && <button type="button" className="secondary-wide"
               disabled={busy||invalid} onClick={()=>void repair(link,false)}>
-              {t('09.00 uyarısı ekle','Add 09:00 alert','Shto njoftim në 09:00','Adaugă alertă la 09:00')}
+              {t('09.00 uyarısı ekle','Add 09:00 alert','Shto njoftim në 09:00','Adaugă alertă la 09:00')}{taskHint}
             </button>}
             {state==='same' && link.date===app && <p role="status">{t('Güncel','Up to date','Përditësuar','La zi')}</p>}
             {state==='conflict' && <p role="alert">{t('İki taraf da değişti. Tarihi seç.','Both changed. Choose a date.','Të dyja ndryshuan. Zgjidh datën.','Ambele s-au schimbat. Alege data.')}</p>}
             {outside && (app!==outside || link.date!==app) && <div className="tp-body">
               <button type="button" className="secondary-wide" disabled={busy}
                 onClick={()=>void change(link,'accept',outside)}>
-                {t('Takvim tarihini al','Use Calendar date','Merr datën nga kalendari','Preia data din calendar')}
+                {t('Takvim tarihini al','Use Calendar date','Merr datën nga kalendari','Preia data din calendar')}{taskHint}
               </button>
               {app && app!==outside && <button type="button" className="secondary-wide" disabled={busy||invalid}
                 onClick={()=>void change(link,'move',app)}>
-                {t('Uygulamadaki tarihi gönder','Use app date','Përdor datën e aplikacionit','Trimite data din aplicație')}
+                {t('Uygulamadaki tarihi gönder','Use app date','Përdor datën e aplikacionit','Trimite data din aplicație')}{taskHint}
               </button>}
             </div>}
             <button type="button" className="text-button" disabled={busy} onClick={()=>void change(link,'unlink','')}>
-              {t('Yalnız bağlantıyı kaldır','Unlink only','Vetëm shkëpute','Doar deconectează')}
+              {t('Yalnız bağlantıyı kaldır','Unlink only','Vetëm shkëpute','Doar deconectează')}{taskHint}
             </button>
-            {outside && (confirm===link.key ? <>
+            {outside && <button type="button" className="text-button" disabled={busy} onClick={()=>setConfirm(confirming?'':link.key)}>
+              {confirming ? t('Vazgeç','Cancel','Anulo','Renunță') : t('İki taraftan kaldır','Remove from both','Hiq nga të dyja','Elimină din ambele')}{taskHint}
+            </button>}
+            {outside && confirming && <>
               <p role="alert">{t('Seçilen görev ve takvim etkinliği silinsin mi?', 'Remove the task and its calendar event?', 'Fshi detyrën dhe ngjarjen e kalendarit?', 'Ștergi sarcina și evenimentul din calendar?')}</p>
               <button type="button" className="secondary-wide" disabled={busy} onClick={()=>void change(link,'remove','')}>
-                {t('İkisini de sil','Delete both','Fshi të dyja','Șterge ambele')}
+                {t('İkisini de sil','Delete both','Fshi të dyja','Șterge ambele')}{taskHint}
               </button>
-              <button type="button" className="text-button" onClick={()=>setConfirm('')}>{t('Vazgeç','Cancel','Anulo','Renunță')}</button>
-            </> : <button type="button" className="text-button" disabled={busy} onClick={()=>setConfirm(link.key)}>
-              {t('İki taraftan kaldır','Remove from both','Hiq nga të dyja','Elimină din ambele')}
-            </button>)}
+            </>}
           </li>;
         })}
       </ul>}

@@ -6,6 +6,7 @@ declare const __L2T_CONFIG__: {
   supabaseUrl: string;
   supabaseAnonKey: string;
   supportEmail: string;
+  travelOffers?: { airaloAffiliateUrl?: string; getYourGuideAffiliateUrl?: string };
   appVersion: string;
   buildNumber: string;
   sourceCommit: string;

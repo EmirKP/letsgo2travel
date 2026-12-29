@@ -47,7 +47,7 @@ function hooks(component, initialProps) {
 async function fixture(locale, { openExternal = async () => { throw Error('No external navigation in city-detail tests'); } } = {}) {
   const cache = new Map();
   let active;
-  const inert = new Map(['Icon', 'DestinationPhoto', 'CityPhotoCredits', 'CountryFlag'].map(name => [name, { [name]: name }]));
+  const inert = new Map(['Icon', 'DestinationPhoto', 'CityPhotoCredits', 'CountryFlag', 'TravelOfferCard'].map(name => [name, { [name]: name }]));
   const load = filename => {
     const full = path.resolve(filename);
     const component = path.basename(full, path.extname(full));
@@ -98,6 +98,7 @@ async function fixture(locale, { openExternal = async () => { throw Error('No ex
       get sheet() { return nodes(render()).find(node => node.type === 'Sheet'); },
       changeCity(nextCode, flush = true) { destination = catalog.cityDestination(nextCode, locale); assert.ok(destination); return render({ destination }, flush); },
       replaceDestination(next) { destination = next; return render({ destination }); },
+      setOnline(online) { return render({ online }); },
       renderWithoutEffects: () => render(undefined, false),
       get postDisposeUpdates() { return host.postDisposeUpdates; },
       dispose: () => host.dispose(),
@@ -117,6 +118,14 @@ function button(view, label) {
   return matches[0];
 }
 const sheetButtons = sheet => ({ buttons: nodes(sheet).filter(node => node.type === 'button') });
+test('Native offline status removes the city offer even if the browser still reports online', async () => {
+  const view = (await fixture('tr')).render('CDG');
+  const offers = tree => nodes(tree).filter(node => node.type === 'TravelOfferCard');
+  assert.equal(offers(view.tree).length, 1);
+  assert.equal(offers(view.setOnline(false)).length, 0);
+  assert.equal(offers(view.setOnline(true))[0].props.placement, 'mobile-city');
+  view.dispose();
+});
 function placeDetailsButton(view, point, words) {
   const matches = view.buttons.filter(node => accessibleName(node).includes(point.name) && accessibleName(node) !== words.landmark(point.name));
   assert.equal(matches.length, 1, `${point.name}: one distinct detail action beside the map action`);

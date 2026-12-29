@@ -61,25 +61,33 @@ export function activeTripContextFromTrip(trip: TripContextSource): ActiveTripCo
     adults: trip.adults, children: trip.children, rooms: trip.rooms, currency: trip.currency });
 }
 
+function decodeSelection(raw: string | null, ownerId?: string | null): ActiveTripContext | null {
+  if (raw === null) return null;
+  const saved = JSON.parse(raw);
+  const trip = saved?.version === 1 && saved.ownerId === owner(ownerId) ? normalizeActiveTripContext(saved.trip) : null;
+  if (!trip) throw new Error("invalid-trip-selection");
+  return trip;
+}
+
 export function readActiveTripContext(ownerId?: string | null): ActiveTripContext | null {
-  try {
-    const saved = JSON.parse(localStorage.getItem(storageKey(ownerId)) || "null");
-    return saved?.version === 1 && saved.ownerId === owner(ownerId) ? normalizeActiveTripContext(saved.trip) : null;
-  } catch { return null; }
+  try { return decodeSelection(localStorage.getItem(storageKey(ownerId)), ownerId); }
+  catch { return null; }
 }
 
 export function writeActiveTripContext(ownerId: string | null | undefined, value: ActiveTripContext): boolean {
   const normalized = normalizeActiveTripContext(value);
   if (!normalized) return false;
-  const previous = readActiveTripContext(ownerId);
-  // A refreshed trip base has no party counts. Preserve known preferences for
-  // that same trip, never borrow them from a different trip or owner.
-  const trip = previous?.tripId === normalized.tripId
-    ? { adults: previous.adults, children: previous.children, rooms: previous.rooms, currency: previous.currency, ...normalized }
-    : normalized;
   try {
+    // A failed read must not be mistaken for an empty selection. Refreshes may
+    // omit party counts, so merge and compare against the same stored snapshot.
+    const raw = localStorage.getItem(storageKey(ownerId));
+    const previous = decodeSelection(raw, ownerId);
+    const trip = previous?.tripId === normalized.tripId
+      ? { ...normalized, adults: normalized.adults ?? previous.adults, children: normalized.children ?? previous.children,
+        rooms: normalized.rooms ?? previous.rooms, currency: normalized.currency ?? previous.currency }
+      : normalized;
     const payload = JSON.stringify({ version: 1, ownerId: owner(ownerId), trip });
-    if (localStorage.getItem(storageKey(ownerId)) === payload) return true;
+    if (raw === payload) return true;
     localStorage.setItem(storageKey(ownerId), payload);
     window.dispatchEvent(new CustomEvent(eventName, { detail: { ownerId: owner(ownerId) } }));
     return true;
@@ -98,7 +106,11 @@ export function useActiveTripContext(ownerId?: string | null): ActiveTripContext
   const scope = owner(ownerId);
   const [snapshot, setSnapshot] = useState(() => ({ owner: scope, trip: readActiveTripContext(ownerId) }));
   useEffect(() => {
-    const reload = () => setSnapshot({ owner: scope, trip: readActiveTripContext(ownerId) });
+    const reload = () => {
+      const trip = readActiveTripContext(ownerId);
+      setSnapshot(previous => previous.owner === scope && JSON.stringify(previous.trip) === JSON.stringify(trip)
+        ? previous : { owner: scope, trip });
+    };
     const changed = (event: Event) => {
       if ((event as CustomEvent<{ ownerId?: string }>).detail?.ownerId === scope) reload();
     };
@@ -106,7 +118,14 @@ export function useActiveTripContext(ownerId?: string | null): ActiveTripContext
     reload();
     window.addEventListener(eventName, changed);
     window.addEventListener("storage", stored);
-    return () => { window.removeEventListener(eventName, changed); window.removeEventListener("storage", stored); };
+    window.addEventListener("online", reload);
+    window.addEventListener("pageshow", reload);
+    return () => {
+      window.removeEventListener(eventName, changed);
+      window.removeEventListener("storage", stored);
+      window.removeEventListener("online", reload);
+      window.removeEventListener("pageshow", reload);
+    };
   }, [ownerId, scope]);
   return snapshot.owner === scope ? snapshot.trip : readActiveTripContext(ownerId);
 }

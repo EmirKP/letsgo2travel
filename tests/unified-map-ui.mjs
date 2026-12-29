@@ -40,7 +40,8 @@ function host() {
 }
 function fixture(initialOwner=null,initialProps={},locale='en',context={}) {
   const storage=new Map(),window=new EventTarget();let ids=0,currentHost=host(),ownerId=initialOwner,tree,props={destinationCountry:'TR',...initialProps};
-  const localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
+  const reads=new Map();
+  const localStorage={getItem:key=>{reads.set(key,(reads.get(key)||0)+1);return storage.get(key)??null;},setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
   window.localStorage=localStorage;
   window.document=new EventTarget();
   class CustomEvent extends Event { constructor(name,options={}){super(name);this.detail=options.detail;} }
@@ -50,16 +51,29 @@ function fixture(initialOwner=null,initialProps={},locale='en',context={}) {
   const saved=load('mobile/src/lib/savedPlaces.ts',{'./accountCollections':collections,'../../../lib/travel-assistant/places':placesModel},globals);
   const pins=load('mobile/src/lib/personalMapPins.ts',{'./id':id},globals);
   const calls={find:[],areas:[],routes:[],providerSaves:[],providerDays:[],privateDays:[],bounds:[],gps:0,watches:[],clearedWatches:[]};
+  calls.distance=0;
+  const mapPlaces={...placesModel,distanceKm:(a,b)=>{calls.distance++;return placesModel.distanceKm(a,b);}};
   const asyncCall=(list,fields)=>{const waiting=deferred();list.push({...fields,...waiting});return waiting.promise;};
-  const copy=(tr,en,sq)=>localeHelpers.translateCopy(locale,tr,en,sq);
-  const deviceNavigator={onLine:true,geolocation:{watchPosition(success,failure,options){const id=++calls.gps;calls.watches.push({id,success,failure,options});return id;},clearWatch(id){calls.clearedWatches.push(id);}}};
+  const localize=lang=>(tr,en,sq)=>localeHelpers.translateCopy(lang,tr,en,sq);
+  let copy=localize(locale);
+  const deviceNavigator={onLine:true,geolocation:{watchPosition(success,failure,options){if(context.throwWatch)throw Error('Watch unavailable');const id=++calls.gps;calls.watches.push({id,success,failure,options});return id;},clearWatch(id){calls.clearedWatches.push(id);}}};
   const react=Object.fromEntries(['useState','useMemo','useCallback','useEffect','useRef','lazy'].map(name=>[name,(...args)=>currentHost.react[name](...args)]));react.Suspense='Suspense';
+  react.useLayoutEffect=react.useEffect;
+  const appListeners=new Set();
+  const visibility=load('mobile/src/lib/journeyVisibility.ts',{react,'./capacitor':{
+    async addPluginListener(_plugin,event,fn){
+      assert.equal(event,'appStateChange');
+      appListeners.add(fn);
+      return {async remove(){appListeners.delete(fn);}};
+    },
+  }},{window,document:window.document});
   const component=load('mobile/src/components/TravelMap.tsx',{
-    react,'react/jsx-runtime':{jsx,jsxs:jsx},'../../../lib/travel-assistant/places':placesModel,
+    react,'react/jsx-runtime':{jsx,jsxs:jsx},'../../../lib/travel-assistant/places':mapPlaces,
     '../lib/i18n':{useI18n:()=>({copy,locale})},'../lib/travelAreas':{TRAVEL_CENTRES:context.centres||[{name:'Istanbul',country:'TR',latitude:41.01,longitude:28.98}]},
     '../lib/deviceArea':{countryMapBounds:country=>{calls.bounds.push(country);return context.countryBounds?context.countryBounds(country):Promise.resolve(null);}},
     '../lib/native':{openExternal:async()=>true},
     '../lib/capacitor':{isNativePlatform:()=>Boolean(context.platform),nativePlatform:()=>context.platform||'web'},
+    '../lib/journeyVisibility':visibility,
     '../lib/savedPlaces':{...saved,saveTravelPlace:(place,owner)=>{calls.providerSaves.push({place,owner});return saved.saveTravelPlace(place,owner);},setTravelDayStop:(id,inDay,owner)=>{calls.providerDays.push({id,inDay,owner});return saved.setTravelDayStop(id,inDay,owner);}},
     '../lib/personalMapPins':{...pins,updatePersonalMapPin:(id,patch,owner)=>{calls.privateDays.push({id,patch,owner});return pins.updatePersonalMapPin(id,patch,owner);}},
     '../lib/travelMapClient':{findMapPlaces:(center,category,query,signal)=>asyncCall(calls.find,{center,category,query,signal}),searchMapAreas:(query,center,locale,signal)=>asyncCall(calls.areas,{query,center,locale,signal}),getMapDirections:(origin,destination,mode,locale,signal)=>asyncCall(calls.routes,{origin,destination,mode,locale,signal})},
@@ -67,16 +81,19 @@ function fixture(initialOwner=null,initialProps={},locale='en',context={}) {
     './Sheet':{Sheet:'Sheet'},'./Icon':{Icon:'Icon'},'./TravelMapLibrary':{TravelMapLibrary:'TravelMapLibrary'},'./TravelMapDownloads':{TravelMapDownloads:'TravelMapDownloads'},'./TravelMapEmbassies':{TravelMapEmbassies:'TravelMapEmbassies'},
   },{...globals,navigator:deviceNavigator,requestAnimationFrame:fn=>fn()});
   const app={
-    calls,saved,pins,storage,
+    calls,saved,pins,storage,reads,
+    unrelatedChange(){window.dispatchEvent(new Event('l2t:storage-change'));app.render();},
     render(nextOwner=ownerId,nextProps={}){if(nextOwner!==ownerId){currentHost.dispose();currentHost=host();ownerId=nextOwner;}props={...props,...nextProps};tree=currentHost.render(()=>component.TravelMap({ownerId,...props}));return tree;},
     async flush(){for(let n=0;n<2;n++){await new Promise(resolve=>setImmediate(resolve));app.render();}return tree;},
     click(label){const button=nodes(tree).find(node=>node.type==='button'&&(text(node).trim()===label||node.props['aria-label']===label));assert.ok(button,label);assert.ok(!button.props.disabled,`${label} disabled`);button.props.onClick();app.render();},
     search(value){const input=nodes(tree).find(node=>node.type==='input'&&node.props.type==='search');input.props.onChange({target:{value}});app.render();nodes(tree).find(node=>node.type==='form'&&node.props.role==='search').props.onSubmit({preventDefault(){}});app.render();},
     network(value){deviceNavigator.onLine=value;window.dispatchEvent(new Event(value?'online':'offline'));app.render();},
+    language(value){locale=value;copy=localize(locale);app.render();},
     resume(value,event='visibilitychange',hidden=false){
-      deviceNavigator.onLine=value;window.document.hidden=hidden;
+      deviceNavigator.onLine=value;window.document.hidden=hidden;window.document.visibilityState=hidden?'hidden':'visible';
       (event==='pageshow'?window:window.document).dispatchEvent(new Event(event));app.render();
     },
+    active(isActive,online=deviceNavigator.onLine){deviceNavigator.onLine=online;appListeners.forEach(fn=>fn({isActive}));app.render();},
     get map(){const map=nodes(tree).find(node=>['NativeTravelMapCanvas','AppleTravelMapCanvas','UnifiedMapCanvas'].includes(node.type));assert.ok(map,'Map canvas is visible');return map;},
     get tree(){return tree;},dispose(){currentHost.dispose();},
   };app.render();return app;
@@ -295,6 +312,327 @@ test('Stopping GPS clears its watch and ignores late success or denial callbacks
   assert.equal(app.map.props.focusRequest,focus);assert.doesNotMatch(text(app.tree),/permission was not granted/);
   app.click('My location');assert.equal(app.calls.gps,2,'Tracking can be deliberately restarted after Stop');app.dispose();
   assert.deepEqual(app.calls.clearedWatches,[watch.id,app.calls.watches[1].id]);
+});
+
+test('Map GPS stops immediately on native pause, ignores late results and only restarts after an explicit tap',()=>{
+  const app=fixture(null,{},'en',{platform:'ios'});
+  app.click('My location');
+  const watch=app.calls.watches[0];
+  watch.success({coords:{latitude:41.02,longitude:29.01}});app.render();
+  const center=plain(app.map.props.center),focus=app.map.props.focusRequest;
+  app.active(false);
+  assert.deepEqual(app.calls.clearedWatches,[watch.id]);
+  watch.success({coords:{latitude:40.01,longitude:18.02}});
+  app.resume(true,'pageshow');app.active(true);
+  assert.equal(app.map.props.location,null);
+  assert.equal(app.calls.gps,1);assert.deepEqual(plain(app.map.props.center),center);
+  assert.equal(app.map.props.focusRequest,focus);
+  app.click('My location');
+  app.resume(true,'visibilitychange',true);app.resume(true);
+  assert.deepEqual(app.calls.clearedWatches,[watch.id,app.calls.watches[1].id]);
+  assert.equal(app.calls.gps,2);
+  app.dispose();
+});
+
+for(const tab of ['Saved','Downloads'])test('Map return stops invisible GPS on '+tab+' and rejects the late first fix',()=>{
+  const app=fixture();
+  app.click('My location');const first=app.calls.watches[0],center=plain(app.map.props.center);
+  app.click(tab);
+  assert.deepEqual(app.calls.clearedWatches,[first.id]);
+  first.success({coords:{latitude:51.51,longitude:-0.11}});first.failure({code:1});app.render();
+  app.click('Explore');assert.deepEqual(plain(app.map.props.center),center);
+  assert.equal(app.map.props.location,null);assert.equal(app.calls.gps,1);
+  assert.doesNotMatch(text(app.tree),/Location is shown live|Location permission was not granted/);
+  app.click('My location');assert.equal(app.calls.gps,2);
+  const second=app.calls.watches[1];second.success({coords:{latitude:41.02,longitude:28.99}});app.render();
+  app.click('List');assert.match(text(app.tree),/Location is shown live/);
+  assert.deepEqual(app.calls.clearedWatches,[first.id],'List has live distances and its own visible Stop button');
+  app.click(tab);assert.deepEqual(app.calls.clearedWatches,[first.id,second.id]);
+  app.click('Explore');app.click('Map');assert.equal(app.map.props.location,null);
+  app.dispose();assert.equal(app.calls.clearedWatches.length,2);
+});
+
+test('Map return stops GPS when the parent changes the section without a tab click',()=>{
+  const app=fixture();
+  app.click('My location');const first=app.calls.watches[0];
+  app.render(null,{initialSection:'offline'});
+  assert.deepEqual(app.calls.clearedWatches,[first.id]);
+  app.render(null,{initialSection:'nearby'});
+  assert.equal(app.map.props.location,null);assert.equal(app.calls.gps,1);
+  app.dispose();
+});
+
+test('Map return preserves the panned area through the result list, saved places and downloads',()=>{
+  for(const tab of ['Saved','Downloads','List']){
+    const app=fixture();
+    const pan={latitude:41.04,longitude:29.02};
+    app.map.props.onMove(pan);app.render();app.click(tab);
+    app.click(tab==='List'?'Map':'Explore');
+    assert.deepEqual(plain(app.map.props.center),pan,tab);
+    app.click('Search this area');
+    assert.deepEqual(plain(app.calls.find[0].center),pan,tab);
+    app.dispose();
+  }
+});
+
+test('Map return prevents late directions from a hidden tab but retains already drawn manual routes',async()=>{
+  for(const tab of ['Saved','Downloads']){
+    const app=fixture();app.map.props.onSelect(poi());app.render();
+    app.click('Show directions');const old=app.calls.routes[0];app.click(tab);
+    assert.equal(old.signal.aborted,true,tab);
+    old.resolve(route());await app.flush();app.click('Explore');
+    assert.equal(app.map.props.route,undefined);assert.equal(app.map.props.selectedId,'node/1');
+    app.click('Show directions');app.calls.routes[1].resolve(route());await app.flush();
+    app.click(tab);app.click('Explore');
+    assert.deepEqual(plain(app.map.props.route),route().coordinates,'A finished non-GPS route remains available');
+    app.dispose();
+  }
+});
+
+test('Map return clears live directions when GPS stops or is revoked and ignores pending replies',async()=>{
+  for(const action of ['Stop','denied','pause','Saved','Downloads']){
+    const app=fixture();app.map.props.onSelect(poi());app.render();app.click('My location');
+    const watch=app.calls.watches[0];watch.success({coords:{latitude:41.08,longitude:28.98}});app.render();
+    app.click('Show directions');const pending=app.calls.routes[0];
+    if(action!=='pause'){pending.resolve(route());await app.flush();assert.ok(app.map.props.route);}
+    if(action==='denied'){watch.failure({code:1});app.render();}
+    else if(action==='pause'){app.active(false);assert.equal(pending.signal.aborted,true);pending.resolve(route());await app.flush();app.active(true);}
+    else {app.click(action);if(action!=='Stop')app.click('Explore');}
+    assert.equal(app.map.props.location,null,action);assert.equal(app.map.props.route,undefined,action);
+    assert.equal(app.map.props.selectedId,'node/1');assert.equal(app.calls.routes.length,1);
+    assert.doesNotMatch(text(app.tree),/Walking route/);app.dispose();
+  }
+});
+
+test('Map return discards stale manual directions when a real GPS start is acquired',async()=>{
+  const app=fixture();app.map.props.onSelect(poi());app.render();
+  app.click('Show directions');const old=app.calls.routes[0];
+  app.click('My location');const position={latitude:41.025,longitude:29.002};
+  app.calls.watches[0].success({coords:position});app.render();
+  assert.equal(old.signal.aborted,true);
+  old.resolve(route());await app.flush();assert.equal(app.map.props.route,undefined);
+  assert.equal(app.calls.routes.length,1,'Never request directions automatically for a GPS fix');
+  app.click('Show directions');assert.deepEqual(plain(app.calls.routes[1].origin),position);
+  app.calls.routes[1].resolve(route());await app.flush();
+  app.calls.watches[0].success({coords:{latitude:41.026,longitude:29.002}});app.render();
+  assert.ok(app.map.props.route,'An ordinary GPS update must not clear an active route');
+  app.dispose();
+});
+
+test('Map return keeps a city chosen while GPS is still waiting for its first position',async()=>{
+  const app=fixture();app.click('My location');
+  const waiting=app.calls.watches[0];
+  app.search('Lisbon');app.calls.areas[0].resolve([area(32,'Lisbon')]);await app.flush();
+  nodes(app.tree).find(node=>node.type==='button'&&node.key==='relation/32').props.onClick();app.render();
+  const city=plain(app.map.props.center),focus=app.map.props.focusRequest;
+  waiting.success({coords:{latitude:41.02,longitude:28.99}});app.render();
+  assert.deepEqual(plain(app.map.props.center),city);
+  assert.equal(app.map.props.focusRequest,focus);
+  assert.match(text(app.tree),/Lisbon/);
+  assert.equal(app.map.props.location.latitude,41.02,'Live distances still use the requested fix');
+  app.click('My location');assert.equal(app.map.props.center.latitude,41.02);
+  assert.equal(app.calls.find[1].signal.aborted,true);
+  app.calls.find[1].resolve({places:[],limited:false});await app.flush();
+  assert.equal(app.map.props.center.latitude,41.02);app.dispose();
+});
+
+test('Map return lets a newer GPS request supersede a delayed old search without a second lookup',async()=>{
+  const app=fixture();app.search('Lisbon');const old=app.calls.find[0];
+  app.click('My location');const requested={latitude:41.07,longitude:29.07};
+  app.calls.watches[0].success({coords:requested});app.render();
+  assert.equal(old.signal.aborted,true);
+  old.resolve({places:[poi(9)],limited:true});app.calls.areas[0].resolve([area(32,'Lisbon')]);await app.flush();
+  assert.deepEqual(plain(app.map.props.center),requested);assert.equal(app.map.props.places.length,0);
+  assert.equal(app.calls.find.length,1);assert.doesNotMatch(text(app.tree),/Lisbon|limited results/);
+  app.dispose();
+});
+
+test('Map return language changes keep a single GPS watch and never refocus a manually panned map',()=>{
+  const app=fixture();app.click('My location');
+  const watch=app.calls.watches[0];watch.success({coords:{latitude:41.025,longitude:28.995}});app.render();
+  const focus=app.map.props.focusRequest;
+  const pan={latitude:41.04,longitude:29.02};app.map.props.onMove(pan);app.render();
+  for(const locale of ['tr','sq','ro','en','tr'])app.language(locale);
+  assert.equal(app.calls.gps,1);assert.deepEqual(app.calls.clearedWatches,[]);
+  watch.success({coords:{latitude:41.03,longitude:28.993}});app.render();
+  assert.equal(app.map.props.focusRequest,focus);
+  assert.equal(app.map.props.location.latitude,41.03);
+  watch.failure({code:1});app.render();assert.match(text(app.tree),/Konum izni verilmedi/);
+  app.dispose();assert.deepEqual(app.calls.clearedWatches,[watch.id]);
+});
+
+test('Map return pauses the optional Apple place seed while hidden and ignores its delayed result',async()=>{
+  for(const platform of ['ios','android']){
+    const app=fixture(null,{},'en',{platform});await app.flush();
+    const old=app.calls.find[0];app.active(false);
+    assert.equal(old.signal.aborted,true);
+    old.resolve({places:[poi(9,'old place')],limited:false});await app.flush();
+    assert.equal(app.map.props.places.length,0);
+    app.network(false);app.network(true);app.resume(true,'pageshow');await app.flush();
+    assert.equal(app.calls.find.length,1);
+    app.active(true);await app.flush();assert.equal(app.calls.find.length,2);
+    app.calls.find[1].resolve({places:[poi(8,'new place')],limited:false});await app.flush();
+    assert.equal(app.map.props.places[0].name,'new place');
+    app.active(false);app.active(true);await app.flush();assert.equal(app.calls.find.length,2);
+    assert.equal(app.calls.gps,0);app.dispose();
+  }
+});
+
+test('Map wake rechecks browser connectivity even when only the native foreground callback arrives',async()=>{
+  const app=fixture(null,{initialSection:'offline'},'en',{platform:'ios'});
+  const online=()=>nodes(app.tree).find(n=>n.type==='TravelMapDownloads').props.online;
+  app.active(false);app.active(true,false);await app.flush();assert.equal(online(),false);
+  app.active(false);app.active(true,true);await app.flush();assert.equal(online(),true);
+  assert.equal(app.calls.find.length,0);assert.equal(app.calls.gps,0);app.dispose();
+});
+
+test('Map wake waits until foreground to restore a failed Apple renderer after reconnection',async()=>{
+  const app=fixture(null,{},'en',{platform:'android'});await app.flush();
+  app.network(false);app.map.props.onUnavailable();app.render();
+  assert.equal(app.map.type,'UnifiedMapCanvas');
+  app.active(false);app.network(true);await app.flush();
+  assert.equal(app.map.type,'UnifiedMapCanvas');
+  app.active(true);await app.flush();assert.equal(app.map.type,'AppleTravelMapCanvas');
+  app.map.props.onUnavailable();app.render();app.active(false);app.active(true);
+  assert.equal(app.map.type,'UnifiedMapCanvas','Repeated resumes must not retry without a new connection');
+  app.dispose();
+});
+
+test('Map wake must not seed the public city after returning offline through native foreground only',async()=>{
+  const app=fixture(null,{},'en',{platform:'ios'});await app.flush();
+  app.active(false);app.active(true,false);await app.flush();
+  assert.equal(app.calls.find.length,1);assert.match(text(app.tree),/Offline/);
+  app.network(true);await app.flush();assert.equal(app.calls.find.length,2);
+  app.dispose();
+});
+
+test('Map wake first GPS sample does not override a newer deliberate pan',()=>{
+  const app=fixture(),pan={latitude:41.031,longitude:29.017};
+  app.click('My location');const watch=app.calls.watches[0];
+  app.map.props.onMove(pan);app.render();
+  const focus=app.map.props.focusRequest;
+  watch.success({coords:{latitude:41.041,longitude:29.008}});app.render();
+  assert.equal(app.map.props.focusRequest,focus);
+  assert.equal(app.map.props.location.latitude,41.041);
+  app.click('Search this area');assert.deepEqual(plain(app.calls.find[0].center),pan);
+  app.dispose();
+});
+
+test('Map workload skips distance filtering while saved places and downloads own the viewport',async t=>{
+  const app=fixture();
+  app.click('Search this area');
+  app.calls.find[0].resolve({places:Array.from({length:200},(_,i)=>poi(i+1)),limited:false});await app.flush();
+  assert.equal(app.map.props.places.length,200);
+  app.calls.distance=0;
+  app.click('Saved');app.click('Downloads');
+  t.diagnostic('Distance computations with canvas hidden: '+app.calls.distance);
+  assert.equal(app.calls.distance,0);
+  app.click('Explore');assert.equal(app.map.props.places.length,200);
+  assert.equal(app.calls.find.length,1);app.dispose();
+});
+
+test('Map workload avoids rereading saved providers and rebuilding pins on unrelated changes',async t=>{
+  const owner='account-a',app=fixture(owner);
+  app.saved.saveTravelPlace(poi(204,'Saved nearby'),owner);
+  const pin=app.pins.savePersonalMapPin({latitude:41.011,longitude:28.99},'Test pin',owner);
+  app.render();app.click('Search this area');
+  app.calls.find[0].resolve({places:Array.from({length:200},(_,i)=>poi(i+1)),limited:false});await app.flush();
+  const before=app.map.props.places;assert.equal(before.length,202);
+  const key=[...app.storage.keys()].find(key=>key.endsWith(':saved_places'));assert.ok(key);
+  app.calls.distance=0;app.reads.clear();
+  for(let i=0;i<20;i++)app.unrelatedChange();
+  t.diagnostic(JSON.stringify({notifications:20,distance:app.calls.distance,providerReads:app.reads.get(key)||0}));
+  assert.equal(app.calls.distance,0);assert.equal(app.reads.has(key),false);
+  assert.equal(app.map.props.places,before);
+  app.pins.updatePersonalMapPin(pin.id,{name:'Updated pin'},owner);app.render();
+  assert.equal(app.map.props.places.find(p=>p.id===pin.id).name,'Updated pin');
+  app.saved.saveTravelPlace(poi(205,'Added nearby'),owner);app.render();
+  assert.equal(app.map.props.places.length,203);
+  assert.ok(app.map.props.places.some(p=>p.name==='Added nearby'));
+  const pinKey=[...app.storage.keys()].find(key=>key.includes('personal-map-pins'));assert.ok(pinKey);
+  app.storage.delete(pinKey);app.unrelatedChange();
+  assert.equal(app.map.props.places.some(p=>p.id===pin.id),false);
+  app.dispose();
+});
+
+test('Map camera never jumps back to the old search centre after panning during a slow lookup',async()=>{
+  const app=fixture(),first={latitude:41.015,longitude:29.01},pan={latitude:41.018,longitude:29.013};
+  app.map.props.onMove(first);app.render();app.click('Search this area');
+  app.map.props.onMove(pan);app.render();
+  app.calls.find[0].resolve({places:[poi(2)],limited:false});await app.flush();
+  assert.notDeepEqual(plain(app.map.props.center),first,'The old fetch must never issue a camera command');
+  assert.equal(app.map.props.places[0].id,'node/2');
+  app.click('Search this area');assert.deepEqual(plain(app.calls.find[1].center),pan);
+  app.dispose();
+});
+
+test('Map camera lets an explicit pan beat a delayed country frame while allowing renderer startup reports',async()=>{
+  for(const pan of [false,true]){
+    const wait=deferred(),app=fixture(null,{destinationCountry:'CA'},'en',{countryBounds:()=>wait.promise});
+    const first=app.map.props.center;
+    app.map.props.onMove({latitude:first.latitude+0.000001,longitude:first.longitude});app.render();
+    if(pan){app.map.props.onMove({latitude:45,longitude:9});app.render();}
+    wait.resolve([[40,-100],[51,-60]]);await app.flush();
+    if(pan){app.click('List');app.click('Map');assert.deepEqual(plain(app.map.props.center),{latitude:45,longitude:9});}
+    else assert.deepEqual(plain(app.map.props.center),{latitude:45.5,longitude:-80});
+    app.dispose();
+  }
+});
+
+test('Map camera ignores outstanding place searches after the parent leaves for saved places or downloads',async()=>{
+  for(const section of ['saved','offline']){
+    const app=fixture();app.search('Museum');app.render(null,{initialSection:section});
+    const old=app.calls.find[0];assert.equal(old.signal.aborted,true);
+    old.resolve({places:[poi(5)],limited:true});app.calls.areas[0].resolve([area(9,'Obsolete')]);await app.flush();
+    assert.ok(nodes(app.tree).some(n=>n.type===(section==='saved'?'TravelMapLibrary':'TravelMapDownloads')));
+    app.click('Explore');assert.equal(app.map.props.places.length,0);
+    app.dispose();
+  }
+});
+
+test('Map camera respects legacy download boundaries, clears the warning on Stop and does not restart on live return',()=>{
+  const app=fixture();app.click('Downloads');
+  const pack={id:'legacy',center:{latitude:48.86,longitude:2.35},places:[],roads:[]};
+  nodes(app.tree).find(n=>n.type==='TravelMapDownloads').props.onOpenLegacy(pack);app.render();
+  app.click('My location');app.calls.watches[0].success({coords:{latitude:41.03,longitude:28.98}});app.render();
+  assert.match(text(app.tree),/outside this download/);assert.deepEqual(plain(app.map.props.center),pack.center);
+  app.click('Stop');assert.doesNotMatch(text(app.tree),/outside this download/);
+  app.click('My location');app.calls.watches[1].success({coords:{latitude:48.86,longitude:2.351}});app.render();
+  app.click('Live map');assert.equal(app.calls.gps,2);
+  app.dispose();assert.deepEqual(app.calls.clearedWatches,[1,2]);
+});
+
+test('Identical GPS updates keep the map point stable',()=>{
+  const app=fixture();
+  app.click('My location');
+  const watch=app.calls.watches[0],coords={latitude:41.02,longitude:29.01};
+  watch.success({coords});app.render();
+  const point=app.map.props.location;
+  for(let i=0;i<20;i++){watch.success({coords:{...coords}});app.render();}
+  assert.equal(app.map.props.location,point);
+  app.dispose();
+});
+
+test('Revoking location permission removes the last live point and stops tracking',()=>{
+  const app=fixture();
+  app.click('My location');
+  const watch=app.calls.watches[0];
+  watch.success({coords:{latitude:41.02,longitude:29.01}});app.render();
+  assert.ok(app.map.props.location);
+  watch.failure({code:1});app.render();
+  assert.equal(app.map.props.location,null);
+  assert.deepEqual(app.calls.clearedWatches,[watch.id]);
+  app.dispose();
+});
+
+test('A synchronous geolocation failure leaves My location usable instead of crashing the map',()=>{
+  const app=fixture(null,{},'en',{throwWatch:true});
+  app.click('My location');
+  assert.match(text(app.tree),/Location could not be found/);
+  assert.equal(app.map.props.location,null);
+  assert.doesNotMatch(text(app.tree),/Location is shown live/);
+  app.click('My location');
+  app.dispose();
 });
 
 test('GPS permission denial cleans the watcher and leaves city search and selection usable',async()=>{

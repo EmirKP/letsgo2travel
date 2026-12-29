@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Plane, Hotel, Wifi, MapPin, Clock, Wallet, Globe, Info, AlertTriangle, Calendar, Users } from "lucide-react";
-import { siteSettings, trackedAffiliateUrl } from "@/lib/affiliate";
+import TravelOffer from "@/app/components/TravelOffer";
+import styles from "@/app/components/travel-offer.module.css";
 
 export const metadata: Metadata = {
   title: "BAE (Dubai / Abu Dabi) Seyahat Rehberi",
@@ -115,16 +116,15 @@ export default async function BAESayfasi() {
           <Link href="/seyahat-kokpiti" className="l2t-btn" style={{ flex: "1 1 180px", justifyContent: "center", display: "flex", alignItems: "center", gap: "8px" }}>
             <Plane size={18} /> Dubai Planı Oluştur
           </Link>
-          <a href={trackedAffiliateUrl({ provider: "booking", url: siteSettings.bookingAffiliateUrl, destination: "Dubai", sourcePage: "uae_guide" })} target="_blank" rel="nofollow sponsored noreferrer" className="l2t-btn l2t-btn-outline" style={{ flex: "1 1 180px", justifyContent: "center", display: "flex", alignItems: "center", gap: "8px" }}>
-            <Hotel size={18} /> Otel Bul
-          </a>
-          <a href={trackedAffiliateUrl({ provider: "airalo", url: siteSettings.airaloAffiliateUrl, destination: "Dubai", sourcePage: "uae_guide" })} target="_blank" rel="nofollow sponsored noreferrer" className="l2t-btn l2t-btn-outline" style={{ flex: "1 1 180px", justifyContent: "center", display: "flex", alignItems: "center", gap: "8px" }}>
-            <Wifi size={18} /> eSIM Al
-          </a>
-          <a href={trackedAffiliateUrl({ provider: "getyourguide", url: siteSettings.getYourGuideAffiliateUrl, destination: "Dubai", sourcePage: "uae_guide" })} target="_blank" rel="nofollow sponsored noreferrer" className="l2t-btn l2t-btn-outline" style={{ flex: "1 1 180px", justifyContent: "center", display: "flex", alignItems: "center", gap: "8px" }}>
-            <MapPin size={18} /> Tur & Aktivite
-          </a>
+          <Link href="/oteller" className="l2t-btn l2t-btn-outline" style={{ flex: "1 1 180px", justifyContent: "center", display: "flex", alignItems: "center", gap: "8px" }}>
+            <Hotel aria-hidden size={18} /> Konaklama rehberi
+          </Link>
+          <Link id="dubai-esim-link" href="/esim" className="l2t-btn l2t-btn-outline" style={{ flex: "1 1 180px", justifyContent: "center", display: "flex", alignItems: "center", gap: "8px" }}>
+            <Wifi aria-hidden size={18} /> eSIM rehberi
+          </Link>
         </div>
+
+        <TravelOffer placement="web-country" returnFocusId="dubai-esim-link" className={styles.guideOffer} />
 
         <div style={{ background: "#F1F5F9", borderRadius: "12px", padding: "16px", fontSize: "0.85rem", color: "#64748B", lineHeight: 1.6 }}>
           ⚠️ Vize ve giriş kuralları değişebilir. Seyahatten önce resmi BAE makamlarından, konsolosluktan ve havayolunuzdan bilgi alınız.

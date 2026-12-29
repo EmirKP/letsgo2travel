@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import ts from 'typescript';
+
+const require=createRequire(import.meta.url);
+require('ts-node').register({transpileOnly:true,moduleTypes:{'**':'cjs'},compilerOptions:{module:'CommonJS',moduleResolution:'node'}});
 
 const compile = path => ts.transpileModule(readFileSync(path, 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -11,8 +15,8 @@ const code = compile('mobile/src/components/TravelDayBudget.tsx');
 const travelDay = {};
 vm.runInNewContext(compile('mobile/src/lib/travelDay.ts'), { exports: travelDay, require: () => ({}) });
 
-function mount({ saved, preview, budget } = {}) {
-  const props = { view: { local: { date: '2027-03-02' }, budget }, preview, owner: 'test-owner', scope: 'trip:demo' };
+function mount({ saved, preview, budget, city, trip } = {}) {
+  const props = { view: { local: { date: '2027-03-02' }, budget, city, trip }, preview, owner: 'test-owner', scope: 'trip:demo' };
   const slots = [], effects = [], writes = [], exports = {}, document = {};
   const i18n = { copy: (_tr, en) => en, locale: 'en', dateLocale: 'en-US' };
   const calls = { formats: 0, blocked: false, reads: 0, active: 0, focus: [] };
@@ -36,8 +40,10 @@ function mount({ saved, preview, budget } = {}) {
     },
   };
   const pocket = {
+    ...require('../mobile/src/lib/dayPocket.ts'),
     dayPocket() { calls.reads++; return saved; },
-    saveDayPocket(owner, scope, day, next) {
+    saveDayPocket(owner, scope, day, next, expected) {
+      if (expected && !pocket.samePocket(expected.previous, saved)) return false;
       writes.push([owner, scope, day, next && { ...next }]);
       if (calls.blocked) return false;
       saved = next;
@@ -50,6 +56,9 @@ function mount({ saved, preview, budget } = {}) {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
     './Sheet': { Sheet: 'Sheet' }, './Icon': { Icon: 'Icon' },
     '../lib/dayPocket': pocket, '../lib/i18n': { useI18n: () => i18n }, '../lib/travelDay': travelDay,
+    '../../../lib/travel-assistant/money': require('../lib/travel-assistant/money.ts'),
+    '../data/dayCurrencies': require('../mobile/src/data/dayCurrencies.ts'),
+    '../data/countryIso': require('../mobile/src/data/countryIso.ts'),
   };
   class ResizeObserver {
     constructor(fn) { resize = fn; }
@@ -83,6 +92,9 @@ function mount({ saved, preview, budget } = {}) {
   }
   render();
   return { calls, writes, body, find, input, alert, i18n, render, fields,
+    elsewhere(next) { saved = next; },
+    overwrite() { find('button', p => p.className === 'td-reset').onClick(); render(); },
+    useLatest() { find('button', p => p.className?.includes('td-use-latest')).onClick(); render(); },
     resize: () => resize?.(),
     open() { find('button', p => p['aria-haspopup'] === 'dialog').onClick(); render(); },
     reset() { find('button', p => p.className === 'td-reset').onClick(); render(); },
@@ -90,6 +102,61 @@ function mount({ saved, preview, budget } = {}) {
     save() { find('form').onSubmit({ preventDefault() {} }); render(); },
   };
 }
+
+test('Personal day budgets offer the destination currency even without a live exchange rate',()=>{
+  for(const [countryCode,expected] of [['MD','MDL'],['IN','INR'],['CN','CNY'],['ID','IDR'],['NO','NOK'],['CH','CHF'],['GB','GBP'],['MX','MXN'],['VN','VND'],['MA','MAD']]){
+    const h=mount({city:{countryCode}});
+    h.open();
+    assert.equal(h.find('select').value,expected);
+    assert.ok(h.find('option',option=>option.children===expected));
+    h.change(0,'123,40');h.save();
+    assert.equal(h.writes.at(-1)[3].currency,expected);
+  }
+  const byTrip=mount({trip:{destinationCode:'MDA'}});
+  byTrip.open();assert.equal(byTrip.find('select').value,'MDL');
+  const multiple=mount({city:{countryCode:'PA'}});
+  multiple.open();
+  assert.equal(multiple.find('select').value,'PAB');
+  assert.ok(multiple.find('option',item=>item.children==='USD'));
+  const saved={currency:'USD',limit:12300,spent:250};
+  for(const args of [{saved},{budget:{...saved,kind:'estimate'}}]){
+    const f=mount({city:{countryCode:'MD'},...args});
+    f.open();assert.equal(f.find('select').value,'USD');
+  }
+});
+
+test('A changed personal budget needs a fresh decision even if a second edit arrives during confirmation',()=>{
+  const saved={currency:'EUR',limit:12800,spent:1567};
+  const f=mount({saved});
+  f.open();f.change(1,'89,43');
+  f.elsewhere({...saved,spent:2350});
+  f.save();
+  assert.equal(f.calls.focus.at(-1),'alert');
+  assert.equal(f.input(1).value,'89,43');
+  assert.equal(f.find('button',p=>p.type==='submit'),undefined);
+  f.save();
+  assert.equal(f.writes.length,0);
+  f.elsewhere({...saved,spent:5299});
+  f.overwrite();
+  assert.equal(f.writes.length,0);
+  assert.equal(f.input(1).value,'89,43');
+  f.overwrite();
+  assert.deepEqual(f.writes,[['test-owner','trip:demo','2027-03-02',{...saved,spent:8943}]]);
+  f.open();
+  f.elsewhere({...saved,currency:'RON'});
+  f.reset();
+  assert.equal(f.writes.length,1);
+  f.useLatest();
+  assert.equal(f.find('select').value,'RON');
+  assert.equal(f.input(1).value,'15.67');
+  f.elsewhere(undefined);
+  f.save();
+  assert.match(f.alert().children,/reset in another/);
+  f.useLatest();
+  assert.equal(f.input(0).value,'');
+  assert.equal(f.find('button',p=>p.className==='td-reset'),undefined);
+  assert.equal(f.writes.length,1);
+});
 
 test('The keyboard and repeat validation reveal the field and associated message only inside the budget sheet', () => {
   const f = mount();

@@ -131,15 +131,37 @@ export function TravelOfflineMap({ destinationCountry = '' }: { destinationCount
       if (downloadRef.current === controller) { downloadRef.current = null; setBusy(false); }
     }
   }
-  function remove(id: string) {
+  function recoverChangedPack(failure: unknown) {
+    if (!(failure instanceof Error && failure.message === 'pack_changed')) return false;
+    setPacks(readOfflineMaps());
+    setUnreadable(hasUnreadableOfflineMaps());
+    setPendingDelete(null);
+    setResetOpen(false);
+    setError('');
+    setDeleteError('');
+    setDownloadStatus(copy('Bu bölge güncellendi. Yeni indirme korundu.', 'This region was updated. The new download was kept.', 'Kjo zonë u përditësua. Shkarkimi i ri u ruajt.'));
+    return true;
+  }
+  function remove(previous: OfflineMapPack) {
     try {
-      setPacks(deleteOfflineMap(id));
+      setPacks(deleteOfflineMap(previous.id, previous.downloadedAt));
       setPendingDelete(null);
       setError("");
       setDownloadStatus("");
-    } catch {
+    } catch (failure) {
+      if (recoverChangedPack(failure)) return;
       setUnreadable(hasUnreadableOfflineMaps());
       setDeleteError(copy("Paket silinemedi. Yeniden deneyebilirsin; mevcut paket korunuyor.", "Could not delete pack. You can try again; the existing pack is preserved."));
+    }
+  }
+  function resetDamagedMaps() {
+    try {
+      resetOfflineMaps(true);
+      setPacks([]); setSelected(''); setUnreadable(false); setResetOpen(false);
+      setError(''); setDownloadStatus('');
+    } catch (failure) {
+      if (recoverChangedPack(failure)) return;
+      setDeleteError(copy('Harita verisi sıfırlanamadı. Depolama iznini kontrol et.', 'Map data could not be reset. Check storage access.', 'Të dhënat e hartave nuk u rivendosën. Kontrollo lejen e ruajtjes.'));
     }
   }
   return (
@@ -244,14 +266,14 @@ export function TravelOfflineMap({ destinationCountry = '' }: { destinationCount
           <p>{copy("Bu bölge cihazından silinecek. Tekrar kullanmak için internet bağlantısıyla yeniden indirmen gerekir.", "This area will be removed from your device. You will need an internet connection to download it again.")}</p>
           {deleteError && <p role="alert">{deleteError}</p>}
           <button className="secondary-wide" onClick={() => setPendingDelete(null)}>{copy("Paketi tut", "Keep pack")}</button>
-          <button className="primary-wide" onClick={() => remove(pendingDelete.id)}>{copy("Evet, cihazdan sil", "Yes, delete from device")}</button>
+          <button className="primary-wide" onClick={() => remove(pendingDelete)}>{copy("Evet, cihazdan sil", "Yes, delete from device")}</button>
         </div>}
       </Sheet>
       <Sheet open={resetOpen} title={copy('İndirilmiş haritaları sıfırla', 'Reset downloaded maps', 'Rivendos hartat e shkarkuara')} onClose={() => setResetOpen(false)}><div className="ta-offline-delete">
         <p>{copy('Okunabilenler dahil bu cihazdaki bütün indirilmiş haritalar silinir. Yeniden indirmek için internet gerekir. Kayıtlı yerlerin ve diğer seyahat bilgilerin korunur.', 'All downloaded maps on this device, including readable ones, will be removed. Downloading again needs internet. Saved places and other travel data are preserved.', 'Të gjitha hartat e shkarkuara në këtë pajisje, edhe ato të lexueshme, do të hiqen. Shkarkimi i ri kërkon internet. Vendet e ruajtura dhe të dhënat e tjera të udhëtimit ruhen.')}</p>
         {deleteError && <p role="alert">{deleteError}</p>}
         <button className="secondary-wide" type="button" onClick={() => setResetOpen(false)}>{copy('Vazgeç', 'Cancel', 'Anulo')}</button>
-        <button className="primary-wide" type="button" onClick={() => {try {resetOfflineMaps();setPacks([]);setSelected('');setUnreadable(false);setResetOpen(false);setError('');setDownloadStatus('');} catch {setDeleteError(copy('Harita verisi sıfırlanamadı. Depolama iznini kontrol et.', 'Map data could not be reset. Check storage access.', 'Të dhënat e hartave nuk u rivendosën. Kontrollo lejen e ruajtjes.'));}}}>{copy('Evet, indirilmiş haritaları sil', 'Yes, delete downloaded maps', 'Po, fshi hartat e shkarkuara')}</button>
+        <button className="primary-wide" type="button" onClick={resetDamagedMaps}>{copy('Evet, indirilmiş haritaları sil', 'Yes, delete downloaded maps', 'Po, fshi hartat e shkarkuara')}</button>
       </div></Sheet>
     </section>
   );

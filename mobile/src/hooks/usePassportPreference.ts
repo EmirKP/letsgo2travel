@@ -5,9 +5,11 @@ function subscribe(listener: () => void) {
   window.addEventListener("storage", listener);
   return () => { window.removeEventListener(PASSPORT_CHANGE, listener); window.removeEventListener("storage", listener); };
 }
-function snapshot() { const value = readPassportPreference(); return `${value.country}:${value.type}`; }
-export function usePassportPreference() {
-  const value = useSyncExternalStore(subscribe, snapshot, () => ":");
+export function usePassportPreference(ownerId?: string | null) {
+  const value = useSyncExternalStore(subscribe, () => {
+    const current = readPassportPreference(ownerId);
+    return `${current.country}:${current.type}`;
+  }, () => ":");
   const [country, type] = value.split(":");
-  return { country, type, setPreference: savePassportPreference };
+  return { country, type, setPreference: (nextCountry: string, nextType: string) => savePassportPreference(nextCountry, nextType, ownerId) };
 }

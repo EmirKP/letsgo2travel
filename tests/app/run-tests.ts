@@ -1051,7 +1051,54 @@ test("Build 19: tarih alanları, kişisel ana sayfa ve yerel yardımcı mobilde 
     assert.ok(source.includes("<DateTimeField"), `${name} ortak tarih alanını kullanmalı`);
   }
   assert.ok(styles.includes(".date-time-control strong") && styles.includes("text-align: left"), "tarih metni alan içinde sola hizalanmalı");
-  assert.ok(home.includes("listCockpitTrips(ownerId, accessToken)") && home.includes("nextHomeJourney(items") && home.includes("homeJourneyStep(nextTrip") && home.includes('onOpenTrip(nextTrip.id, section)'), "ana sayfa kullanıcıya ait sıradaki seyahati, hazırlık adımını ve doğru seyahat ayrıntısını bağlamalı");
+  // Exercise the online response itself. The local variable names can change,
+  // and the offline path also calls nextHomeJourney with a different list.
+  const screen = ts.createSourceFile("HomeScreen.tsx", home, ts.ScriptTarget.Latest, true);
+  function tripResponse(node: ts.Node): ts.Expression | undefined {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "then") {
+      const read = node.expression.expression;
+      if (ts.isCallExpression(read) && read.expression.getText(screen) === "listCockpitTrips") {
+        assert.deepStrictEqual(read.arguments.map(arg => arg.getText(screen)), ["ownerId", "accessToken"], "ana sayfa oturum sahibinin seyahatlerini istemeli");
+        return node.arguments[0];
+      }
+    }
+    return ts.forEachChild(node, tripResponse);
+  }
+  const response = tripResponse(screen);
+  assert.ok(response, "çevrimiçi seyahat listesi ana sayfaya bağlanmalı");
+  const ownerId = "example-owner";
+  const active = { id: "active", status: "active" };
+  const next = { id: "next", status: "upcoming" };
+  // Put the active trip second so taking the first row cannot bypass the selector.
+  const items = [next, active];
+  for (const closed of [null, new Set([active.id])]) {
+    const expected = closed ? [next] : [next, active];
+    const selected = closed ? next : active;
+    const calls: string[] = [];
+    runInNewContext(`(${response.getText(screen)})(items)`, {
+      active: true, ownerId, items, closedDuringRead: { current: closed }, localIsoDate: () => "2026-12-29",
+      cacheTripList(owner: string, rows: typeof items) {
+        assert.equal(owner, ownerId);
+        assert.deepStrictEqual(rows, expected, "okuma sürerken bitirilen seyahat çevrimdışı listeye dönmemeli");
+        calls.push("cache");
+      },
+      nextHomeJourney(rows: typeof items, day: string) {
+        assert.deepStrictEqual(rows, expected, "sıradaki seyahat yalnızca geçerli satırlardan seçilmeli");
+        assert.equal(day, "2026-12-29");
+        calls.push("select");
+        return selected;
+      },
+      setTrip(trip: { owner: string; value: typeof active; rows: typeof items }) {
+        assert.equal(trip.owner, ownerId);
+        assert.strictEqual(trip.value, selected);
+        assert.deepStrictEqual(trip.rows, expected);
+        calls.push("show");
+      },
+      setTripRequest() {},
+    });
+    assert.deepStrictEqual(calls.sort(), ["cache", "select", "show"]);
+  }
+  assert.ok(home.includes("homeJourneyStep(nextTrip") && home.includes('onOpenTrip(nextTrip.id, section)'), "ana sayfa hazırlık adımını ve doğru seyahat ayrıntısını bağlamalı");
   assert.ok(home.includes('openTrip(step.stage === "travelling" ? "today" : undefined)') && !home.includes('openSaved("places")'), "bugünün programı genel kaydedilenler yerine tam seyahatin güncel programını açmalı; davranış planning-ux testinde çalıştırılır");
   // The real route shortcut callback is executed for guests in planning-ux.mjs.
   const shortcuts = readFileSync("mobile/src/lib/homeShortcuts.ts", "utf8");
@@ -1486,7 +1533,9 @@ test("Build 23: ortak plan görünür, davet bağlantısı çalışır ve seyaha
   assert.ok(trips.includes('{libraryTab === "shared" && (user && accessToken ? <TripCollaborationHub') && trips.includes('initialEntry={sharedEntry}') && !cockpit.includes("<TripCollaborationHub"), "ortak planlar gerçek ortak seyahat bölümünde doğrudan açılmalı, Kokpit'e gizlenmemeli");
   assert.ok(trips.includes('if (inviteCode) { setLibraryTab("shared"); setSharedEntry("join"); }'), "davet bağlantısı ortak planların katılım akışını kendiliğinden açmalı");
   assert.ok(trips.includes("onOpenAccount") && trips.includes("Giriş yaptıktan sonra davet otomatik açılacak"), "giriş gerektiren davet kodu kaybolmadan korunmalı");
-  assert.ok(app.includes('if (inviteCode) navigate("trips")') && app.includes("onOpenAccount={() => setAccountOpen(true)}"), "native davet Seyahatlerim'e ve gerekirse giriş ekranına gitmeli");
+  assert.match(app, /if \(inviteCode\)\s*\{\s*setCockpitInviteCode\(rememberTripInvite\(inviteCode\)\);\s*navigate\("trips", options\);\s*return;\s*\}/,
+    "native davet, kodu kaydettikten sonra Seyahatlerim'e gitmeli ve diğer hedeflere düşmemeli");
+  assert.ok(app.includes("onOpenAccount={() => setAccountOpen(true)}"), "native davet gerektiğinde giriş ekranını açabilmeli");
   assert.ok(route.includes('rpc("create_short_trip_invite"') && route.includes('/davet/${invite.invite_code}') && invite.includes("tr.com.letsgo2travel.app://open?tripInvite="), "süreli altı haneli sunucu kodu güvenli HTTPS uygulama açma sayfasında da kullanılabilmeli; geçerlilik ve yetki sınırları short-trip-invites testinde çalıştırılır");
   assert.ok(invite.includes("Seyahate katıl") && !invite.includes("<code>{token}</code>") && !invite.includes("Kodu yapıştır"), "davet akışı kullanıcıya ham kod kopyalatmamalı");
   assert.ok(tools.includes('type ToolId = JourneyToolId') && appTools.includes('export type JourneyToolId = "journal" | "map" | "airport" | "safety" | "summary"'), "arama ve ortak merkez aynı beş seyahat aracı hedefini kullanmalı");

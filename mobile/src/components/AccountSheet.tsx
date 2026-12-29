@@ -10,10 +10,11 @@ import { Sheet } from "./Sheet";
 import { useI18n } from "../lib/i18n";
 import { AccountDeletionPanel } from "./AccountDeletionPanel";
 
-export function AccountSheet({ open, onClose, onAuthenticated, onEditProfile, auth, onNotice }: {
+export function AccountSheet({ open, onClose, onAuthenticated, onEditProfile, onInteract, auth, onNotice }: {
   open: boolean;
   onClose: () => void;
   onAuthenticated?: () => void;
+  onInteract?: () => void;
   onEditProfile?: () => void;
   auth: ReturnTypeUseAuth;
   onNotice: (message: string) => void;
@@ -211,7 +212,7 @@ export function AccountSheet({ open, onClose, onAuthenticated, onEditProfile, au
   }
 
   return <Sheet open={open} size="large" className="account-access-sheet" step={mode} title={mode === "login" ? copy("Giriş yap", "Sign in") : mode === "register" ? copy("Hesap oluştur", "Create account") : copy("Şifremi unuttum", "Forgot password")} onClose={handleClose}>
-    <div className="auth-form">
+    <div className="auth-form" onChange={onInteract} onClick={onInteract}>
       {!auth.configured && <div className="info-box error"><Icon name="alert" size={20} /><p>{copy("Mobil pakette Supabase genel anahtarları bulunmuyor. Kök .env.local dosyanı geri koyup yeniden derle.", "Supabase public keys are missing from the mobile package. Restore the root .env.local file and rebuild.")}</p></div>}
       {mode !== "reset" && showApple && <button className="apple-button" disabled={busy || auth.loading || !auth.configured} onClick={() => {
         setBusy(true);

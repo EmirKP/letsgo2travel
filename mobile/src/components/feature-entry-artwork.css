@@ -4,7 +4,71 @@
   align-items: end;
 }
 .transfer-form .transfer-timing label { min-width: 0; font-size: .85rem; }
+/* Leave room for the translated mood and the picker arrow. Switch to one
+   column when the sheet or the user's preferred text size requires it. */
+.journey-journal-form .journey-form-row {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(170px, 10.5rem)), 1fr));
+}
+.journey-journal-form .journey-form-row > label { min-width: 0; }
+@media (forced-colors: none) {
+  .journey-journal-form .journey-form-row select {
+    grid-area: 2 / 1;
+    -webkit-appearance: none;
+    appearance: none;
+    padding-inline-end: 34px;
+  }
+  .journey-journal-form .journey-form-row label:has(> select)::after {
+    content: "";
+    grid-area: 2 / 1;
+    place-self: center end;
+    width: 7px;
+    height: 7px;
+    margin-inline-end: 15px;
+    border: solid var(--theme-link, currentColor);
+    border-width: 0 2px 2px 0;
+    transform: translateY(-2px) rotate(45deg);
+    pointer-events: none;
+  }
+}
 .transfer-form > small { color: var(--theme-muted, inherit); line-height: 1.45; }
+.transfer-summary > p {
+  margin: 16px 0 10px;
+  color: var(--theme-ink, #112540);
+  line-height: 1.45;
+}
+.transfer-summary .transfer-result {
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+  padding: 16px 14px;
+  margin-block-start: 0;
+}
+.transfer-summary .transfer-result > span { width: 28px; height: 28px; }
+.transfer-summary .transfer-result > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.transfer-summary .transfer-result small {
+  color: var(--theme-muted, #47576c);
+  font-weight: 600;
+  font-size: .8125rem;
+}
+.transfer-summary .transfer-result h3 {
+  margin: 4px 0 0;
+  font-size: 1rem;
+  padding-top: 10px;
+  border-top: 1px solid var(--theme-border, #ced9eb);
+}
+.transfer-summary .transfer-result p {
+  color: var(--theme-ink, #112540);
+  font-size: .875rem;
+  line-height: 1.45;
+}
+.transfer-summary + .transfer-steps strong { font-size: .875rem; }
+.transfer-summary + .transfer-steps small { font-size: .8125rem; line-height: 1.45; }
 .screen.companion-screen .companion-section-header .companion-section-symbol,
 .screen.companion-screen .companion-section-card .companion-section-art {
   width: 56px;

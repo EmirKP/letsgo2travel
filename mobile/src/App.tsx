@@ -1,7 +1,7 @@
 import { inspirationRouteCodes, savedInspirationRoute, toggleInspirationRoute } from "./lib/inspirationRoutes";
 import { cityDestination, cityDestinations, type CityDestination } from "./data/cityDestinations";
-import { cityCodeFromUrl, cityHash, cityCountryFromUrl, cityCatalogueHash } from "./lib/cityNavigation";
-import { readPersonalMapPins, subscribePersonalMapPins, toggleCityMapPin } from "./lib/personalMapPins";
+import { cityCodeFromUrl, cityHash, cityCountryFromUrl, cityCatalogueHash, cityReturnControl } from "./lib/cityNavigation";
+import { readPersonalMapPins, restorePersonalMapPin, subscribePersonalMapPins, toggleCityMapPin } from "./lib/personalMapPins";
 import { Activity, lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import "./App.css";
@@ -59,7 +59,8 @@ import { validJourneyIntent, type CockpitJourneyIntent } from "./lib/cockpitJour
 import { addPluginListener, isNativePlatform, plugin } from "./lib/capacitor";
 import { releaseId } from "./lib/config";
 import { impact, openExternal } from "./lib/native";
-import { tripIdFromUrl, tripItineraryFromUrl } from "./lib/deepLink";
+import { tripLinkFromUrl } from "./lib/deepLink";
+import type { JourneyLinkGuard } from "./components/MapJourneyPlanner";
 import { tripInviteFromUrl, pendingTripInvite, rememberTripInvite } from "./lib/tripCollaboration";
 import { initFlightReminderTapListener } from "./lib/liveActivity";
 import { initEventReminderTapListener, startEventReminderMaintenance } from "./lib/eventReminders";
@@ -90,6 +91,7 @@ import { BrandMark } from "./components/BrandMark";
 import { LanguagePicker } from './components/LanguagePicker';
 import { HeaderThemeToggle } from './components/AppearancePicker';
 import type { TravelAssistantTool, JourneyToolId } from './lib/appTools';
+import type { AirportOption } from './lib/airports';
 import { alpha2FromAlpha3 } from './data/countryIso';
 import type { RouteSuggestion, TabId, TravelEvent, ViewId } from "./types";
 import type { JoinedEventChat } from "./lib/eventCommunity";
@@ -213,7 +215,6 @@ function focusDialogTrigger(event: React.MouseEvent) {
 export default function App() {
   const { locale, copy } = useI18n();
   const [launching, setLaunching] = useState(() => isNativePlatform());
-  const [openTransfer, setOpenTransfer] = useState(false);
   const [exploreCode, setExploreCode] = useState("");
   const [exploreSearch, setExploreSearch] = useState({ query: "", requestId: 0 });
   const [homeSavedRoutes, setHomeSavedRoutes] = useState<{ owner: string | null; codes: string[] } | null>(null);
@@ -252,7 +253,7 @@ export default function App() {
   const [navigationDirection, setNavigationDirection] = useState<"forward" | "back" | "initial">("initial");
   const [savedSection, setSavedSection] = useState<"all" | "routes" | "places" | "events" | "countries" | "travel" | "shared">("all");
   const [savedSectionRequest, setSavedSectionRequest] = useState(0);
-  const [journeyToolRequest, setJourneyToolRequest] = useState<{tool: JourneyToolId; id: number} | null>(null);
+  const [journeyToolRequest, setJourneyToolRequest] = useState<{tool: JourneyToolId; id: number; airport?: AirportOption} | null>(null);
   const [eventFilters, setEventFilters] = useState<{owner: string | null; tripKey?: string; filters: EventSearchFilters} | null>(null);
   const [eventSearchContext, setEventSearchContext] = useState<{context: EventSearchContext | null; id: number} | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -262,7 +263,7 @@ export default function App() {
   const toolRequestCounter = useRef(0);
   const [notice, setNotice] = useState("");
   const [noticeAction, setNoticeAction] = useState<(NoticeAction & { owner: string | null }) | null>(null);
-  const [accountOpen, setAccountOpen] = useState(() => readWelcomeDestination() !== null);
+  const [accountRequested, setAccountOpen] = useState(() => readWelcomeDestination() !== null);
   const [welcomeDestination, setWelcomeDestination] = useState<WelcomeDestination | null>(readWelcomeDestination);
   const [guideActive, setGuideActive] = useState(() => readGuideProgress().active);
   const [guideRevision, setGuideRevision] = useState(0);
@@ -284,7 +285,8 @@ export default function App() {
   const [mapRequestId, setMapRequestId] = useState(0);
   const [cockpitFocusTripId, setCockpitFocusTripId] = useState("");
   const journeyGuideLinkCounter=useRef(0);
-  const [pendingJourneyGuideLink,setPendingJourneyGuideLink]=useState<{intent:JourneyLinkIntent;requestId:number;replace:boolean;owner?:string|null}|null>(null);
+  const journeyGuideGuard = useRef<JourneyLinkGuard | null>(null);
+  const [pendingJourneyGuideLink,setPendingJourneyGuideLink]=useState<{intent:JourneyLinkIntent;requestId:number;replace:boolean;owner:string|null}|null>(null);
   const [journeyGuideTripRequest,setJourneyGuideTripRequest]=useState<{owner:string;request:JourneyGuideRequest}|null>(null);
   const [journeyGuideMap,setJourneyGuideMap]=useState<{owner:string|null;journey:MapJourney;day:number;requestId:number}|null>(null);
   const [todayTripId, setTodayTripId] = useState("");
@@ -299,6 +301,7 @@ export default function App() {
   const eventProfileResume = useRef<{ owner: string; view: 'events' | 'community'; context: EventProfileContext; started: boolean; completed: boolean } | null>(null);
   const [eventProfileReturn, setEventProfileReturn] = useState<{ owner: string; context: EventProfileContext } | null>(null);
   const profileEditCounter = useRef(0);
+  const welcomeEditor = useRef<{ owner: string; returnToLink: boolean } | null>(null);
   const [socialPlace,setSocialPlace] = useState<{owner:string|null;place:SocialPlace}|null>(null);
   const [socialIntent,setSocialIntent] = useState<{postId?:string;profileKey?:string;commentId?:string;questionId?:string}>({});
   const [routePlaceName,setRoutePlaceName] = useState('');
@@ -327,9 +330,16 @@ export default function App() {
   const edgeSwipeStart = useRef<{ x: number; y: number; drag?: BackDrag } | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   const activeViewRef = useRef(activeView);
-  const [historyDepth] = useState(() => createPageHistory(window));
+  const [historyDepth] = useState(() => createPageHistory<{
+    query?: string; savedOnly?: boolean; top?: PagePosition; focus?: string;
+  }>(window));
   const auth = useAuth();
   const ownerId = auth.user?.id || null;
+  const [cityFilterOwner, setCityFilterOwner] = useState(ownerId);
+  // An untouched sign-in sheet belongs to its QR. A new public link may
+  // replace that prompt, but not a form the traveller has started using.
+  const accountOpen = accountRequested || Boolean(!ownerId && !auth.loading && !auth.recoveryPending &&
+    !onboardingOpen && pendingJourneyGuideLink && !pendingJourneyGuideLink.owner && pendingJourneyGuideLink.intent.tripId);
   const [travelPack, setTravelPack] = useState<{owner:string|null; request:TravelPackRequest} | null>(null);
   const openTravelPack = (request: TravelPackRequest) => setTravelPack({owner:ownerId, request});
   const profileOwnerRef = useRef(ownerId);
@@ -483,19 +493,35 @@ export default function App() {
       if (next) {
         pendingNavigationRef.current = null;
         if (next === "city") setCityCode(cityCodeFromUrl(window.location.href));
-        if (next === "cities") setCityDiscoveryCountry(cityCountryFromUrl(window.location.href));
         if (next === "costs") setCityBudgetRequest(previous => event.state?.budgetCityQuery ? { query: String(event.state.budgetCityQuery).slice(0, 120), id: (previous?.id || 0) + 1 } : null);
         const previous = scrollKeyRef.current;
         const top = readPagePosition();
+        if (previous === "cities" || previous === "cityCatalogue" || previous === "home") historyDepth.remember({ top });
         setScrollPositions(positions => ({ ...positions, [previous]: top }));
         setVisitedViews(views => views.includes(next) ? views : [...views, next]);
-        setNavigationDirection(historyDepth.arrive(event.state?.depth));
+        const direction = historyDepth.arrive(event.state?.depth);
+        const visit = historyDepth.visit;
+        setNavigationDirection(direction);
+        if (next === "cities") {
+          const country = cityCountryFromUrl(window.location.href);
+          setCityDiscoveryCountry(country);
+          setCityDiscoveryQuery(visit?.query ?? "");
+          setCityDiscoverySavedOnly(visit?.savedOnly ?? false);
+          setScrollPositions(positions => ({ ...positions, [country ? "cities" : "cityCatalogue"]: visit?.top ?? 0 }));
+        } else if (next === "home" && visit?.top !== undefined) {
+          setScrollPositions(positions => ({ ...positions, home: visit.top }));
+        }
         activeViewRef.current = next;
         const tab = tabDefinitions.some(item => item.id === event.state?.tab) ? event.state.tab as TabId : rootTabFor(next);
         activeTabRef.current = tab;
         setActiveTab(tab);
         setActiveView(next);
-        window.requestAnimationFrame(() => mainRef.current?.focus({ preventScroll: true }));
+        window.requestAnimationFrame(() => {
+          if (activeViewRef.current !== next) return;
+          const main = mainRef.current;
+          const origin = direction === "back" && visit?.focus ? main?.querySelector<HTMLElement>(visit.focus) : null;
+          (origin ?? main)?.focus({ preventScroll: true });
+        });
       }
     };
     const stopHistory = historyDepth.start(initialDepth, onPopState);
@@ -515,7 +541,7 @@ export default function App() {
     // İlk tarihçe kaydı yalnızca uygulama açılırken yazılır.
   }, []);
 
-  const navigate = useCallback((view: ViewId, options?: { replace?: boolean; deferHistory?: boolean; communityCountryCode?: string; cityCode?: string; cityCountryCode?: string | null; budgetCityQuery?: string }) => {
+  const navigate = useCallback((view: ViewId, options?: { replace?: boolean; deferHistory?: boolean; communityCountryCode?: string; cityCode?: string; cityCountryCode?: string | null; catalogueQuery?: string; budgetCityQuery?: string }) => {
     const pending = pendingNavigationRef.current;
     pendingNavigationRef.current = null;
     if (view === "city" && options?.cityCode) setCityCode(options.cityCode);
@@ -538,10 +564,15 @@ export default function App() {
       window.requestAnimationFrame(() => mainRef.current?.focus({ preventScroll: true }));
       return;
     }
-    setOpenTransfer(false);
     setExploreCode("");
     const top = readPagePosition();
     const previous = scrollKeyRef.current;
+    const focus = view === "cities" || view === "city" ? cityReturnControl(mainRef.current) : undefined;
+    const query = options?.catalogueQuery ?? (previous === "cityCatalogue" && options?.cityCountryCode ? historyDepth.visit?.query : undefined) ?? "";
+    if (view === "cities") {
+      setCityDiscoveryQuery(query);
+      setCityDiscoverySavedOnly(false);
+    }
     setScrollPositions(positions => ({ ...positions, [previous]: top }));
     setVisitedViews(views => views.includes(view) ? views : [...views, view]);
     const fromTab = tabDefinitions.findIndex(item => item.id === activeTabRef.current);
@@ -555,9 +586,11 @@ export default function App() {
     setActiveView(view);
     const commit = (lastTop: PagePosition) => {
       if (lastTop !== top) setScrollPositions(positions => ({ ...positions, [previous]: lastTop }));
+      if (previous === "cities" || previous === "cityCatalogue" || previous === "home") historyDepth.remember({ top: lastTop, focus });
       activeViewRef.current = view;
       activeTabRef.current = tab;
       historyDepth.write({ view, tab, ...(options?.cityCode ? { cityCode: options.cityCode } : {}), ...(options?.budgetCityQuery ? { budgetCityQuery: options.budgetCityQuery.slice(0, 120) } : {}) }, view === "city" && options?.cityCode ? cityHash(options.cityCode) : view === "cities" ? cityCatalogueHash(options?.cityCountryCode) : `#${view}`, options?.replace);
+      if (view === "cities") historyDepth.remember({ query, savedOnly: false });
       window.requestAnimationFrame(() => mainRef.current?.focus({ preventScroll: true }));
     };
     if (options?.deferHistory && current !== view) pendingNavigationRef.current = { view, top, commit };
@@ -568,7 +601,7 @@ export default function App() {
   const openNavigationView = useCallback((view: ViewId, options?: { deferHistory: true }) => {
     // Switching tabs keeps the current plan and its form selections.
     if (view === "route") { setMapRequestId(value => value + 1); setSurpriseRoute(null); }
-    if (view === "trips") { setOpenTransfer(false); setJourneyToolRequest(null); setSavedSection("all"); setSavedSectionRequest(value => value + 1); }
+    if (view === "trips") { setJourneyToolRequest(null); setSavedSection("all"); setSavedSectionRequest(value => value + 1); }
     if (view === "companion") setToolRequest(null);
     navigate(view, options);
   }, [navigate]);
@@ -581,15 +614,13 @@ export default function App() {
     navigate('companion');
     setScrollPositions(positions => ({ ...positions, companion: 0 }));
   }, [navigate]);
-  const openJourneyTool = useCallback((tool: JourneyToolId) => {
-    setOpenTransfer(false);
-    setJourneyToolRequest(previous => ({tool, id: (previous?.id || 0) + 1}));
+  const openJourneyTool = useCallback((tool: JourneyToolId, airport?: AirportOption) => {
+    setJourneyToolRequest({tool, id: ++toolRequestCounter.current, airport});
     setSavedSection("travel");
     navigate("trips");
     setScrollPositions(previous => ({...previous, trips: 0}));
   }, [navigate]);
   const openSavedSection = useCallback((section: "routes" | "places") => {
-    setOpenTransfer(false);
     setJourneyToolRequest(null);
     setSavedSection(section);
     setSavedSectionRequest(value => value + 1);
@@ -633,22 +664,48 @@ export default function App() {
     setScrollPositions(previous => ({ ...previous, cities: 0 }));
   };
   const searchAllCityCountries = (query: string, options?: { deferHistory: true }) => {
-    setCityDiscoveryQuery(query.trim().slice(0, 120));
-    setCityDiscoverySavedOnly(false);
-    navigate("cities", options);
+    navigate("cities", { ...options, catalogueQuery: query.trim().slice(0, 120) });
     setScrollPositions(previous => ({ ...previous, cityCatalogue: 0 }));
   };
   const toggleCitySaved = (code: string) => {
     const destination = cityDestination(code, locale);
-    if (!destination) return;
+    if (!destination || lastUiOwnerRef.current !== (ownerId || "guest")) return;
+    const wasSaved = savedCities.owner === ownerId && savedCities.codes.includes(code);
+    const already = locale === "ro" ? "Orașul este deja salvat." : copy("Bu şehir zaten kayıtlı.", "This city is already saved.", "Ky qytet është ruajtur tashmë.");
     try {
-      const saved = toggleCityMapPin(destination, ownerId);
+      let undo: NoticeAction | undefined;
+      const saved = toggleCityMapPin(destination, ownerId, {
+        wasSaved,
+        onRemoved: entry => {
+          const restore = () => {
+            if (lastUiOwnerRef.current !== (ownerId || "guest")) return;
+            try {
+              restorePersonalMapPin(entry, ownerId);
+              showNotice(locale === "ro" ? "Orașul a fost restaurat." : copy("Şehir geri alındı.", "City restored.", "Qyteti u rikthye."));
+            } catch (error) {
+              if (error instanceof Error && error.message === "city-exists") {
+                setSavedCityRefresh(value => value + 1);
+                showNotice(already);
+                return;
+              }
+              showNotice(locale === "ro" ? "Orașul nu a putut fi restaurat." : copy("Şehir geri alınamadı.", "Could not restore the city.", "Qyteti nuk u rikthye."),
+                { label: locale === "ro" ? "Reîncearcă" : copy("Tekrar dene", "Try again", "Provo sërish"), onClick: restore });
+            }
+          };
+          undo = { label: locale === "ro" ? "Anulează" : copy("Geri al", "Undo", "Zhbëj"), onClick: restore };
+        },
+      });
       void impact();
       showNotice(locale === "ro" ? saved ? "Oraș salvat pe acest dispozitiv. Îl găsești în Planuri → Locurile mele." : "Orașul a fost eliminat din locurile salvate."
         : saved ? copy("Şehir cihazına kaydedildi. Planlar → Yerlerim’den açabilirsin.", "City saved on this device. Open it from Plans → My places.", "Qyteti u ruajt në këtë pajisje. Hape te Planet → Vendet e mia.")
-          : copy("Şehir kaydedilenlerden çıkarıldı.", "City removed from saved places.", "Qyteti u hoq nga vendet e ruajtura."));
-    } catch {
-      showNotice(copy("Kayıt güncellenemedi. Cihaz depolamasını kontrol edip tekrar dene.", "Saved items couldn't update. Check device storage and try again."));
+          : copy("Şehir kaydedilenlerden çıkarıldı.", "City removed from saved places.", "Qyteti u hoq nga vendet e ruajtura."), undo);
+    } catch (error) {
+      if (error instanceof Error && error.message === "stale-city") {
+        setSavedCityRefresh(value => value + 1);
+        showNotice(!wasSaved ? already : locale === "ro" ? "Orașul a fost deja eliminat." : copy("Şehir zaten kaldırılmış.", "This city has already been removed.", "Qyteti është hequr tashmë."));
+        return;
+      }
+      showNotice(locale === "ro" ? "Verifică spațiul de stocare și încearcă din nou." : copy("Kayıt güncellenemedi. Cihaz depolamasını kontrol edip tekrar dene.", "Saved items couldn't update. Check device storage and try again.", "Kontrollo hapësirën ruajtëse dhe provo sërish."));
     }
   };
   const planCity = (destination: CityDestination) => {
@@ -709,6 +766,7 @@ export default function App() {
     setVisitedCountriesRequest(0);
     setProfileEditRequest(null);
     setProfileEditingOwner(null);
+    welcomeEditor.current = null;
     setPendingEventTrip(previous => previous && previousOwner === 'guest' && previous.owner === null && ownerId
       ? { ...previous, owner: ownerId }
       : previous?.owner === ownerId ? previous : null);
@@ -721,6 +779,10 @@ export default function App() {
     setCockpitJourneyIntent(null);
     setEventTripIntent(null); setTodayTripId("");
     setVisitedViews([activeViewRef.current]);
+    historyDepth.clearVisits();
+    setCityFilterOwner(ownerId);
+    setCityDiscoveryQuery("");
+    setCityDiscoverySavedOnly(false);
     setScrollPositions({});
     setSavedSection("all");
     setSearchOpen(false);
@@ -746,8 +808,7 @@ export default function App() {
       return;
     }
     if ("open" in intent || intent.tripId) {
-      if(!ownerId){setAccountOpen(true);return;}
-      if (!auth.accessToken) return;
+      if (!ownerId || !auth.accessToken) return;
       if ("open" in intent) {
         setReleaseOpen(false);
         setNotificationsOpen(false);
@@ -1065,7 +1126,12 @@ export default function App() {
     });
   }, [navigate]);
 
-  useEffect(() => startEventReminderMaintenance(ownerId), [ownerId]);
+  // A pending session is not a guest session. Maintenance cancels reminders
+  // that belong to other accounts, so wait for the real owner on cold starts.
+  useEffect(() => {
+    if (auth.loading || auth.recoveryPending) return;
+    return startEventReminderMaintenance(ownerId);
+  }, [auth.loading, auth.recoveryPending, ownerId]);
   useEffect(() => initEventReminderTapListener((eventId, reminderOwner) => { if (reminderOwner !== (ownerId || "guest")) return; setFocusEventId(eventId); navigate("events"); }), [navigate, ownerId]);
 
   useEffect(() => {
@@ -1190,7 +1256,7 @@ export default function App() {
   useEffect(() => {
     if (!isNativePlatform()) return;
     let active = true;
-    let handledOpen = false;
+    let linkSequence = 0;
     let backListener: { remove: () => Promise<void> } | null = null;
     let urlListener: { remove: () => Promise<void> } | null = null;
 
@@ -1218,35 +1284,47 @@ export default function App() {
       else backListener = handle;
     });
 
-    const queueItinerary = (url: string, replace: boolean) => {
-      const intent = tripItineraryFromUrl(url);
-      if (!intent) return false;
-      setPendingJourneyGuideLink({ intent, requestId: ++journeyGuideLinkCounter.current, replace, owner: profileOwnerRef.current });
-      return true;
-    };
-    void addPluginListener("App", "appUrlOpen", (event) => {
-      if (!active) return;
-      const url = typeof event.url === "string" ? event.url : "";
-      if (/\/auth\/callback|auth\/callback/i.test(url)) return;
-      if(isJourneyGuideUrl(url)){
-        const intent=journeyGuideIntentFromUrl(url);
+    // Both native entry points share one ordering decision. An unrecognised
+    // URL (including an auth callback) must not cancel a valid pending plan.
+    const openLink = (url: string, replace: boolean, owner: string | null) => {
+      if (!active || !url || /auth\/callback/i.test(url)) return;
+      const guide = isJourneyGuideUrl(url);
+      const trip = guide ? null : tripLinkFromUrl(url);
+      const inviteCode = guide ? "" : tripInviteFromUrl(url);
+      const intent = guide ? journeyGuideIntentFromUrl(url) : !inviteCode && trip?.itinerary;
+      const target = guide ? null : viewFromUrl(url);
+      if (guide ? !intent : !inviteCode && (!trip || (!target && !trip.tripId))) return;
+
+      const sequence = ++linkSequence;
+      const localId = intent && "journeyId" in intent && !intent.tripId ? intent.journeyId : null;
+      const proceed = () => {
+        if (!active || sequence !== linkSequence || (owner && owner !== profileOwnerRef.current)) return;
+        // Local journeys swap only after the requested record was found.
+        if (!localId) setJourneyGuideMap(null);
         if (intent) {
-          handledOpen = true;
-          setPendingJourneyGuideLink({intent,requestId:++journeyGuideLinkCounter.current,replace:false});
+          setPendingJourneyGuideLink({ intent, requestId: ++journeyGuideLinkCounter.current, replace, owner });
+          return;
         }
-        return;
-      }
-      const target = url ? viewFromUrl(url) : null;
-      const tripId = url ? tripIdFromUrl(url) : null;
-      const inviteCode = url ? tripInviteFromUrl(url) : "";
-      if (!target && !tripId && !inviteCode) return;
-      handledOpen = true;
-      if (tripId && !inviteCode && queueItinerary(url, false)) return;
-      if (tripId) setCockpitFocusTripId(tripId);
-      if (inviteCode) setCockpitInviteCode(rememberTripInvite(inviteCode));
-      if (inviteCode) navigate("trips");
-      else if (target) navigate(target, target === "city" ? { cityCode: cityCodeFromUrl(url) || undefined } : target === "cities" ? { cityCountryCode: cityCountryFromUrl(url) } : undefined);
-      else if (tripId || inviteCode) navigate("cockpit");
+        setPendingJourneyGuideLink(null);
+        const options = replace ? { replace: true } : undefined;
+        if (inviteCode) {
+          setCockpitInviteCode(rememberTripInvite(inviteCode));
+          navigate("trips", options);
+          return;
+        }
+        if (trip?.tripId) setCockpitFocusTripId(trip.tripId);
+        if (target === "city") navigate(target, { ...options, cityCode: cityCodeFromUrl(url) || undefined });
+        else if (target === "cities") navigate(target, { ...options, cityCountryCode: cityCountryFromUrl(url) });
+        else if (target) navigate(target, options);
+        else if (trip?.tripId) navigate("cockpit", options);
+      };
+      const guard = journeyGuideGuard.current;
+      if (guard && guard.journeyId !== localId) guard.leave(proceed);
+      else proceed();
+    };
+
+    void addPluginListener("App", "appUrlOpen", (event) => {
+      if (typeof event.url === "string") openLink(event.url, false, profileOwnerRef.current);
     }).then((handle) => {
       if (!handle) return;
       if (!active) void handle.remove();
@@ -1255,25 +1333,14 @@ export default function App() {
 
     const app = plugin("App");
     if (app?.getLaunchUrl) {
+      const initialView = activeViewRef.current;
+      const initialUrl = historyDepth.url;
+      const initialOwner = profileOwnerRef.current;
       void app.getLaunchUrl().then((value) => {
-        if (!active || handledOpen) return;
-        const url = value && typeof value === "object" && "url" in value ? String((value as { url?: string }).url || "") : "";
-        if (url && !/\/auth\/callback|auth\/callback/i.test(url)) {
-          if(isJourneyGuideUrl(url)){
-            const intent=journeyGuideIntentFromUrl(url);
-            if(intent)setPendingJourneyGuideLink({intent,requestId:++journeyGuideLinkCounter.current,replace:true});
-            return;
-          }
-          const target = viewFromUrl(url);
-          const tripId = tripIdFromUrl(url);
-          const inviteCode = tripInviteFromUrl(url);
-          if (tripId && !inviteCode && queueItinerary(url, true)) return;
-          if (tripId) setCockpitFocusTripId(tripId);
-          if (inviteCode) setCockpitInviteCode(rememberTripInvite(inviteCode));
-          if (inviteCode) navigate("trips", { replace: true });
-          else if (target) navigate(target, { replace: true, ...(target === "city" ? { cityCode: cityCodeFromUrl(url) || undefined } : {}), ...(target === "cities" ? { cityCountryCode: cityCountryFromUrl(url) } : {}) });
-          else if (tripId || inviteCode) navigate("cockpit", { replace: true });
-        }
+        if (!active || linkSequence || pendingNavigationRef.current ||
+            initialView !== activeViewRef.current || initialUrl !== historyDepth.url) return;
+        const url = value && typeof value === "object" && "url" in value ? value.url : null;
+        if (typeof url === "string") openLink(url, true, initialOwner ?? profileOwnerRef.current);
       }, () => {
         // A launch URL is optional. Keep appUrlOpen active for later links.
       });
@@ -1284,7 +1351,7 @@ export default function App() {
       void backListener?.remove();
       void urlListener?.remove();
     };
-  }, [goBack, navigate]);
+  }, [goBack, historyDepth, navigate]);
 
   const startGuide = useCallback((task?: GuideTask) => {
     saveGuideProgress({ active: true, seen: [], ...(task ? {task} : {}) });
@@ -1294,11 +1361,24 @@ export default function App() {
   }, []);
 
   const beginWelcomeGuide = useCallback((destination: WelcomeDestination) => {
+    // A link can open before setup or arrive while the account form is open.
+    // Let its page or the pending itinerary handler finish without replacing
+    // it with the optional first-use tour.
+    // The editor consumes its open request before the profile save finishes.
+    // Let history restore the exact URL, including its city or country.
+    const view = activeViewRef.current;
+    const editor = welcomeEditor.current;
+    welcomeEditor.current = null;
+    if (pendingJourneyGuideLink) return;
+    if (view !== "home") {
+      if (view !== "profile" || !editor || editor.owner !== ownerId) return;
+      if (editor.returnToLink) { goBack(); return; }
+    }
     const task = guideTaskForIntent(destination === "home" ? "explore" : destination);
     startGuide(task);
     openNavigationView(destination === "home" ? "explore" : destination);
     if (task === "routeExample") setRouteExampleOpen(true);
-  }, [startGuide, openNavigationView]);
+  }, [startGuide, openNavigationView, pendingJourneyGuideLink, ownerId, goBack]);
 
   const closeAccount = useCallback((authenticated = false) => {
     if (!authenticated) { clearBudgetSignInResume(); setPendingEventTrip(null); setPendingJourneyGuideLink(null); }
@@ -1320,8 +1400,12 @@ export default function App() {
     closeAccount(true);
   }, [welcomeDestination, auth.user, auth.recoveryPending, closeAccount, ownerId, profileEditingOwner]);
 
-  const openProfileEditor = () => {
+  const openProfileEditor = (fromWelcome = false) => {
     if (!ownerId || !auth.accessToken) return;
+    if (fromWelcome) {
+      const current = activeViewRef.current;
+      welcomeEditor.current = { owner: ownerId, returnToLink: current !== "home" && current !== "profile" };
+    }
     setAccountOpen(false);
     setProfileEditingOwner(ownerId);
     setProfileEditRequest({ owner: ownerId, id: ++profileEditCounter.current });
@@ -1539,17 +1623,25 @@ export default function App() {
     setCockpitJourneyIntent(intent); navigate("cockpit");
   };
   const renderView = (view: ViewId) => {
-    if (view === "cities") return <CityDiscoveryScreen countryCode={cityDiscoveryCountry} onOpenCountry={openCityCountry} onSearchAllCountries={searchAllCityCountries} onBack={goBack} onOpenCity={code => startTransition(() => openCity(code, { deferHistory: true }))} onToggleCitySaved={toggleCitySaved} savedCityCodes={savedCities.owner === ownerId ? savedCities.codes : []} savedUnavailable={savedCities.owner === ownerId && Boolean(savedCities.error)} onRetrySaved={() => setSavedCityRefresh(value => value + 1)} initialQuery={cityDiscoveryQuery} onQueryChange={setCityDiscoveryQuery} initialSavedOnly={cityDiscoverySavedOnly} onSavedOnlyChange={setCityDiscoverySavedOnly}/>;
+    if (view === "cities") return <CityDiscoveryScreen countryCode={cityDiscoveryCountry}
+      onOpenCountry={openCityCountry} onSearchAllCountries={searchAllCityCountries} onBack={goBack}
+      onOpenCity={code => startTransition(() => openCity(code, { deferHistory: true }))}
+      onToggleCitySaved={toggleCitySaved} savedCityCodes={savedCities.owner === ownerId ? savedCities.codes : []}
+      savedUnavailable={savedCities.owner === ownerId && Boolean(savedCities.error)} onRetrySaved={() => setSavedCityRefresh(value => value + 1)}
+      initialQuery={cityFilterOwner === ownerId ? cityDiscoveryQuery : ""}
+      initialSavedOnly={cityFilterOwner === ownerId && cityDiscoverySavedOnly}
+      onQueryChange={query => { setCityDiscoveryQuery(query); historyDepth.remember({ query }); }}
+      onSavedOnlyChange={savedOnly => { setCityDiscoverySavedOnly(savedOnly); historyDepth.remember({ savedOnly }); }}/>;
     if (view === "city") {
       const destination = cityCode ? cityDestination(cityCode, locale) : null;
       if (!destination) return <section className="screen"><h1>{copy("Şehir bulunamadı", "City not found", "Qyteti nuk u gjet")}</h1><button className="secondary-wide" onClick={() => navigate("cities")}>{copy("Tüm şehirleri keşfet", "Explore all destinations", "Eksploro të gjitha destinacionet")}</button></section>;
-      return <CityDestinationScreen destination={destination} saved={savedCities.owner === ownerId && savedCities.codes.includes(destination.code)} onToggleSaved={() => toggleCitySaved(destination.code)}
+      return <CityDestinationScreen destination={destination} online={online} saved={savedCities.owner === ownerId && savedCities.codes.includes(destination.code)} onToggleSaved={() => toggleCitySaved(destination.code)}
         onPlan={() => planCity(destination)} onBudget={() => { navigate("costs", { budgetCityQuery: locale === "tr" ? destination.name : cityDestination(destination.code, "en")?.name || destination.name }); setScrollPositions(previous => ({ ...previous, costs: 0 })); }}
         onMap={point => mapCity(destination, point)} onSearchPlace={name => searchCityPlace(destination, name)} onEvents={() => openNearbyEvents({ source: "city", countryCode: destination.countryCode, cityName: cityDestination(destination.code, "en")?.name || destination.name,
           startDate: localIsoDate(0), endDate: localIsoDate(7) })} onBack={goBack}
         onOpenReadyRoute={() => { if (destination.route) openSeededRoute(destination.route, "explore"); }}/>
     }
-    if (view === "home") return <HomeScreen onPrepareCity={CityDestinationScreen.prepare} onPrepareCatalogue={CityDiscoveryScreen.prepare} online={online} onOpenTravelPack={openTravelPack} onOpenDay={intent=>setPendingJourneyGuideLink({intent,requestId:++journeyGuideLinkCounter.current,replace:false})} onOpenCity={code => startTransition(() => openCity(code, { deferHistory: true }))} onOpenAllCities={() => startTransition(() => searchAllCityCountries("", { deferHistory: true }))} onToggleCitySaved={toggleCitySaved} savedCityCodes={savedCities.owner === ownerId ? savedCities.codes : []} onOpenGuide={reopenGuide} onOpenJourneyTool={openJourneyTool} onOpenGlobalSearch={openGlobalSearch} onOpenTool={openTool} initialSearchQuery={exploreSearch.query} onSearchDestination={searchDestinations} onToggleSaved={toggleHomeRoute} savedRouteIds={homeSavedRoutes?.owner === ownerId ? homeSavedRoutes.codes : []} onOpenCountry={code => { setNewsCountryCode(alpha2FromAlpha3(code)); navigate("country-news"); }} onOpenTrip={(id, section) => { setCockpitFocusTripId(id); setTodayTripId(section === "today" ? id : ""); navigate("cockpit"); }} onOpenSaved={section => {setJourneyToolRequest(null); setSavedSectionRequest(value => value + 1); navigate("trips"); setSavedSection(section); }} user={auth.user} ownerId={ownerId} accessToken={auth.accessToken} refreshToken={refreshTick} onRefreshSettled={finishPull} onNavigate={openNavigationView} onOpenCommunity={(countryCode) => navigate("community", { communityCountryCode: countryCode })} onSurprise={(route) => { setRouteSeedKind("surprise"); setSurpriseRoute(route); navigate("surprise"); }} onBuildRoute={route => openSeededRoute(route, "explore")} onNotice={showNotice} />;
+    if (view === "home") return <HomeScreen onPrepareCity={CityDestinationScreen.prepare} onPrepareCatalogue={CityDiscoveryScreen.prepare} online={online} onOpenTravelPack={openTravelPack} onOpenDay={intent=>setPendingJourneyGuideLink({intent,owner:ownerId,requestId:++journeyGuideLinkCounter.current,replace:false})} onOpenCity={code => startTransition(() => openCity(code, { deferHistory: true }))} onOpenAllCities={() => startTransition(() => searchAllCityCountries("", { deferHistory: true }))} onToggleCitySaved={toggleCitySaved} savedCityCodes={savedCities.owner === ownerId ? savedCities.codes : []} onOpenGuide={reopenGuide} onOpenJourneyTool={openJourneyTool} onOpenGlobalSearch={openGlobalSearch} onOpenTool={openTool} initialSearchQuery={exploreSearch.query} onSearchDestination={searchDestinations} onToggleSaved={toggleHomeRoute} savedRouteIds={homeSavedRoutes?.owner === ownerId ? homeSavedRoutes.codes : []} onOpenCountry={code => { setNewsCountryCode(alpha2FromAlpha3(code)); navigate("country-news"); }} onOpenTrip={(id, section) => { setCockpitFocusTripId(id); setTodayTripId(section === "today" ? id : ""); navigate("cockpit"); }} onOpenSaved={section => {setJourneyToolRequest(null); setSavedSectionRequest(value => value + 1); navigate("trips"); setSavedSection(section); }} user={auth.user} ownerId={ownerId} accessToken={auth.accessToken} refreshToken={refreshTick} onRefreshSettled={finishPull} onNavigate={openNavigationView} onOpenCommunity={(countryCode) => navigate("community", { communityCountryCode: countryCode })} onSurprise={(route) => { setRouteSeedKind("surprise"); setSurpriseRoute(route); navigate("surprise"); }} onBuildRoute={route => openSeededRoute(route, "explore")} onNotice={showNotice} />;
     if (view === "explore") return <ExploreScreen online={online} initialSearchQuery={exploreSearch.query} searchRequestId={exploreSearch.requestId} initialDestinationCode={exploreCode} ownerId={ownerId} accessToken={auth.accessToken} onNavigate={navigate} onSurprise={(route) => { setRouteSeedKind("surprise"); setSurpriseRoute(route); navigate("surprise"); }} onBuildRoute={route => openSeededRoute(route, "explore")}
       savedRouteIds={homeSavedRoutes?.owner === ownerId ? homeSavedRoutes.codes : []} onToggleSaved={toggleHomeRoute}
       onOpenSavedRoute={code => { const saved = savedInspirationRoute(code, ownerId); if (!saved) return showNotice(copy('Bu rota artık kayıtlı değil.', 'This route is no longer saved.', 'Ky itinerar nuk është më i ruajtur.')); setSavedRouteId(saved.id); openSavedRoutes(); }}
@@ -1559,15 +1651,15 @@ export default function App() {
     if (view === "events") return <EventsScreen profileEvent={eventProfileReturn?.owner === ownerId && eventProfileReturn.context.kind === "event" ? eventProfileReturn.context.event : null} onProfileEventHandled={() => setEventProfileReturn(previous => previous?.context.kind === "event" ? null : previous)} onCompleteProfile={event => completeProfileForEvent({ kind: "event", event })} pendingTripEvent={pendingEventTrip && (pendingEventTrip.owner === ownerId || pendingEventTrip.owner === null) ? pendingEventTrip.event : null} onTripIntentPending={event => { if (profileOwnerRef.current === ownerId) setPendingEventTrip({owner: ownerId, event}); }} onTripIntentHandled={() => setPendingEventTrip(previous => previous?.event === pendingEventTrip?.event ? null : previous)} initialContext={eventSearchContext?.context || (activeTrip && !(eventFilters?.owner === ownerId && eventFilters.tripKey === activeTripKey) ? { countryCode: activeTrip.countryCode, cityName: activeTrip.city, startDate: activeTrip.startDate, endDate: activeTrip.endDate } : undefined)} initialFilters={eventFilters?.owner === ownerId && (eventFilters.tripKey || '') === activeTripKey ? eventFilters.filters : undefined} onFiltersChange={filters => setEventFilters({owner: ownerId, tripKey: activeTripKey, filters})} onContextHandled={() => setEventSearchContext(previous => previous ? {...previous, context: null} : previous)} onCreateEventTrip={event => { if (!ownerId) { setAccountOpen(true); return; } setEventTripIntent({ ownerId, event }); navigate("cockpit"); }} key={`${ownerId || "guest"}-${eventSearchContext?.id || 0}-${activeTripKey}`} focusEventId={focusEventId} onFocusHandled={() => setFocusEventId("")} ownerId={ownerId} accessToken={auth.accessToken} onOpenAccount={() => setAccountOpen(true)} onOpenSaved={() => {setJourneyToolRequest(null); setSavedSectionRequest(value => value + 1); navigate("trips"); setSavedSection("events"); }} onOpenProfile={profileKey => { setSocialIntent({profileKey}); navigate('community'); }} onNavigate={navigate} onNotice={showNotice} />;
     if (view === "country-news") return <CountryNewsScreen key={newsCountryCode} initialCountry={newsCountryCode}/>;
     if (view === "costs") return <CostsScreen key={cityBudgetRequest?.id || 0} initialCityQuery={cityBudgetRequest?.query} ownerId={ownerId} onPrepareCockpitBudget={prepareCockpitJourney} onOpenCountryNews={code => { setNewsCountryCode(code); navigate("country-news"); }}/>;
-    if (view === "airports") return <AirportGuideScreen onOpenTransfer={() => { navigate("trips"); setOpenTransfer(true); }} onNotice={showNotice} />;
+    if (view === "airports") return <AirportGuideScreen onOpenTransfer={airport => openJourneyTool("airport", airport)} onNotice={showNotice} />;
     if (view === "companion" || view === "phrases") return <TravelCompanionScreen key={`${ownerId || "guest"}-${toolRequest?.id || 0}-${activeTrip?.tripId || ''}`} initialCountry={toolRequest?.country || activeTrip?.countryCode || ''} initialMapSearch={toolRequest?.mapSearch} initialTool={toolRequest?.tool} onOpenEvents={openNearbyEvents} ownerId={ownerId} accessToken={auth.accessToken} onSignIn={() => setAccountOpen(true)} initialTab={view === "phrases" ? "phrases" : "assistant"} onNavigate={navigate} onNotice={showNotice} />;
     if (view === "passport") return <PassportScreen ownerId={ownerId} onOpenCountryNews={code => { setNewsCountryCode(code); navigate("country-news"); }}/>;
-    if (view === "surprise") return <SurpriseScreen initialRoute={surpriseRoute} onSelect={(route) => { setRouteSeedKind("surprise"); setSurpriseRoute(route); }} onBuildRoute={route => openSeededRoute(route, "surprise")} onNotice={showNotice} />;
+    if (view === "surprise") return <SurpriseScreen ownerId={ownerId} initialRoute={surpriseRoute} onSelect={(route) => { setRouteSeedKind("surprise"); setSurpriseRoute(route); }} onBuildRoute={route => openSeededRoute(route, "surprise")} onNotice={showNotice} />;
     if (view === "route") return <RouteAssistantScreen onOpenSavedRoutes={openSavedRoutes} onOpenAccount={() => setAccountOpen(true)} key={`planner-${ownerId || "guest"}-${routeResetToken}`} placeName={routePlaceName} placeArea={routeArea} mapRequestId={mapRequestId} surpriseRoute={surpriseRoute} routeSeedKind={routeSeedKind} ownerId={ownerId} accessToken={auth.accessToken} onNavigate={navigate} onNotice={showNotice} />;
-    if (view === "trips") return <TripsScreen onOpenTravelPack={() => openTravelPack({})} onOpenCountryMap={code => openTool("map", code)} onEditVisitedCountries={() => { setVisitedCountriesRequest(value => value + 1); navigate("profile"); }} onOpenOfflineMap={() => openTool("offline")} sectionRequestId={savedSectionRequest} toolRequestId={journeyToolRequest?.id || 0} guideRequest={guideLibraryRequest} initialRouteId={savedRouteId} onInitialRouteHandled={() => setSavedRouteId("")} onPrepareCockpit={prepareCockpitJourney} initialSection={savedSection} onOpenEvent={id => { setFocusEventId(id); navigate("events"); }} key={ownerId || "guest"} initialTool={openTransfer ? "airport" : journeyToolRequest?.tool} onOpenDestination={(code) => { navigate("explore"); setExploreCode(code); }} user={auth.user} ownerId={ownerId} accessToken={auth.accessToken} inviteCode={cockpitInviteCode || undefined} onInviteHandled={() => { rememberTripInvite(""); setCockpitInviteCode(""); }} onOpenAccount={() => setAccountOpen(true)} onNavigate={openNavigationView} onNotice={showNotice} />;
+    if (view === "trips") return <TripsScreen onOpenTravelPack={() => openTravelPack({})} onOpenCountryMap={code => openTool("map", code)} onEditVisitedCountries={() => { setVisitedCountriesRequest(value => value + 1); navigate("profile"); }} onOpenOfflineMap={() => openTool("offline")} sectionRequestId={savedSectionRequest} toolRequestId={journeyToolRequest?.id || 0} guideRequest={guideLibraryRequest} initialRouteId={savedRouteId} onInitialRouteHandled={() => setSavedRouteId("")} onPrepareCockpit={prepareCockpitJourney} initialSection={savedSection} onOpenEvent={id => { setFocusEventId(id); navigate("events"); }} key={ownerId || "guest"} initialTool={journeyToolRequest?.tool} initialAirport={journeyToolRequest?.airport} onOpenDestination={(code) => { navigate("explore"); setExploreCode(code); }} user={auth.user} ownerId={ownerId} accessToken={auth.accessToken} inviteCode={cockpitInviteCode || undefined} onInviteHandled={() => { rememberTripInvite(""); setCockpitInviteCode(""); }} onOpenAccount={() => setAccountOpen(true)} onNavigate={openNavigationView} onNotice={showNotice} />;
     if (view === "cockpit") return <CockpitScreen onOpenPlans={() => { setSavedSection("all"); setSavedSectionRequest(value => value + 1); navigate("trips"); setScrollPositions(previous => ({...previous, trips: 0})); }} journeyGuideRequest={journeyGuideTripRequest?.owner===ownerId?journeyGuideTripRequest.request:null} onJourneyGuideHandled={()=>setJourneyGuideTripRequest(null)} todayTripId={todayTripId} onTodayHandled={() => setTodayTripId("")} eventIntent={eventTripIntent?.ownerId === ownerId ? eventTripIntent : null} onEventHandled={() => setEventTripIntent(null)} journeyIntent={cockpitJourneyIntent?.ownerId === ownerId ? cockpitJourneyIntent : null} onJourneyHandled={() => setCockpitJourneyIntent(null)} user={auth.user} accessToken={auth.accessToken} focusTripId={cockpitFocusTripId || undefined} onFocusHandled={() => setCockpitFocusTripId("")} onOpenAccount={() => setAccountOpen(true)} onNotice={showNotice} />;
-    if (view === "community") return <CommunityScreen profileChat={eventProfileReturn?.owner === ownerId && eventProfileReturn.context.kind === "chat" ? eventProfileReturn.context.chat : null} onProfileChatHandled={() => setEventProfileReturn(previous => previous?.context.kind === "chat" ? null : previous)} onCompleteProfile={chat => completeProfileForEvent({ kind: "chat", chat })} initialLeagueRequest={communityLeagueRequest} onLeagueRequestHandled={() => setCommunityLeagueRequest(0)} user={auth.user} accessToken={auth.accessToken} initialCountryCode={communityCountryCode} initialSocialPostId={socialIntent.postId} initialSocialCommentId={socialIntent.commentId} initialSocialProfileKey={socialIntent.profileKey} onSocialIntentHandled={()=>setSocialIntent({})} initialQuestionId={socialIntent.questionId} onQuestionIntentHandled={()=>setSocialIntent({})} onAddSocialPlace={place=>setSocialPlace({owner:ownerId,place})} onOpenAccount={() => setAccountOpen(true)} onNavigate={navigate} onSearchDestination={searchDestinations} onNotice={showNotice} />;
-    if (view === "alerts") return <PriceAlertsScreen key={auth.user?.id || "guest"} user={auth.user} accessToken={auth.accessToken} onOpenAccount={() => setAccountOpen(true)} onNotice={showNotice} />;
+    if (view === "community") return <CommunityScreen online={online} profileChat={eventProfileReturn?.owner === ownerId && eventProfileReturn.context.kind === "chat" ? eventProfileReturn.context.chat : null} onProfileChatHandled={() => setEventProfileReturn(previous => previous?.context.kind === "chat" ? null : previous)} onCompleteProfile={chat => completeProfileForEvent({ kind: "chat", chat })} initialLeagueRequest={communityLeagueRequest} onLeagueRequestHandled={() => setCommunityLeagueRequest(0)} user={auth.user} accessToken={auth.accessToken} initialCountryCode={communityCountryCode} initialSocialPostId={socialIntent.postId} initialSocialCommentId={socialIntent.commentId} initialSocialProfileKey={socialIntent.profileKey} onSocialIntentHandled={()=>setSocialIntent({})} initialQuestionId={socialIntent.questionId} onQuestionIntentHandled={()=>setSocialIntent({})} onAddSocialPlace={place=>setSocialPlace({owner:ownerId,place})} onOpenAccount={() => setAccountOpen(true)} onNavigate={navigate} onSearchDestination={searchDestinations} onNotice={showNotice} />;
+    if (view === "alerts") return <PriceAlertsScreen online={online} key={auth.user?.id || "guest"} user={auth.user} accessToken={auth.accessToken} onOpenAccount={() => setAccountOpen(true)} onNotice={showNotice} />;
     if (view === "admin" && adminAllowed && Boolean(auth.accessToken)) return <AdminScreen accessToken={auth.accessToken} initialOverview={adminOverview} checking={adminChecking || !adminOverview} onOverviewChange={setAdminOverview} onNotice={showNotice} />;
     return <ProfileScreen onProfileEditingChange={reportProfileEditing} onSaveProfileIdentity={saveProfileIdentity} profileEditRequest={profileEditRequest?.owner === ownerId ? profileEditRequest.id : 0} onProfileEditHandled={() => setProfileEditRequest(previous => previous?.owner === ownerId ? null : previous)} visitedCountriesRequest={visitedCountriesRequest} onVisitedCountriesHandled={() => setVisitedCountriesRequest(0)} onOpenLeague={() => { setCommunityLeagueRequest(value => value + 1); navigate("community"); }} user={auth.user} ownerId={ownerId} accessToken={auth.accessToken} isAdmin={adminAllowed} onOpenAccount={() => setAccountOpen(true)} onNavigate={navigate} onOpenRelease={() => setReleaseOpen(true)} onOpenOnboarding={reopenGuide} onOpenCommunityQuestion={questionId => { setSocialIntent({questionId}); navigate("community"); }} onAddSocialPlace={place => setSocialPlace({owner:ownerId,place})} onNotice={showNotice} />;
   };
@@ -1604,7 +1696,9 @@ export default function App() {
     <PullRefreshIndicator ref={pullIndicator} refreshing={activeView === 'home' && refreshing}/>
     <div className="back-drag-rail" aria-hidden="true"><span><Icon name="chevron" size={21}/></span></div>
     <main ref={mainRef} className="app-content" tabIndex={-1} inert={interactionBlocked} aria-hidden={interactionBlocked || undefined}>
-      <div key={authUiKey}>
+      {/* First use owns the whole screen. Wait for the user's choice before
+          loading destination pages, photos, data requests or offers. */}
+      {!onboardingOpen && <div key={authUiKey}>
         {/* Keep only the two draft-heavy root screens. Provider flight screens
             unmount so expiring flight data never lives in a hidden tree. */}
         {(["explore", "route"] as const).map(view => (visitedViews.includes(view) || activeView === view) &&
@@ -1621,7 +1715,7 @@ export default function App() {
             <NavigationPane key={activeView === "cities" ? cityDiscoveryCountry || "countries" : activeView} restoreTop={scrollPositions[scrollKey] || 0} direction={navigationDirection} detail={nestedView}>{renderView(activeView)}</NavigationPane>
           </Suspense>
         }
-      </div>
+      </div>}
     </main>
 
     <nav className="bottom-nav" aria-label={copy("Ana menü", "Main navigation")} inert={interactionBlocked || keyboardOpen} aria-hidden={interactionBlocked || keyboardOpen || undefined}>
@@ -1647,9 +1741,9 @@ export default function App() {
     {travelPack && travelPack.owner === ownerId && <LazyOverlay loadingSize="large" title={copy("İnternetsiz seyahat", "Offline travel", "Udhëtim pa internet")} loadingMessage={copy("Plan açılıyor…", "Opening itinerary…", "Po hapet itinerari…")} onClose={() => setTravelPack(null)}>
       <TravelPack request={travelPack.request} owner={ownerId} onClose={() => setTravelPack(null)} onTool={(tool, country) => { setTravelPack(null); openTool(tool, country); }} />
     </LazyOverlay>}
-    {journeyGuideMap&&journeyGuideMap.owner===ownerId&&<LazyOverlay title={copy("Gezi planın","Your itinerary","Itinerari yt")} loadingMessage={copy("Plan açılıyor…","Opening itinerary…","Po hapet itinerari…")} onClose={()=>setJourneyGuideMap(null)}><Sheet open size="large" className="mj-sheet" title={copy("Gezi planın","Your itinerary","Itinerari yt")} onClose={()=>setJourneyGuideMap(null)}><MapJourneyPlanner key={`${ownerId||'guest'}:${journeyGuideMap.journey.id}`} ownerId={ownerId} accessToken={auth.accessToken} initialJourney={journeyGuideMap.journey} initialDay={journeyGuideMap.day} initialDayRequestId={journeyGuideMap.requestId} onClose={()=>setJourneyGuideMap(null)} onOpenAccount={()=>setAccountOpen(true)} onNotice={showNotice} onOpenSaved={id=>{setJourneyGuideMap(null);setSavedRouteId(id||'');openSavedRoutes();}}/></Sheet></LazyOverlay>}
+    {journeyGuideMap&&journeyGuideMap.owner===ownerId&&<LazyOverlay title={copy("Gezi planın","Your itinerary","Itinerari yt")} loadingMessage={copy("Plan açılıyor…","Opening itinerary…","Po hapet itinerari…")} onClose={()=>setJourneyGuideMap(null)}><Sheet open size="large" className="mj-sheet" title={copy("Gezi planın","Your itinerary","Itinerari yt")} onClose={()=>setJourneyGuideMap(null)}><MapJourneyPlanner key={`${ownerId||'guest'}:${journeyGuideMap.journey.id}`} ownerId={ownerId} accessToken={auth.accessToken} linkGuardRef={journeyGuideGuard} initialJourney={journeyGuideMap.journey} initialDay={journeyGuideMap.day} initialDayRequestId={journeyGuideMap.requestId} onClose={()=>setJourneyGuideMap(null)} onOpenAccount={()=>setAccountOpen(true)} onNotice={showNotice} onOpenSaved={id=>{setJourneyGuideMap(null);setSavedRouteId(id||'');openSavedRoutes();}}/></Sheet></LazyOverlay>}
     {accountOpen && <LazyOverlay loadingSize={!auth.user && !auth.recoveryPending ? "large" : undefined} title={copy("Hesap", "Account")} loadingMessage={copy("Hesap hazırlanıyor…", "Opening your account…")} onClose={() => closeAccount()}>
-      <AccountSheet open onEditProfile={openProfileEditor} onClose={() => closeAccount()} onAuthenticated={() => closeAccount(true)} auth={auth} onNotice={showNotice} />
+      <AccountSheet open onInteract={() => setAccountOpen(true)} onEditProfile={() => openProfileEditor(Boolean(welcomeDestination))} onClose={() => closeAccount()} onAuthenticated={() => closeAccount(true)} auth={auth} onNotice={showNotice} />
     </LazyOverlay>}
     {searchOpen && <LazyOverlay loadingSize="large" title={copy('Uygulamada ara', 'Search the app', 'Kërko në aplikacion')} loadingMessage={copy('Arama hazırlanıyor…', 'Preparing search…', 'Po përgatitet kërkimi…')} onClose={() => setSearchOpen(false)}>
       <GlobalSearchSheet key={authUiKey} open onClose={() => setSearchOpen(false)} ownerId={ownerId} accessToken={auth.accessToken} initialQuery={globalQuery}
@@ -1721,7 +1815,7 @@ export default function App() {
     />
     </LazyOverlay>}
     {releaseOpen && <LazyOverlay loadingSize="large" title={copy("Yenilikler", "What's new")} loadingMessage={copy("Yenilikler hazırlanıyor…", "Loading what's new…")} onClose={closeRelease}><ReleaseNotesSheet open onClose={closeRelease} /></LazyOverlay>}
-    {onboardingOpen && <Onboarding signedIn={Boolean(ownerId)} guestAllowed={!auth.loading && !auth.recoveryPending && !hasBudgetSignInResume()} onComplete={completeWelcome} />}
+    {onboardingOpen && <Onboarding key={authUiKey} ownerId={ownerId} signedIn={Boolean(ownerId)} guestAllowed={!auth.loading && !auth.recoveryPending && !hasBudgetSignInResume()} onComplete={completeWelcome} />}
     <GuideMenu open={guideMenuOpen} hasRouteDraft={visitedViews.includes('route')} onClose={() => setGuideMenuOpen(false)} onChoose={(destination, mode) => {
       setGuideMenuOpen(false);
       if (destination === 'route' && mode === 'example') { startGuide('routeExample'); setRouteExampleOpen(true); return; }

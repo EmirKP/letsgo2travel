@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 import { build, resolveConfig } from "../mobile/node_modules/vite/dist/node/index.js";
 import { resolveMobilePublicConfig } from "../scripts/mobile-public-config.mjs";
 import { resolveMobileSourceIdentity } from "../scripts/mobile-source-identity.mjs";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -457,6 +457,84 @@ test("actual Vite bundle: private env canaries absent, public config still works
     const release = outputs.find(item => item.type === "asset" && item.fileName === "release.json");
     assert.ok(release, "Vite emits a provenance manifest");
     assert.equal(JSON.parse(String(release.source)).sourceCommit, resolveMobileSourceIdentity(root));
+  });
+});
+
+test("mobile airport lookup keeps every offline time zone without repeating the zone names at startup", async () => {
+  await withEnv({}, async () => {
+    const src = fileURLToPath(new URL("../lib/airport-time-zones.ts", import.meta.url)).replaceAll("\\", "/");
+    const original = readFileSync(new URL("../lib/airport-time-zone-data.json", import.meta.url), "utf8");
+    const id = "virtual:airport-lookup-fixture";
+    const result = await build({
+      configFile, root: path.dirname(configFile), logLevel: "silent",
+      plugins: [{
+        name: "airport-lookup-fixture",
+        resolveId: name => name === id ? name : undefined,
+        load: name => name === id ? `import { airportTimeZone } from ${JSON.stringify(src)}; globalThis.lookup=airportTimeZone;` : undefined,
+      }],
+      build: { write: false, rolldownOptions: { input: id, output: { format: "iife" } } },
+    });
+    const js = result.output.filter(item => item.type === "chunk");
+    assert.equal(js.length, 1, "no network or lazy dependency for offline time zones");
+    const context = {};
+    runInNewContext(js[0].code, context);
+    for (const [code, zone] of Object.entries(JSON.parse(original))) assert.equal(context.lookup(code), zone, code);
+    assert.equal(context.lookup("rmo"), "Europe/Chisinau");
+    assert.equal(context.lookup("IST", "Asia/Tokyo"), "Asia/Tokyo");
+    assert.equal(context.lookup("IST", "Invalid/Zone"), "Europe/Istanbul");
+    assert.equal(context.lookup(""), "");
+    assert.equal(context.lookup("??!"), "");
+    assert.ok(Buffer.byteLength(js[0].code) < Buffer.byteLength(original) / 3, "compact lookup in the actual mobile build");
+  });
+});
+
+test("day budgets keep each guide's primary and alternative currencies offline without loading the guide", async () => {
+  await withEnv({}, async () => {
+    const src = fileURLToPath(new URL("../mobile/src/data/dayCurrencies.ts", import.meta.url)).replaceAll("\\", "/");
+    const {countries} = JSON.parse(readFileSync(new URL("../lib/travel-assistant/world-country-core.json", import.meta.url), "utf8"));
+    const id = "virtual:currency-lookup-fixture";
+    const result = await build({
+      configFile, root: path.dirname(configFile), logLevel: "silent",
+      plugins: [{
+        name: "currency-lookup-fixture",
+        resolveId: name => name === id ? name : undefined,
+        load: name => name === id ? `import { localBudgetCurrencies } from ${JSON.stringify(src)}; globalThis.lookup=localBudgetCurrencies;` : undefined,
+      }],
+      build: { write: false, rolldownOptions: { input: id, output: { format: "iife" } } },
+    });
+    const js = result.output.filter(item => item.type === "chunk");
+    assert.equal(js.length, 1);
+    const context = {};
+    runInNewContext(js[0].code, context);
+    for (const [code, {currency}] of Object.entries(countries)) {
+      const units = [...context.lookup(code.toLowerCase())];
+      assert.equal(units[0] ?? null, currency.primaryCode, code);
+      assert.deepEqual(units.sort(), [...currency.codes].sort(), code);
+    }
+    assert.equal(context.lookup("ZZ").length, 0);
+    assert.ok(Buffer.byteLength(js[0].code) < 10000);
+  });
+});
+
+test("mobile entry preloads a single smaller transparent wordmark for the app and first use", async () => {
+  await withEnv({}, async () => {
+    const { default: sharp } = await import("sharp");
+    const mobile = path.dirname(configFile);
+    const result = await build({ configFile, root: mobile, logLevel: "silent", build: { write: false } });
+    const outputs = (Array.isArray(result) ? result : [result]).flatMap(item => item.output);
+    const brands = outputs.filter(item => item.type === "asset" && /\/letsgo2travel-(?:mobile|20260910)-.*\.png$/.test(item.fileName));
+    assert.equal(brands.length, 1);
+    const [brand] = brands;
+    const metadata = await sharp(brand.source).metadata();
+    assert.equal(metadata.hasAlpha, true);
+    assert.equal(metadata.width, 3 * metadata.height);
+    assert.ok(metadata.width >= 360 * 3);
+    assert.ok(brand.source.length < statSync(path.join(mobile, "src/assets/brand/letsgo2travel-20260910.png")).size / 2);
+    const html = String(outputs.find(item => item.fileName === "index.html").source);
+    const preload = html.match(/<link\b[^>]*rel="preload"[^>]*as="image"[^>]*>/g);
+    assert.equal(preload?.length, 1);
+    assert.ok(preload[0].includes(`href="./${brand.fileName}"`));
+    assert.ok(outputs.some(item => item.type === "chunk" && item.code.includes(path.basename(brand.fileName))));
   });
 });
 

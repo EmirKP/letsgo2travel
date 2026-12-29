@@ -84,7 +84,7 @@ function pinsHarness(storage = new Map()) {
     removeItem(key) { state.removes++; storage.delete(key); },
   };
   class CustomEvent extends Event { constructor(name, options = {}) { super(name); this.detail = options.detail; } }
-  const load = modules({ [path.resolve('mobile/src/lib/id.ts')]: { createId: () => `00000000-0000-4000-8000-${String(++serial).padStart(12, '0')}` } }, { localStorage, window, Event, CustomEvent });
+  const load = modules({ [path.resolve('mobile/src/lib/id.ts')]: { createId: () => `00000000-0000-4000-8000-${String(++serial).padStart(12, '0')}` } }, { localStorage, window, Event, CustomEvent, Error });
   return { api: load('mobile/src/lib/personalMapPins.ts'), state, storage, window };
 }
 
@@ -105,9 +105,9 @@ function appHarness({ href = 'https://local.test/#home', historyState = null, hi
     },
   };
   const context = { Date, URL, window, locale, ownerId: 'owner-a', cityCode: state.cityCode, cityDiscoveryCountry: state.cityDiscoveryCountry, cityDiscoveryQuery: '', cityDiscoverySavedOnly: false, savedCities: { owner: 'owner-a', codes: [] }, CityDestinationScreen: 'CityDestinationScreen', CityDiscoveryScreen: 'CityDiscoveryScreen',
-    toggleCitySaved: code => state.savedCityRequests.push(code),
+    online: true, toggleCitySaved: code => state.savedCityRequests.push(code),
     ...navigation, ...catalog, copy: (_tr, en) => en, activeViewRef: { current: 'home' }, activeTabRef: { current: 'home' }, historyDepth: modules()('mobile/src/lib/pageHistory.ts').createPageHistory(window), mainRef: { current: null }, toolRequestCounter: { current: 0 },
-    pendingNavigationRef: { current: null },
+    pendingNavigationRef: { current: null }, cityFilterOwner: 'owner-a',
     startTransition: work => {
       work();
       // The synchronous fixture renders every transition immediately.
@@ -141,6 +141,16 @@ function appHarness({ href = 'https://local.test/#home', historyState = null, hi
   return { state, context, window, entries, get position() { return position; }, destination: () => context.renderView('city') };
 }
 
+test('An open city follows native network changes without losing the current destination', () => {
+  const h = appHarness({ href: 'https://local.test/#city/CDG' });
+  for (const online of [true, false, true]) {
+    h.context.online = online;
+    const { props } = h.destination();
+    assert.equal(props.online, online);
+    assert.equal(props.destination.code, 'CDG');
+  }
+});
+
 // Exercise the actual rendered recovery button with App's actual link handlers.
 // Only decorative children and React state plumbing are synthetic.
 function countryRecoveryScreen(h, locale) {
@@ -164,10 +174,18 @@ const recoveryText = tree => Array.isArray(tree) ? tree.map(recoveryText).join('
   ? String(tree) : tree?.props ? recoveryText(tree.props.children) : '';
 
 function countryLinkHandler(h, cold = false) {
-  const expression = cold
-    ? locate(app, node => ts.isCallExpression(node) && node.expression.getText(app) === 'app.getLaunchUrl().then').arguments[0]
-    : locate(app, node => ts.isCallExpression(node) && node.expression.getText(app) === 'addPluginListener' && node.arguments[1]?.text === 'appUrlOpen').arguments[2];
-  return evaluate(expression.getText(app), { ...h.context, active: true, handledOpen: false, isJourneyGuideUrl: () => false, tripIdFromUrl: () => null, tripInviteFromUrl: () => '' });
+  const effect = locate(app, node => ts.isCallExpression(node) && node.expression.getText(app) === 'useEffect'
+    && node.arguments[0].getText(app).includes('app.getLaunchUrl()')).arguments[0];
+  let launch, warm;
+  const start = evaluate(effect.getText(app), {
+    ...h.context, ...modules({}, { URLSearchParams })('mobile/src/lib/deepLink.ts'),
+    isNativePlatform: () => true, profileOwnerRef: {current:h.context.ownerId}, journeyGuideGuard: {current:null},
+    isJourneyGuideUrl: () => false, tripInviteFromUrl: () => '', setPendingJourneyGuideLink() {}, setJourneyGuideMap() {},
+    plugin: () => ({getLaunchUrl: () => ({then(fn) { launch=fn; }})}),
+    addPluginListener: async (_,name,fn) => { if(name === 'appUrlOpen') warm=fn; },
+  });
+  const stop = start();
+  return event => { (cold ? launch : warm)(event); stop(); };
 }
 
 for (const [locale, label] of Object.entries({ tr: 'Tüm ülkeler', en: 'All countries', sq: 'Të gjitha shtetet', ro: 'Toate țările' })) {
@@ -309,6 +327,76 @@ test('City un-save is code-based after rename and never deletes a user pin at ex
   assert.equal(h.api.toggleCityMapPin({ ...city, name: 'Roma' }, 'owner-a'), false); assert.deepEqual(plain(h.api.readPersonalMapPins('owner-a').items), [keep]);
   assert.equal(h.api.toggleCityMapPin(city, 'owner-a'), true); const again = h.api.readPersonalMapPins('owner-a').items.find(item => item.destinationCode === 'FCO');
   assert.notEqual(again.id, saved.id); assert.equal(again.note, ''); assert.equal(again.inDay, false); assert.deepEqual(plain(h.api.readPersonalMapPins('owner-a').items.find(item => item.id === manual.id)), keep);
+});
+
+test('A stale city heart cannot erase a note when saving, or recreate a city when removing', () => {
+  const h = pinsHarness(), city = catalog.cityDestination('CDG', 'tr');
+  const ownerId = 'owner-a';
+  h.api.toggleCityMapPin(city, ownerId);
+  const item = h.api.readPersonalMapPins(ownerId).items[0];
+  h.api.updatePersonalMapPin(item.id, { name: 'Base', note: 'At noon', inDay: true }, ownerId);
+  for (const visible of [false, true]) {
+    const before = plain(h.api.readPersonalMapPins(ownerId));
+    const writes = h.state.writes;
+    const notices = [];
+    let refreshes = 0;
+    const toggle = appFunction('toggleCitySaved', {
+      ...catalog, ...h.api, Error, ownerId, locale: 'en', lastUiOwnerRef:{current:ownerId}, impact() {},
+      savedCities: { owner: ownerId, codes: visible ? ['CDG'] : [], error: true },
+      copy: (_tr, en) => en, showNotice: (...notice) => notices.push(notice),
+      setSavedCityRefresh: fn => { refreshes = fn(refreshes); },
+    });
+    toggle(city.code);
+    assert.deepEqual(plain(h.api.readPersonalMapPins(ownerId)), before);
+    assert.equal(h.state.writes, writes);
+    assert.equal(refreshes, 1);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0][0], /already/i);
+    if (!visible) h.api.removePersonalMapPin(item.id, ownerId);
+  }
+});
+
+test('City undo keeps a renamed pin, note and day flag, supports retry, and cannot follow account switches', () => {
+  for (const [locale, undo] of Object.entries({ tr:'Geri al', en:'Undo', sq:'Zhbëj', ro:'Anulează' })) {
+    const h = pinsHarness(), city = catalog.cityDestination('CDG', locale), ownerId = 'owner-a';
+    h.api.toggleCityMapPin(city, ownerId);
+    const item = h.api.readPersonalMapPins(ownerId).items[0];
+    h.api.updatePersonalMapPin(item.id, { name: 'Base', note: 'At noon', inDay: true }, ownerId);
+    const before = plain(h.api.readPersonalMapPins(ownerId));
+    const notices = [], lastUiOwnerRef = { current: ownerId };
+    const toggle = appFunction('toggleCitySaved', {
+      ...catalog, ...h.api, Error, ownerId, locale, lastUiOwnerRef, impact() {},
+      savedCities: { owner: ownerId, codes: ['CDG'] }, copy: (...args) => args[{tr:0,en:1,sq:2}[locale] ?? 1],
+      showNotice: (text, action) => notices.push({text, action}), setSavedCityRefresh() {},
+    });
+    toggle(city.code);
+    assert.equal(h.api.readPersonalMapPins(ownerId).items.length, 0);
+    assert.equal(notices.at(-1).action.label, undo);
+    h.state.failWrite = true;
+    notices.at(-1).action.onClick();
+    assert.equal(notices.length, 2);
+    assert.equal(h.api.readPersonalMapPins(ownerId).items.length, 0);
+    h.state.failWrite = false;
+    lastUiOwnerRef.current = 'owner-b';
+    notices.at(-1).action.onClick();
+    assert.equal(h.api.readPersonalMapPins(ownerId).items.length, 0);
+    assert.equal(h.api.readPersonalMapPins('owner-b').items.length, 0);
+    lastUiOwnerRef.current = ownerId;
+    notices.at(-1).action.onClick();
+    assert.deepEqual(plain(h.api.readPersonalMapPins(ownerId)), before);
+    assert.equal(notices.at(-1).action, undefined);
+  }
+});
+
+test('Undo after saving the same city elsewhere never duplicates its heart or overwrites the newer note', () => {
+  const h = pinsHarness(), city = catalog.cityDestination('CDG', 'en');
+  h.api.toggleCityMapPin(city);
+  const removed = h.api.removePersonalMapPin(h.api.readPersonalMapPins().items[0].id);
+  h.api.toggleCityMapPin(city);
+  h.api.updatePersonalMapPin(h.api.readPersonalMapPins().items[0].id, { note: 'Second tab' });
+  const before = plain(h.api.readPersonalMapPins());
+  assert.throws(() => h.api.restorePersonalMapPin(removed), /city-exists/);
+  assert.deepEqual(plain(h.api.readPersonalMapPins()), before);
 });
 
 test('All 50 city hearts fit the existing saved collection and removing one preserves every other city', () => {

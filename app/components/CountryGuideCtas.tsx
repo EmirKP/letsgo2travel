@@ -1,101 +1,50 @@
 import Link from "next/link";
-import { Compass, Hotel, MapPinned, MessageCircle, ShieldCheck, Ticket, Wifi } from "lucide-react";
+import { Compass, Hotel, MapPinned, MessageCircle, ShieldCheck, Wifi } from "lucide-react";
 import type { CountryGuide } from "@/lib/types";
-import { siteSettings, trackedAffiliateUrl } from "@/lib/affiliate";
-
-function bookingLink(country: CountryGuide) {
-  return trackedAffiliateUrl({
-    provider: "booking",
-    url: siteSettings.bookingAffiliateUrl,
-    destination: country.country_name,
-    sourcePage: `country_guide_${country.slug}`,
-    campaign: "country_guide_cta",
-  });
-}
-
-function airaloLink(country: CountryGuide) {
-  return trackedAffiliateUrl({
-    provider: "airalo",
-    url: siteSettings.airaloAffiliateUrl,
-    destination: country.country_name,
-    sourcePage: `country_guide_${country.slug}`,
-    campaign: "country_guide_cta",
-  });
-}
-
-function getYourGuideLink(country: CountryGuide) {
-  return trackedAffiliateUrl({
-    provider: "getyourguide",
-    url: siteSettings.getYourGuideAffiliateUrl,
-    destination: country.country_name,
-    sourcePage: `country_guide_${country.slug}`,
-    campaign: "country_guide_cta",
-  });
-}
+import TravelOffer from "./TravelOffer";
+import styles from "./travel-offer.module.css";
 
 export default function CountryGuideCtas({ country }: { country: CountryGuide }) {
   const forumHref = `/forum/ulke/${country.slug}`;
   const askHref = `/forum/yeni?country=${encodeURIComponent(country.slug)}&countryName=${encodeURIComponent(country.country_name)}&kategori=ulke-bazli-sorunlar&title=${encodeURIComponent(`${country.country_name} hakkında soru sormak istiyorum`)}`;
   const verifyHref = `/profil/dogrulamalar?country=${encodeURIComponent(country.slug)}`;
 
-  return (
-    <section className="l2t-wrap l2t-country-action-panel" aria-labelledby="country-actions-title">
-      <div className="l2t-country-action-copy">
-        <p className="l2t-kicker">Sıradaki adım</p>
+  return <>
+    <section className={`l2t-container l2t-country-action-panel ${styles.guidePanel}`} aria-labelledby="country-actions-title">
+      <div className={`l2t-country-action-copy ${styles.introText}`}>
+        <p className={styles.kicker}>Sıradaki adım</p>
         <h2 id="country-actions-title">{country.country_name} planını tamamla</h2>
-        <p>
-          Vize bilgisini gördün. Şimdi konaklama, internet ve doğrulanmış gezgin yorumlarını tek yerden kontrol et; biletini aldıktan sonra uçuşunu Seyahat Kokpiti'ne ekle.
-        </p>
+        <p>Gezginlere sor, rotanı hazırla ve biletini aldığında uçuşunu Seyahat Kokpiti’ne ekle.</p>
       </div>
 
-      <div className="l2t-country-action-grid">
+      <div className={`l2t-country-action-grid ${styles.guideGrid}`}>
         <Link className="l2t-country-action-card l2t-country-action-card-primary" href="/seyahat-kokpiti">
-          <span className="l2t-country-action-icon"><Compass size={22} /></span>
+          <span className="l2t-country-action-icon"><Compass aria-hidden size={22} /></span>
           <strong>Bu ülke için plan oluştur</strong>
-          <small>{country.country_name} seyahatini Seyahat Kokpiti&apos;nde planla ve takip et.</small>
+          <small>{country.country_name} seyahatini Seyahat Kokpiti’nde planla ve takip et.</small>
           <em>Plan oluştur →</em>
         </Link>
-
-        <a className="l2t-country-action-card" href={bookingLink(country)} target="_blank" rel="nofollow sponsored noreferrer">
-          <span className="l2t-country-action-icon"><Hotel size={22} /></span>
-          <strong>Otel bak</strong>
-          <small>Konum, yorum ve ücretsiz iptal seçeneklerini kontrol et.</small>
-          <em>Otellere bak →</em>
-        </a>
-
-        <a className="l2t-country-action-card" href={airaloLink(country)} target="_blank" rel="nofollow sponsored noreferrer">
-          <span className="l2t-country-action-icon"><Wifi size={22} /></span>
-          <strong>eSIM al</strong>
-          <small>İnternet paketini seyahatten önce hazırla.</small>
-          <em>eSIM paketleri →</em>
-        </a>
-
-        <a className="l2t-country-action-card" href={getYourGuideLink(country)} target="_blank" rel="nofollow sponsored noreferrer">
-          <span className="l2t-country-action-icon"><Ticket size={22} /></span>
-          <strong>Tur / aktivite gör</strong>
-          <small>Popüler gezi, müze ve şehir turlarını incele.</small>
-          <em>Aktiviteleri gör →</em>
-        </a>
-
         <Link className="l2t-country-action-card l2t-country-action-card-community" href={forumHref}>
-          <span className="l2t-country-action-icon"><MessageCircle size={22} /></span>
+          <span className="l2t-country-action-icon"><MessageCircle aria-hidden size={22} /></span>
           <strong>Gezgin yorumlarını oku</strong>
-          <small>{country.country_name} için doğrulanmış gezgin soruları ve cevapları.</small>
+          <small>{country.country_name} için gezginlerin sorularını ve yanıtlarını incele.</small>
           <em>Foruma git →</em>
         </Link>
-
         <Link className="l2t-country-action-card" href={verifyHref}>
-          <span className="l2t-country-action-icon"><ShieldCheck size={22} /></span>
+          <span className="l2t-country-action-icon"><ShieldCheck aria-hidden size={22} /></span>
           <strong>Ben de gittim, doğrula</strong>
-          <small>Ülkeyi doğrula, yorum yazma ve Kaşifler Ligi puanı kazan.</small>
+          <small>Ülkeyi doğrula, yorum yaz ve Kaşifler Ligi puanı kazan.</small>
           <em>Doğrulama başlat →</em>
         </Link>
       </div>
 
-      <div className="l2t-country-action-footer">
-        <Link href={askHref}><MessageCircle size={16} /> Bu ülke hakkında soru sor</Link>
-        <Link href="/vizesiz-ulkeler"><MapPinned size={16} /> Benzer kolay rotaları gör</Link>
+      <div className={`l2t-country-action-footer ${styles.guideFooter}`}>
+        <Link href={askHref}><MessageCircle aria-hidden size={16} /> Bu ülke hakkında soru sor</Link>
+        <Link href="/vizesiz-ulkeler"><MapPinned aria-hidden size={16} /> Benzer kolay rotaları gör</Link>
+        <Link href="/oteller"><Hotel aria-hidden size={16} /> Konaklama rehberi</Link>
+        <Link id="country-esim-link" href="/esim"><Wifi aria-hidden size={16} /> eSIM rehberi</Link>
       </div>
     </section>
-  );
+    <TravelOffer placement="web-country" className={`l2t-container ${styles.guideOffer}`} returnFocusId="country-esim-link" />
+  </>;
 }

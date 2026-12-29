@@ -48,7 +48,18 @@ public final class TravelSharePlugin extends Plugin {
     }
 
     @PluginMethod public void remove(PluginCall call) {
-        perform(call, (inbox, owner, output) -> inbox.remove(owner, call.getString("id")));
+        perform(call, (inbox, owner, output) -> {
+            Long createdAt = null;
+            if (call.getData().has("createdAt")) {
+                Object value = call.getData().opt("createdAt");
+                if (!(value instanceof Number)) throw new IllegalArgumentException("Invalid share date");
+                double timestamp = ((Number) value).doubleValue();
+                if (!Double.isFinite(timestamp) || timestamp < 1 || timestamp > 8.64e15
+                        || timestamp != Math.rint(timestamp)) throw new IllegalArgumentException("Invalid share date");
+                createdAt = (long) timestamp;
+            }
+            if (!inbox.remove(owner, call.getString("id"), createdAt)) output.put("changed", true);
+        });
     }
 
     @PluginMethod public void clearInbox(PluginCall call) {

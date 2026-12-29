@@ -12,6 +12,8 @@ type ForumTranslationProps = {
   children?: (displayText: string, displayTitle?: string) => ReactNode;
 };
 
+const RETRY_LIMIT = 2;
+
 export function ForumTranslation(props: ForumTranslationProps) {
   const { locale } = useI18n();
   if (props.sourceLocale === locale) return <>{props.children ? props.children(props.text, props.title) : props.text}</>;
@@ -23,9 +25,14 @@ function TranslationText({ text, title, accessToken, children, inline, onUnavail
   const element = useRef<HTMLDivElement & HTMLSpanElement | null>(null);
   const [visible, setVisible] = useState(false);
   const [result, setResult] = useState<CommunityTranslationResult | null>(null);
+  const [showOriginal, setShowOriginal] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [retrying, setRetrying] = useState(false);
   const subscribedAttempt = useRef(0);
+  const failedOffline = useRef(false);
+  const ready = result?.status === "ready";
+  const settled = ready || (!retrying && result?.status === "failed" &&
+    (result.retryAt === undefined || attempt >= RETRY_LIMIT));
   useEffect(() => {
     if (typeof IntersectionObserver === "undefined") { setVisible(true); return; }
     const observer = new IntersectionObserver(entries => {
@@ -35,15 +42,30 @@ function TranslationText({ text, title, accessToken, children, inline, onUnavail
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
-    if (!visible) return;
+    // Queue eviction must not erase a mounted row's translation or reset its
+    // retry limit as it moves in and out of the visible part of the thread.
+    if (!visible || settled) return;
     let current = true;
     const retry = attempt > subscribedAttempt.current;
     subscribedAttempt.current = attempt;
-    const stop = communityTranslationQueue.subscribe({ text, title, accessToken, locale }, value => { if (current) { setResult(value); setRetrying(false); } }, retry);
+    const stop = communityTranslationQueue.subscribe({ text, title, accessToken, locale }, value => {
+      if (!current) return;
+      failedOffline.current = value.status === "failed" && value.retryOnReconnect === true &&
+        typeof navigator !== "undefined" && navigator.onLine === false;
+      setResult(value);
+      setRetrying(false);
+    }, retry);
     return () => { current = false; stop(); };
-  }, [text, title, accessToken, locale, visible, attempt]);
+  }, [text, title, accessToken, locale, visible, attempt, settled]);
   useEffect(() => {
-    if (!visible || retrying || result?.status !== "failed" || result.retryAt === undefined || attempt >= 2) return;
+    // Avoid flashing the source on a cache hit, but never leave questions
+    // inaccessible behind the translation timeout or the shared quota delay.
+    if (!visible || result || showOriginal) return;
+    const timer = window.setTimeout(() => setShowOriginal(true), 650);
+    return () => window.clearTimeout(timer);
+  }, [visible, result, showOriginal]);
+  useEffect(() => {
+    if (!visible || retrying || result?.status !== "failed" || result.retryAt === undefined || attempt >= RETRY_LIMIT) return;
     let retried = false;
     const retry = () => {
       if (retried || typeof navigator !== "undefined" && !navigator.onLine) return;
@@ -56,20 +78,24 @@ function TranslationText({ text, title, accessToken, children, inline, onUnavail
     // sessions never turn a reconnect event into a rapid retry loop.
     const online = () => { if (result.retryOnReconnect || Date.now() >= result.retryAt!) retry(); };
     window.addEventListener("online", online);
+    // The fallback can paint before this effect runs. Recover a missed online
+    // event only when we actually observed the connection being down.
+    if (failedOffline.current && navigator.onLine === true) online();
     return () => { window.clearTimeout(timer); window.removeEventListener("online", online); };
   }, [visible, result, attempt, retrying]);
   const failed = result?.status === "failed";
   useEffect(() => {
     if (failed) return onUnavailable?.();
   }, [failed, onUnavailable]);
-  const ready = result?.status === "ready";
+  const loading = !result && !showOriginal;
   const Container = inline ? "span" : "div";
   const Text = inline ? "span" : "p";
   const display = ready ? result.text : text;
   const displayTitle = ready ? result.title : title;
-  return <Container ref={element} className="forum-translation" lang={ready ? locale : undefined} aria-busy={!result || retrying}>
-    {result ? children ? children(display, displayTitle) : <Text className="forum-translation-text">{display}</Text>
+  return <Container ref={element} className="forum-translation" lang={ready ? locale : undefined} aria-busy={loading}>
+    {!loading ? children ? children(display, displayTitle) : <Text className="forum-translation-text">{display}</Text>
       : <Text className="forum-translation-loading">{copy("İçerik yükleniyor…", "Loading content…", "Përmbajtja po ngarkohet…")}</Text>}
+    {!result && showOriginal && !inline && <span className="forum-translation-pending">{copy("Çevriliyor…", "Translating…", "Po përkthehet…")}</span>}
     {failed && !onUnavailable && <span className="forum-translation-fallback">{copy("Çeviri yüklenemedi; özgün metin gösteriliyor.", "Translation unavailable; showing the original text.", "Përkthimi nuk u ngarkua; po shfaqet teksti origjinal.")}</span>}
   </Container>;
 }

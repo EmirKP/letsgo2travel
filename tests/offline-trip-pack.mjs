@@ -19,13 +19,16 @@ const iso = '2026-12-15T07:00:00.000Z';
 function fixture() {
   const records = new Map(), api = {};
   const work = { routes: 0, writes: 0, removes: 0 };
-  let blocked = false;
+  let blocked = false, readFault = false, removalFault = false;
   let now = Date.parse(iso);
   class Clock extends Date { static now() { return now; } }
   const localStorage = {
-    getItem: key => records.get(key) ?? null,
+    getItem(key) {
+      if (readFault) { readFault = false; throw new Error('read unavailable'); }
+      return records.get(key) ?? null;
+    },
     setItem(key, value) { work.writes++; if (blocked) throw new Error('quota'); records.set(key, value); },
-    removeItem(key) { work.removes++; records.delete(key); },
+    removeItem(key) { work.removes++; if (removalFault) throw new Error('removal unavailable'); records.delete(key); },
   };
   vm.runInNewContext(source, {
     exports:api, Date:Clock, localStorage, require(id) {
@@ -33,7 +36,9 @@ function fixture() {
       return { validateRouteCockpitIntent(value) { work.routes++; return validation.validateRouteCockpitIntent(value); } };
     },
   });
-  return { ...api, records, work, expire() { now += 31 * 86400000; }, full() { blocked = true; } };
+  return { ...api, records, work, expire() { now += 31 * 86400000; }, full() { blocked = true; },
+    advance(days) { now += days * 86400000; }, failNextRead() { readFault = true; },
+    blockRemoval(value) { removalFault = value; } };
 }
 const trip = (id = 'trip', userId = 'anna') => ({
   id, userId, status:'active', startDate:'2026-12-14', endDate:'2027-02-01', createdAt:iso, updatedAt:iso,
@@ -197,6 +202,278 @@ test('Explicit removals also purge malformed stored details and respect other ow
   h.forgetOfflineTrip('anna','next');
   assert.equal(h.records.has(key),false);
   assert.equal(h.records.get(other),backup);
+});
+
+test('A transient storage read error cannot turn a summary refresh into a destructive replacement', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip()]);
+  h.cacheTripDetails('anna','trip',detail());
+  const before = [...h.records.values()];
+  h.failNextRead();
+  assert.equal(h.cacheTripList('anna',[trip()]),false);
+  assert.deepEqual([...h.records.values()],before);
+  assert.equal(h.readOfflineTripDetails('anna','trip')?.route.route.mapJourney.id,'paris');
+  assert.ok(h.cacheTripList('anna',[trip()]));
+  assert.ok(h.readOfflineTripDetails('anna','trip'));
+});
+
+test('Updating only the list never renews the 30-day lifetime of older itinerary copies', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip(),trip('recent')]);
+  h.cacheTripDetails('anna','trip',detail());
+  h.advance(20);
+  h.cacheTripList('anna',[trip(),trip('recent')]);
+  h.cacheTripDetails('anna','recent',detail('recent'));
+  h.advance(11);
+  assert.equal(h.readOfflineTrips('anna').length,2);
+  assert.equal(h.readOfflineTripDetails('anna','trip'),null);
+  assert.ok(h.readOfflineTripDetails('anna','recent'));
+  assert.equal(h.readOfflineItineraries('anna').filter(row=>row.route).length,1);
+  assert.ok(h.cacheTripDetails('anna','trip',detail()));
+  assert.ok(h.readOfflineTripDetails('anna','trip'));
+});
+
+test('A later summary cannot give an old route to a different destination under the same id', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip(),trip('unchanged')]);
+  h.cacheTripDetails('anna','trip',detail());
+  h.cacheTripDetails('anna','unchanged',detail('unchanged'));
+  const moved = {...trip(),updatedAt:'2026-12-15T07:01:00Z',destinationCity:'London',destinationCountry:'United Kingdom',destinationCode:'GB'};
+  assert.ok(h.cacheTripList('anna',[moved,trip('unchanged')]));
+  assert.equal(h.readOfflineTripDetails('anna','trip'),null);
+  assert.ok(h.readOfflineTripDetails('anna','unchanged'));
+  assert.equal(h.readOfflineItineraries('anna').find(row=>row.trip.id==='trip').route,undefined);
+  h.cacheTripList('anna',[trip(),trip('unchanged')]);
+  assert.equal(h.readOfflineTrips('anna').find(row=>row.id==='trip').destinationCity,'London');
+});
+
+test('Changing city prevents delayed former-city details, while allowing a new attachment after rescheduling', () => {
+  const h=fixture();
+  h.cacheTripList('anna',[trip(),trip('other')]);
+  h.cacheTripDetails('anna','trip',detail());
+  const moved={...trip(),updatedAt:'2026-12-15T07:03:00Z',destinationCity:'London',destinationCountry:'United Kingdom',destinationCode:'GB'};
+  h.cacheTripList('anna',[moved,{...moved,id:'other'}]);
+  h.cacheTripList('anna',[trip(),trip('other')]);
+  assert.equal(h.cacheTripDetails('anna','trip',detail()),false);
+  assert.equal(h.cacheTripDetails('anna','trip',{...detail(),updatedAt:'2026-12-15T07:02:00Z'}),false);
+  assert.equal(h.cacheTripDetails('anna','other',detail('other')),false);
+  assert.equal(h.readOfflineTripDetails('anna','trip'),null);
+  assert.doesNotMatch([...h.records.values()].join(),/Place du Louvre/);
+  const updated={...moved,startDate:'2026-12-20',updatedAt:'2026-12-15T07:04:00Z'};
+  h.cacheTripList('anna',[updated]);
+  assert.ok(h.cacheTripDetails('anna','trip',{...detail(),updatedAt:moved.updatedAt}));
+  assert.ok(h.readOfflineTripDetails('anna','trip'));
+  assert.equal(h.readOfflineTrips('anna')[0].startDate,updated.startDate);
+});
+
+test('A city change blocks a known detail revision equal to the move, until a newer link arrives', () => {
+  const h=fixture();
+  const revision='2026-12-15T07:01:00.012345Z';
+  const old={...detail(),updatedAt:revision};
+  h.cacheTripList('anna',[trip()]);
+  h.cacheTripDetails('anna','trip',old);
+  h.cacheTripList('anna',[{...trip(),destinationCity:'Nice',updatedAt:revision}]);
+  assert.equal(h.cacheTripDetails('anna','trip',old),false);
+  assert.equal(h.readOfflineTripDetails('anna','trip'),null);
+  assert.ok(h.cacheTripDetails('anna','trip',{...old,updatedAt:'2026-12-15T07:01:00.012346Z'}));
+});
+
+test('Changing dates alone keeps a linked plan when its destination is unchanged', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip()]);
+  h.cacheTripDetails('anna','trip',detail());
+  const updated = {...trip(),startDate:'2026-12-20',updatedAt:'2026-12-15T07:02:00Z'};
+  h.cacheTripList('anna',[updated]);
+  assert.equal(h.readOfflineTrips('anna')[0].startDate,updated.startDate);
+  assert.ok(h.readOfflineTripDetails('anna','trip'));
+  h.cacheTripList('anna',[trip()]);
+  assert.equal(h.readOfflineTrips('anna')[0].startDate,updated.startDate);
+});
+
+test('A fourth future download keeps the active trip usable offline', () => {
+  const h = fixture();
+  const future = ['a','b','c'].map(id=>({...trip(id),status:'upcoming',startDate:'2027-01-15'}));
+  h.cacheTripList('anna',[trip(),...future]);
+  h.cacheTripDetails('anna','trip',detail());
+  for (const {id} of future) h.cacheTripDetails('anna',id,detail(id));
+  assert.equal(h.readOfflineItineraries('anna').filter(row=>row.route).length,3);
+  assert.ok(h.readOfflineTripDetails('anna','trip'));
+  assert.ok(h.readOfflineTripDetails('anna','c'));
+  assert.equal(h.readOfflineTripDetails('anna','a'),null);
+});
+
+test('An itinerary in progress can still carry the initial upcoming status', () => {
+  const h = fixture();
+  const today = {...trip(), status:'upcoming',startDate:'2026-12-15',endDate:'2026-12-15'};
+  const future = ['a','b','c'].map(id=>({...trip(id),status:'upcoming',startDate:'2027-01-15'}));
+  h.cacheTripList('anna',[today,...future]);
+  h.cacheTripDetails('anna','trip',detail());
+  for (const {id} of future) h.cacheTripDetails('anna',id,detail(id));
+  assert.equal(h.readOfflineTripDetails('anna','trip')?.route.route.mapJourney.id,'paris');
+  assert.equal(h.readOfflineTripDetails('anna','a'),null);
+  assert.ok(h.readOfflineTripDetails('anna','c'));
+});
+
+test('A late route response cannot overwrite a newer edit within the same server millisecond', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip()]);
+  const latest = {...detail(),updatedAt:'2026-12-15T07:00:00.111850+00:00'};
+  const old = {...detail(),updatedAt:'2026-12-15T10:00:00.111210+03:00'};
+  assert.ok(h.cacheTripDetails('anna','trip', latest));
+  assert.equal(h.cacheTripDetails('anna','trip',old),false);
+  assert.equal(h.cacheTripDetails('anna','trip',{...old,route:null}),false);
+  assert.equal(h.readOfflineTripDetails('anna','trip')?.updatedAt,latest.updatedAt);
+});
+
+test('An authoritative route removal outlives late responses and allows a newer attachment', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip()]);
+  h.cacheTripDetails('anna','trip',detail());
+  const removed = {...detail(),updatedAt:'2026-12-15T07:02:00Z',route:null};
+  assert.ok(h.cacheTripDetails('anna','trip',removed));
+  assert.equal(h.readOfflineTripDetails('anna','trip'),null);
+  h.cacheTripList('anna',[trip()]);
+  assert.equal(h.cacheTripDetails('anna','trip',{...detail(),updatedAt:'2026-12-15T07:01:00Z'}),false);
+  assert.equal(h.readOfflineTripDetails('anna','trip'),null);
+  assert.ok(h.cacheTripDetails('anna','trip',{...detail(),updatedAt:'2026-12-15T07:03:00Z'}));
+  assert.ok(h.readOfflineTripDetails('anna','trip'));
+});
+
+test('Duplicate trip ids keep only the latest calendar and invalid account payloads cannot replace it', () => {
+  const h = fixture();
+  const latest = {...trip(),startDate:'2026-12-21',updatedAt:'2026-12-15T07:03:00Z'};
+  assert.ok(h.cacheTripList('anna',[trip(),latest,trip()]));
+  assert.equal(h.readOfflineTrips('anna').length,1);
+  assert.equal(h.readOfflineTrips('anna')[0].startDate,latest.startDate);
+  const before = [...h.records.values()];
+  for (const input of [null, {}, [null], [trip(),null], [trip('other','bob')]]) {
+    assert.equal(h.cacheTripList('anna',input),false);
+    assert.deepEqual([...h.records.values()],before);
+  }
+});
+
+test('Successful list removals cannot leave a finished or provider-managed trip on a full device', () => {
+  for (const patch of [{status:'completed'},{status:'cancelled'},{flightLookupManaged:true}]) {
+    const h = fixture();
+    h.cacheTripList('bob',[trip('trip','bob')]);
+    h.cacheTripList('anna',[trip(),trip('other')]);
+    h.cacheTripDetails('anna','trip',detail());
+    h.full();
+    assert.equal(h.cacheTripList('anna',[{...trip(),...patch},trip('other')]),false);
+    assert.equal(h.readOfflineTripDetails('anna','trip'),null);
+    assert.ok(!h.readOfflineTrips('anna').some(row=>row.id==='trip'));
+    assert.equal(h.readOfflineTrips('bob').length,1);
+  }
+});
+
+test('Logout remains private while removal is blocked and retries when storage recovers', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip()]);
+  h.cacheTripDetails('anna','trip',detail());
+  h.cacheTripList('bob',[trip('trip','bob')]);
+  h.blockRemoval(true);
+  h.clearOfflineTrips('anna');
+  assert.equal(h.readOfflineTrips('anna').length,0);
+  assert.equal(h.readOfflineTripDetails('anna','trip'),null);
+  assert.equal(h.readOfflineTrips('bob').length,1);
+  h.blockRemoval(false);
+  assert.equal(h.readOfflineTrips('anna').length,0);
+  assert.equal(h.records.size,1);
+  assert.ok(h.cacheTripList('anna',[trip()]));
+  assert.equal(h.readOfflineTripDetails('anna','trip'),null);
+});
+
+test('Unexpected objects inside summary fields are never persisted or restored', () => {
+  const h = fixture();
+  const sensitive = {token:'SECRET'};
+  h.cacheTripList('anna',[trip(),{...trip('bad'),appLanguage:sensitive,updatedAt:sensitive,createdAt:sensitive}]);
+  assert.equal(h.readOfflineTrips('anna').length,1);
+  assert.doesNotMatch([...h.records.values()].join(),/SECRET/);
+  const [key] = h.records.keys();
+  const data = JSON.parse(h.records.get(key));
+  data.rows[0].appLanguage = sensitive;
+  h.records.set(key,JSON.stringify(data));
+  assert.doesNotMatch(JSON.stringify(h.readOfflineTrips('anna')),/SECRET/);
+});
+
+test('Existing v1 copies migrate their own age once without exposing cache metadata', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip()]);
+  h.cacheTripDetails('anna','trip',detail());
+  const [key] = h.records.keys();
+  const legacy = JSON.parse(h.records.get(key));
+  delete legacy.removed;
+  delete legacy.details[0].cachedAt;
+  h.records.set(key,JSON.stringify(legacy));
+  h.advance(26);
+  assert.equal(h.readOfflineTripDetails('anna','trip')?.route.route.mapJourney.stops[0].fixedTime,'10:30');
+  assert.ok(h.cacheTripList('anna',[trip()]));
+  assert.equal(JSON.parse(h.records.get(key)).details[0].cachedAt,legacy.savedAt);
+  assert.equal(Object.hasOwn(h.readOfflineTripDetails('anna','trip'),'cachedAt'),false);
+  h.advance(5);
+  assert.equal(h.readOfflineTripDetails('anna','trip'),null);
+  assert.equal(h.readOfflineTrips('anna').length,1);
+});
+
+test('Malformed nonempty responses are not instructions to erase the last good trip', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip()]);
+  h.cacheTripDetails('anna','trip',detail());
+  const before = [...h.records.values()];
+  for (const input of [[{...trip(),updatedAt:'invalid'}], Array(1)]) {
+    assert.equal(h.cacheTripList('anna',input),false);
+    assert.deepEqual([...h.records.values()],before);
+  }
+  assert.equal(h.cacheTripDetails('anna','trip',undefined),false);
+  assert.deepEqual([...h.records.values()],before);
+});
+
+test('A newer withdrawal also covers edits made between the two withdrawals', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip()]);
+  h.cacheTripDetails('anna','trip',detail());
+  for(const minute of [1,3]) {
+    assert.ok(h.cacheTripDetails('anna','trip',{...detail(),route:null,updatedAt:'2026-12-15T07:0'+minute+':00Z'}));
+  }
+  assert.equal(h.cacheTripDetails('anna','trip',{...detail(),updatedAt:'2026-12-15T07:02:00Z'}),false);
+  assert.equal(h.readOfflineTripDetails('anna','trip'),null);
+});
+
+test('Logout discards stale personal content when direct removal alone fails', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip()]);
+  h.cacheTripDetails('anna','trip',detail());
+  h.blockRemoval(true);
+  h.clearOfflineTrips('anna');
+  assert.doesNotMatch([...h.records.values()].join(),/Paris|anna|Louvre/);
+  h.blockRemoval(false);
+  assert.equal(h.readOfflineTripDetails('anna','trip'),null);
+});
+
+test('Bad dates in the only refreshed row leave the previous list and itinerary intact', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip()]);
+  h.cacheTripDetails('anna','trip',detail());
+  const before = [...h.records.values()];
+  for (const patch of [{createdAt:null},{startDate:'2026-02-30'},{endDate:'not-a-date'}]) {
+    assert.equal(h.cacheTripList('anna',[{...trip(),...patch}]),false);
+    assert.deepEqual([...h.records.values()],before);
+  }
+  h.advance(29);
+  assert.ok(h.cacheTripList('anna',[{...trip(),endDate:'2026-12-31'}]));
+  assert.equal(h.records.size,0);
+});
+
+test('Transient read failure during an explicit deletion cannot bring back that trip on the next open', () => {
+  const h = fixture();
+  h.cacheTripList('anna',[trip(),trip('other')]);
+  h.cacheTripDetails('anna','trip',detail());
+  h.cacheTripDetails('anna','other',detail('other'));
+  h.failNextRead();
+  h.forgetOfflineTrip('anna','trip');
+  assert.equal(h.readOfflineTripDetails('anna','trip'),null);
+  assert.equal(h.readOfflineTripDetails('anna','other')?.tripId,'other');
+  assert.equal(h.readOfflineTrips('anna').length,1);
 });
 
 test('Minimal single-region download size and partial coverage are determined by actual stop coordinates', () => {

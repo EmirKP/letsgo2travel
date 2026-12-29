@@ -30,6 +30,19 @@ function nativeHarness({ native = true, assign = () => {}, clipboard } = {}) {
 }
 const draft = support.createSupportDraft("hello@letsgo2travel.com.tr", "1.4.0", "29", "tr");
 
+await test("share sheets can forbid clipboard fallback without changing ordinary shares", async () => {
+  for (const native of [true, false]) {
+    const copies = [];
+    const { api } = nativeHarness({ native, clipboard: { writeText: text => copies.push(text) } });
+    const payload = { title: "Example", text: "Local sample", url: "https://sample.invalid/" };
+    assert.equal(api.canOpenShareSheet(), false);
+    assert.equal(await api.shareContent(payload, { clipboardFallback: false }), false);
+    assert.deepEqual(copies, []);
+    assert.equal(await api.shareContent(payload), true);
+    assert.deepEqual(copies, ["Local sample\nhttps://sample.invalid/"]);
+  }
+});
+
 await test("support draft includes only user-reviewable version/build metadata", () => {
   assert.deepEqual(Object.keys(draft).sort(), ["body", "email", "subject"]);
   assert.match(draft.body, /Uygulama: 1\.4\.0\nBuild: 29$/);

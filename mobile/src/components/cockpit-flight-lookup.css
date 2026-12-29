@@ -46,6 +46,13 @@
   scroll-margin-bottom:calc(96px + env(safe-area-inset-bottom));
 }
 .flight-lookup-feedback { display:grid; gap:12px; min-width:0; overflow-wrap:anywhere }
+.flight-lookup-feedback>a {
+  display:flex; align-items:center; justify-self:start; min-height:44px;
+  color:var(--theme-link, #1b507c); font-size:13px; line-height:1.45;
+  text-decoration:underline; text-underline-offset:3px; border-radius:6px;
+  scroll-margin-block:96px;
+}
+.flight-lookup-feedback>a:focus-visible { outline:3px solid currentColor; outline-offset:3px; }
 .flight-lookup-result>span:first-child :is(strong,b),.cockpit-query-summary strong { white-space:nowrap }
 @media (prefers-reduced-motion:no-preference) {
   .flight-lookup-feedback,.cockpit-query-summary { animation:flight-answer-in 165ms cubic-bezier(.2,.76,.24,1) }

@@ -103,3 +103,31 @@ test('Denied storage and malformed cursors cannot crash the conversation or over
 test('Visible latest cursor is independent of loaded order and invalid rows never advance it',()=>{
  const {inbox}=inboxFixture();assert.equal(inbox.latestVisibleChatMessage([mine,{...incoming,id:'bad'},incoming]).id,id2);assert.equal(inbox.latestVisibleChatMessage([]),null);
 });
+
+test('Rejoining starts a fresh unread window even if this device read older messages',()=>{
+ const {inbox}=inboxFixture();
+ inbox.markEventChatRead(owner,key,{...incoming,createdAt:'2026-10-30T10:00:00Z'});
+ const chat={...item,summaryStatus:'available',latestIncoming:incoming,joinedAt:'2026-11-03T00:00:00Z'};
+ assert.equal(inbox.eventChatHasUnread(chat,owner),false);
+ assert.equal(inbox.eventChatHasUnread({...chat,latestIncoming:{...incoming,createdAt:chat.joinedAt}},owner),true);
+});
+
+test('An invalid cached marker can recover on the next visible message without storing its contents',()=>{
+ const {inbox,values,events}=inboxFixture();
+ inbox.markEventChatRead(owner,key,incoming);
+ const storageKey=[...values.keys()][0];
+ values.set(storageKey,'{"id":');
+ assert.equal(inbox.readEventChatMarker(owner,key),null);
+ assert.equal(inbox.markEventChatRead(owner,key,mine),true);
+ assert.deepEqual(Object.keys(JSON.parse(values.get(storageKey))).sort(),['createdAt','id']);
+ assert.equal(inbox.readEventChatMarker(owner,key).id,id2);
+ assert.equal(events.length,2);
+});
+
+test('Malformed cursor IDs and non-timestamps cannot advance the marker',()=>{
+ const {inbox,values}=inboxFixture();
+ for(const invalid of [{id:[id],createdAt:mine.createdAt},{id,createdAt:'2026'},{id,createdAt:'2026-02-30T12:00:00Z'}]){
+  assert.equal(inbox.markEventChatRead(owner,key,invalid),false);
+ }
+ assert.equal(values.size,0);
+});

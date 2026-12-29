@@ -3,6 +3,7 @@ import { Icon } from '../components/Icon';
 import { DestinationPhoto } from '../components/DestinationPhoto';
 import { CityHeartButton } from '../components/CityHeartButton';
 import { CityPhotoCredits } from '../components/CityPhotoCredits';
+import { TravelOfferCard } from '../components/TravelOfferCard';
 import { CountryFlag } from '../components/CountryFlag';
 import { Sheet } from '../components/Sheet';
 import { cityHighlightDetails } from '../data/cityHighlightDetails';
@@ -16,6 +17,7 @@ import './city-destination.css';
 
 type Props = {
   destination: CityDestination;
+  online?: boolean;
   saved: boolean;
   onToggleSaved: () => void;
   onPlan: () => void;
@@ -64,7 +66,7 @@ function ItinerarySteps({ steps, compact = false }: { steps: readonly string[]; 
   })}</ol>;
 }
 
-export function CityDestinationScreen({ destination, saved, onToggleSaved, onPlan, onBudget, onMap, onSearchPlace, onEvents, onBack, onOpenReadyRoute }: Props) {
+export function CityDestinationScreen({ destination, online, saved, onToggleSaved, onPlan, onBudget, onMap, onSearchPlace, onEvents, onBack, onOpenReadyRoute }: Props) {
   const { copy, locale } = useI18n();
   const label = (tr: string, en: string, sq: string, ro: string) => locale === 'ro' ? ro : copy(tr, en, sq);
   const [panel, setPanel] = useState<{ city: string; detail: Detail | null }>(() => ({ city: destination.code, detail: null }));
@@ -219,6 +221,7 @@ export function CityDestinationScreen({ destination, saved, onToggleSaved, onPla
           <button type="button" className="city-detail-primary" onClick={onOpenReadyRoute}>{label('Rotayı aç', 'Open route', 'Hap itinerarin', 'Deschide traseul')}<Icon name="chevron" size={17}/></button>
         </div>
       </section>}
+      {online !== false && <TravelOfferCard placement="mobile-city" locale={locale}/>}
       <CityPhotoCredits destinations={[
         ...(destination.heroPhotoCredit && essentialPhotos.some(item=>item.photoCredit?.source===destination.heroPhotoCredit?.source)
           ? [] : [{code:destination.code,name:destination.name,photoCredit:destination.heroPhotoCredit||destination.photoCredit}]),

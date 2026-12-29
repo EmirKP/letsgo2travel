@@ -1,4 +1,4 @@
-import { cockpitEditForm, cockpitEditInput, rebaseCockpitEditForm } from "../../../mobile/src/lib/cockpitEdit";
+import { cockpitEditForm, cockpitEditInput, rebaseCockpitEditForm, tripDetailsChanged } from "../../../mobile/src/lib/cockpitEdit";
 import type { CockpitTrip } from "../../../mobile/src/lib/supabaseData";
 import type { TripFormState } from "../../../mobile/src/lib/cockpitForm";
 import { personalTripPatch, type WebTripDetailsPatch } from "../../../lib/cockpit/web-data";
@@ -11,11 +11,7 @@ export function mobileTrip(trip: Trip): CockpitTrip {
     flightNumber: trip.flightNumber ?? null, appLanguage: "tr" };
 }
 export function webEditForm(trip: Trip): WebTripDraft {
-  const form = cockpitEditForm(mobileTrip(trip));
-  // Older web trips can contain an instant without airport fields. Require
-  // complete airport/local-time information before changing that flight.
-  if (trip.departureAt || trip.arrivalAt) form.mode = "flight";
-  return { ...form, status: trip.status };
+  return { ...cockpitEditForm(mobileTrip(trip)), status: trip.status };
 }
 export function rebaseWebEdit(baseline: WebTripDraft, draft: WebTripDraft, latest: WebTripDraft): WebTripDraft {
   return { ...rebaseCockpitEditForm(baseline, draft, latest), status: draft.status !== baseline.status ? draft.status : latest.status };
@@ -25,9 +21,7 @@ export function webEditUpdate(form: WebTripDraft): TripPersonalUpdate {
 }
 /** Personal edits do not require reconstructing a legacy flight's missing fields. */
 export function webTripDetailsChanged(trip: Trip, form: TripFormState) {
-  const baseline = webEditForm(trip);
-  const fields = ["mode", "originAirport", "airport", "destinationCountry", "destinationCode", "destinationCity", "startDate", "departureTime", "arrivalDate", "arrivalTime", "departureUtc", "arrivalUtc", "airline", "flightNumber"] as const;
-  return fields.some(key => JSON.stringify(form[key]) !== JSON.stringify(baseline[key]));
+  return tripDetailsChanged(webEditForm(trip), form);
 }
 export function detailedTripPatch(trip: Trip, input: TripPersonalUpdate): WebTripDetailsPatch {
   // Even a forged form cannot edit provider identity/timetable. Keep personal

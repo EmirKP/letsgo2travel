@@ -39,6 +39,10 @@ function load(path, imports = {}, environment = {}) {
     if (name === '../lib/favoriteSync') return { flushFavorites: () => { throw Error('Guest favourites must stay on device'); } };
     if (name === './accountCollections') return load('mobile/src/lib/accountCollections.ts', {'./id': load('mobile/src/lib/id.ts')}, environment);
     if (name === '../lib/localeFormatting') return localeFormatting;
+    if (name === '../lib/destinationSearch') return load('mobile/src/lib/destinationSearch.ts', {
+      '../data/countries': { ISO_3166: JSON.parse(readFileSync('mobile/src/data/iso3166.json', 'utf8')) },
+      './localeFormatting': localeFormatting, './searchText': search,
+    });
     if (name === '../lib/locale' || name === './locale' || name === '../mobile/src/lib/locale') return load('mobile/src/lib/locale.ts');
     if (name === './planner-copy') return load('lib/planner-copy.ts');
     if (name === './locale-copy') return load('lib/locale-copy.ts', {
@@ -97,6 +101,7 @@ const cityData = load('mobile/src/data/cityDestinations.ts', { './routes': route
 const appSearch = load('mobile/src/lib/globalSearch.ts', {
   '../data/countries': { ISO_3166: JSON.parse(readFileSync('mobile/src/data/iso3166.json', 'utf8')) },
   '../data/discovery': load('mobile/src/data/discovery.ts'),
+  '../data/routes': routeCatalog,
   '../data/homeDestinations': homeData, './localeFormatting': localeFormatting,
   '../data/cityDestinations': cityData,
   './searchText': search, './appTools': load('mobile/src/lib/appTools.ts'),
@@ -168,6 +173,7 @@ function loadHome(host, { locale = 'en', listCockpitTrips = () => { throw Error(
     '../components/Icon': { Icon: 'Icon' }, '../components/TravelToolArtwork': { TravelToolArtwork: 'TravelToolArtwork' },
     '../components/CityHeartButton': { CityHeartButton: loadCityHeart(host) },
     '../components/CityPhotoCredits': { CityPhotoCredits: 'CityPhotoCredits' },
+    '../components/TravelOfferCard': { TravelOfferCard: 'TravelOfferCard' },
     '../components/HomeShortcutPicker': { HomeShortcutPicker: 'HomeShortcutPicker' },
     '../hooks/useHomeShortcuts': { useHomeShortcuts: () => ({ views: ['route', 'explore', 'passport', 'trips', 'companion'], save: () => true }) },
     '../lib/appTools': load('mobile/src/lib/appTools.ts'),
@@ -540,7 +546,10 @@ test('Country search treats accents and Turkish I variants consistently without 
 test('Country picker finds plain-keyboard names and metadata, preserves selection, and clears a failed search', () => {
   const host = hooks(), changes = [];
   try {
-    const { CountryPicker } = load('mobile/src/components/CountryPicker.tsx', { ...common(host), './Icon': { Icon: 'Icon' }, './Sheet': { Sheet: 'Sheet' }, './CountryFlag': { CountryFlag: 'CountryFlag' }, '../lib/searchText': search });
+    const { CountryPicker } = load('mobile/src/components/CountryPicker.tsx', {
+      ...common(host), './Icon': { Icon: 'Icon' }, './Sheet': { Sheet: 'Sheet' }, './CountryFlag': { CountryFlag: 'CountryFlag' },
+      '../lib/searchText': search, '../data/countries': { ISO_3166: JSON.parse(readFileSync('mobile/src/data/iso3166.json', 'utf8')) },
+    });
     host.start(CountryPicker, { value: 'IT', options: [{ code: 'TR', name: 'Türkiye', meta: 'Türkçe' }, { code: 'IT', name: 'Italy', meta: 'Italiano' }], onChange: value => changes.push(value), label: 'Destination', placeholder: 'Choose country' });
     find(host.render(), 'button', props => props['aria-haspopup'] === 'dialog').props.onClick();
     const field = () => find(host.render(), 'input', props => props.type === 'search');
@@ -1338,6 +1347,33 @@ test('Comparing cities sends the chosen quote to the trip and reopens in all fou
     assert.equal(text(find(reopened,'strong')),expected);
     assert.equal(nodes(reopened).filter(n=>n.type==='dd').length,6);
     assert.ok(text(reopened).includes(fx.date));
+    // A comma is temporarily invalid while typing a decimal. It must suppress
+    // saving without removing the third city or resetting the night counts.
+    const extra = child.props.options.find(c=>c.id!==child.props.first.id && c.id!==child.props.second.id);
+    find(distribution,'select',p=>p.value==='').props.onChange({currentTarget:{value:extra.id}});
+    find(nested.render(),'select').props.onChange({currentTarget:{value:'1'}});
+    current = parent;
+    fields[1].props.onChange({currentTarget:{value:'120,'}});
+    const incomplete = parent.render();
+    assert.equal(nodes(incomplete).some(n=>n.props.className==='bc-save'),false);
+    const pending = find(incomplete,child.type);
+    assert.ok(pending,'Keep the nightly editor mounted during decimal input');
+    current = nested;
+    assert.equal(nested.render(pending.props),null);
+    current = parent;
+    fields[1].props.onChange({currentTarget:{value:'120,35'}});
+    const outer = nodes(tree).filter(n=>n.type==='details').at(-1);
+    outer.props.onToggle({currentTarget:{open:false}});
+    assert.ok(find(parent.render(),child.type),'Collapsing the comparison keeps the split draft mounted');
+    outer.props.onToggle({currentTarget:{open:true}});
+    const restored = find(parent.render(),child.type);
+    current = nested;
+    const updated = nested.render(restored.props);
+    assert.equal(updated.props.open,true);
+    find(updated,'button',p=>p.className==='bc-save').props.onClick();
+    const stops = h.intents.at(-1).comparison.legs;
+    assert.deepEqual(Array.from(stops,leg=>leg.id),[child.props.first.id,child.props.second.id,extra.id]);
+    assert.equal(stops[0].nights,1);
     parent.dispose(); nested.dispose(); h.dispose();
   }
 });
@@ -2499,6 +2535,19 @@ test('Shared plans stays in the primary choices beside personal trips and saved 
     assert.deepEqual(h.signIns, [true]);
     assert.equal(nodes(view).filter(node => node.type === 'details').length, 0, 'Shared plans opens directly without nested cards or disclosures');
   } finally { h.host.dispose(); }
+});
+
+test('Plans passes the chosen airport to the transfer assistant only for the matching tool request',()=>{
+  const airport={iata:'SAW',name:'Sabiha Gökçen',city:'Istanbul',countryCode:'TR',country:'Türkiye'};
+  const h=plansUXHarness({initial:{initialTool:'airport',initialAirport:airport,toolRequestId:5}});
+  try {
+    const hub=(view,tool)=>find(view,'LazyComponent',p=>p.initialTool===tool);
+    assert.equal(hub(h.host.render(),'airport').props.initialAirport,airport);
+    const journal=h.host.render({initialTool:'journal',toolRequestId:6});
+    assert.equal(hub(journal,'journal').props.initialAirport,undefined);
+    const clear=h.host.render({initialTool:'airport',toolRequestId:7,initialAirport:undefined});
+    assert.equal(hub(clear,'airport').props.initialAirport,undefined);
+  } finally {h.host.dispose();}
 });
 
 test('An explicit tool request opens and reopens the requested journey tool without resetting its request identity', () => {

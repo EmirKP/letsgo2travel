@@ -276,7 +276,7 @@ function offlineDownloadHarness({saved=[]}={}){
   const street={type:'way',id:1,tags:{highway:'residential',name:'Saved street'},geometry:[{lat:41.01,lon:28.98},{lat:41.011,lon:28.981}]};
   const pack=(c=center)=>offline.normalizeOfflineMap({elements:[street]},c);
   let stored=JSON.stringify(saved.map(value=>value===true?pack():value)),writes=0;
-  const storage=load('mobile/src/lib/offlineMaps.ts',{'../../../lib/travel-assistant/offline-map':offline,'../../../lib/travel-assistant/places':places},{Blob,localStorage:{getItem:()=>stored,setItem:(_,value)=>{stored=value;writes++;}}});
+  const storage=load('mobile/src/lib/offlineMaps.ts',{'../../../lib/travel-assistant/offline-map':offline,'../../../lib/travel-assistant/places':places},{Blob,Error,localStorage:{getItem:()=>stored,setItem:(_,value)=>{stored=value;writes++;},removeItem:()=>{stored=null;writes++;}}});
   let cursor=0; const hooks=[],requests=[];
   const jsx=(type,props)=>({type,props});
   const react={useState(initial){const i=cursor++;if(!(i in hooks))hooks[i]=typeof initial==='function'?initial():initial;return[hooks[i],value=>{hooks[i]=typeof value==='function'?value(hooks[i]):value;}];},useRef(initial){const i=cursor++;return hooks[i]||={current:initial};},useEffect(){}};
@@ -289,16 +289,48 @@ function offlineDownloadHarness({saved=[]}={}){
     '../lib/config':{config:{travelAssistantApiBaseUrl:'https://example.test'}},'../lib/travelAssistant':{locateForTravel:async()=>center},
     '../lib/travelAreas':{TRAVEL_CENTRES:[]},'../lib/api':{ApiError,requestJson:(url,options)=>{const wait=deferred();requests.push({...wait,url,options});return wait.promise;}},
     './Sheet':{Sheet:'Sheet'},'./TravelAreaPicker':{TravelAreaPicker:'TravelAreaPicker'},
-  },{Blob});
+  },{Blob,Error});
   const nodes=tree=>!tree||typeof tree!=='object'?[]:[tree,...[tree.props?.children].flat(Infinity).flatMap(nodes)];
   const text=tree=>Array.isArray(tree)?tree.map(text).join(''):tree?.props?text(tree.props.children):typeof tree==='string'?tree:'';
   const render=()=>{cursor=0;return component.TravelOfflineMap();};
   return{center,pack,requests,ApiError,render,text,
+    otherWindowSaved(packs){stored=JSON.stringify(packs);},
     select(c=center){nodes(render()).find(node=>node.type==='TravelAreaPicker').props.onChange(c);},
     click(label){const node=nodes(render()).find(node=>node.type==='button'&&text(node)===label);assert.ok(node,`Missing button ${label}`);node.props.onClick();},
     get stored(){return stored;},get writes(){return writes;},get saved(){return storage.readOfflineMaps();},
   };
 }
+
+test('Legacy map deletion respects an area updated in another window since the confirmation opened',()=>{
+  const sample=offlineDownloadHarness();
+  const old={...sample.pack(),downloadedAt:new Date(Date.now()-86400000).toISOString()};
+  const app=offlineDownloadHarness({saved:[old]});
+  app.click('Delete this pack from device');
+  const latest=sample.pack();
+  app.otherWindowSaved([latest]);
+  app.click('Yes, delete from device');
+  assert.equal(app.writes,0);
+  assert.equal(app.saved[0].downloadedAt,latest.downloadedAt);
+  assert.match(app.text(app.render()),/The new download was kept/);
+  app.click('Delete this pack from device');
+  app.click('Yes, delete from device');
+  assert.equal(app.writes,1);assert.equal(app.saved.length,0);
+});
+
+test('Legacy map reset cannot erase a healthy replacement after the corrupt region has been repaired elsewhere',()=>{
+  const app=offlineDownloadHarness({saved:[{invalid:true}]});
+  app.click('Reset map data');
+  const latest=app.pack();
+  app.otherWindowSaved([latest]);
+  app.click('Yes, delete downloaded maps');
+  assert.equal(app.writes,0);
+  assert.equal(app.saved[0].downloadedAt,latest.downloadedAt);
+  assert.match(app.text(app.render()),/The new download was kept/);
+  assert.doesNotMatch(app.text(app.render()),/A saved map cannot be read/);
+  const damaged=offlineDownloadHarness({saved:[{invalid:true}]});
+  damaged.click('Reset map data');damaged.click('Yes, delete downloaded maps');
+  assert.equal(damaged.writes,1);assert.equal(damaged.stored,null);
+});
 
 test('A verified local map opens without any network request; failed explicit update keeps it readable',async()=>{
   const h=offlineDownloadHarness({saved:[true]}); h.select();

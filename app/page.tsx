@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   Compass,
   Globe2,
-  Hotel,
   Map,
   Plane,
   ShieldCheck,
@@ -21,7 +20,7 @@ import PwaInstallButton from "./components/PwaInstallButton";
 import HomeTripFinder from "./components/HomeTripFinder";
 import HomeSavedBoard from "./components/HomeSavedBoard";
 import { getCountryGuides } from "@/lib/data";
-import { siteSettings, trackedAffiliateUrl } from "@/lib/affiliate";
+import TravelOffer from "./components/TravelOffer";
 import styles from "./home.module.css";
 
 export const metadata: Metadata = {
@@ -297,22 +296,14 @@ export default async function HomePage() {
 
       <HomeSavedBoard />
 
-      <section className={`l2t-container ${styles.partnerStrip}`}>
-        <div>
-          <span className={styles.kicker}>Seyahati tamamla</span>
-          <h2>Konaklama, internet ve rota tek akışta</h2>
-          <p>Dış partner bağlantıları güvenli biçimde yeni sekmede açılır.</p>
-        </div>
-        <div className={styles.partnerActions}>
-          <a href={trackedAffiliateUrl({ provider: "booking", url: siteSettings.bookingAffiliateUrl, sourcePage: "home_sprint_2" })} target="_blank" rel="nofollow sponsored noreferrer">
-            <Hotel size={20} /><span><strong>Otel bul</strong><small>Booking üzerinden</small></span>
-          </a>
-          <a href={trackedAffiliateUrl({ provider: "airalo", url: siteSettings.airaloAffiliateUrl, sourcePage: "home_sprint_2" })} target="_blank" rel="nofollow sponsored noreferrer">
-            <Wifi size={20} /><span><strong>eSIM al</strong><small>Airalo üzerinden</small></span>
-          </a>
-          <Link href="/rota-asistani"><Map size={20} /><span><strong>Rota hazırla</strong><small>Rota Asistanı ile</small></span></Link>
-        </div>
-      </section>
+      <div className={`l2t-container ${styles.tripExtras}`}>
+        <TravelOffer placement="web-home" returnFocusId="home-route-link" />
+        <nav aria-label="Seyahat hazırlığı">
+          <Link id="home-route-link" href="/rota-asistani"><Map aria-hidden size={18} />Rota hazırla</Link>
+          <Link href="/esim"><Wifi aria-hidden size={18} />eSIM rehberi</Link>
+          <Link href="/partnerler">Tüm partnerler <ArrowRight aria-hidden size={17} /></Link>
+        </nav>
+      </div>
     </div>
   );
 }

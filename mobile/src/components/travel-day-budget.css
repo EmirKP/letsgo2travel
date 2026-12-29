@@ -1,4 +1,7 @@
 .td-budget-button { scroll-margin-block: calc(84px + env(safe-area-inset-top)) calc(84px + env(safe-area-inset-bottom)) }
+.td-foot:has(.td-budget-button[data-wide]) { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) }
+.td-budget-button[data-wide] strong { font-size: clamp(14px, 4vw, 16px) }
+.td-budget-button[data-wide] small { text-wrap: balance }
 .td-budget-form .td-amount { display: grid; min-width: 0; gap: 8px }
 .td-budget-form p[role="alert"] {
   margin: 0; color: #ae2a22; font-size: 14px; font-weight: 650; line-height: 1.3;

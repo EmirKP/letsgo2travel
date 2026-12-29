@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Mail } from "lucide-react";
-import { siteSettings, trackedAffiliateUrl } from "@/lib/affiliate";
+import { siteSettings } from "@/lib/affiliate";
 import styles from "./Footer.module.css";
 import BrandLogo from "./BrandLogo";
 
@@ -44,10 +44,10 @@ export default function Footer() {
           {legalLinks.map(([label, href]) => <Link href={href} key={href}>{label}</Link>)}
         </div>
         <div className={styles.column}>
-          <h3>Partnerler</h3>
-          <a href={trackedAffiliateUrl({ provider: "booking", url: siteSettings.bookingAffiliateUrl, sourcePage: "footer_sprint3" })} target="_blank" rel="nofollow sponsored noreferrer">Booking · Otel</a>
-          <a href={trackedAffiliateUrl({ provider: "airalo", url: siteSettings.airaloAffiliateUrl, sourcePage: "footer_sprint3" })} target="_blank" rel="nofollow sponsored noreferrer">Airalo · eSIM</a>
-          <a href={trackedAffiliateUrl({ provider: "getyourguide", url: siteSettings.getYourGuideAffiliateUrl, sourcePage: "footer_sprint3" })} target="_blank" rel="nofollow sponsored noreferrer">GetYourGuide · Tur</a>
+          <h3>Seyahate hazırlık</h3>
+          <Link href="/oteller">Konaklama rehberi</Link>
+          <Link href="/esim">eSIM rehberi</Link>
+          <Link href="/turlar">Tur ve müze rehberi</Link>
         </div>
       </div>
       <div className={styles.bottom}>

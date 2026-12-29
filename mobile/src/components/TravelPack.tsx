@@ -3,9 +3,10 @@ import { cityNameIndex } from '../data/cityDestinations';
 import { COUNTRY_LIST } from '../data/countries';
 import { alpha2FromAlpha3 } from '../data/countryIso';
 import { useI18n } from '../lib/i18n';
+import { formatCalendarDate } from '../lib/localeFormatting';
 import { journeyDayStops, type JourneyPlace, type MapJourney } from '../lib/mapJourney';
 import { readMapJourneys } from '../lib/mapJourneyStorage';
-import { listOpenMapPacks, subscribeOpenMapPacks, type OpenMapPackSummary } from '../lib/openMapOffline';
+import { listOpenMapPacks, subscribeOpenMapPacks, type OpenMapDownload } from '../lib/openMapOffline';
 import { readOfflineItineraries } from '../lib/offlineTrips';
 import { readSavedPlaces } from '../lib/savedPlaces';
 import { routeCountry, type TravelPackRequest } from '../lib/travelPack';
@@ -17,22 +18,36 @@ import './travel-pack.css';
 
 export type { TravelPackRequest };
 type PackEntry = {
-  key: string; name: string; tripId?: string; country?: string;
+  key: string; name: string; tripId?: string; country?: string; startDate?: string;
   plan?: MapJourney; daily?: string[];
 };
 
+function entryVersion(entry?: PackEntry) {
+  return JSON.stringify([entry?.key, entry?.country, entry?.plan?.id, entry?.plan?.updatedAt]);
+}
+
 function useRegions() {
-  const [regions, update] = useState<OpenMapPackSummary[] | null>();
+  const [regions, update] = useState<OpenMapDownload[] | null>();
   useEffect(() => {
     let revision = 0;
     const refresh = () => {
       const id = ++revision;
-      void listOpenMapPacks().then(data => { if (id === revision) update(data); })
+      update(undefined);
+      // Unreadable records still occupy a download slot.
+      void listOpenMapPacks(true).then(data => { if (id === revision) update(data); })
         .catch(() => { if (id === revision) update(null); });
     };
+    const resume = () => { if (!document.hidden) refresh(); };
     const unsubscribe = subscribeOpenMapPacks(refresh);
+    window.addEventListener('pageshow', resume);
+    document.addEventListener('visibilitychange', resume);
     refresh();
-    return () => { revision++; unsubscribe(); };
+    return () => {
+      revision++;
+      unsubscribe();
+      window.removeEventListener('pageshow', resume);
+      document.removeEventListener('visibilitychange', resume);
+    };
   }, []);
   return regions;
 }
@@ -42,7 +57,7 @@ function readEntries(owner: string | null) {
   const entries: PackEntry[] = readOfflineItineraries(owner).map(({trip, route}) => {
     return {
       key:'trip:' + trip.id, tripId:trip.id, name:trip.destinationCity || trip.destinationCountry,
-      country:trip.destinationCode, plan:route?.mapJourney, daily:route?.dailyPlan,
+      country:trip.destinationCode, startDate:trip.startDate, plan:route?.mapJourney, daily:route?.dailyPlan,
     };
   });
   for (const plan of local.items) {
@@ -63,17 +78,27 @@ export function TravelPack({ request, owner, onTool, onClose }: {
   request: TravelPackRequest; owner: string | null; onTool: PackTool; onClose: () => void;
 }) {
   const {copy, countryName, locale} = useI18n();
-  const [{entries, error}] = useState(() => readEntries(owner));
-  const [places] = useState(() => readSavedPlaces(owner));
+  const [{entries, error}, updateEntries] = useState(() => readEntries(owner));
+  const [places, updatePlaces] = useState(() => readSavedPlaces(owner));
   const regions = useRegions();
   const [selected, select] = useState(() => {
-    const match = request.tripId && entries.find(entry => entry.tripId === request.tripId
-      && (!request.journeyId || entry.plan?.id === request.journeyId));
-    if (match) return match.key;
-    if (request.journeyId) return entries.find(entry => entry.plan?.id === request.journeyId)?.key;
-    return request.tripId ? undefined : (entries.find(entry => entry.plan) ?? entries[0])?.key;
+    if (request.tripId) return entries.find(entry => entry.tripId === request.tripId
+      && (!request.journeyId || entry.plan?.id === request.journeyId))?.key;
+    if (request.journeyId) {
+      // A standalone route and the copy attached to a trip can diverge.
+      // Prefer the standalone version unless a specific trip was requested.
+      const matches = entries.filter(entry => entry.plan?.id === request.journeyId);
+      return matches.find(entry => !entry.tripId)?.key ?? (matches.length === 1 ? matches[0].key : undefined);
+    }
+    return (entries.find(entry => entry.plan) ?? entries[0])?.key;
   });
   const current = entries.find(entry => entry.key === selected);
+  const tripLabel = copy("Seyahat", "Trip", "Udhëtimi");
+  const placeholder = copy("Seyahat seç", "Select a trip", "Zgjidh udhëtimin");
+  const names = useMemo(() => new Map(entries.map(item => {
+    const date = item.startDate && formatCalendarDate(item.startDate, locale);
+    return [item.key, item.tripId ? item.name + ' · ' + (date || tripLabel) : item.name];
+  })), [entries, locale, tripLabel]);
   const plan = current?.plan;
   const [day, setDay] = useState(() => Math.max(1, Math.min(request.day ?? 1, plan?.dayCount || current?.daily?.length || 1)));
   const [chosen, choose] = useState('');
@@ -86,25 +111,57 @@ export function TravelPack({ request, owner, onTool, onClose }: {
   const dayCount = plan?.dayCount || current?.daily?.length || 0;
   const stops = useMemo(() => plan ? journeyDayStops(plan, day) : [], [plan, day]);
   const [busy, setBusy] = useState(false);
+  const version = entryVersion(current);
+  useEffect(() => {
+    const resume = () => {
+      if (document.hidden) return;
+      const latest = readEntries(owner);
+      const next = latest.entries.find(entry => entry.key === selected);
+      const changed = version !== entryVersion(next);
+      const lastDay = next?.plan?.dayCount || next?.daily?.length || 1;
+      updateEntries(latest);
+      updatePlaces(readSavedPlaces(owner));
+      // Never replace a removed route with a different trip sharing its ID.
+      // Remount downloads only when their subject has actually changed.
+      if (!next) select(undefined);
+      if (changed) choose('');
+      if (day > lastDay) setDay(lastDay);
+      if (changed || day > lastDay) setBusy(false);
+    };
+    window.addEventListener('pageshow', resume);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      window.removeEventListener('pageshow', resume);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [owner, selected, version, day]);
   return <Sheet open size="large" className="travel-pack-sheet" title={copy("İnternetsiz seyahat", "Offline travel", "Udhëtim pa internet")} onClose={onClose}>
     <div className="travel-pack">
       {error && <p role="alert">{copy("Kayıtlı rotalar okunamadı.", "Could not read saved routes.", "Itineraret e ruajtura nuk u lexuan.")}</p>}
       {entries.length > 0 && <div className="travel-pack-selects">
-        <label>{copy("Seyahat", "Trip", "Udhëtimi")}
-          <select disabled={busy} value={selected ?? ''} onChange={event => { select(event.target.value); choose(''); setDay(1); }}>
-            {!selected && <option disabled value="">{copy("Seyahat seç", "Select a trip", "Zgjidh udhëtimin")}</option>}
-            {entries.map(item => <option value={item.key} key={item.key}>{item.name}{item.tripId ? ' · ' + copy("Seyahat", "Trip", "Udhëtimi") : ''}</option>)}
-          </select>
+        <label>{tripLabel}
+          <span className="pack-trip-choice">
+            <select disabled={busy} value={selected ?? ''} onChange={event => { select(event.target.value); choose(''); setDay(1); }}>
+              {!selected && <option disabled value="">{placeholder}</option>}
+              {entries.map(item => <option value={item.key} key={item.key}>{names.get(item.key)}</option>)}
+            </select>
+            <span aria-hidden="true">{selected ? names.get(selected) : placeholder}</span>
+            <Icon name="chevron" size={16}/>
+          </span>
         </label>
         {dayCount > 1 && <label>{copy("Gün", "Day", "Dita")}
-          <select value={day} disabled={busy} onChange={event => setDay(Number(event.target.value))}>
-            {Array.from({length:dayCount}, (_,i) => <option key={i} value={i+1}>{i+1} / {dayCount}</option>)}
-          </select>
+          <span className="pack-trip-choice pack-day-choice">
+            <select value={day} disabled={busy} onChange={event => setDay(Number(event.target.value))}>
+              {Array.from({length:dayCount}, (_,i) => <option key={i} value={i+1}>{i+1} / {dayCount}</option>)}
+            </select>
+            <span aria-hidden="true">{day} / {dayCount}</span>
+            <Icon name="chevron" size={16}/>
+          </span>
         </label>}
       </div>}
       <CountryPicker disabled={busy} label={copy("Gidilecek ülke", "Destination country", "Vendi i destinacionit")}
         placeholder={copy("Ülke seç", "Choose country", "Zgjidh shtetin")} value={country} onChange={choose} options={countries}/>
-      {!stops.length && (!current?.daily?.[day-1] || plan) && <div className="travel-pack-empty">
+      {(current || !entries.length) && !stops.length && (!current?.daily?.[day-1] || plan) && <div className="travel-pack-empty">
         <svg aria-hidden="true" width="112" height="72" viewBox="0 0 112 72" fill="none">
           <circle cx="92" cy="14" r="11" fill="#ffdb2b"/>
           <path d="M10 20 39 10V59L10 69Z" fill="#97ceff"/>
@@ -119,7 +176,7 @@ export function TravelPack({ request, owner, onTool, onClose }: {
           ? copy("Bu gün için kayıtlı durak yok.", "No saved stops for this day.", "Nuk ka ndalesa të ruajtura për këtë ditë.")
           : copy("İnternetsiz görmek istediğin rotayı önce cihazına kaydet.", "Save a route on this device to see it offline.", "Ruaj një itinerar në pajisje për ta parë pa internet.")}</p>
       </div>}
-      <TravelPackDownloads key={JSON.stringify([selected, day, country])} stops={stops} plan={plan} regions={regions}
+      <TravelPackDownloads key={JSON.stringify([version, day, country])} stops={stops} plan={plan} regions={regions}
         country={country} onTool={onTool} busy={busy} setBusy={setBusy}/>
       {(stops.length > 0 || (!plan && current?.daily?.[day-1])) && <details open>
         <summary>{copy("Günün programı", "Daily itinerary", "Programi i ditës")}<Icon name="chevron" size={16}/></summary>

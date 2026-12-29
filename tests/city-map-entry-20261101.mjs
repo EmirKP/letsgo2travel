@@ -47,6 +47,7 @@ function hooks() {
     },
     lazy: () => 'UnifiedMapCanvas', Suspense: 'Suspense',
   };
+  react.useLayoutEffect = react.useEffect;
   return {
     react,
     render(component) {
@@ -77,6 +78,7 @@ function fixture({ strict = false, initialIntent = intent(), consume = true } = 
     '../../../lib/travel-assistant/places': { CATEGORY_LABELS: { museum: ['Müze', 'Museum', 'Muze', 'Muzeu'] }, distanceKm: () => 0 },
     '../lib/i18n': { useI18n: () => ({ locale: 'en', copy: (_tr, en) => en }) },
     '../lib/capacitor': { isNativePlatform: () => false, nativePlatform: () => 'web' },
+    '../lib/journeyVisibility': { useJourneyVisible: () => true },
     '../lib/travelAreas': { TRAVEL_CENTRES: [{ name: 'Istanbul', country: 'TR', latitude: 41.01, longitude: 28.98 }] },
     '../lib/deviceArea': { countryMapBounds: async () => null },
     '../lib/savedPlaces': { readSavedPlaces: () => emptySaved, subscribeSavedPlaces: () => () => {}, saveTravelPlace: forbiddenWrite, setTravelDayStop: forbiddenWrite },

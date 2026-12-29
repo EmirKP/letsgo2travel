@@ -4,6 +4,7 @@ import { Icon } from "../components/Icon";
 import { CityHeartButton } from "../components/CityHeartButton";
 import { CityPhotoCredits } from "../components/CityPhotoCredits";
 import { TravelToolArtwork } from "../components/TravelToolArtwork";
+import { TravelOfferCard } from "../components/TravelOfferCard";
 import { HomeShortcutPicker } from "../components/HomeShortcutPicker";
 import { useHomeShortcuts } from "../hooks/useHomeShortcuts";
 import { appTools, type JourneyToolId, type TravelAssistantTool } from "../lib/appTools";
@@ -219,8 +220,12 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
   const [tripRequest, setTripRequest] = useState<{ owner: string; state: "ready" | "error" } | null>(null);
   const offline=online===false||(online===undefined&&typeof navigator!=="undefined"&&navigator.onLine===false);
   const [retry, setRetry] = useState(0);
+  // A list already in flight may still contain a trip just confirmed as
+  // finished. Only exclude it from that read, keeping other trips current.
+  const closedDuringRead = useRef<Set<string> | null>(null);
   useEffect(() => {
     let active = true;
+    closedDuringRead.current = null;
     const settled = () => { if (active && refreshToken) onRefreshSettled?.(refreshToken); };
     if(ownerId&&accessToken&&offline){
       const rows=readOfflineTrips(ownerId);
@@ -232,9 +237,11 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
       });
     }else if (ownerId && accessToken) void listCockpitTrips(ownerId, accessToken).then(items => {
       if (!active) return;
-      cacheTripList(ownerId,items);
-      const upcoming = nextHomeJourney(items, localIsoDate(0));
-      setTrip({ owner: ownerId, value: upcoming, rows: items });
+      const closed = closedDuringRead.current;
+      const rows = closed ? items.filter(item => !closed.has(item.id)) : items;
+      cacheTripList(ownerId,rows);
+      const upcoming = nextHomeJourney(rows, localIsoDate(0));
+      setTrip({ owner: ownerId, value: upcoming, rows });
       setTripRequest({ owner: ownerId, state: "ready" });
     }).catch(error => {
       if (!active) return;
@@ -281,7 +288,10 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
     ? cities.filter(city => savedCityCodes.includes(city.code) && !!(city.heroPhoto || city.photo)) : [];
   const featured = saved.length ? saved[Math.floor(Date.parse(localIsoDate(0)) / 86400000) % saved.length] : undefined;
   const closeTrip=(id:string)=>{
-    if(ownerId)forgetOfflineTrip(ownerId,id);
+    if(ownerId){
+      (closedDuringRead.current ??= new Set()).add(id);
+      forgetOfflineTrip(ownerId,id);
+    }
     setTrip(snapshot=>{
       if(!snapshot||snapshot.owner!==ownerId)return snapshot;
       const rows=snapshot.rows.filter(item=>item.id!==id);
@@ -379,7 +389,7 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
     {review&&<TripFinishSheet key={review.finalStart} owner={ownerId} token={accessToken} view={review} offline={offline}
       onTripClosed={closeTrip} onClose={finished=>{returningFromTrip.current=finished;setClosing(undefined);}}/>}
     <section ref={homeHero} className={today ? "td-home" : featured ? "rh-hero rh-picked" : "rh-hero"} aria-labelledby="rh-title">
-      {today ? <TravelDay view={today} user={user} owner={ownerId} cached={cached} onOpenDay={cached ? intent=>onOpenTravelPack?.(intent) : onOpenDay} onFinish={()=>setClosing({owner:ownerId,view:today})}
+      {today ? <TravelDay view={today} user={user} owner={ownerId} cached={cached} offline={offline} onOpenDay={cached ? intent=>onOpenTravelPack?.(intent) : onOpenDay} onFinish={()=>setClosing({owner:ownerId,view:today})}
         onTrip={id=>cached?onOpenTravelPack?.({tripId:id,journeyId:today.plan?.id,day:today.day||undefined}):onOpenTrip?onOpenTrip(id,today.upcoming!==undefined||today.departure||id!==today.trip?.id?undefined:"today"):onNavigate("cockpit")}
         onPack={onOpenTravelPack ? ()=>onOpenTravelPack({journeyId:today.plan?.id,tripId:today.trip?.id,day:today.day||undefined}) : undefined}
         onPlans={()=>onNavigate("trips")} refresh={refreshToken}/> : <>
@@ -441,6 +451,7 @@ export function HomeScreen({ online, onOpenTravelPack, onOpenDay, user, ownerId,
       {loading && <p className="rh-trip-feedback" role="status">{copy("Seyahatin hazırlanıyor…", "Getting your trip ready…")}</p>}
       {failed && !offline && <div className="rh-trip-feedback" role="status"><span>{copy(nextTrip ? "Seyahat bilgileri yenilenemedi." : "Kayıtlı seyahatin şu an yüklenemedi.", "Your trip details couldn't be refreshed.")}</span><button type="button" onClick={() => { setTripRequest(null); setRetry(value => value + 1); }}>{copy("Yeniden dene", "Try again")}</button></div>}
       <section className="rh-community"><div className="rh-community-avatars" aria-hidden="true">{[0, 1, 2].map(index => <span key={index}><img src={communityTravelers} alt="" loading="lazy" style={{ objectPosition: `${index * 50}% center` }}/></span>)}</div><div><h2>{copy("Gezgin Topluluğu", "Traveller Community")}</h2><p>{copy("Deneyimlerini paylaş, ilham al,", "Share experiences, find inspiration,")}<br/>{copy("yeni arkadaşlar edin.", "make new friends.")}</p></div><button type="button" onClick={() => onOpenCommunity()}>{copy("Topluluğa Katıl", "Join the Community")}<Arrow/></button></section>
+      {!today && !offline && !loading && !failed && <TravelOfferCard placement="mobile-home" locale={locale}/>}
       <CityPhotoCredits destinations={cities} compact/>
     </div>
     {editingShortcuts && <HomeShortcutPicker key={ownerId ? `user-${ownerId}` : "guest"} views={shortcuts.views} onSave={shortcuts.save} onClose={() => setEditingShortcuts(false)}/>}

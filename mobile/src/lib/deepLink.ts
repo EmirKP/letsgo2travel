@@ -27,18 +27,30 @@ export function tripItineraryFromUrl(value: string): TripItineraryIntent | null 
   }
 }
 
-/** URL'den güvenli Kokpit kayıt kimliği çıkarır; yoksa/bozuksa null. */
-export function tripIdFromUrl(value: string): string | null {
+// Distinguish an ordinary page from an invalid trip request. A rejected QR
+// must not be retried as a generic link to the first matching flight.
+export function tripLinkFromUrl(value: string): { tripId: string | null; itinerary: TripItineraryIntent | null } | null {
   if (typeof value !== "string" || !value) return null;
   try {
     const parsed = new URL(value, "https://app.local");
-    const candidate = parsed.searchParams.get("tripId")
-      // Hash yönlendirmesi (#cockpit?tripId=...) searchParams'a düşmez.
-      || new URLSearchParams(parsed.hash.split("?")[1] || "").get("tripId")
-      || "";
-    const normalized = candidate.trim();
-    return TRIP_ID_PATTERN.test(normalized) ? normalized.toLowerCase() : null;
+    const query = parsed.hash.indexOf("?");
+    const hash = query < 0 ? null : new URLSearchParams(parsed.hash.slice(query + 1));
+    const ids = [...parsed.searchParams.getAll("tripId"), ...hash?.getAll("tripId") ?? []];
+    if (parsed.protocol === "letsgo2travel:" && parsed.hostname === "cockpit" &&
+        (ids.length || parsed.searchParams.has("open") || hash?.has("open"))) {
+      const itinerary = tripItineraryFromUrl(value);
+      return itinerary ? { tripId: itinerary.tripId, itinerary } : null;
+    }
+    if (!ids.length) return { tripId: null, itinerary: null };
+    const normalized = ids[0].trim();
+    if (ids.length !== 1 || !TRIP_ID_PATTERN.test(normalized)) return null;
+    return { tripId: normalized.toLowerCase(), itinerary: null };
   } catch {
     return null;
   }
+}
+
+/** URL'den güvenli Kokpit kayıt kimliği çıkarır; yoksa/bozuksa null. */
+export function tripIdFromUrl(value: string): string | null {
+  return tripLinkFromUrl(value)?.tripId ?? null;
 }

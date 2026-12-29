@@ -264,7 +264,7 @@ export function JourneyTour({journey,day,guide,map,autoPlay,suspended,loading,un
         </button>}
         {!restricted&&isNativePlatform()&&<TourExtras key={JSON.stringify([map.ownerId,scope,guide.progress?.startedAt])}
           t={t} active={active} visible={playback.visible&&!suspended} menu={sheet==='guide'}
-          enabled={gps.enabled} failed={gps.failed} location={gps.location} accuracy={gps.accuracy} toggle={gps.toggle}
+          enabled={gps.enabled} failed={gps.failed} location={gps.location} accuracy={gps.accuracy} measuredAt={gps.measuredAt} toggle={gps.toggle}
           testing={typeof __TRIP_REHEARSAL__!=='undefined'&&__TRIP_REHEARSAL__}/>}
         {site?<JourneyLandmarkCard key={site.id} site={site} voice={voice} onClose={closeSheet}/>:
         sheet==='recap'?<JourneyRecap journey={journey} ownerId={map.ownerId} day={day} meters={meters} walkedMeters={gps.walkedMeters||0}

@@ -114,7 +114,7 @@ function fixture(options = {}) {
     './Icon': { Icon: 'Icon' }, './JourneyMap': { JourneyMap: 'JourneyMap' }, './JourneySetupSurvey': survey,
     './RouteTranslation': { RouteTranslation: ({text}) => text },
     '../lib/journeyMapRequest': {usesOpenJourneyMap:()=>!!options.android},
-    '../lib/journeyProgress':{resumeJourneyDay:()=>1},
+    '../lib/journeyProgress':{resumeJourneyDay:options.resumeJourneyDay||(()=>1)},
     './JourneyTour':load('mobile/src/components/JourneyTour.tsx',{
       './TourExtras':{TourExtras:'TourExtras'},
       './useJourneyDayStrip': dayStrip,
@@ -201,6 +201,32 @@ function fixture(options = {}) {
   app.render();
   return app;
 }
+
+test('A saved manual itinerary resumes the active day unless an explicit deep link selects another day',()=>{
+  const plan=journey();
+  const resumeJourneyDay=(owner,item)=>{
+    assert.equal(owner,'fixture-owner');
+    assert.equal(item.id,plan.id);
+    return 2;
+  };
+  const resumed=fixture({initialJourney:plan,resumeJourneyDay});
+  try{
+    assert.equal(resumed.map.activeDay,2);
+    assert.equal(find(resumed.tree,'JourneyLiveGuide').props.day,2);
+  }finally{resumed.dispose();}
+  const explicit=fixture({initialJourney:plan,initialDay:1,resumeJourneyDay});
+  try{assert.equal(explicit.map.activeDay,1);}finally{explicit.dispose();}
+});
+
+test('An unchanged manual guide can resume offline without rewriting its saved route or queuing another sync',async()=>{
+  const plan=journey();
+  const app=fixture({initialJourney:plan,savedItems:[plan],save:()=>{throw Error('Offline write denied');}});
+  try{
+    assert.equal(await find(app.tree,'JourneyLiveGuide').props.beforeStart(),true);
+    assert.equal(app.calls.saved.length,0);
+    assert.equal(app.calls.synced.length,0);
+  }finally{app.dispose();}
+});
 
 test('Selecting stops replaces the list, resets detail scroll and reuses the same map and photo batch', async () => {
   const app = fixture({initialJourney:journey(),photos:async()=>new Map()});

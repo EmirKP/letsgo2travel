@@ -40,7 +40,6 @@
 }
 :root[data-theme="dark"] .app-shell.editorial-app.shared-shell { --header-sky: #101b2d; }
 :root[data-theme="dark"] .app-shell.editorial-app .topbar.shared-topbar {
-  background: rgb(16 27 45 / 96%);
   border-bottom-color: var(--theme-border);
 }
 :root[data-theme="dark"] .app-shell.editorial-app .bottom-nav {

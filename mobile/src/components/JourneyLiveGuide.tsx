@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import type { JourneyTour } from "./JourneyTour";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { journeyDayStops, formatJourneyTime, scheduleJourneyDay, type MapJourney } from "../lib/mapJourney";
-import { deferJourneyStop, nextJourneyStopId, completeJourneyStop, endJourneyProgress, journeyProgressIsActive, persistReconciledJourneyProgress, readJourneyProgress, startJourneyProgress, subscribeJourneyProgress, type JourneyProgress } from "../lib/journeyProgress";
+import { deferJourneyStop, nextJourneyStopId, completeJourneyStop, endJourneyProgress, journeyProgressIsActive, readJourneyProgress, startJourneyProgress, subscribeJourneyProgress, type JourneyProgress } from "../lib/journeyProgress";
 import { journeyLiveActivityAvailability, syncJourneyLiveActivity, syncJourneyLiveActivityOwner, type JourneyActivityResult } from "../lib/journeyLiveActivity";
 import { onAccountResume } from "../lib/accountResume";
 import { useI18n } from "../lib/i18n";
@@ -18,11 +18,10 @@ export type JourneyLiveGuideProps={journey:MapJourney;day:number;ownerId?:string
 
 export function JourneyLiveGuide({journey,day,ownerId,tripId,onOpenPlan,beforeStart,tour}:JourneyLiveGuideProps) {
   const {copy,locale}=useI18n();
-  const identity=`${ownerId||"guest"}:${journey.id}:${day}`;
+  const identity=JSON.stringify([ownerId||"guest",journey.id,day,tripId]);
   const live=useRef(identity);
   const liveJourney=useRef(journey);
-  useLayoutEffect(()=>{live.current=identity;liveJourney.current=journey;return()=>{if(live.current===identity)live.current="";};},[identity,journey]);
-  const starting=useRef(false);
+  const starting=useRef<object|null>(null);
   const [preparing,setPreparing]=useState(false);
   const [snapshot,setSnapshot]=useState<{identity:string;progress:JourneyProgress|null;failed:boolean}>({identity,progress:null,failed:false});
   const [nativeState,setNativeState]=useState<JourneyActivityResult|null>(null);
@@ -39,15 +38,18 @@ export function JourneyLiveGuide({journey,day,ownerId,tripId,onOpenPlan,beforeSt
   const schedule=scheduleJourneyDay(journey,day).stops.find(stop=>stop.stopId===next?.id);
   const progressSignature=progress?JSON.stringify(progress):"";
 
-  useEffect(()=>{
-    let mounted=true;live.current=identity;
+  useLayoutEffect(()=>{
+    let mounted=true;
+    live.current=identity;
+    liveJourney.current=journey;
     const reload=()=>{if(!mounted)return;try{setSnapshot({identity,progress:readJourneyProgress(ownerId,journey,day),failed:false});}catch{setSnapshot({identity,progress:null,failed:true});}};
-    setError("");setNativeState(null);
-    try{persistReconciledJourneyProgress(ownerId,journey,day);}catch{/* Leave unreadable progress intact and offer retry. */}
+    setError("");setNativeState(null);setPreparing(false);setUpdating(false);
+    // The linked trip and the editable copy can have different stop lists
+    // under the same ID. Restore before paint, without replacing saved visits.
     reload();
     const unsubscribe=subscribeJourneyProgress(ownerId,reload),resume=onAccountResume(reload);
     void syncJourneyLiveActivityOwner(ownerId).then(()=>journeyLiveActivityAvailability()).then(result=>{if(mounted&&live.current===identity)setNativeState(result);});
-    return()=>{mounted=false;unsubscribe();resume();};
+    return()=>{mounted=false;live.current="";starting.current=null;unsubscribe();resume();};
   },[identity,ownerId,journey,day]);
   useEffect(()=>{
     if(!progress?.startedAt)return;
@@ -58,25 +60,26 @@ export function JourneyLiveGuide({journey,day,ownerId,tripId,onOpenPlan,beforeSt
   },[identity,ownerId,journey,day,progressSignature,locale,tripId]);
   useEffect(()=>{
     if(!active||!progress?.expiresAt)return;
-    const timer=setTimeout(()=>{try{setSnapshot({identity,progress:persistReconciledJourneyProgress(ownerId,journey,day),failed:false});}catch{setSnapshot({identity,progress:null,failed:true});}},Math.max(0,Date.parse(progress.expiresAt)-Date.now()));
+    const timer=setTimeout(()=>{try{setSnapshot({identity,progress:readJourneyProgress(ownerId,journey,day),failed:false});}catch{setSnapshot({identity,progress:null,failed:true});}},Math.max(0,Date.parse(progress.expiresAt)-Date.now()));
     return()=>clearTimeout(timer);
   },[identity,ownerId,journey,day,active,progress?.expiresAt]);
 
   const change=(operation:()=>JourneyProgress)=>{
-    if(live.current!==identity)return;
+    if(live.current!==identity||liveJourney.current!==journey)return;
     try{const nextProgress=operation();setSnapshot({identity,progress:nextProgress,failed:false});setError("");}
     catch{setError(copy("İlerleme kaydedilemedi. Mevcut kaydın korundu; yeniden dene.","Progress could not be saved. Your existing record is kept; retry.","Progresi nuk u ruajt. Regjistrimi ekzistues ruhet; provo sërish."));}
   };
   const start=async()=>{
-    if(starting.current||live.current!==identity)return;
-    starting.current=true;setPreparing(true);setError('');
+    if(starting.current||live.current!==identity||liveJourney.current!==journey)return;
+    const request={};
+    starting.current=request;setPreparing(true);setError('');
     try{
       const saved=beforeStart?await beforeStart():true;
-      if(live.current!==identity||liveJourney.current!==journey)return;
+      if(starting.current!==request||live.current!==identity||liveJourney.current!==journey)return;
       if(!saved){setError(copy('Plan saklanamadı veya değişti. Gezi başlamadı; kaydı kontrol edip yeniden dene.','The plan could not be saved or changed. The guide did not start; check the saved plan and retry.','Plani nuk u ruajt ose ndryshoi. Udhëzuesi nuk nisi; kontrollo planin dhe provo sërish.'));return;}
       change(()=>startJourneyProgress(ownerId,journey,day));
-    }catch{if(live.current===identity)setError(copy('Plan kaydedilemedi. Gezi rehberi başlamadı.','The plan could not be saved. The itinerary guide did not start.','Plani nuk u ruajt. Udhëzuesi nuk nisi.'));}
-    finally{starting.current=false;if(live.current===identity)setPreparing(false);}
+    }catch{if(starting.current===request)setError(copy('Plan kaydedilemedi. Gezi rehberi başlamadı.','The plan could not be saved. The itinerary guide did not start.','Plani nuk u ruajt. Udhëzuesi nuk nisi.'));}
+    finally{if(starting.current===request){starting.current=null;setPreparing(false);}}
   };
   if(tour)return <tour.view {...tour.props} guide={{
     active,preparing,failed,progress,error,nextId,start,

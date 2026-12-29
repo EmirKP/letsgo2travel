@@ -140,6 +140,11 @@ export async function readReservationText(file: File, allowHTML = false) {
   return text;
 }
 
+// Compare labels only. Preserve the hotel's original spelling in the draft.
+function hotelLabel(text: string) {
+  return text.normalize("NFC").replace(/[İı]/g, "i").replace(/[‐‑]/g, "-").trim().toLowerCase();
+}
+
 // Extract an explicitly labelled stay only. Never copy the email itself,
 // reference numbers, payment/guest fields or unlabelled follow-up lines.
 export function hotelReservationFields(text: string) {
@@ -148,11 +153,11 @@ export function hotelReservationFields(text: string) {
   for (const line of text.split(/\r?\n/)) {
     const match = /^([^:：]{1,32})[:：]\s*(.+)$/.exec(line.trim());
     if (!match) continue;
-    const key = match[1].replace(/İ/g, "i").trim().toLowerCase();
-    const field = /^(hotel|hotel name|otel|otel adı|konaklama|tesis adı|accommodation|property name|emri i hotelit|akomodimi|hotelul|numele hotelului|cazare)$/.test(key) ? "hotelName"
+    const key = hotelLabel(match[1]);
+    const field = /^(hotel|hotel name|otel|otel adi|konaklama|tesis adi|accommodation|property name|emri i hotelit|akomodimi|hotelul|numele hotelului|cazare)$/.test(key) ? "hotelName"
       : /^(address|hotel address|adres|otel adresi|adresa|adresă|adresa hotelului|adresa e hotelit)$/.test(key) ? "address"
       : /^(check[ -]?in|check[ -]?in date|giriş|giriş tarihi|hyrja|data e hyrjes|sosire)$/.test(key) ? "checkIn"
-      : /^(check[ -]?out|check[ -]?out date|çıkış|çıkış tarihi|dalja|data e daljes|plecare)$/.test(key) ? "checkOut" : null;
+      : /^(check[ -]?out|check[ -]?out date|çikiş|çikiş tarihi|dalja|data e daljes|plecare)$/.test(key) ? "checkOut" : null;
     if (!field) continue;
     let value = match[2].trim();
     if (field === "checkIn" || field === "checkOut") {
@@ -161,7 +166,9 @@ export function hotelReservationFields(text: string) {
       if (!day) continue;
       value = day[1];
     }
-    if (!value || /[<>@:\u200b-\u200f\u202a-\u202e\u2066-\u2069]|www\.|(?:\d[ -]?){9}|\b(?:pin|pnr|password|şifre|card|kart|cvv|booking|reservation|rezervasyon|passport|pasaport)\b/i.test(value)) return null;
+    if (!value || /[<>@:\u200b-\u200f\u202a-\u202e\u2066-\u2069]|www\.|(?:\d[ -]?){9}/i.test(value)) return null;
+    // JS word boundaries do not recognize ş or ă as letters.
+    if (/(?:^|[^\p{L}\p{N}])(?:pin|pnr|password|şifre|parolă|parola|fjalëkalim|card|kart|cvv|booking|reservation|rezervasyon|passport|pasaport)(?!\p{L})/u.test(hotelLabel(value))) return null;
     if (field === "checkIn" || field === "checkOut") {
       const parsed = new Date(value + "T12:00:00Z");
       if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) return null;

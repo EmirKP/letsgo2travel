@@ -87,6 +87,7 @@ function fixture(options = {}) {
     async updateSelection(payload) {
       calls.push({ method: 'updateSelection', payload: clone(payload) });
       if (options.selection) await options.selection(payload);
+      if (options.rejectSelection) return { applied: false };
       for (const key of ['sessionId','ownerId','generation']) assert.equal(payload[key],nativeState[key]);
       assert.ok(payload.revision > nativeState.revision);
       assert.equal(nativeState.tour,undefined);
@@ -107,17 +108,26 @@ function fixture(options = {}) {
         nativeState.revision = payload.revision;
         return {applied:true};
       }
+      if (options.rejectLayout) return { applied: false };
       Object.assign(nativeState,clone(payload));
       return { applied: true };
     },
     async update(payload) { calls.push({ method: 'update', payload: clone(payload) }); if (options.update) await options.update(payload); assert.equal(nativeState?.sessionId, payload.sessionId, 'Update must belong to the actual native session'); nativeState = clone(payload); return { applied: true }; },
     async hide(payload) { calls.push({ method: 'hide', payload: clone(payload) }); if (options.hide) await options.hide(payload); retired.add(payload.sessionId); if (nativeState?.sessionId === payload.sessionId && nativeState.ownerId === payload.ownerId) nativeState = null; return { applied: true }; },
   };
+  const capacitor = {
+    isIOSNative: () => true, plugin: () => options.missing ? undefined : bridge,
+    async addPluginListener(plugin, event, callback) { const listener = { plugin, event, callback, removed: false, async remove() { this.removed = true; } }; subscriptions.push(listener); if (options.listener) await options.listener(plugin, event); return listener; },
+  };
+  const visibility = {};
+  const hook = ts.transpileModule(readFileSync('mobile/src/lib/journeyVisibility.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  vm.runInNewContext(`(function(require,exports){${hook}\n})`, { window, document })(name => name === 'react' ? react : capacitor, visibility);
   const fixtureModule = { exports: {} };
   const source = ts.transpileModule(readFileSync('mobile/src/components/NativeJourneyMap.tsx', 'utf8'), { fileName: 'NativeJourneyMap.tsx', compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   vm.runInNewContext(`(function(require,module,exports){${source}\n})`, { window, document,
     JSON: { parse: JSON.parse, stringify(value, ...rest) {
       if (value?.dragging && value.frame && value.contentInsets) options.onDragEncode?.();
+      if (value?.stops?.length || (Array.isArray(value) && value[0]?.categorySymbol)) options.onStopEncode?.();
       return JSON.stringify(value, ...rest);
     } },
     ResizeObserver: class { constructor(callback) { this.callback = callback; this.elements = new Set(); observers.push(this); } observe(value) { this.elements.add(value); } unobserve(value) { this.elements.delete(value); } disconnect() { this.disconnected = true; this.elements.clear(); } },
@@ -125,10 +135,8 @@ function fixture(options = {}) {
   })(name => {
     if (name === 'react') return react;
     if (name === 'react/jsx-runtime') return { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
-    if (name === '../lib/capacitor') return {
-      isIOSNative: () => true, plugin: () => options.missing ? undefined : bridge,
-      async addPluginListener(plugin, event, callback) { const listener = { plugin, event, callback, removed: false, async remove() { this.removed = true; } }; subscriptions.push(listener); if (options.listener) await options.listener(plugin, event); return listener; },
-    };
+    if (name === '../lib/capacitor') return capacitor;
+    if (name === '../lib/journeyVisibility') return visibility;
     if (name === '../lib/id') return { createId: () => `session-${++nextId}` };
     if (name === './journeyMapCategory') return categories;
     if (name === './journeyLandmarks') return { nativeLandmarkPayload: options.scenery ?? (() => ({ landmarks: [], landmarkModels: {} })) };
@@ -169,6 +177,85 @@ test('Native frame stops above the mobile panel, leaves HTML holes and sends act
   assert.ok(h.observers[0].elements.has(h.panel));
   h.panel.box.top = 280; h.observers[0].callback(); await h.flush();
   assert.equal(h.state.frame.height, 280); assert.equal(h.calls.at(-1).method, 'update');
+});
+
+for (const selection of [false, true]) {
+  test('Rejected ' + (selection ? 'marker selection' : 'panel layout') + ' resyncs once without leaving stale hit regions', async () => {
+    const options = { editorLayout: true, editorSelection: true, rejectLayout: !selection, rejectSelection: selection };
+    const h = fixture(options);
+    const app = h.mount();
+    await h.flush();
+    h.panel.box.top = 280;
+    if (selection) app.render({ selectedPlaceId: 'node/1' });
+    h.observers[0].callback();
+    await h.flush();
+    assert.deepEqual(h.calls.map(c => c.method), ['show', selection ? 'updateSelection' : 'updateLayout', 'update']);
+    assert.equal(h.state.frame.height, 280);
+    assert.equal(h.state.selectedPlaceId, selection ? 'node/1' : null);
+    h.observers[0].callback();
+    await h.flush();
+    assert.equal(h.calls.length, 3);
+    options.rejectLayout = options.rejectSelection = false;
+    h.panel.box.top = 330;
+    if (selection) app.render({ selectedPlaceId: 'node/2' });
+    h.observers[0].callback();
+    await h.flush();
+    assert.equal(h.calls.at(-1).method, selection ? 'updateSelection' : 'updateLayout');
+    assert.equal(h.state.frame.height, 330);
+    app.unmount();
+  });
+}
+
+test('A foreground signal cannot override another hidden native map state or open duplicate sessions', async () => {
+  const h = fixture();
+  const app = h.mount();
+  await h.flush();
+  h.emit('appStateChange', { isActive: false });
+  await h.flush();
+  assert.equal(h.state, null);
+  h.document.emit('visibilitychange');
+  h.window.emit('pageshow');
+  await h.flush();
+  assert.equal(h.state, null);
+  h.window.emit('pagehide');
+  h.emit('appStateChange', { isActive: true });
+  await h.flush();
+  assert.equal(h.state, null);
+  h.window.emit('pageshow');
+  await h.flush();
+  assert.deepEqual(h.calls.map(c => c.method), ['show', 'hide', 'show']);
+  app.unmount();
+  await h.flush();
+  assert.ok(h.subscriptions.every(listener => listener.removed));
+});
+
+test('120 walking fixes reuse the active day pins, but day, label and stop changes still refresh them', async t => {
+  let calls = 0, encoded = 0;
+  const h = fixture({ walkers: true, onStopEncode: () => encoded++ });
+  const counted = { ...labels, stop: (...args) => { calls++; return labels.stop(...args); } };
+  const route = Array.from({ length: 40 }, (_, i) => ({...stops[i % 2], id: 'stop-' + i, order: 1 + Math.floor(i/2)}));
+  const tour = { mode:'active', tilt:true, focusKey:1, progress:1, completedIds:[], location:{latitude:41,longitude:29} };
+  const app = h.mount({ tour, activeDay: 1, stops: route, labels: counted });
+  await h.flush();
+  for (let i = 1; i <= 120; i++) {
+    app.render({ tour: { ...tour, location: { latitude: 41+i/10000, longitude: 29 } } });
+    await h.flush();
+  }
+  const deltas = h.calls.filter(c => c.method === 'updateWalkers').length;
+  t.diagnostic(JSON.stringify({ fixes:120, deltas, labels:calls, pinEncodes:encoded }));
+  assert.equal(deltas, 120);
+  assert.equal(calls, 20);
+  assert.equal(encoded, 1);
+  app.render({ activeDay: 2 });
+  await h.flush();
+  assert.equal(h.state.stops[0].id, 'stop-1');
+  app.render({ labels: { ...labels, stop: (_order, _day, name) => 'Visit ' + name } });
+  await h.flush();
+  assert.equal(h.state.stops[0].label, 'Visit Park');
+  app.render({ stops: route.map(stop => stop.id === 'stop-1' ? {...stop, name: 'Garden'} : stop) });
+  await h.flush();
+  assert.equal(h.state.stops[0].label, 'Visit Garden');
+  app.unmount();
 });
 
 test('Editor drag syncs only bounded layout data, retains geometry and does not rebuild stop labels', async () => {

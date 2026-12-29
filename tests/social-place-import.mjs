@@ -4,9 +4,37 @@ import test from 'node:test';
 
 const require = createRequire(import.meta.url);
 require('ts-node').register({transpileOnly:true,moduleTypes:{'**':'cjs'},compilerOptions:{module:'CommonJS',moduleResolution:'node'}});
-const {readSharedPlace,placeSearchText,mapPlaceForReview,placeLabels} = require('../mobile/src/lib/socialPlaceImport.ts');
+const {readSharedPlace,placeSearchText,mapPlaceForReview,placeLabels,placeChoices} = require('../mobile/src/lib/socialPlaceImport.ts');
+const {appendSocialPlace} = require('../mobile/src/lib/socialRoute.ts');
 const instagram = 'https://www.instagram.com/reel/Fake9X-1/?igsh=mock-private';
 const tiktok = 'https://www.tiktok.com/@user.name/video/1234567890?_t=mock-private';
+
+test('The accepted caption hint and the map title remain selectable, without repeating the same name or revealing extra text', () => {
+  assert.deepEqual(placeChoices('Demo Museum','Another Museum'),['Another Museum','Demo Museum']);
+  assert.deepEqual(placeChoices('Demo Museum','Demo museum'),[]);
+  assert.deepEqual(placeChoices('📍 Topkapı Sarayı','TOPKAPI SARAYI'),[]);
+  assert.deepEqual(placeChoices('📍 Topkapı Sarayı','@private'),['Topkapı Sarayı']);
+  assert.deepEqual(placeChoices('Demo Museum @private','Another Museum'),[]);
+  assert.deepEqual(placeChoices('https://example.invalid?q=Demo+Museum','Another Museum'),[]);
+  assert.deepEqual(placeChoices('📍 Demo Museum\n📍 Another Museum',''),['Demo Museum','Another Museum']);
+});
+
+test('Name-only social additions cannot silently update a generated map summary without a stop', () => {
+  const {createMapJourney,mapJourneyToSavedRoute} = require('../mobile/src/lib/mapJourney.ts');
+  const saved = mapJourneyToSavedRoute(createMapJourney({city:'Demo',center:{latitude:40,longitude:29},dayCount:2}));
+  const original = structuredClone(saved);
+  assert.throws(()=>appendSocialPlace(saved,0,1,'Demo Museum'));
+  assert.deepEqual(saved,original);
+});
+
+test('A social label remains one stop. Turkish casing, whitespace and composed characters do not duplicate a day entry', () => {
+  const saved = {plan:{routes:[{dailyPlan:['Intro\n• Topkapı Sarayı\n• İstanbul\n• Musée']}] } };
+  for (const name of ['TOPKAPI   SARAYI','istanbul','Muse\u0301e'])
+    assert.equal(appendSocialPlace(saved,0,0,name),saved);
+  for (const name of ['Museum\n• Another place','Museum\rOther','Museum\u2028Other'])
+    assert.throws(()=>appendSocialPlace(saved,0,0,name));
+  assert.equal(appendSocialPlace(saved,0,0,'Museum').plan.routes[0].dailyPlan[0],saved.plan.routes[0].dailyPlan[0]+'\n• Museum');
+});
 
 test('Only supported HTTPS post and short links are accepted. Bare URLs never guess from handles, IDs or tracking parameters', () => {
   for (const link of [instagram,'https://instagram.com/p/mock/', 'https://instagram.com/name/reel/abc']) {

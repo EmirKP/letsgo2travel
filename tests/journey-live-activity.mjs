@@ -179,3 +179,78 @@ test('Before-start persistence is single-submit and failed, changed-plan or chan
     }finally{host.close();}
   }
 });
+
+function mountedGuide(beforeStart){
+  const f=fixture({ios:false}),host=hooks(),j=journey(),language={copy:(_tr,en)=>en,locale:'en'};
+  const plan={...j,stops:j.stops.map((s,i)=>i===2?{...s,day:2,order:0}:s)};
+  const {JourneyLiveGuide}=load('mobile/src/components/JourneyLiveGuide.tsx',{
+    react:host.react,'../lib/mapJourney':model,'../lib/journeyProgress':f.progress,
+    '../lib/journeyLiveActivity':f.bridge,'../lib/accountResume':{onAccountResume:()=>()=>{}},
+    '../lib/i18n':{useI18n:()=>language},'./Icon':{Icon:'Icon'},
+  },{...f.d.globals,setTimeout:()=>1,clearTimeout:()=>{}});
+  const tree=host.start(JourneyLiveGuide,{journey:plan,day:1,ownerId:'owner-a',beforeStart});
+  return {f,host,plan,start:button(tree,"Start today's itinerary")};
+}
+
+test('Changing the day or owner during plan saving releases the start button and rejects late starts',async()=>{
+  for(const change of [{day:2},{ownerId:'owner-b'},{tripId:'another-trip'}]){
+    const save=Promise.withResolvers();
+    const {host,f,plan,start}=mountedGuide(()=>save.promise);
+    try{
+      start.props.onClick();
+      host.render(change);
+      save.resolve(true);
+      await new Promise(done=>setImmediate(done));
+      const tree=host.render();
+      assert.equal(f.progress.readJourneyProgress('owner-a',plan,1).startedAt,null);
+      assert.equal(button(tree,"Start today's itinerary")?.props.disabled,false);
+    }finally{host.close();}
+  }
+});
+
+test('Returning to the same day cannot reuse a delayed save from an earlier visit',async()=>{
+  const first=Promise.withResolvers(),second=Promise.withResolvers();
+  let calls=0;
+  const {host,f,plan,start}=mountedGuide(()=>++calls===1?first.promise:second.promise);
+  try{
+    start.props.onClick();
+    host.render({day:2});
+    const back=host.render({day:1});
+    const current=button(back,"Start today's itinerary");
+    assert.equal(current?.props.disabled,false);
+    current.props.onClick();
+    assert.equal(calls,2);
+    first.resolve(true);await new Promise(done=>setImmediate(done));
+    assert.equal(f.progress.readJourneyProgress('owner-a',plan,1).startedAt,null);
+    assert.match(text(host.render()),/Saving the plan/);
+    second.resolve(true);await new Promise(done=>setImmediate(done));
+    assert.ok(f.progress.readJourneyProgress('owner-a',plan,1).startedAt);
+  }finally{host.close();}
+});
+
+test('Opening another copy of the plan does not remove visited stops or end the active daily guide',()=>{
+  const {host,f,plan,start}=mountedGuide();
+  try{
+    start.props.onClick();
+    button(host.render(),'Stop 1Complete').props.onClick();
+    const before=[...f.d.values.entries()];
+    const altered=model.removeJourneyStop(plan,plan.stops[0].id);
+    host.render({journey:altered});
+    const returned=host.render({journey:plan});
+    assert.deepEqual([...f.d.values.entries()],before);
+    assert.match(text(returned),/1\/2 stops completed/);
+  }finally{host.close();}
+});
+
+test('A different copy of the route does not replace the next stop on the live activity',async()=>{
+  const {progress:p,bridge:b,calls}=fixture(),plan=journey();
+  await b.syncJourneyLiveActivityOwner('owner-a');
+  const state=p.startJourneyProgress('owner-a',plan,1);
+  await b.syncJourneyLiveActivity('owner-a',plan,1,state,'en');
+  const altered=model.removeJourneyStop(plan,plan.stops[0].id);
+  const preview=p.readJourneyProgress('owner-a',altered,1);
+  const result=await b.syncJourneyLiveActivity('owner-a',altered,1,preview,'en');
+  assert.equal(result.reason,'session-changed');
+  assert.equal(calls.filter(call=>call[0]==='sync').length,1);
+  assert.equal(calls.filter(call=>call[0]==='end').length,0);
+});

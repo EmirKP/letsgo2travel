@@ -97,6 +97,21 @@ export function placeLabels(text: string): string[] {
   return [...labels.values()];
 }
 
+/** A map link and the post's caption can point at different venues. */
+export function placeChoices(text: string, suggestion: string): string[] {
+  const labels = placeLabels(text);
+  const hint = placeSearchText(suggestion);
+  if (!hint) return labels;
+  // A native share may have a checked plain venue name without a pin marker.
+  if (!labels.length && text.length <= 80) {
+    const name = suggestedPlaceName(text);
+    if (name) labels.push(name);
+  }
+  const key = normalizeSearchText(hint);
+  if (!labels.some(label => normalizeSearchText(label) === key)) labels.unshift(hint);
+  return labels.length > 1 ? labels : [];
+}
+
 export function suggestedPlaceName(caption: string, known: readonly JourneyPlace[] = []): string {
   let suggestion = '';
   const labels = labelMatches(caption);

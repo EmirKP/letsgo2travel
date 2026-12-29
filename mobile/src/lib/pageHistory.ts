@@ -1,14 +1,22 @@
 type Page = { view: string; tab: string; cityCode?: string; budgetCityQuery?: string };
-type Write = { page: Page; url: string; replace: boolean };
+type Write<T> = { page: Page; url: string; replace: boolean; visit?: T };
 type RestorePage = (event: Pick<PopStateEvent, "state">) => void;
 
 // The host may evict its oldest entries or briefly refuse same-document
 // writes. Keep one latest destination while limited, never a stack of taps.
-export function createPageHistory(host: Window) {
+export function createPageHistory<T extends object = object>(host: Window) {
   const history = host.history;
   let depth = 0;
   let first = 0;
-  let waiting: Write | undefined;
+  let waiting: Write<T> | undefined;
+  // Search text, keyboard origins and list offsets belong to a visit, not a
+  // URL or history.state. Discard abandoned branches and bound WebView memory.
+  const visits = new Map<number, T>();
+  function store(index: number, visit: T) {
+    visits.delete(index);
+    visits.set(index, visit);
+    if (visits.size > 48) visits.delete(visits.keys().next().value!);
+  }
   let timer: number | undefined;
   let restore: RestorePage | undefined;
 
@@ -32,6 +40,10 @@ export function createPageHistory(host: Window) {
       if (attempt < 5) timer = host.setTimeout(() => flush(attempt + 1), 400 * 2 ** attempt);
       return;
     }
+    for (const index of visits.keys()) {
+      if (index === next || (!replace && index > next)) visits.delete(index);
+    }
+    if (waiting.visit) store(next, waiting.visit);
     waiting = undefined;
     depth = next;
     // A Back traversal does not shorten history.length. Only update the
@@ -41,6 +53,15 @@ export function createPageHistory(host: Window) {
 
   return {
     get current() { return Math.max(0, depth - first) + (waiting && !waiting.replace ? 1 : 0); },
+    get visit() { return waiting ? waiting.visit : visits.get(depth); },
+    remember(update: T) {
+      if (waiting) waiting.visit = { ...waiting.visit, ...update };
+      else store(depth, { ...visits.get(depth), ...update });
+    },
+    clearVisits() {
+      visits.clear();
+      if (waiting) delete waiting.visit;
+    },
     // During a deferred write, a second city or budget selection must be
     // compared with what is onscreen, not the previous address.
     get url() { return waiting?.url ?? host.location.href; },

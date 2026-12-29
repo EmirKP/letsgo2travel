@@ -47,6 +47,7 @@ import "./planner-family-budget.css";
 import "../components/map-journey-planner.css";
 import type { MapJourney } from "../lib/mapJourney";
 import type { JourneyToolId } from "../lib/appTools";
+import type { AirportOption } from "../lib/airports";
 import { readOfflineMapStatus } from "../lib/offlineMaps";
 
 const JourneyToolsHub = lazy(() => import("../components/JourneyToolsHub").then((module) => ({ default: module.JourneyToolsHub })));
@@ -105,6 +106,15 @@ function routeDate(plan: RoutePlan | undefined, locale: string) {
   return start && routeTiming(plan) === "dated" ? date(start + "T12:00:00", locale) + " · " : "";
 }
 
+function SavedRouteArtwork({ code }: { code?: string }) {
+  const src = destinationArtwork(code);
+  const [failed, setFailed] = useState("");
+  if (!src || src.startsWith("data:image/svg+xml,") || failed === src) {
+    return <span className="saved-icon plans-saved-artwork" aria-hidden="true"><TravelToolArtwork kind="explore" size={56} /></span>;
+  }
+  return <img className="saved-route-thumbnail" src={src} alt="" loading="lazy" decoding="async" width="67" height="78" onError={() => setFailed(src)} />;
+}
+
 function date(value: string, locale = "tr-TR") {
   try {
     return formatAppDate(new Date(value), locale, { day: "2-digit", month: "short", year: "numeric" });
@@ -113,9 +123,10 @@ function date(value: string, locale = "tr-TR") {
   }
 }
 
-export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, sectionRequestId = 0, guideRequest = 0, initialRouteId, onInitialRouteHandled, onOpenDestination, onOpenEvent, onOpenOfflineMap, onOpenTravelPack, onOpenCountryMap, onEditVisitedCountries, user, ownerId, accessToken, inviteCode, onInviteHandled, onOpenAccount, onNavigate, onNotice, onPrepareCockpit }: {
+export function TripsScreen({ initialTool, initialAirport, toolRequestId = 0, initialSection, sectionRequestId = 0, guideRequest = 0, initialRouteId, onInitialRouteHandled, onOpenDestination, onOpenEvent, onOpenOfflineMap, onOpenTravelPack, onOpenCountryMap, onEditVisitedCountries, user, ownerId, accessToken, inviteCode, onInviteHandled, onOpenAccount, onNavigate, onNotice, onPrepareCockpit }: {
   onPrepareCockpit?: (intent: RouteCockpitIntent) => void;
   initialTool?: JourneyToolId;
+  initialAirport?: AirportOption;
   toolRequestId?: number;
   initialSection?: LibrarySection;
   sectionRequestId?: number;
@@ -437,11 +448,18 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
     }
     knownRoutes = [...knownRouteItems.values()].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
-  const cloudRoutes = routeQueue ? cloudItems.filter((item) => item.mobileKind === "route_plan" && routeQueue[item.clientKey || ""]?.kind !== "delete" && !knownRoutes.some((route) => route.id === item.clientKey)) : [];
+  const localIds = routeQueue && cloudItems.length ? new Set(knownRoutes.map(route => route.id)) : null;
+  const cloudRoutes = routeQueue && localIds ? cloudItems.filter(item => {
+    const key = item.clientKey;
+    return item.mobileKind === "route_plan" && (!key || (routeQueue[key]?.kind !== "delete" && !localIds.has(key)));
+  }) : [];
   const searchText = normalizeSearchText(query);
   const matches = (...parts: (string | undefined)[]) => !searchText || normalizeSearchText(parts.filter(Boolean).join(" ")).includes(searchText);
-  const visibleRoutes = knownRoutes.filter(item => matches(item.plan.summary, ...item.plan.routes.map(route => `${route.name} ${route.country}`)));
-  const visibleCloudRoutes = cloudRoutes.filter(item => matches(item.title, item.destination));
+  // The overview only needs counts. Avoid traversing every saved stop on
+  // each render or while typing in a different collection.
+  const searchRoutes = libraryTab === "routes" && searchText;
+  const visibleRoutes = searchRoutes ? knownRoutes.filter(item => matches(item.plan.summary, ...item.plan.routes.map(route => `${route.name} ${route.country}`))) : knownRoutes;
+  const visibleCloudRoutes = searchRoutes ? cloudRoutes.filter(item => matches(item.title, item.destination)) : cloudRoutes;
   const routeGroups = libraryTab === "routes" ? [
     { key: "dated", label: routeText("Tarihli rotalar", "Dated routes", "Itinerare me datë", "Trasee cu dată") },
     { key: "dream", label: routeText("Hayalimdeki rotalar", "Dream routes", "Itineraret e ëndrrave", "Trasee de vis") },
@@ -458,8 +476,8 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
       routeGroups.find(group => group.key === timing)!.remote.push({saved, cloudPlan});
     }
   }
-  const visibleEvents = savedEvents.filter(event => matches(event.title, event.city, event.venue));
-  const visibleFavorites = favorites.filter(country => matches(country.name, countryName(country.alpha3, country.name), country.alpha3));
+  const visibleEvents = libraryTab === "events" && searchText ? savedEvents.filter(event => matches(event.title, event.city, event.venue)) : savedEvents;
+  const visibleFavorites = libraryTab === "countries" && searchText ? favorites.filter(country => matches(country.name, countryName(country.alpha3, country.name), country.alpha3)) : favorites;
   const categories: { id: LibrarySection; icon: TravelToolArtworkKind; title: string; note: string; count: number }[] = [
     { id: "routes", icon: "explore", title: copy("Rotalarım", "My routes"), note: copy("Kaydettiğin gezi planları", "Your saved travel plans"), count: knownRoutes.length + cloudRoutes.length },
     { id: "places", icon: "saved", title: copy("Yerlerim", "My places"), note: copy("Kaydettiğin yerler ve kişisel işaretlerin", "Saved places and your personal pins", "Vendet dhe shenjat e tua të ruajtura"), count: savedPlaces.items.length + personalPins.items.length },
@@ -524,12 +542,11 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
       {undo && undo.owner === (ownerId || null) && <div className="daily-undo" role="status"><span>{copy("Kayıt kaldırıldı.", "Item removed.")}</span><button type="button" disabled={undo.pending.kind === "route" && localReadError.routes} onClick={undoDelete}>{copy("Geri al", "Undo")}</button><button type="button" aria-label={copy("Geri almayı kapat", "Dismiss undo")} onClick={() => setUndo(null)}><Icon name="close" size={17}/></button></div>}
       {cloudError && (libraryTab === "all" || libraryTab === "routes") && <div className="daily-load-error" role="status"><p>{cloudError}</p><button type="button" onClick={() => setCloudRetry(value => value + 1)}>{copy("Yeniden dene", "Retry")}</button></div>}
       {((localReadError.routes && (libraryTab === "all" || libraryTab === "routes")) || (localReadError.favorites && (libraryTab === "all" || libraryTab === "countries")) || (localReadError.events && (libraryTab === "all" || libraryTab === "events"))) && <div className="daily-load-error" role="status"><p>{copy("Cihazdaki kayıtların kontrol edilemedi. Kayıtların değiştirilmedi; yeniden okuyabilirsin.", "On-device records could not be checked. Nothing was changed; you can retry reading them.", "Regjistrimet në pajisje nuk u kontrolluan. Asgjë nuk u ndryshua; provo t’i lexosh përsëri.")}</p><button type="button" onClick={refreshLocal}>{copy("Yeniden oku", "Read again", "Lexo përsëri")}</button></div>}
-      {selectedCategory && libraryTab !== "places" && selectedCategory.count > 0 && <label className="daily-library-search">
+      {selectedCategory && libraryTab !== "places" && selectedCategory.count > 0 && <div className="daily-library-search">
         <Icon name="search" size={20}/>
-        <span className="sr-only">{copy("Kayıtlarında ara", "Search saved items")}</span>
-        <input ref={searchInput} type="search" value={query} placeholder={copy("Ara", "Search", "Kërko") + "…"} onChange={event => setQuery(event.target.value)}/>
+        <input ref={searchInput} type="search" aria-label={copy("Kayıtlarında ara", "Search saved items")} value={query} placeholder={copy("Ara", "Search", "Kërko") + "…"} onChange={event => setQuery(event.target.value)}/>
         {query && <button type="button" onClick={clearQuery} aria-label={copy("Aramayı temizle", "Clear search")}><Icon name="close" size={17}/></button>}
-      </label>}
+      </div>}
       {selectedCategory && libraryTab !== "places" && !selectedCategoryUnavailable && searchText && visibleCount === 0 && <div className="daily-search-empty" role="status">
         <p>{copy("Bu aramayla eşleşen kaydın yok.", "No saved items match this search.")}</p>
         <button type="button" onClick={clearQuery}>{copy("Aramayı temizle", "Clear search")}</button>
@@ -549,7 +566,7 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
       /> : <button className={`trips-collaboration-entry${inviteCode ? " has-invite" : ""}`} type="button" onClick={onOpenAccount}><span className="plans-collaboration-artwork"><TravelToolArtwork kind="community" size={56}/></span><div><small>{inviteCode ? copy("DAVETİN HAZIR", "YOUR INVITE IS READY") : copy("BİRLİKTE PLANLA", "PLAN TOGETHER")}</small><strong>{inviteCode ? copy("Katılmak için hesabına giriş yap", "Sign in to join the trip") : copy("Arkadaşlarınla aynı seyahate katıl", "Join the same trip with friends")}</strong><p>{inviteCode ? copy("Giriş yaptıktan sonra davet otomatik açılacak; kodu yeniden girmeyeceksin.", "Your invitation will open automatically after sign-in—no need to enter the code again.") : copy("Davet bağlantısı, oylama ve ortak masraflar için giriş yap.", "Sign in for invitations, voting and shared expenses.")}</p></div><Icon name="chevron" size={17} /></button>)}
       {libraryTab === "travel" && <details className="daily-featured-disclosure" open={otherToolsOpen} onToggle={event => setOtherToolsOpen(event.currentTarget.open)}><summary><Icon name="compass" size={18}/>{copy("Diğer seyahat araçları", "Other travel tools")}<Icon name="chevron" size={16}/></summary>
       {otherToolsOpen && <Suspense fallback={<section className="journey-tools-loading" role="status" aria-live="polite"><span className="button-loader dark" /><div><strong>{copy("Seyahat araçların hazırlanıyor", "Preparing your travel tools")}</strong><small>{copy("Yalnız gerekli bölüm yükleniyor.", "Only the required section is loading.")}</small></div></section>}>
-        <JourneyToolsHub tripOptions={cardTrips} onEditVisitedCountries={onEditVisitedCountries} onOpenAccount={onOpenAccount} initialTool={requestedTool} toolRequestId={requestedToolId} user={user} ownerId={ownerId} accessToken={accessToken} onNavigate={onNavigate} onNotice={onNotice} />
+        <JourneyToolsHub tripOptions={cardTrips} onEditVisitedCountries={onEditVisitedCountries} onOpenAccount={onOpenAccount} initialTool={requestedTool} toolRequestId={requestedToolId} initialAirport={requestedTool === "airport" && !activeLocalToolRequest ? initialAirport : undefined} user={user} ownerId={ownerId} accessToken={accessToken} onNavigate={onNavigate} onNotice={onNotice} />
       </Suspense>}
       </details>}
 
@@ -605,7 +622,14 @@ export function TripsScreen({ initialTool, toolRequestId = 0, initialSection, se
           <h2>{group.label} · {group.local.length + group.remote.length}</h2>
           {group.key === "dream" && <span>{routeText("Henüz seyahat tarihi seçmedin.", "No travel date chosen yet.", "Ende pa datë udhëtimi.", "Nu ai ales încă data călătoriei.")}</span>}
         {group.local.map((saved) => <article className="saved-card" key={saved.id}>
-          <div className="saved-card-head"><img className="saved-route-thumbnail" src={destinationArtwork(saved.plan.routes[0]?.destinationCode)} alt="" loading="lazy" width="64" height="54" /><button className="saved-card-open" onClick={() => setSelectedPlan({ id: saved.id, title: saved.plan.routes.map((route) => route.name).join(" · "), createdAt: saved.createdAt, input: saved.input, plan: saved.plan })}><small>{routeDate(saved.plan, dateLocale)}{saved.input?.days}</small><strong>{saved.plan.routes.map((route) => route.name).join(" · ")}</strong></button><button disabled={Boolean(busyCloud) || localReadError.routes} onClick={() => setPendingDelete({ kind: "route", item: saved })} aria-label={copy("Rotayı sil", "Delete route")}><Icon name="trash" size={18} /></button></div>
+          <div className="saved-card-head">
+            <SavedRouteArtwork code={saved.plan.routes[0]?.destinationCode} />
+            <button className="saved-card-open" onClick={() => setSelectedPlan({ id: saved.id, title: saved.plan.routes.map((route) => route.name).join(" · "), createdAt: saved.createdAt, input: saved.input, plan: saved.plan })}>
+              <small>{routeDate(saved.plan, dateLocale)}{saved.input?.days}</small>
+              <strong>{saved.plan.routes.map((route) => route.name).join(" · ")}</strong>
+            </button>
+            <button disabled={Boolean(busyCloud) || localReadError.routes} onClick={() => setPendingDelete({ kind: "route", item: saved })} aria-label={copy("Rotayı sil", "Delete route")}><Icon name="trash" size={18} /></button>
+          </div>
           <small role="status">{!ownerId ? copy("Bu cihazda", "On this device") : routeQueue?.[saved.id]?.pending || !routeQueue?.[saved.id] ? copy("Eşitleme bekliyor", "Waiting to sync") : copy("Hesaba kaydedildi", "Saved to account")}</small>
           <small className="saved-route-updated">{copy("Çevrimdışı kopya · Son kayıt:", "Offline copy · Last saved:", "Kopje pa internet · Ruajtur së fundmi:")} <time dateTime={saved.createdAt}>{formatAppDate(new Date(saved.createdAt), dateLocale, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</time></small>
           <p><RouteTranslation text={saved.plan.summary} sourceLocale={saved.plan.routes[0]?.mapJourney?.planning?.locale} accessToken={accessToken}/></p>

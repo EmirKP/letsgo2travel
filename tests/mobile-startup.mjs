@@ -143,26 +143,166 @@ function runStartupEffect(marker, globals) {
   const code = ts.transpileModule('(' + effect.getText(appSource) + ')()', {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
+  if (marker === 'app.getLaunchUrl()') {
+    const refs = {
+      ...nativeParsers, journeyGuideGuard: {current:null}, historyDepth: {url:'#home',current:0},
+      activeViewRef: {current:'home'}, profileOwnerRef: {current:null}, pendingNavigationRef: {current:null},
+      setJourneyGuideMap() {}, setPendingJourneyGuideLink() {},
+    };
+    for (const key of Object.keys(refs)) if (!(key in globals)) globals[key] = refs[key];
+  }
   return vm.runInNewContext(code, globals);
 }
 
-test('Cold and warm QR links survive session restoration and are bound to the correct account', async () => {
+function parser(name) {
   const deepLinks = {};
-  const code = ts.transpileModule(readFileSync('mobile/src/lib/deepLink.ts','utf8'), {
+  const code = ts.transpileModule(readFileSync('mobile/src/lib/' + name + '.ts','utf8'), {
     compilerOptions: {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
   }).outputText;
   vm.runInNewContext(code, {exports:deepLinks, URL, URLSearchParams});
+  return deepLinks;
+}
+const nativeParsers = {...parser('deepLink'),...parser('journeyGuideIntent')};
+function isAccountOpen(bridge) {
+  function find(node) {
+    if (ts.isVariableDeclaration(node) && node.name.getText(appSource) === 'accountOpen') return node.initializer;
+    return ts.forEachChild(node, find);
+  }
+  return vm.runInNewContext(find(appSource).getText(appSource), {accountRequested:false,...bridge});
+}
+const guideUrl = 'letsgo2travel://journey?journeyId=saved-one&day=2';
+const qrUrl = 'letsgo2travel://cockpit?tripId=10000000-0000-4000-8000-000000000001&open=itinerary';
+function nativeRoutes(overrides = {}) {
+  let open, launch;
+  const visited = [], maps = [], reads = [], requests = [];
+  const bridge = {
+    isNativePlatform: () => true,
+    plugin: () => ({getLaunchUrl: () => new Promise(resolve => {launch=resolve;})}),
+    addPluginListener: async (_,name,fn) => { if(name === 'appUrlOpen') open=fn; },
+    journeyGuideLinkCounter: {current:0}, profileOwnerRef: {current:'a'},
+    auth:{loading:false,accessToken:'fixture'},onboardingOpen:false,ownerId:'a',pendingJourneyGuideLink:null,
+    setPendingJourneyGuideLink: value => {bridge.pendingJourneyGuideLink=value;},
+    viewFromUrl: url => url.includes('cockpit')?'cockpit':url.endsWith('#profile')?'profile':null,
+    tripInviteFromUrl: () => '', setCockpitFocusTripId: id => requests.push(id),
+    navigate: target => visited.push(target), setJourneyGuideMap: value => maps.push(value),
+    readMapJourneys: owner => {reads.push(owner); return {items:[{id:'saved-one',dayCount:2}]};},
+    setJourneyGuideTripRequest: value => requests.push(value),
+    setReleaseOpen() {}, setNotificationsOpen() {}, setTodayTripId() {},
+    ...overrides,
+  };
+  const stop = runStartupEffect('app.getLaunchUrl()',bridge);
+  return { bridge, visited, maps, reads, requests, stop, open:url=>open({url}),
+    launch:async url=>{launch({url});await new Promise(resolve=>setImmediate(resolve));},
+    consume:()=>runStartupEffect('!pendingJourneyGuideLink',bridge) };
+}
+
+test('Cold and warm invitations preserve leading zeros before entering Plans and supersede pending QR links',async()=>{
+  const {parseTripInvite}=parser('../../../lib/trip-invite');
+  for(const cold of [false,true])for(const url of ['tr.com.letsgo2travel.app://open?tripInvite=001234','https://www.letsgo2travel.com.tr/davet/001234']){
+    const steps=[];
+    const h=nativeRoutes({
+      tripInviteFromUrl:parseTripInvite,
+      rememberTripInvite:code=>{steps.push(['remember',code]);return code;},
+      setCockpitInviteCode:code=>steps.push(['show',code]),
+      navigate:(target,options)=>steps.push([target,Boolean(options?.replace)]),
+    });
+    if(cold)await h.launch(url);
+    else {
+      h.open(qrUrl);
+      assert.ok(h.bridge.pendingJourneyGuideLink);
+      h.open(url);
+      await h.launch(guideUrl);
+    }
+    h.consume();
+    assert.deepEqual(steps,[['remember','001234'],['show','001234'],['trips',cold]]);
+    assert.equal(h.bridge.pendingJourneyGuideLink,null);
+    assert.deepEqual(h.requests,[]);
+    assert.deepEqual(h.reads,[]);
+    h.stop();
+  }
+});
+
+test('Only the latest valid destination survives delayed setup, without replacing it with an older itinerary', async () => {
+  for(const first of [guideUrl,qrUrl]) {
+    const h = nativeRoutes();
+    h.bridge.onboardingOpen = true;
+    await h.launch(first); h.consume();
+    const original = h.bridge.pendingJourneyGuideLink;
+    assert.ok(original);
+    for(const bad of [guideUrl+'&day=3',qrUrl+'&tripId=invalid',qrUrl+'&open=invalid','letsgo2travel://auth/callback','unsupported']) {
+      h.open(bad);
+      assert.deepEqual(h.visited,[]);
+      assert.deepEqual(h.requests,[]);
+      assert.equal(h.bridge.pendingJourneyGuideLink,original);
+    }
+    h.open('letsgo2travel://open/#profile');
+    h.bridge.onboardingOpen=false; h.consume();
+    assert.deepEqual(h.visited,['profile']); assert.deepEqual(h.reads,[]); assert.deepEqual(h.requests,[]);
+    assert.equal(h.bridge.pendingJourneyGuideLink,null); h.stop();
+  }
+});
+
+test('A pending native day cannot read a same-id journey or request a linked trip on another account',async()=>{
+  for(const cold of [false,true]) for(const url of [guideUrl,guideUrl+'&tripId=10000000-0000-4000-8000-000000000001',qrUrl]){
+    const h=nativeRoutes();
+    if(!cold) h.open(url);
+    h.bridge.profileOwnerRef.current=h.bridge.ownerId='b';
+    if(cold) await h.launch(url);
+    h.consume();
+    assert.deepEqual(h.visited,[]); assert.deepEqual(h.reads,[]); assert.deepEqual(h.requests,[]);
+    h.stop();
+  }
+});
+
+test('An outstanding cold link cannot undo a newer tab, city or in-progress transition',async()=>{
+  for(const change of [h=>{h.activeViewRef.current='profile';},h=>{h.historyDepth.url='#city/CDG';},h=>{h.pendingNavigationRef.current={view:'trips'};}]){
+    const h=nativeRoutes();
+    change(h.bridge); await h.launch(guideUrl); h.consume();
+    assert.deepEqual(h.reads,[]); assert.deepEqual(h.maps,[]); h.stop();
+  }
+});
+
+test('A native destination respects the open editor save decision and never resumes after cleanup',()=>{
+  for(const leave of [false,true]){
+    const h=nativeRoutes();
+    let confirm;
+    h.bridge.journeyGuideGuard.current={journeyId:'saved-one',leave:fn=>{confirm=fn;}};
+    h.open('letsgo2travel://open/#profile');
+    assert.deepEqual(h.maps,[]); assert.deepEqual(h.visited,[]);
+    if(!leave) h.stop();
+    confirm();
+    assert.deepEqual(h.maps,leave?[null]:[]); assert.deepEqual(h.visited,leave?['profile']:[]);
+    h.stop();
+  }
+});
+
+test('Only a blank automatic QR prompt closes when the next link is public',()=>{
+  for(const requested of [false,true]){
+    const h=nativeRoutes();
+    h.bridge.ownerId=h.bridge.profileOwnerRef.current=null;
+    h.open(qrUrl);
+    assert.equal(isAccountOpen(h.bridge),true);
+    h.bridge.accountRequested=requested;
+    h.open('letsgo2travel://open/#profile');
+    assert.equal(isAccountOpen(h.bridge),requested);
+    assert.deepEqual(h.visited,['profile']);
+    assert.equal(h.bridge.pendingJourneyGuideLink,null);
+    h.stop();
+  }
+});
+
+test('Cold and warm QR links survive session restoration and are bound to the correct account', async () => {
   const tripId = '10000000-0000-4000-8000-000000000001';
   const url = 'letsgo2travel://cockpit?tripId=' + tripId + '&open=itinerary';
   for (const cold of [true, false]) {
-    let open, signIn = 0;
+    let open;
     const visited = [], requests = [], focused = [];
     const bridge = {
-      ...deepLinks, isNativePlatform: () => true, isJourneyGuideUrl: () => false, viewFromUrl: () => 'cockpit',
+      ...nativeParsers, isNativePlatform: () => true, isJourneyGuideUrl: () => false, viewFromUrl: () => 'cockpit',
       tripInviteFromUrl: () => '', plugin: () => ({getLaunchUrl: async () => cold ? {url} : undefined}),
       addPluginListener: async (_,name,fn) => { if(name === 'appUrlOpen') open=fn; },
       journeyGuideLinkCounter: {current:0}, profileOwnerRef: {current: null},
-      auth: {loading:true}, ownerId: null, onboardingOpen:false, setAccountOpen: () => signIn++,
+      auth: {loading:true}, ownerId: null, onboardingOpen:false,
       setPendingJourneyGuideLink: link => { bridge.pendingJourneyGuideLink = link; },
       setReleaseOpen() {}, setNotificationsOpen() {}, setTodayTripId() {},
       setCockpitFocusTripId: id => focused.push(id), setJourneyGuideTripRequest: request => requests.push(request),
@@ -172,12 +312,13 @@ test('Cold and warm QR links survive session restoration and are bound to the co
     await new Promise(resolve=>setImmediate(resolve));
     if (!cold) open({url});
     const resume = () => runStartupEffect('!pendingJourneyGuideLink',bridge);
-    resume(); assert.equal(signIn,0); assert.equal(visited.length,0);
+    resume(); assert.equal(isAccountOpen(bridge),false); assert.equal(visited.length,0);
     bridge.auth.loading = false;
-    if (!cold) { resume(); assert.equal(signIn,1); assert.equal(visited.length,0); }
+    if (!cold) { resume(); assert.equal(isAccountOpen(bridge),true); assert.equal(visited.length,0); }
     bridge.ownerId = bridge.profileOwnerRef.current = 'owner-a';
     bridge.auth.accessToken = 'local-fixture';
     resume(); resume();
+    assert.equal(isAccountOpen(bridge),false);
     assert.deepEqual(visited, [['cockpit',cold]]); assert.deepEqual(focused,[tripId]);
     assert.equal(requests[0].owner,'owner-a');
     assert.deepEqual({...requests[0].request},{tripId,open:'itinerary',requestId:1});

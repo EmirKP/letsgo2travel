@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { addPluginListener, isIOSNative, plugin } from '../lib/capacitor';
 import { createId } from '../lib/id';
+import { useJourneyVisible } from '../lib/journeyVisibility';
 import { useI18n } from '../lib/i18n';
 import { getThemeSnapshot, subscribeTheme } from '../lib/theme';
 import type { JourneyMapPoint, JourneyMapProps, JourneyMapViewport } from './journeyMapTypes';
@@ -116,6 +117,22 @@ function measuredLayout(canvas: HTMLElement, props: JourneyMapProps) {
   };
 }
 
+function mapPin<T extends JourneyMapPoint>(point: T, label: string, locale: string) {
+  const category = journeyMapCategory(point.category, locale);
+  return { ...point, label: `${label}${point.category ? ` · ${category.label}` : ''}`, categorySymbol: category.symbol, categoryLabel: category.label };
+}
+
+function stopPins(props: JourneyMapProps, day: number | null, locale: string) {
+  // A tour only shows numbered pins. Keep late editor photos and metadata
+  // out of its comparison key so they cannot interrupt a playing preview.
+  const raw = props.tour ? props.stops.filter(stop => day == null || stop.day === day)
+    .map(({ id, name, latitude, longitude, day, order, category }) => ({ id, name, latitude, longitude, day, order, category }))
+    : props.stops;
+  const pins = raw.map(stop => mapPin(stop, props.labels.stop(stop.order, stop.day,
+    stop.name || journeyMapCategory(stop.category, locale).label), locale));
+  return { source: props.stops, label: props.labels.stop, tour: !!props.tour, day, locale, pins, key: JSON.stringify(pins) };
+}
+
 /** Real on-device MapKit; this component never starts discovery, routing or GPS. */
 export function NativeJourneyMap(props: JourneyMapProps) {
   const { copy, locale } = useI18n();
@@ -127,32 +144,9 @@ export function NativeJourneyMap(props: JourneyMapProps) {
   const schedule = useRef<(sample?:boolean) => void>(() => {});
   const [attempt, setAttempt] = useState(0);
   const retriedOwner = useRef<string | null>(null);
-  const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
+  const visible = useJourneyVisible();
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const owner = props.ownerId ? `user:${props.ownerId}` : 'guest';
-
-  useEffect(() => {
-    let disposed = false;
-    let nativeVisibility: Listener | null = null;
-    const visibility = () => setVisible(document.visibilityState !== 'hidden');
-    const pageHide = () => setVisible(false);
-    document.addEventListener('visibilitychange', visibility);
-    window.addEventListener('pagehide', pageHide);
-    window.addEventListener('pageshow', visibility);
-    void addPluginListener('App', 'appStateChange', value => {
-      if (!disposed && typeof value.isActive === 'boolean') setVisible(value.isActive && document.visibilityState !== 'hidden');
-    }).then(listener => {
-      if (disposed) void listener?.remove().catch(() => {});
-      else nativeVisibility = listener;
-    });
-    return () => {
-      disposed = true;
-      document.removeEventListener('visibilitychange', visibility);
-      window.removeEventListener('pagehide', pageHide);
-      window.removeEventListener('pageshow', visibility);
-      void nativeVisibility?.remove().catch(() => {});
-    };
-  }, []);
 
   useEffect(() => {
     if (!visible) return;
@@ -176,6 +170,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
     let dragLayout: { panel: HTMLElement; origin: number; props: JourneyMapProps; layout: ReturnType<typeof measuredLayout>; staticKey?: string; acknowledged?: number } | undefined;
     let sentEditor: { props: JourneyMapProps; locale: string; theme: string } | undefined;
     let previousRoutes: JourneyMapProps['routes'], routeKey = '', sentRouteKey = '', lastProgress = -1;
+    let cachedPins: ReturnType<typeof stopPins> | undefined, sentPinKey = '';
     let previousDay: number | null = null, routes: NonNullable<JourneyMapProps['routes']> = [];
     let sentArea: { center: Coordinate; locale: string } | undefined;
     let renderedLandmarks = new Set<string>();
@@ -280,6 +275,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         const selectedPlaceId = latest.selectedPlaceId ?? null;
         const selectionChanged = selectedPlaceId !== lastSelection;
         const canPatch = nativeShown && supportsLayout && !latest.tour && (!selectionChanged || supportsSelection);
+        const sameEditor = sentEditor?.props === latest && sentEditor.locale === locale && sentEditor.theme === theme;
         // Dragging and moving overlays change only the native clipping area.
         // Retain the polyline and stop arrays on both sides of the bridge.
         const syncEditor = async () => {
@@ -294,6 +290,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
               })) as { applied?: boolean } | undefined;
               applied = result?.applied === true;
               if (!applied) supportsEdge = false;
+              if (!active()) return false;
             }
             if (!applied) {
               const packet = { ...identity, revision: ++revision, ...layout };
@@ -302,22 +299,18 @@ export function NativeJourneyMap(props: JourneyMapProps) {
                 : bridge.updateLayout(packet)) as { applied?: boolean } | undefined;
               applied = result?.applied === true;
             }
-            if (sample && applied) sample.acknowledged = revision;
+            // A lost patch would otherwise leave MapKit intercepting taps on
+            // the panel. Reconcile once through a full state update instead.
+            if (!applied) return false;
+            if (sample) sample.acknowledged = revision;
             lastLayout = layoutKey;
             lastSelection = selectedPlaceId;
           }
           sentEditor = { props: latest, locale, theme };
+          return true;
         };
-        if (canPatch && sentEditor?.props === latest
-          && sentEditor.locale === locale && sentEditor.theme === theme) {
-          await syncEditor();
-          return;
-        }
+        if (canPatch && sameEditor && (await syncEditor() || !active())) return;
         const cluster = latest.labels.cluster(0).replace('0', '{count}');
-        const annotated = <T extends JourneyMapPoint>(point: T, label: string) => {
-          const category = journeyMapCategory(point.category, language.current);
-          return { ...point, label: `${label}${point.category ? ` · ${category.label}` : ''}`, categorySymbol: category.symbol, categoryLabel: category.label };
-        };
         // The parent memoizes provider geometry. Keep this outside the per-frame
         // header so a long route is never re-encoded for each preview tick.
         const day = tour ? latest.activeDay ?? null : null;
@@ -327,11 +320,13 @@ export function NativeJourneyMap(props: JourneyMapProps) {
           routes = day == null ? latest.routes ?? [] : (latest.routes ?? []).filter(route => route.day === day);
           routeKey = JSON.stringify(routes);
         }
-        // Tour pins only need a number. Late photo/metadata arrivals and
-        // routes for other days must not reset a playing preview.
-        const stops = tour ? latest.stops.filter(stop => day == null || stop.day === day)
-          .map(({ id, name, latitude, longitude, day, order, category }) => ({ id, name, latitude, longitude, day, order, category }))
-          : latest.stops;
+        // GPS and peer movement do not change the current day's pins. Cache
+        // only this session's last immutable inputs, never the locations.
+        if (tour?.mode !== 'active' || !cachedPins || cachedPins.source !== latest.stops || cachedPins.day !== day ||
+          cachedPins.locale !== locale || cachedPins.label !== latest.labels.stop || cachedPins.tour !== !!tour) {
+          cachedPins = stopPins(latest, day, locale);
+        }
+        const { pins: stops, key: pinKey } = cachedPins;
         const anchor = stops[0] ?? latest.center;
         const nextAnchor = tour ? `${day}:${anchor.latitude}:${anchor.longitude}` : '';
         if (nextAnchor !== anchorKey) { anchorKey = nextAnchor; viewedCenter = undefined; }
@@ -347,8 +342,8 @@ export function NativeJourneyMap(props: JourneyMapProps) {
           : undefined;
         const payload = {
           ...identity,
-          center: latest.center, stops: stops.map(stop => annotated(stop, latest.labels.stop(stop.order, stop.day, stop.name || journeyMapCategory(stop.category, language.current).label))),
-          discoveredPlaces: (tour ? [] : latest.discoveredPlaces ?? []).map(point => annotated(point, latest.labels.place(point.name || journeyMapCategory(point.category, language.current).label))),
+          center: latest.center,
+          discoveredPlaces: (tour ? [] : latest.discoveredPlaces ?? []).map(point => mapPin(point, latest.labels.place(point.name || journeyMapCategory(point.category, locale).label), locale)),
           activeDay: latest.activeDay ?? null,
           tour: tour ? { mode: tour.mode, tilt: tour.tilt, completedIds: tour.completedIds, nextId: tour.nextId, focusKey: tour.focusKey, location,
             approaching: location && tour.approaching === true ? true : undefined,
@@ -366,11 +361,8 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         const key = JSON.stringify(walking ? { ...payload, tour: {
           ...payload.tour, location:true, heading:undefined, friends:undefined,
         }} : payload);
-        const sameContent = !refreshArea && nativeShown && key === lastState && routeKey === sentRouteKey;
-        if (sameContent && canPatch) {
-          await syncEditor();
-          return;
-        }
+        const sameContent = !refreshArea && nativeShown && key === lastState && routeKey === sentRouteKey && pinKey === sentPinKey;
+        if (sameContent && canPatch && !sameEditor && (await syncEditor() || !active())) return;
         if (sameContent && !selectionChanged && layoutKey === lastLayout) {
           if (walking && walkers !== lastWalkers) {
             if (supportsWalkers) {
@@ -389,7 +381,8 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         // Keep meshes out of the state hash and all progress, GPS and UI updates.
         // MapKit retains them within this session until the area changes or the tour ends.
         const scenery = refreshArea ? tourScenery(area, locale) : undefined;
-        const result = await bridgeDeadline(operation.call(bridge, { ...payload, ...layout, ...scenery, selectedPlaceId, routes, progress, revision: ++revision }));
+        const result = await bridgeDeadline(operation.call(bridge, { ...payload, ...layout, ...scenery, selectedPlaceId, stops, routes, progress, revision: ++revision }));
+        if ((result as { applied?: boolean } | undefined)?.applied === false) { fail(); return; }
         if (firstShow) {
           const capabilities = result as { editorLayout?: boolean; editorSelection?: boolean; editorEdge?: boolean; walkers?:boolean } | undefined;
           supportsLayout = !!bridge.updateLayout && capabilities?.editorLayout === true;
@@ -410,6 +403,7 @@ export function NativeJourneyMap(props: JourneyMapProps) {
         lastSelection = selectedPlaceId;
         sentEditor = tour ? undefined : { props: latest, locale, theme };
         sentRouteKey = routeKey;
+        sentPinKey = pinKey;
         lastProgress = progress;
         setStatus('ready');
         // New MapKit builds signal their first complete tile pass. Keep older

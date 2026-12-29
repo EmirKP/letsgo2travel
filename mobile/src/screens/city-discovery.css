@@ -35,7 +35,10 @@
 .city-discovery-country-flag .country-flag { display:block; width:32px; height:32px; max-width:32px; max-height:32px; border-radius:50%; object-fit:cover; object-position:center; box-shadow:none; }
 .city-discovery-country-card > strong { display:block; flex:1; min-width:0; color:var(--theme-ink,#173353); font-size:16px; font-weight:600; line-height:1.4; letter-spacing:-.01em; overflow-wrap:anywhere; }
 .city-discovery-country-card > svg { flex:0 0 auto; color:var(--theme-muted,#65758a); opacity:.7; }
-.city-discovery-country-list .city-discovery-country-card:focus-visible { border-radius:9px; outline-offset:-3px; }
+/* The list clips its rounded corners. Keep all four edges inside the row. */
+.editorial-app .screen.city-discovery .city-discovery-country-list .city-discovery-country-card:focus-visible {
+  border-radius:10px; outline:3px solid var(--theme-link,#176ced); outline-offset:-4px; box-shadow:none;
+}
 .city-discovery-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .city-discovery-tile { position:relative; min-width:0; }
 .city-discovery-card { position:relative; isolation:isolate; display:block; width:100%; min-width:0; min-height:44px; padding:0; overflow:hidden; aspect-ratio:.83; border:1px solid var(--theme-border,#dce5f1); border-radius:19px; background:var(--theme-soft,#eaf0f8); color:#fff; text-align:left; box-shadow:0 3px 12px #092a4510; }

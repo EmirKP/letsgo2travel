@@ -33,6 +33,18 @@ test('Android travel inbox matches the existing Capacitor owner and refresh cont
   }
 });
 
+test('Android verifies the reviewed millisecond timestamp and checks the owner inside the delete transaction',()=>{
+  const plugin=java('TravelSharePlugin'),inbox=java('TravelShareInbox');
+  assert.match(plugin,/getData\(\)\.has\("createdAt"\)/);
+  assert.match(plugin,/getData\(\)\.opt\("createdAt"\)/);
+  assert.match(plugin,/inbox\.remove\(owner, call\.getString\("id"\), createdAt\)/);
+  assert.match(plugin,/put\("changed", true\)/);
+  assert.match(inbox,/void remove\(String owner, String id\)\s*\{\s*remove\(owner, id, null\)/);
+  const guard=inbox.slice(inbox.indexOf('boolean remove(String owner'),inbox.indexOf('void clear(String owner'));
+  assert.match(guard,/beginTransaction\(\)[\s\S]*check\(owner\)[\s\S]*delete\("links", "owner=\? AND id=\? AND created=\?"[\s\S]*setTransactionSuccessful\(\)[\s\S]*endTransaction\(\)/);
+  assert.match(guard,/new String\[\]\{owner, id, Long\.toString\(createdAt\)\}/);
+});
+
 test('All Android share dialog messages are localized in the four app languages', () => {
   const names = locale => {
     const text = read('res/values' + locale + '/travel_share.xml');

@@ -126,9 +126,30 @@ final class TravelShareInbox extends SQLiteOpenHelper {
     }
 
     void remove(String owner, String id) {
-        check(owner);
+        remove(owner, id, null);
+    }
+
+    // False only when a different copy now occupies the reviewed link's ID.
+    boolean remove(String owner, String id, Long createdAt) {
         if (id == null || !id.matches("[A-Za-z0-9_-]{43}")) throw new IllegalArgumentException("Invalid share ID");
-        getWritableDatabase().delete("links", "owner=? AND id=?", new String[]{owner, id});
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            check(owner);
+            boolean complete = true;
+            if (createdAt == null) {
+                db.delete("links", "owner=? AND id=?", new String[]{owner, id});
+            } else if (db.delete("links", "owner=? AND id=? AND created=?",
+                    new String[]{owner, id, Long.toString(createdAt)}) == 0) {
+                try (Cursor row = db.rawQuery("SELECT 1 FROM links WHERE owner=? AND id=?", new String[]{owner, id})) {
+                    complete = !row.moveToFirst();
+                }
+            }
+            db.setTransactionSuccessful();
+            return complete;
+        } finally {
+            db.endTransaction();
+        }
     }
 
     void clear(String owner) {

@@ -35,7 +35,7 @@ const button=(t,label)=>find(t,'button',p=>text(p.children)===label);
 const baseTrip=()=>({id:'test-trip',userId:'test-user-a',destinationCountry:'Türkiye',destinationCode:'TR',destinationCity:'Bodrum',startDate:'2026-10-05',endDate:'2026-10-08',status:'upcoming',updatedAt:'2026-10-01T08:00:00Z',checklistItems:[{id:'event',kind:'event',label:'Concert',eventStartsAt:'2026-10-06T18:00:00Z',completed:false}],originIata:null,destinationIata:null,departureAt:null,arrivalAt:null,flightPnr:'OLD123',flightNumber:null,airline:null});
 function fixture(){const host=hooks(),editorHost=hooks(),updates=[],reads=[];let latest=baseTrip(),reloadWait=null;const shared={'react/jsx-runtime':{jsx,jsxs:jsx},'../lib/i18n':{useI18n:()=>i18n},'../data/countries':{COUNTRY_LIST:[{alpha3:'TUR',name:'Türkiye'}]},'../data/countryIso':{alpha2FromAlpha3:()=> 'TR',alpha3FromAlpha2:()=> 'TUR'},'../lib/dates':dates,'../lib/cockpitForm':form};
   const Screen=load('mobile/src/screens/CockpitScreen.tsx',{...shared,'../lib/offlineTrips':{cacheTripList:()=>true,forgetOfflineTrip:()=>{}},react:{...host.react,lazy:()=> 'LazyComponent',Suspense:'Suspense'},'../../../lib/event-time':require('../lib/event-time.ts'),'../lib/localeFormatting':{formatAppDate:(d)=>d.toISOString().slice(0,10)},'../lib/eventTripIntent': { validEventTripIntent: () => false }, '../lib/cockpitJourney':{validJourneyIntent:()=>false},'../lib/journeyCountry':{journeyCountry:()=>null},'../lib/flightSelection':{activeFlightExpiry:()=>false},'../../../lib/flight-progress':{},'../../../lib/airport-time-zones':airportZones,'../../../lib/zoned-time':zones,'../lib/airports':{},'../lib/liveActivity':{syncFlightReminders:async()=>{},endAllFlightActivities:async()=>{}},'../lib/id':{createId:()=> 'test-id'},'../lib/native':{},'../lib/supabaseData':{listCockpitTrips:async(...args)=>{reads.push(args);return reloadWait?reloadWait.promise:[structuredClone(latest)];},areFlightFieldsSupported:()=>true,getSupabaseDataErrorMessage:(_e,fallback)=>fallback,updateCockpitTrip:(owner,id,update,token,version)=>{const wait=deferred();updates.push({owner,id,update,token,version,...wait});return wait.promise;}}}).CockpitScreen;
-  const Editor=load('mobile/src/components/CockpitTripEditor.tsx',{...shared,react:editorHost.react,'../lib/cockpitEdit':edit}).CockpitTripEditor;
+  const Editor=load('mobile/src/components/CockpitTripEditor.tsx',{...shared,'../../../lib/airport-time-zones':airportZones,react:editorHost.react,'../lib/cockpitEdit':edit}).CockpitTripEditor;
   host.start(Screen,{user:{id:'test-user-a'},accessToken:'UNIT_SESSION',onOpenAccount(){},onNotice(){}});
   const props=()=>find(host.render(),'CockpitTripEditor')?.props;
   return {host,editorHost,updates,reads,props,setLatest:value=>{latest=value;},deferReload:()=>{reloadWait=deferred();return reloadWait;},async open(){await tick();button(host.render(),'Edit trip').props.onClick();return editorHost.start(Editor,props());},editor:()=>editorHost.render(props()),dispose(){host.dispose();editorHost.dispose();}};
@@ -71,6 +71,38 @@ test('Editing a saved DST-overlap flight preserves the chosen instant across equ
     const result=edit.cockpitEditInput(trip,draft,'en',new Date('2026-10-01'));
     assert.equal(result.error,'');assert.equal(result.update.departureAt,'2026-11-01T05:30:00.000Z');assert.equal(result.update.flightPnr,'NEW123');
   }
+});
+test('Personal edits on legacy flights do not rewrite or invent airport and timetable data',()=>{
+  const now=new Date('2026-10-01');
+  const base={...baseTrip(),originIata:'IST',destinationIata:'BJV',departureAt:'2026-10-05T19:10:00Z',arrivalAt:'2026-10-05T21:15:00Z'};
+  for(const missing of [{originIata:null},{destinationIata:'ZZZ'},{arrivalAt:null},{originIata:null,destinationIata:null},{departureAt:null}]){
+    const trip={...base,...missing};
+    const draft={...edit.cockpitEditForm(trip),flightPnr:'NEW123'};
+    assert.equal(draft.mode,'flight');
+    const save=overrides=>edit.cockpitEditInput(trip,{...draft,...overrides},'en',now);
+    assert.deepEqual({...save().update},{flightPnr:'NEW123',endDate:trip.endDate});
+    assert.deepEqual({...save({endDate:'2026-10-12',flightPnr:''}).update},{flightPnr:'',endDate:'2026-10-12'});
+    for(const change of [{endDate:'2029-11-03'},{endDate:'2026-10-04'},{endDate:'2026-02-29'},{flightPnr:'!?'},{airline:'New airline'},{startDate:'2026-10-06'}]){
+      assert.ok(save(change).error,JSON.stringify(change));
+    }
+    if(trip.arrivalAt) assert.ok(save({endDate:'2026-10-05'}).error);
+    if(trip.destinationIata==='ZZZ') assert.ok(save({endDate:'2026-10-07'}).error);
+    if(missing.originIata===null && trip.destinationIata==='BJV') assert.equal(save({endDate:'2026-10-06'}).error,'');
+  }
+  const complete=edit.cockpitEditForm(base);
+  assert.ok(edit.cockpitEditInput(base,{...complete,arrivalTime:''},'en',now).error);
+  assert.ok(edit.cockpitEditInput(base,{...complete,originAirport:null},'en',now).error);
+});
+test('A booking edit leaves sub-minute timestamps intact even across a repeated local hour',()=>{
+  const trip={...baseTrip(),startDate:'2026-11-01',endDate:'2026-11-03',originIata:'JFK',destinationIata:'LAX',departureAt:'2026-11-01T05:30:22.200Z',arrivalAt:'2026-11-01T09:40:59Z'};
+  const draft={...edit.cockpitEditForm(trip),flightPnr:'NEW123'};
+  const result=edit.cockpitEditInput(trip,draft,'en',new Date('2026-10-01'));
+  assert.equal(result.error,'');
+  assert.equal(result.update.departureAt,trip.departureAt);
+  assert.equal(result.update.arrivalAt,'2026-11-01T09:40:59.000Z');
+  const later=edit.cockpitEditInput(trip,{...draft,departureUtc:'2026-11-01T06:30:00.000Z'},'en',new Date('2026-10-01'));
+  assert.equal(later.update.departureAt,'2026-11-01T06:30:00.000Z');
+  assert.equal(later.update.arrivalAt,result.update.arrivalAt);
 });
 test('Choosing an unknown airport zone derives untouched wall time from the saved UTC instant, without replacing typed date/time edits',()=>{
   const trip={...baseTrip(),originIata:'ZZZ',destinationIata:'BJV',departureAt:'2026-10-05T07:00:00+00:00',arrivalAt:'2026-10-05T10:00:00+00:00'};
